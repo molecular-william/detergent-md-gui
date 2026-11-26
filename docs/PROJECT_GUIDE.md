@@ -624,7 +624,7 @@ unit (`nm`) with the explanation in the setting's info button (`setting_help.HEL
 editor opens with **Duration · Timestep · Steps**: the count carries no `name` (it is derived, never posted) and
 editing it back-solves the duration; a blank timestep is the reviewed profile's own dt (5 fs equilibration, 20 fs
 production), so an untouched run writes the reviewed MDP byte for byte. The four timestep settings are
-`pdc_nvt_dt_fs`, `pdc_npt_dt_fs`, `pdc_assessment_dt_fs` and `pdc_extension_dt_fs`; the retired pair
+`pdc_nvt_dt_fs`, `pdc_npt_dt_fs`, `pdc_assessment_dt_fs` and `pdc_extension_dt_fs`; the two equilibration timesteps have a 0.5 fs floor but no upper bound, while the assessment and extension keep their 50 fs ceiling; the retired pair
 `pdc_equil_dt_fs`/`pdc_production_dt_fs` is still accepted and translated in `_numbers`. The extension's own
 timestep reaches only the restarted system (detergents were removed and it re-runs minimisation → equilibration →
 ramp → production); the `convert-tpr -extend` continue path keeps the assessment tpr's dt, and the editor says so.

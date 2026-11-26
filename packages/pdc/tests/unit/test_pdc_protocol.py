@@ -70,14 +70,23 @@ def test_a_pdc_setting_is_held_to_the_bounds_the_adapter_publishes():
                               ({'bogus_key': 1}, 'Unknown PDC setting: bogus_key'),
                               ({'pdc_npt_ps': 'abc'}, 'npt_ps must be numeric'),
                               ({'pdc_seed': 4.5}, 'seed must be an integer'),
-                              ({'pdc_nvt_dt_fs': 0.4}, 'pdc_nvt_dt_fs must be between 0.5 and 20'),
-                              ({'pdc_npt_dt_fs': 25}, 'pdc_npt_dt_fs must be between 0.5 and 20'),
+                              ({'pdc_nvt_dt_fs': 0.4}, 'pdc_nvt_dt_fs must be at least 0.5'),
+                              ({'pdc_npt_dt_fs': 0.4}, 'pdc_npt_dt_fs must be at least 0.5'),
                               ({'pdc_assessment_dt_fs': 60}, 'pdc_assessment_dt_fs must be between 0.5 and 50'),
                               ({'pdc_extension_dt_fs': 0.4}, 'pdc_extension_dt_fs must be between 0.5 and 50'),
                               ({'backmap': 'yes'}, 'backmap must be one of True, False')]:
         with pytest.raises(ValueError) as refused:
             adapter.normalize_settings(supplied)
         assert message in str(refused.value), (supplied, str(refused.value))
+
+
+def test_the_equilibration_timesteps_have_no_upper_bound():
+    adapter = protocol.adapter_for('pdc')
+
+    numbers = adapter.normalize_settings({'pdc_nvt_dt_fs': 25, 'pdc_npt_dt_fs': 50})
+
+    assert numbers['pdc_nvt_dt_fs'] == 25
+    assert numbers['pdc_npt_dt_fs'] == 50
 
 
 def test_a_setting_supplied_under_either_spelling_reaches_the_builder_the_same_way():
@@ -98,8 +107,8 @@ def test_each_leg_advertises_its_own_timestep_with_the_cg_bounds_and_no_default(
     adapter = protocol.adapter_for('pdc')
     specs = adapter.settings_specs()
 
-    assert specs['pdc_nvt_dt_fs'] == ('CG NVT timestep (fs)', 0.5, 20)
-    assert specs['pdc_npt_dt_fs'] == ('CG NPT timestep (fs)', 0.5, 20)
+    assert specs['pdc_nvt_dt_fs'] == ('CG NVT timestep (fs)', 0.5, None)
+    assert specs['pdc_npt_dt_fs'] == ('CG NPT timestep (fs)', 0.5, None)
     assert specs['pdc_assessment_dt_fs'] == ('CG assessment timestep (fs)', 0.5, 50)
     assert specs['pdc_extension_dt_fs'] == ('CG extension timestep (fs)', 0.5, 50)
     for setting in ('pdc_nvt_dt_fs', 'pdc_npt_dt_fs', 'pdc_assessment_dt_fs', 'pdc_extension_dt_fs'):

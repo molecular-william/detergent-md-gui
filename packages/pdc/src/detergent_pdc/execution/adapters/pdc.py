@@ -234,10 +234,10 @@ SETTING_SPECS = {
     'pdc_production_compressibility': ('CG production compressibility (bar^-1)', 0, 1),
     # One timestep per dynamics leg, in fs, and deliberately no `DEFAULTS` entry: unset is the reviewed profile's
     # own number (5 fs equilibration, 20 fs production), so an untouched run renders the reviewed file. A run that
-    # names one keeps its duration in ps and changes only the step count that duration becomes. The bounds are the
-    # CG precedent's, whose production ceiling is a stability decision rather than an oversight.
-    'pdc_nvt_dt_fs': ('CG NVT timestep (fs)', 0.5, 20),
-    'pdc_npt_dt_fs': ('CG NPT timestep (fs)', 0.5, 20),
+    # names one keeps its duration in ps and changes only the step count that duration becomes. The equilibration
+    # legs have a physical floor but no upper bound: the user decides the timestep.
+    'pdc_nvt_dt_fs': ('CG NVT timestep (fs)', 0.5, None),
+    'pdc_npt_dt_fs': ('CG NPT timestep (fs)', 0.5, None),
     'pdc_assessment_dt_fs': ('CG assessment timestep (fs)', 0.5, 50),
     'pdc_extension_dt_fs': ('CG extension timestep (fs)', 0.5, 50),
     # The two settings the per-leg split retired. Still advertised so a payload, preset or clone written before the

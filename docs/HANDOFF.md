@@ -10,6 +10,12 @@ state, what is next, what is open, and the measurements and incidents a reader h
 
 ## Current state (2026-11-24)
 
+- **The NVT and NPT equilibration timesteps no longer have a 20 fs ceiling (2026-11-26).** `pdc_nvt_dt_fs` and
+  `pdc_npt_dt_fs` now advertise `(0.5, None)`; the form has no `max` and the adapter accepts any finite value at or
+  above 0.5 fs. The assessment and extension timesteps keep their 0.5–50 fs bounds, and the retired
+  `pdc_equil_dt_fs` spelling keeps its old 0.5–20 bound because the user named only the two live settings.
+  Tests: 25 fs NVT and 50 fs NPT accepted; 0.4 fs refused with "must be at least 0.5"; protocol 23 passed.
+
 - **Ponytail test-suite trim (2026-11-26).** Implemented the audit's test-focused cuts: shared
   `tests/harness/energy_fixtures.py` (`fake_gmx_energy`), `analysis_fixtures.py` (the ff-interactions staging
   fixture), `new_run_defaults.py`, `support.molecule_structure`, and the MDP/distance helpers in `pdc_fixtures`;
