@@ -10,6 +10,22 @@ state, what is next, what is open, and the measurements and incidents a reader h
 
 ## Current state (2026-11-24)
 
+- **PDC analysis acceleration: the two trajectory extractions now run concurrently (2026-11-26).** The whole-leg
+  sample and the final-window RDF sample read the same trajectory independently, so the producer starts both
+  `gmx trjconv` processes in a `ThreadPoolExecutor`; the wall time is the longer read rather than their sum. A
+  direct benchmark on the 2.3 GB 500 ns `whole.xtc`: whole sample 37.4 s, RDF sample 9.1 s serial 46.5 s, both
+  together **37.6 s**. A direct producer run with the concurrent extraction was **75.5 s** (the previous
+  head-COM/edge-tail direct run was 80.8 s). The live attempt is queued after the restart.
+  GPU: no useful path for these calculations. `gmx trjconv`, `gmx rdf`, `gmx gyrate` and `gmx mindist` are CPU
+  analysis tools; only `mdrun` uses a GPU. The interaction-energy rerun must use CPU nonbonded because GROMACS does
+  not support multiple energy groups on the GPU, and the six group-pair terms are the whole point. The remaining
+  pdc-structure cost is reading/decompressing the 2.3 GB XTC, which a GPU does not change. The host's simulation
+  stage used an RTX 5000 Ada, but the analysis tools would not use it. Further CPU options not implemented:
+  parallelise the independent gyrate/RDF/contact calls, and split the interaction-energy rerun into concurrent
+  frame chunks.
+  Checks: pdc-structure unit **32 passed**; full fast tier **3,231 passed / 1 xfailed**; full browser tier
+  **435 passed**; ruff clean.
+
 - **pdc-structure RDF: head-group centre of mass and one edge-most tail bead (2026-11-26).** The user's request.
   The RDF head is now the per-molecule **centre of mass of the head beads** (`res_com of (...)`, one point per
   detergent) and the tail is the **single edge-most tail bead**, chosen as the recorded tail bead farthest from the
