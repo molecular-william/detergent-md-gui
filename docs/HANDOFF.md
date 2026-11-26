@@ -15,8 +15,11 @@ state, what is next, what is open, and the measurements and incidents a reader h
   counts protein→head, protein→tail and pooled protein→detergent for an orthorhombic box. A triclinic box keeps
   `gmx mindist`. On the 393-frame live sample the counts match the previous `gmx mindist` record exactly: pooled
   **774.807 ± 31.194**, protein–head **396.043 ± 19.672**, protein–tail **378.763 ± 12.338**; water is unchanged.
-  A direct producer run fell from **75.5 s to 67.75 s**. The live attempt is queued without a dashboard restart
-  because `OG_2ydo_130...` is running; the analysis worker imports the producer fresh.
+  A direct producer run fell from **75.5 s to 67.75 s**. The live dashboard still reports the previous code
+  version: a queue request returns the old completed attempt, so this needs a dashboard restart, and
+  `OG_2ydo_130_libconf_500ns_2nm_gap` is running (a restart would terminate its `mdrun`). The live attempt is
+  therefore **pending**; restart and queue `pdc-structure` after that simulation finishes. The direct producer and
+  the record values above are the verification in the meantime.
   RDF/gyrate assessment: `gmx rdf` already uses cell lists; the four calls (~9 s) could be replaced by a one-pass
   MDAnalysis/`freud` KD-tree implementation, but the normalization and COM selections would have to be matched
   exactly, so it was not adopted. `gmx gyrate` is O(N) per frame, not a pair problem (a KD-tree does not apply);
