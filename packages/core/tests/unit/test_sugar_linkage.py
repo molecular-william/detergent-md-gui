@@ -7,16 +7,10 @@ identifies an entry; the length stays derived from the mapped geometry, with the
 beside it, because a published length on local coordinates starts a run by pulling the system onto someone
 else's structure.
 """
-from dashboard import paths
-from dashboard.models.mappings import context as mapping_context
 from dashboard.models.sugars import candidate, reference
 from dashboard.models.sugars.topology import topology
 
-MOLECULES = paths.DEFAULT.project_root / 'molecules'
-
-
-def structure(name):
-    return mapping_context.as_structure(mapping_context.build_context(MOLECULES, name))
+from tests.harness.support import molecule_structure
 
 
 def sections(text):
@@ -32,7 +26,7 @@ def sections(text):
 
 
 def generated(name):
-    selected = structure(name)
+    selected = molecule_structure(name)
     return topology(candidate(selected, name), selected, residue_name=name)
 
 
@@ -72,7 +66,7 @@ def test_the_delta_table_reports_the_link_beside_the_ring_constraints():
 
 def test_a_mapping_without_a_reference_match_keeps_the_generic_seed():
     """A molecule the templates cover but no entry matches must not borrow anyone's linkage."""
-    selected = structure('Sucrose')
+    selected = molecule_structure('Sucrose')
     data = candidate(selected, 'Sucrose')
     data['reference'] = None
     itp = topology(data, selected, residue_name='SUCR')

@@ -21,6 +21,8 @@ from micelle.frame import frame_from_structure
 from micelle.packing import golden_angle_directions
 from micelle.registry import load_template
 
+from tests.harness.pdc_fixtures import distance_to_axis
+
 PROTEIN = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
 #: The fixture molecule's own length: its structure is two atoms this far apart, which is how far outside the
 #: cylinder every head stands. A molecule nobody can measure -- `length_nm=None` -- is the case that keeps the sphere.
@@ -167,14 +169,6 @@ def _asymmetric_protein():
     """
     return _ring(1.0, 0.2) + _ring(5.0, 3.0)
 
-
-def distance_to_axis(sites, axis, origin=(0.0, 0.0, 0.0)):
-    """Each site's radial distance from the cylinder's axis: the line through `origin` along `axis`."""
-    sites = np.asarray(sites, dtype=float)
-    axis = np.asarray(axis, dtype=float)
-    relative = sites - np.asarray(origin, dtype=float)
-    axial = relative @ axis
-    return np.linalg.norm(relative - np.outer(axial, axis), axis=1)
 
 
 def test_a_protein_bead_with_no_position_refuses_rather_than_measuring_a_clearance_of_nan(tmp_path):

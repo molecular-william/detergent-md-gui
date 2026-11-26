@@ -6,20 +6,17 @@ paper's own method (mean heavy-atom COG distances scaled 1.15) from a different 
 are reported rather than copied.
 """
 import copy
-from pathlib import Path
 
 import pytest
-from dashboard import paths
-from dashboard.models.mappings import context as mapping_context
 from dashboard.models.sugars import candidate, reference
 from dashboard.models.sugars.topology import topology
 
-MOLECULES = Path(paths.DEFAULT.project_root) / 'molecules'
+from tests.harness.support import molecule_structure
 
 
 @pytest.fixture(scope='module')
 def sucrose():
-    return mapping_context.as_structure(mapping_context.build_context(MOLECULES, 'Sucrose'))
+    return molecule_structure('Sucrose')
 
 
 @pytest.fixture(scope='module')

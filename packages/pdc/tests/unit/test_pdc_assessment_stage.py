@@ -16,7 +16,7 @@ from dashboard.execution.scripts import insane_solvate
 from detergent_pdc.execution.adapters import pdc, pdc_solvation
 from detergent_pdc.execution.scripts import pdc_solvate
 
-from tests.harness.pdc_fixtures import inputs_dir, prepared_run, run_script, script_of, stage_dir
+from tests.harness.pdc_fixtures import inputs_dir, mdp_numbers, prepared_run, run_script, script_of, stage_dir
 
 ASSESSMENT = 'CG assessment MD'
 
@@ -27,15 +27,6 @@ def prepared(tmp_path: Path, **settings):
     run = prepared_run(tmp_path, settings={'assessment_ns': 100} | settings)
     return inputs_dir(run)
 
-
-def mdp_numbers(path: Path) -> dict:
-    numbers = {}
-    for raw in path.read_text().splitlines():
-        line = raw.split(';', 1)[0].strip()
-        if '=' in line:
-            name, value = (part.strip() for part in line.split('=', 1))
-            numbers[name.lower().replace('_', '-')] = value
-    return numbers
 
 
 def test_the_assessment_mdp_runs_the_requested_duration_at_the_profiles_timestep(tmp_path):

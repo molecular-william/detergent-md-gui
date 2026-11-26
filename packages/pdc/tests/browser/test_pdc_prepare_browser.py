@@ -40,8 +40,6 @@ MODELS = {'molecule': 'DDM', 'models': [{'file': 'mapping_candidate_fixture.json
 
 #: The refusal the user actually met, in the placement gate's own words, and the sentence the preparation step
 #: answers when it cannot run at all.
-POSITIONLESS = ('the protein has 20 coarse-grained bead(s) without a position, of 928, so no detergent can be '
-                'placed clear of it')
 NO_TOOL = 'pdb2pqr is not resolvable on this machine, and it is the tool this step rebuilds a structure\'s missing ' \
           'atoms and protonates it with'
 

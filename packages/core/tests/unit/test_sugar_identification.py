@@ -6,30 +6,24 @@ pattern" plus an explicit statement that the identity rests on the structure's o
 """
 
 import pytest
-from dashboard import paths
-from dashboard.models.mappings import context as mapping_context
 from dashboard.models.sugars import identification, reference
 
-MOLECULES = paths.DEFAULT.project_root / 'molecules'
-
-
-def structure(name):
-    return mapping_context.as_structure(mapping_context.build_context(MOLECULES, name))
+from tests.harness.support import molecule_structure
 
 
 @pytest.fixture(scope='module')
 def sucrose():
-    return structure('Sucrose')
+    return molecule_structure('Sucrose')
 
 
 @pytest.fixture(scope='module')
 def maltose():
-    return structure('Maltose')
+    return molecule_structure('Maltose')
 
 
 @pytest.fixture(scope='module')
 def ddm():
-    return structure('DDM')
+    return molecule_structure('DDM')
 
 
 def test_every_reference_entry_is_annotated_with_its_ring_sizes():

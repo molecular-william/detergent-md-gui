@@ -10,6 +10,16 @@ state, what is next, what is open, and the measurements and incidents a reader h
 
 ## Current state (2026-11-24)
 
+- **Ponytail test-suite trim (2026-11-26).** Implemented the audit's test-focused cuts: shared
+  `tests/harness/energy_fixtures.py` (`fake_gmx_energy`), `analysis_fixtures.py` (the ff-interactions staging
+  fixture), `new_run_defaults.py`, `support.molecule_structure`, and the MDP/distance helpers in `pdc_fixtures`;
+  removed the dead `ddm_system_gro`/`run_stage`/`POSITIONLESS`, the test-only `pdc_box.auto_initial_z` and its four
+  tests, and the permanently xfailed `/plots` test. The PDC analysis-section browser helper now reuses
+  `browser.open_run_section` with a `workspace` argument; `serve_pdc_new_run` dropped its never-passed `readiness`
+  parameter. The unrelated slow cancellation test in `test_operations.py` was preserved. No runtime behavior changed.
+  Checks: full fast tier **3,228 passed / 1 xfailed**; full browser tier **435 passed** (one load flake in
+  `test_pdc_preview_browser.py` passed alone and on the repeat); ruff clean.
+
 - **PDC acceleration round 2: chunked interaction-energy rerun and concurrent RDFs (2026-11-26).**
   The interaction-energy producer now extracts its sample with MDAnalysis random access and splits the CPU rerun
   into four independent frame chunks (each `mdrun -rerun -nb cpu`, four OpenMP threads, OMP_NUM_THREADS aligned,

@@ -17,62 +17,19 @@ import subprocess
 import sys
 
 import pytest
-from dashboard import features
 from dashboard.analysis import worker
 from dashboard.analysis.kinds import Kind
 
-#: The stable name of the outside source, and the run-relative name the worker records for its one copy.
-SHARED = 'shared/parameterizations/records/ddm.revisions/1/B01_B02_bonds_distr.dat'
-EXTERNAL = 'sources/' + SHARED
-
-
-@pytest.fixture(autouse=True)
-def _installed_features():
-    """`ff-interactions` is the validation feature's kind, so the table is complete before the worker reads it."""
-    features.ensure()
-
-
-def _write(path, content):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content)
-
-
-def _distribution(rows=('0.0 0.2', '0.5 0.8')):
-    return '\n'.join(rows) + '\n'
-
-
-def _run(tmp_path):
-    """An AA-CG run that consumed a revision recording one bond histogram, which lives outside the run."""
-    workspace = tmp_path/'workspace'
-    run = workspace/'runs'/'bbbbbbbbbbbb'
-    store = workspace/'parameterizations'/'records'/'ddm.revisions'/'1'/'B01_B02_bonds_distr.dat'
-    _write(store, _distribution())
-    _write(run/'stages'/'5_assessment'/'B01_B02_bonds_distr.dat', _distribution(('0.0 0.3', '0.5 0.7')))
-    _write(run/'stages'/'5_assessment'/'report_interactions.out',
-           'bonds\nB01_B02 : 0.12 (0.88)\nOverall Score : 0.12 ± 0.01\n')
-    _write(run/'stages'/'2_mapping'/'model.json',
-           json.dumps({'beads': [{'export_name': 'B01'}, {'export_name': 'B02'}]}))
-    _write(run/'stages'/'3_initial_CG'/'parameterization_used.json', json.dumps({
-        'fitted': False, 'revision': 1, 'engine': 'fast-forward',
-        'reference_distributions': [{'name': str(store), 'sha256': 'x'}]}))
-    _write(run/'manifest.json', json.dumps({'run_type': 'aa_cg', 'status': 'completed', 'stages': []}))
-    return run, store
-
-
-def _execute(run, kind='ff-interactions', attempt='0001-20261001', payload=None):
-    """One worker attempt, through the same entry point the coordinator starts."""
-    request = run/'analyses'/kind/attempt/'request.json'
-    request.parent.mkdir(parents=True, exist_ok=True)
-    request.write_text(json.dumps({'run': str(run), 'kind': kind, 'payload': payload or {}}))
-    worker.execute(request)
-    return request.parent
+from tests.harness.analysis_fixtures import EXTERNAL, SHARED, write
+from tests.harness.analysis_fixtures import execute as _execute
+from tests.harness.analysis_fixtures import run as _run
 
 
 def _staging_run(tmp_path):
     """A run whose only source is one file, so the staged link can be inspected from inside the producer."""
     run = tmp_path/'run'
-    _write(run/'stages'/'2_mapping'/'model.json', '{"beads": []}\n')
-    _write(run/'manifest.json', json.dumps({'run_type': 'aa_cg', 'status': 'completed', 'stages': []}))
+    write(run/'stages'/'2_mapping'/'model.json', '{"beads": []}\n')
+    write(run/'manifest.json', json.dumps({'run_type': 'aa_cg', 'status': 'completed', 'stages': []}))
     return run
 
 

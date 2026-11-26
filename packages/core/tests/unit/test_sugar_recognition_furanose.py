@@ -8,21 +8,19 @@ ring sizes; fragment order does not.
 """
 
 import pytest
-from dashboard import paths
-from dashboard.models.mappings import context as mapping_context
 from dashboard.models.sugars import recognition
 
-MOLECULES = paths.DEFAULT.project_root / 'molecules'
+from tests.harness.support import molecule_structure
 
 
 @pytest.fixture(scope='module')
 def sucrose():
-    return mapping_context.as_structure(mapping_context.build_context(MOLECULES, 'Sucrose'))
+    return molecule_structure('Sucrose')
 
 
 @pytest.fixture(scope='module')
 def maltose():
-    return mapping_context.as_structure(mapping_context.build_context(MOLECULES, 'Maltose'))
+    return molecule_structure('Maltose')
 
 
 def synthetic(elements, bonds):

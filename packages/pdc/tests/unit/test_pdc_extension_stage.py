@@ -11,7 +11,7 @@ from pathlib import Path
 
 from detergent_pdc.execution.adapters import pdc
 
-from tests.harness.pdc_fixtures import inputs_dir, prepared_run, script_of
+from tests.harness.pdc_fixtures import inputs_dir, mdp_numbers, prepared_run, script_of
 
 EXTENSION = 'CG extension MD'
 
@@ -23,15 +23,6 @@ def prepared(tmp_path: Path, **settings):
 def extension_inputs(run: Path) -> Path:
     return inputs_dir(run)
 
-
-def mdp_numbers(path: Path) -> dict:
-    numbers = {}
-    for raw in path.read_text().splitlines():
-        line = raw.split(';', 1)[0].strip()
-        if '=' in line:
-            name, value = (part.strip() for part in line.split('=', 1))
-            numbers[name.lower()] = value
-    return numbers
 
 
 def test_the_extension_continues_instead_of_starting_again(tmp_path):

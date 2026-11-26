@@ -22,7 +22,7 @@ from detergent_pdc.execution.adapters.pdc_placement import MIN_CLEARANCE_NM
 from detergent_pdc.execution.scripts import pdc_build
 from micelle.registry import load_template
 
-from tests.harness.pdc_fixtures import TEMPLATE, system_stage, write_cg_pdb
+from tests.harness.pdc_fixtures import TEMPLATE, distance_to_axis, system_stage, write_cg_pdb
 
 TEMPLATE_PATH = 'molecules/DDM/micelle_template.json'
 PROTEIN = 'molecules/DDM/protein.pdb'
@@ -93,14 +93,6 @@ def detergent_centres(stage: Path) -> np.ndarray:
     atoms = pdc_view.read_gro(stage / 'system.gro')
     return np.asarray([atom['position'] for atom in atoms if str(atom['name']).startswith('DD')])
 
-
-def distance_to_axis(sites, axis, origin) -> np.ndarray:
-    """Each site's radial distance from the cylinder's axis, the way the placement measures it."""
-    sites = np.asarray(sites, dtype=float)
-    axis = np.asarray(axis, dtype=float)
-    relative = sites - np.asarray(origin, dtype=float)
-    axial = relative @ axis
-    return np.linalg.norm(relative - np.outer(axial, axis), axis=1)
 
 
 def test_the_stage_reads_the_structures_own_membrane_and_places_the_belt_on_its_cylinder(tmp_path):

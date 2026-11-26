@@ -23,7 +23,7 @@ from pathlib import Path
 from dashboard.execution.environment import ROOT
 from detergent_pdc.execution.adapters import pdc
 
-from tests.harness.pdc_fixtures import inputs_dir, prepared_run, run_script, script_of, stage_dir
+from tests.harness.pdc_fixtures import inputs_dir, mdp_numbers, prepared_run, run_script, script_of, stage_dir
 
 LEGS = ('Energy minimisation', 'NVT equilibration', 'NPT equilibration')
 ASSESSMENT = 'CG assessment MD'
@@ -42,15 +42,6 @@ def stage(name: str):
     """The stage record of this protocol by name; the plan's positions are data and moved when the legs landed."""
     return pdc.stage_by_name(name)
 
-
-def mdp_numbers(path: Path) -> dict:
-    numbers = {}
-    for raw in path.read_text().splitlines():
-        line = raw.split(';', 1)[0].strip()
-        if '=' in line:
-            name, value = (part.strip() for part in line.split('=', 1))
-            numbers[name.lower().replace('_', '-')] = value
-    return numbers
 
 
 def leg_directory(run: Path, name: str) -> Path:

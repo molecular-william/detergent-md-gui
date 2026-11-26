@@ -48,9 +48,10 @@ def open_panel(page, base_url, path, *, tab=None, ready=None):
     return page
 
 
-def open_run_section(page, base_url, jid, section, card='#run-view-analysis-A'):
+def open_run_section(page, base_url, jid, section, card='#run-view-analysis-A',
+                    workspace='detergent-validation'):
     """Open the Run view on one run and one analysis section, and return that section's pane."""
-    page.goto(f'{base_url}/detergent-validation/run-view?run={jid}')
+    page.goto(f'{base_url}/{workspace}/run-view?run={jid}')
     root = page.locator(card)
     expect(root.locator('.analysis-views button').first).to_be_visible(timeout=30000)
     root.locator(f'.analysis-views button[data-section="{section}"]').click()
@@ -164,12 +165,11 @@ def serve_files(page, *pairs):
         serve_json(page, pattern, payload)
 
 
-def serve_pdc_new_run(page, *, catalogue=None, models=None, readiness=None):
+def serve_pdc_new_run(page, *, catalogue=None, models=None):
     """Answer the three reads the protein-detergent *New run* panel makes before it can be used.
 
-    `catalogue` is the panel's own lists (detergents, proteins, defaults), `models` is its mapping picker, and
-    `readiness` decides whether a run may start. The defaults are an empty catalogue, no models and a ready start; a
-    case about a blocked start passes its own `readiness` and keeps the two payloads that made it blocked.
+    `catalogue` is the panel's own lists (detergents, proteins, defaults), and `models` is its mapping picker.
+    The defaults are an empty catalogue, no models and a ready start.
     """
     serve_files(
         page,
@@ -177,7 +177,7 @@ def serve_pdc_new_run(page, *, catalogue=None, models=None, readiness=None):
          {'templates': [], 'proteins': [], 'defaults': {}} if catalogue is None else catalogue),
         (re.compile(r'/api/pdc/models\?'), {'molecule': 'DDM', 'models': []} if models is None else models),
         (re.compile(r'/api/readiness\?'),
-         {'ready': True, 'checks': [], 'blockers': []} if readiness is None else readiness),
+         {'ready': True, 'checks': [], 'blockers': []}),
     )
 
 

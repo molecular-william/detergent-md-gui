@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect
 
-from tests.harness import browser
+from tests.harness import browser, new_run_defaults
 
 CANDIDATES = [
     {'name': 'DDM · ring mapping', 'file': 'ddm-ring.json', 'mapping_hash': 'a' * 64,
@@ -39,29 +39,13 @@ RING = {
 TAIL = {'summary': {'revision': 0, 'parameterized': False, 'name': 'DDM-tail-mapping'},
         'revisions': [], 'jobs': []}
 
-DEFAULT_VALUES = {'aa_nvt_ps': 100, 'aa_npt_ps': 1000, 'aa_production_ps': 10000, 'temperature_k': 300,
-                  'pressure_bar': 1, 'output_interval_ps': 10, 'box_nm': 4, 'aa_seed': 1,
-                  'mdrun_ntomp': 8, 'mdrun_ranks': 1, 'mdrun_gpu': 0, 'mdrun_cpt': 10,
-                  'mdrun_nb': 'auto', 'mdrun_pme': 'auto', 'constraints': 'all-bonds',
-                  'force_field': 'charmm36-jul2022', 'cg_equil_ps': 10, 'cg_production_ps': 10000, 'cg_seed': 7,
-                  # The three CG stage editors' own reviewed numbers.
-                  'cg_minimization_steps': 20000, 'cg_minimization_nstlist': 20,
-                  'cg_minimization_verlet_buffer_tolerance': 0.005,
-                  'cg_equil_dt_fs': 5, 'cg_equil_nstlist': 40, 'cg_equil_verlet_buffer_tolerance': 0.005,
-                  'cg_equil_tau_t': 1, 'cg_equil_tau_p': 4, 'cg_equil_compressibility': 4.5e-05,
-                  'cg_equil_pcoupl': 'c-rescale', 'cg_equil_pcoupltype': 'isotropic', 'cg_equil_ref_p': 1,
-                  'cg_production_dt_fs': 20,
-                  # The CG production overrides the other options fold shows.
-                  'nstlist': 40, 'verlet_buffer_tolerance': 0.005, 'tau_t': 1, 'tau_p': 12,
-                  'compressibility': 4.5e-05, 'nstlog': 1000, 'nstenergy': 1000, 'xtc_precision': 1000,
-                  'nstcomm': 100, 'rcoulomb': 1.1, 'rvdw': 1.1}
-
-
 def stub(page, submissions=None):
     """Serve the mapping list, each mapping's record, and readiness; record the queue payload."""
     def defaults(route):
         query = parse_qs(urlsplit(route.request.url).query)
-        values = dict(DEFAULT_VALUES)
+        values = new_run_defaults.values(
+            'aa_cg', box_nm=4, aa_seed=1, cg_seed=7, cg_equil_ps=10, nstlog=1000, nstenergy=1000,
+            xtc_precision=1000, nstcomm=100)
         if (query.get('parameterization_kind') or [''])[0] == 'reference':
             values = {'sugar_entry': 'SUCR', 'cg_equil_ps': 5000.0, 'cg_production_ps': 10000.0,
                       'temperature_k': 310.0, 'cg_seed': 20260911, 'output_interval_ps': 10.0,

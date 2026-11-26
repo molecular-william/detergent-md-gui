@@ -5,16 +5,15 @@ three physical beads plus a massless ring site, the reference's bead types, the 
 residue the reference puts it on, and one inter-residue connection between the two glycosidic beads.
 """
 import pytest
-from dashboard import paths
 from dashboard.models.mappings import context as mapping_context
 from dashboard.models.sugars import candidate, reference
 
-MOLECULES = paths.DEFAULT.project_root / 'molecules'
+from tests.harness.support import MOLECULES, molecule_structure
 
 
 @pytest.fixture(scope='module')
 def sucrose():
-    return mapping_context.as_structure(mapping_context.build_context(MOLECULES, 'Sucrose'))
+    return molecule_structure('Sucrose')
 
 
 @pytest.fixture(scope='module')

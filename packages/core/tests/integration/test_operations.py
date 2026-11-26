@@ -94,29 +94,6 @@ def test_artifacts_are_cached_paginated_and_exclude_symlinks(dashboard, operatio
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(strict=True, reason='the plots kind was deleted in the 2026-11-13 audit; the subprocess path already failed at HEAD because the worker invokes PATH python')
-def test_async_analysis_is_idempotent_and_preserves_sources(dashboard, operations):
-    source=operations.run/'6_SASA/AA/SASA-AA.xvg'; source.parent.mkdir(parents=True); source.write_text('0 10\n1 12\n2 11\n')
-    before=files.hashes(operations.run)
-    response=dashboard.client.post('/api/jobs/'+operations.job['id']+'/plots',json={})
-    assert response.status_code==202
-    aid=response.get_json()['id']
-    duplicate=dashboard.client.post('/api/jobs/'+operations.job['id']+'/plots',json={})
-    assert duplicate.get_json()['id']==aid
-    task=wait_task(dashboard, operations.job['id'], aid)
-    assert task['status']=='completed',task.get('error')
-    files.verify(operations.run,before)
-    assert task['sources_sha256']['6_SASA/AA/SASA-AA.xvg']==files.sha256(source)
-    assert any(p.endswith('.png') for p in task['outputs'])
-    assert dashboard.client.post('/api/jobs/'+operations.job['id']+'/plots',json={}).status_code==200
-    source.write_text('0 3\n1 4\n2 5\n')
-    changed=dashboard.client.post('/api/jobs/'+operations.job['id']+'/plots',json={}).get_json()
-    assert changed['id']!=aid
-    wait_task(dashboard, operations.job['id'], changed['id'])
-    assert all((operations.run/p).is_file() for p in task['outputs'])
-
-
-@pytest.mark.slow
 def test_analysis_can_be_cancelled_without_holding_job_lock(dashboard, operations):
     original=backend.Worker.execute
     def slow(worker,command,**kwargs):

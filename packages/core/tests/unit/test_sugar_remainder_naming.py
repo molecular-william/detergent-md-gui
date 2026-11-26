@@ -8,11 +8,9 @@ as what it is.
 """
 
 
-from dashboard import paths
-from dashboard.models.mappings import context as mapping_context
 from dashboard.models.sugars import candidate, coords
 
-MOLECULES = paths.DEFAULT.project_root / 'molecules'
+from tests.harness.support import molecule_structure
 
 
 def graph_of(elements, bonds):
@@ -28,9 +26,6 @@ def graph_of(elements, bonds):
 def linear(elements):
     return graph_of(elements, [(index, index + 1) for index in range(1, len(elements))])
 
-
-def structure(name):
-    return mapping_context.as_structure(mapping_context.build_context(MOLECULES, name))
 
 
 def test_a_pure_carbon_chain_is_a_tail():
@@ -76,13 +71,13 @@ def test_an_isolated_atom_is_reported_rather_than_dropped():
 
 
 def test_sucrose_has_no_tail_bead_at_all():
-    data = candidate(structure('Sucrose'), 'Sucrose')
+    data = candidate(molecule_structure('Sucrose'), 'Sucrose')
     assert not any(bead['name'].startswith('TAIL') for bead in data['beads'])
     assert len(data['beads']) == 8, 'two residues of three beads and a site, with nothing left over'
 
 
 def test_ddm_keeps_a_tail_for_its_dodecyl_chain():
-    data = candidate(structure('DDM'), 'DDM')
+    data = candidate(molecule_structure('DDM'), 'DDM')
     tails = [bead for bead in data['beads'] if bead['name'].startswith('TAIL')]
     assert [len(bead['atoms']) for bead in tails] == [4, 4, 4]
     assert sum(len(bead['atoms']) for bead in tails) == 12

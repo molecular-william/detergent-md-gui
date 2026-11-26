@@ -16,7 +16,7 @@ from pathlib import Path
 
 from detergent_pdc.execution.adapters import pdc
 
-from tests.harness.pdc_fixtures import inputs_dir, prepared_run, script_of
+from tests.harness.pdc_fixtures import inputs_dir, mdp_numbers, prepared_run, script_of
 
 LEGS = ('Energy minimisation', 'NVT equilibration', 'NPT equilibration')
 ASSESSMENT = 'CG assessment MD'
@@ -142,15 +142,6 @@ def test_the_assessment_and_the_extension_share_the_shared_production_physics(tm
     assert int(extension['nsteps']) == round(900_000 / 0.025), 'the extension keeps its own duration at its dt'
     assert int(assessment['nsteps']) == round(100_000 / 0.02)
 
-
-def mdp_numbers(path: Path) -> dict:
-    numbers = {}
-    for raw in path.read_text().splitlines():
-        line = raw.split(';', 1)[0].strip()
-        if '=' in line:
-            name, value = (part.strip() for part in line.split('=', 1))
-            numbers[name.lower().replace('_', '-')] = value
-    return numbers
 
 
 def test_the_assessment_leg_integrates_at_its_own_timestep(tmp_path):

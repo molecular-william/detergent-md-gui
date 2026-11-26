@@ -28,6 +28,8 @@ from detergent_pdc.execution.scripts import pdc_build
 from micelle.frame import frame_from_pdb, unit_axis
 from micelle.registry import load_template
 
+from tests.harness.pdc_fixtures import distance_to_axis
+
 #: The molecule's own length, written into the template's coordinate file in Angstroms: it is what the tube's radius
 #: is measured from, so it has to be readable for the belt to exist at all.
 MOLECULE_LENGTH_NM = 2.0
@@ -97,35 +99,6 @@ def placement_for(stage: Path, source: Path, chains, count: int, *, radius_nm=pd
                                             frame=frame, radius_nm=radius_nm, belt_floor_nm=belt_floor_nm)
     return placed, frame
 
-
-def distance_to_axis(sites, axis, origin):
-    """Each site's radial distance from the cylinder's axis, as `test_pdc_placement` measures it."""
-    sites = np.asarray(sites, dtype=float)
-    axis = np.asarray(axis, dtype=float)
-    relative = sites - np.asarray(origin, dtype=float)
-    axial = relative @ axis
-    return np.linalg.norm(relative - np.outer(axial, axis), axis=1)
-
-
-# --- half one: the plane, and the selection ---------------------------------------------------------------
-
-def test_the_measured_slab_radius_shrinks_with_the_selection(tmp_path):
-    """"The plane should shrink correspondingly": measured from the selected chains' own atoms, it does.
-
-    One chain reaches 3.0 nm inside the slab and the other 1.0 nm, so the measurement is the selection's. Both stay
-    inside the stated slab, so the second chain is not quietly measured as absent.
-    """
-    source = structure(tmp_path, [('A', ring(3.0)), ('B', ring(1.0))])
-    assert frame_from_pdb(source) is not None, 'the fixture must state its own membrane for this to be the tube'
-
-    one, _ = placement_for(tmp_path / 'a', source, ['A'], 12)
-    other, _ = placement_for(tmp_path / 'b', source, ['B'], 12)
-    both, _ = placement_for(tmp_path / 'ab', source, ['A', 'B'], 12)
-
-    assert one['band']['slab_radius_nm'] == pytest.approx(3.0, abs=1e-4)
-    assert other['band']['slab_radius_nm'] == pytest.approx(1.0, abs=1e-4)
-    assert both['band']['slab_radius_nm'] == pytest.approx(3.0, abs=1e-4), \
-        'the union reaches what its widest chain reaches, and no further'
 
 
 def test_the_selection_moves_the_belt_whenever_the_measurement_is_over_the_floor(tmp_path):

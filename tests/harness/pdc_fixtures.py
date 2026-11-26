@@ -18,12 +18,12 @@ a single default would silently change what four of them build. The files that s
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
+import numpy as np
 from dashboard.execution import run_scripts
 from detergent_pdc.execution.adapters import pdc
 
@@ -93,6 +93,26 @@ def script_of(stage_name: str) -> Path:
     return run_scripts.code_path(pdc.stage_by_name(stage_name).script, root=PROJECT_ROOT)
 
 
+def mdp_numbers(path):
+    """The `key = value` pairs of one MDP, keys lowercased and underscores folded to hyphens."""
+    numbers = {}
+    for raw in Path(path).read_text().splitlines():
+        line = raw.split(';', 1)[0].strip()
+        if '=' in line:
+            name, value = (part.strip() for part in line.split('=', 1))
+            numbers[name.lower().replace('_', '-')] = value
+    return numbers
+
+
+def distance_to_axis(sites, axis, origin=(0.0, 0.0, 0.0)):
+    """Each site's radial distance from the cylinder's axis: the line through `origin` along `axis`."""
+    sites = np.asarray(sites, dtype=float)
+    axis = np.asarray(axis, dtype=float)
+    relative = sites - np.asarray(origin, dtype=float)
+    axial = relative @ axis
+    return np.linalg.norm(relative - np.outer(axial, axis), axis=1)
+
+
 def inputs_dir(run: Path) -> Path:
     """The run's generated data, `inputs/` beside `stages/`."""
     return run / pdc.INPUTS_DIRECTORY
@@ -127,13 +147,6 @@ def system_stage(run: Path) -> Path:
             shutil.copy2(path, stage / 'protein.pdb')
     return stage
 
-
-def run_stage(run: Path, stage_name: str, *, timeout: int = 60):
-    """Run a stage the way the executor does: its repository script, from the stage directory."""
-    stage = stage_dir(run, stage_name)
-    env = {**os.environ, 'PYTHON': sys.executable}
-    return subprocess.run(['bash', str(script_of(stage_name))], cwd=stage, capture_output=True, text=True,
-                          timeout=timeout, env=env)
 
 
 def run_script(script: Path, cwd: Path, *, environment: dict | None = None, timeout: int = 60):

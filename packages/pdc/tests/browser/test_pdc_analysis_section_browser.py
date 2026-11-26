@@ -84,16 +84,6 @@ def publish(dashboard, record=None):
     return attempt
 
 
-def open_section(page, live_page):
-    page.goto(f'{live_page.base_url}{RUN_VIEW}')
-    root = page.locator(CARD)
-    expect(root.locator('.analysis-views button').first).to_be_visible(timeout=30000)
-    root.locator(f'.analysis-views button[data-section="{SECTION}"]').click()
-    pane = root.locator(f'.analysis-pane[data-section="{SECTION}"]')
-    expect(pane).to_be_visible()
-    return pane
-
-
 def test_the_section_is_a_tab_and_starts_with_nothing_computed(dashboard, live_page):
     """A pdc run that never queued the kind says so, and its button queues through the generic route."""
     browser.seed_pdc_run(dashboard, JOB, created='2026-11-09T00:00:00+00:00')
@@ -130,7 +120,7 @@ def test_a_published_record_draws_the_leg_the_figures_and_the_caveats(dashboard,
     browser.seed_pdc_run(dashboard, JOB, created='2026-11-09T00:00:00+00:00')
     publish(dashboard)
     page, errors = live_page
-    pane = open_section(page, live_page)
+    pane = browser.open_run_section(page, live_page.base_url, JOB, SECTION, workspace='protein-detergent')
 
     expect(pane.locator('.pds-status')).to_contain_text('CG extension MD', timeout=30000)
     expect(pane.locator('.pds-status')).to_contain_text('200 of 45,001 frames')
@@ -162,7 +152,7 @@ def test_a_no_protein_record_states_the_interface_as_not_defined_and_names_its_f
                                              'to extend or assess'})
     publish(dashboard, record)
     page, errors = live_page
-    pane = open_section(page, live_page)
+    pane = browser.open_run_section(page, live_page.base_url, JOB, SECTION, workspace='protein-detergent')
 
     expect(pane.locator('.pds-notice').first).to_contain_text('This run has no protein', timeout=30000)
     expect(pane.locator('.pds-notice').nth(1)).to_contain_text('out-of-micelle removal off')

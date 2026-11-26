@@ -10,35 +10,14 @@ import time
 
 from playwright.sync_api import expect
 
-from tests.harness import browser
-
-DEFAULTS = {'aa_nvt_ps': 100, 'aa_npt_ps': 1000, 'aa_production_ps': 10000, 'temperature_k': 300,
-            'pressure_bar': 1, 'output_interval_ps': 10, 'box_nm': 2.4, 'aa_seed': 12345,
-            'mdrun_ntomp': 8, 'mdrun_ranks': 1, 'mdrun_gpu': 0, 'mdrun_cpt': 10,
-            'mdrun_nb': 'auto', 'mdrun_pme': 'auto', 'constraints': 'all-bonds',
-            'force_field': 'charmm36-jul2022', 'vsite': 'none', 'cg_equil_ps': 10, 'cg_production_ps': 50,
-            'sasa_probe_nm': 0.191, 'cg_seed': 12345,
-            # The three stages' own timesteps, neighbour-list cadence and Verlet buffer tolerance.
-            'aa_nvt_dt_fs': 2, 'aa_npt_dt_fs': 2, 'aa_production_dt_fs': 2,
-            'aa_nvt_nstlist': 20, 'aa_npt_nstlist': 20, 'aa_production_nstlist': 20,
-            'aa_nvt_verlet_buffer_tolerance': -1, 'aa_npt_verlet_buffer_tolerance': -1,
-            'aa_production_verlet_buffer_tolerance': -1,
-            # The reviewed aa-em-v1 minimisation profile the Energy minimization editor starts from.
-            'aa_minimization_steps': 20000, 'aa_minimization_emtol': 1000, 'aa_minimization_emstep': 0.01,
-            # The thermostat (every stage) and the barostat (NPT stages only), and the one run-wide hydrogen mass
-            # factor, which is blank by default.
-            'aa_nvt_tcoupl': 'V-rescale', 'aa_nvt_tau_t': 1,
-            'aa_npt_tcoupl': 'V-rescale', 'aa_npt_tau_t': 1, 'aa_npt_pcoupl': 'C-rescale',
-            'aa_npt_pcoupltype': 'isotropic', 'aa_npt_tau_p': 5, 'aa_npt_compressibility': 4.5e-5,
-            'aa_production_tcoupl': 'V-rescale', 'aa_production_tau_t': 1,
-            'aa_production_pcoupl': 'Parrinello-Rahman', 'aa_production_pcoupltype': 'isotropic',
-            'aa_production_tau_p': 5, 'aa_production_compressibility': 4.5e-5,
-            'mass_repartition_factor': None}
+from tests.harness import browser, new_run_defaults
 
 
 def stub(page):
     page.route('**/api/defaults?*', lambda route: route.fulfill(
-        json={'values': DEFAULTS, 'sources': {'AA': 'CHARMM AA protocol v1'}, 'profile': 'draft-smoke',
+        json={'values': new_run_defaults.values(
+        'aa_only', box_nm=2.4, cg_equil_ps=10, cg_production_ps=50, sasa_probe_nm=0.191,
+        mass_repartition_factor=None), 'sources': {'AA': 'CHARMM AA protocol v1'}, 'profile': 'draft-smoke',
               'force_fields': []}))
     page.route('**/api/readiness?*', lambda route: route.fulfill(json={'ready': True, 'checks': [], 'blockers': []}))
     page.route('**/api/setting-presets?*', lambda route: route.fulfill(json={'presets': [], 'default': None}))

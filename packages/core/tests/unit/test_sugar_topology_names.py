@@ -6,17 +6,16 @@ the reference's per-residue A/B/C/VS convention, the residue number comes from t
 the pairs the reference constrains are the pairs this topology constrains.
 """
 import pytest
-from dashboard import paths
 from dashboard.models.mappings import context as mapping_context
 from dashboard.models.sugars import candidate, reference
 from dashboard.models.sugars.topology import topology
 
-MOLECULES = paths.DEFAULT.project_root / 'molecules'
+from tests.harness.support import MOLECULES, molecule_structure
 
 
 @pytest.fixture(scope='module')
 def sucrose():
-    return mapping_context.as_structure(mapping_context.build_context(MOLECULES, 'Sucrose'))
+    return molecule_structure('Sucrose')
 
 
 @pytest.fixture(scope='module')

@@ -129,30 +129,6 @@ def initial_box(points, margin_nm=2.0, initial_z_nm=6.0, initial_x_nm=None, init
     return [_cell(initial_x_nm, x, 'x'), _cell(initial_y_nm, y, 'y'), round(float(initial_z_nm), 6)]
 
 
-def auto_initial_z(points, half_thickness_nm=None, margin_nm=2.0):
-    """The z a box should have when nobody states one, from the protein's own coordinates.
-
-    This is `initial_box`'s and `membrane_box`'s z rule with the stated z replaced by a measurement. Without a
-    membrane it is the protein's own z span plus the margin at each face -- the same answer `initial_box` gives when
-    that number is passed as `initial_z_nm`. With a membrane it is `membrane_box`'s z, `2 x (max(furthest atom,
-    half-thickness) + margin)`: the box is centred on the membrane plane, so the protein already clears it by the
-    margin rather than needing a second span's worth of box.
-
-    It measures no belt, so it is the box before the detergents are placed, exactly as `membrane_box`'s default
-    states. The panel's Auto button does not read it: Auto writes the preview's own box, belt included. The value is
-    rounded like its neighbours' boxes.
-    """
-    if not points:
-        raise ValueError('a box needs at least one coordinate')
-    if margin_nm <= 0:
-        raise ValueError('box extents must be positive')
-    zs = [float(point[2]) for point in points]
-    if half_thickness_nm is None:
-        return round(max(zs) - min(zs) + 2 * margin_nm, 6)
-    furthest = max(abs(z) for z in zs)
-    reach = max(furthest, abs(float(half_thickness_nm)))
-    return round(2 * (reach + margin_nm), 6)
-
 
 def extended_box(xy, placed_points, margin_nm=2.0, initial_z_nm=None):
     """The box after placement: z grows so every face is at least `margin_nm` from the placed system.

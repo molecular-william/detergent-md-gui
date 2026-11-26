@@ -9,9 +9,18 @@ import copy
 from pathlib import Path
 
 from dashboard import paths as dashboard_paths
+from dashboard.models.mappings import context as mapping_context
 from werkzeug.serving import WSGIRequestHandler
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+#: The packaged molecules the sugar fixtures read.
+MOLECULES = PROJECT_ROOT / 'molecules'
+
+
+def molecule_structure(name):
+    """One packaged molecule as the mapping context's structure."""
+    return mapping_context.as_structure(mapping_context.build_context(MOLECULES, name))
 
 #: The dashboard package itself. It lives at `packages/core/src/dashboard` in this repository and in
 #: site-packages once installed, so tests name it through the package rather than through the checkout.
@@ -84,26 +93,6 @@ def gro_atom_line(residue_id, residue, name, serial, xyz) -> str:
     return (f'{residue_id:5d}{str(residue)[:5]:<5}{str(name)[:5]:>5}{serial:5d}'
             + ''.join(f'{value:8.3f}' for value in xyz))
 
-
-def ddm_system_gro(molecules, *, protein_beads=0) -> str:
-    """A built system's .gro text: `protein_beads` protein beads, then `molecules` DDM molecules.
-
-    One place for the coordinates the panel's assertion and the route's share, so both describe the same system.
-    Each molecule sits 3 nm from the next, so no bead of one is near enough for a viewer's distance-based
-    guess to join it to another -- which is what makes a drawn bond count a statement about the model.
-    """
-    lines = ['protein-detergent complex (DDM)', str(protein_beads + len(DDM_PLACEMENT) * molecules)]
-    serial = 0
-    for _ in range(protein_beads):
-        serial += 1
-        lines.append(gro_atom_line(1, 'PRO', 'BB', serial, (0.0, 0.0, 0.0)))
-    for molecule in range(molecules):
-        for name, xyz in zip(DDM_BEADS, DDM_PLACEMENT):
-            serial += 1
-            lines.append(gro_atom_line(2 + molecule, 'DDM', name, serial,
-                                       (xyz[0] + molecule * 3.0, xyz[1], xyz[2])))
-    lines.append('   30.00000   10.00000   10.00000')
-    return '\n'.join(lines) + '\n'
 
 
 def ddm_moleculetype() -> str:
