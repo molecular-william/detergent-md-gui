@@ -790,7 +790,7 @@ def _build(work, payload, temps):
                                  # An aa_only run's frames are atoms: their element column is the chemistry a
                                  # viewer colours from, not a bead size class.
                                  atomistic=manifest.get('run_type') == 'aa_only',
-                                 title=f'{trajectory.name} frame series', note=note)
+                                 title=f'{trajectory.name} frame series', note=note, box=box)
     output = work / 'run-frames.pdb'
     output.write_text(text)
     size = output.stat().st_size

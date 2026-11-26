@@ -732,9 +732,22 @@ def _view_modifications(view):
     return ', '.join(parts)
 
 
+def _cryst1(box):
+    """One PDB `CRYST1` record from GROMACS dimensions, or `None` when no usable box was stated."""
+    if box is None:
+        return None
+    values = [float(value) for value in list(box)[:6]]
+    if len(values) < 3 or not all(math.isfinite(value) for value in values[:3]) or not all(value > 0 for value in values[:3]):
+        return None
+    angles = values[3:6] if len(values) >= 6 else [90.0, 90.0, 90.0]
+    a, b, c = values[:3]
+    alpha, beta, gamma = angles
+    return f'CRYST1{a:9.3f}{b:9.3f}{c:9.3f}{alpha:7.2f}{beta:7.2f}{gamma:7.2f} P 1           1'
+
+
 def series_pdb(frames, *, topology=None, detergent_residue=None, title='frame series', note=None, fit=None,
                subunits=None, include_water=False, times_ns=None, protein_topologies=None, view=None,
-               conect_kind='chemical', atomistic=False, positions=None):
+               conect_kind='chemical', atomistic=False, positions=None, box=None):
     """A run's sampled frames as one multi-model PDB, written with the conventions the run's own structure uses.
 
     `frames` is one atom list per sampled moment, each `read_gro`-shaped: `name`, `residue`, `residue_id` and
@@ -813,6 +826,9 @@ def series_pdb(frames, *, topology=None, detergent_residue=None, title='frame se
                        f'{fit["rmsd_nm"]["min"]:.3f}-{fit["rmsd_nm"]["max"]:.3f} nm')
     counts = built[0][2] if built else {'detergent_molecules': 0, 'unbonded': 0}
     lines = structure_remarks(title, topology, counts, extra=extra, subunits=subunits, atomistic=atomistic)
+    crystallographic = _cryst1(box)
+    if crystallographic:
+        lines.append(crystallographic)
     for index, (records, _, _) in enumerate(built, start=1):
         block = [f'MODEL     {index:4d}']
         if times_ns is not None:

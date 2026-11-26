@@ -1316,6 +1316,20 @@ def test_an_all_atom_series_states_each_atoms_own_element():
     assert 'ELEMENTS ARE THE ATOMS OWN CHEMICAL ELEMENTS' in text
 
 
+def test_a_series_with_a_box_writes_one_cryst1_record():
+    text = structures.series_pdb([_atoms(['C1', 'O1', 'H1'])], title='boxed',
+                                 box=[24.0, 25.0, 26.0, 90.0, 90.0, 90.0])
+
+    line = next(line for line in text.splitlines() if line.startswith('CRYST1'))
+    assert line[6:15].strip() == '24.000'
+    assert line[15:24].strip() == '25.000'
+    assert line[24:33].strip() == '26.000'
+    assert line[33:40].strip() == '90.00'
+    assert line[40:47].strip() == '90.00'
+    assert line[47:54].strip() == '90.00'
+    assert line[55:66].strip() == 'P 1'
+
+
 def test_a_coarse_grained_series_keeps_the_size_class_stand_in():
     """The same names in a bead file are beads, not atoms: its element column stays the model's size-class stand-in."""
     text = structures.series_pdb([_atoms(['C1', 'O1', 'H1'])], atomistic=False, title='beads')

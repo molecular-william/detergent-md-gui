@@ -10,6 +10,13 @@ state, what is next, what is open, and the measurements and incidents a reader h
 
 ## Current state (2026-11-24)
 
+- **Run-view frame series draws the unit cell (2026-11-27).** `structures.series_pdb` accepts the sampled
+  trajectory's box and writes one `CRYST1` record before the models; `frame_series.run` passes the box it already
+  reads for the view. `run-view-trajectory.js` adds NGL's `unitcell` representation after the frame decorations,
+  so the box edges are part of the same series component rather than the separate structure picture. The record is
+  skipped when the run states no box, so box-less trajectories keep the old picture. Tests: `CRYST1` fields pinned in
+  `test_frame_series.py`; the run-view trajectory browser suite (28) and full tiers below.
+
 - **The NVT and NPT equilibration timesteps no longer have a 20 fs ceiling (2026-11-26).** `pdc_nvt_dt_fs` and
   `pdc_npt_dt_fs` now advertise `(0.5, None)`; the form has no `max` and the adapter accepts any finite value at or
   above 0.5 fs. The assessment and extension timesteps keep their 0.5–50 fs bounds, and the retired

@@ -62,7 +62,7 @@ def series_pdb(models=3):
     This viewer keeps one bond store for the whole structure -- measured: a block after the last `ENDMDL` loads the
     same two bonds between the same pairs as a block inside every model -- so the writer states them once.
     """
-    lines = []
+    lines = ['CRYST1   24.809   24.809   24.809  90.00  90.00  90.00 P 1           1']
     for model in range(1, models + 1):
         lines.append(f'MODEL     {model:4d}')
         for index, (x, y, z) in enumerate(MAPPED_NM[:3], 1):

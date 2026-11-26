@@ -991,6 +991,10 @@ export function createTrajectory({root, side, stageOf, artifactText, decorate}) 
       return false;
     }
     decorate(component, isCoarseGrained(entry.trajectory, job.run_type));
+    // The series PDB carries a CRYST1 record; NGL draws its unit cell from that. The edge is a separate
+    // representation, so the beads and the cell are drawn by the same component and the cell does not depend
+    // on the run view's structure file.
+    component.addRepresentation('unitcell', {color: '#8b9bb4', radius: 0.06});
     component.autoView();
     // The structure component is kept, not replaced: one picture of one system at a time, and the reader's place in
     // the table below is the structure's own. It is shown again when the series leaves the stage.
