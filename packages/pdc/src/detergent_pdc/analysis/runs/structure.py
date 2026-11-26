@@ -27,7 +27,6 @@ import math
 import os
 import subprocess
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -675,6 +674,30 @@ def _measure(work, structure, trajectory, criterion, contact_nm, water_cutoff_nm
             'contact_times_ns': contact_times_ns}
 
 
+def _extract_samples(work, trajectory, structure, whole_indices, rdf_indices):
+    """Write the whole-leg and final-window samples with MDAnalysis' XTC random access.
+
+    XTC is sequential, so `gmx trjconv` reads and decodes every frame before the sampled ones; on the 2.3 GB 500 ns
+    file that was 37.4 s for the whole sample and 9.1 s for the final window. MDAnalysis' XTCReader builds a frame
+    offset cache once (beside the symlink in a temporary directory, never in the run tree) and then seeks straight to
+    the selected frames; the same two samples took 3.0 s together. The atoms, coordinates, times and box are
+    unchanged; GROMACS still does the clustering and every measurement on the written samples.
+    """
+    with tempfile.TemporaryDirectory(prefix='pdc-structure-extract-') as directory:
+        linked_structure = Path(directory) / f'structure{structure.suffix or ".gro"}'
+        linked_trajectory = Path(directory) / f'trajectory{trajectory.suffix or ".xtc"}'
+        os.symlink((work / structure).resolve(), linked_structure)
+        os.symlink((work / trajectory).resolve(), linked_trajectory)
+        universe = mda.Universe(str(linked_structure), str(linked_trajectory))
+        for name, indices in ((RAW_SAMPLE, whole_indices), (RDF_SAMPLE, rdf_indices)):
+            if not indices:
+                continue
+            with mda.Writer(str(work / name), universe.atoms.n_atoms) as writer:
+                for index in indices:
+                    universe.trajectory[int(index)]
+                    writer.write(universe.atoms)
+
+
 # ------------------------------------------------------------------------------------------------------- the figures
 
 #: One colour per RDF pair, in report order: protein→head, protein→tail, head–head, tail–tail.
@@ -830,10 +853,10 @@ def build_report(*, leg, sampling, thresholds, micelle, shape, aggregation, rdf,
         'contacts': contacts,
         'figures': list(figures),
         'commands': commands,
-        'method': ('one production leg: gmx trjconv extracted a whole-leg sample for the shape, contacts and '
-                   'aggregation numbers, and a second final-window sample for the radial distributions; gmx gyrate '
-                   '(Rg) and the bead-contact pair counts read the whole-leg file, gmx rdf reads the final-window '
-                   'file. The two '
+        'method': ("one production leg: MDAnalysis' XTC random-access reader wrote a whole-leg sample for the "
+                   'shape, contacts and aggregation numbers, and a second final-window sample for the radial '
+                   'distributions; gmx gyrate (Rg) and the bead-contact pair counts read the whole-leg file, gmx rdf '
+                   'reads the final-window file. The two '
                    "protein RDF rows use the receptor's centre of mass as one reference point and report the "
                    'strongest shell; the head row samples the head-group centre of mass and the tail row the '
                    'edge-most tail bead. Head–head is COM–COM with a 0.1 nm minimum, and tail–tail the edge bead. '
@@ -1076,32 +1099,27 @@ def run(work, payload=None):
     header = trajectory_header.read(structure, trajectory)
     if not header or not header.get('frames'):
         raise ValueError(f'{trajectory.name} states no readable frame count, so it cannot be sampled')
-    arguments, stride = sample_arguments(header['frames'], header['first_ns'], header['dt_ps'])
+    _, stride = sample_arguments(header['frames'], header['first_ns'], header['dt_ps'])
     gmx = tools.tool_path('gmx')
     if not gmx:
         raise FileNotFoundError('GROMACS is not available')
 
     commands = []
     rdf_info = rdf_window(header.get('first_ns'), header.get('time_ns'), header.get('dt_ps'))
-    whole_arguments = ['trjconv', '-s', _work_name(work, source), '-f', _work_name(work, trajectory),
-                       '-o', RAW_SAMPLE, *arguments]
-    commands.append({'step': 'extract sample', 'argv': ['gmx', *whole_arguments]})
-    rdf_arguments = None
+    whole_indices = range(0, header['frames'], stride)
+    rdf_indices = []
     if rdf_info is not None:
-        rdf_arguments = ['trjconv', '-s', _work_name(work, source), '-f', _work_name(work, trajectory),
-                         '-o', RDF_SAMPLE, '-b', f'{rdf_info["start_ns"] * 1000:g}',
-                         '-e', f'{rdf_info["extraction_end_ns"] * 1000:g}', '-skip', str(rdf_info['stride'])]
-        commands.append({'step': 'extract RDF sample', 'argv': ['gmx', *rdf_arguments]})
-    progress.report('pdc-structure: extracting the whole-leg and final-window samples' if rdf_arguments
+        first_ns = header.get('first_ns') or 0.0
+        start_index = int(round((rdf_info['start_ns'] - first_ns) * 1000.0 / header['dt_ps']))
+        rdf_indices = range(start_index, start_index + rdf_info['frames_in_window'], rdf_info['stride'])
+    commands.append({'step': 'extract sample', 'argv': ['MDAnalysis', 'XTCReader random access'],
+                     'frames': len(whole_indices), 'stride': stride})
+    if rdf_info is not None:
+        commands.append({'step': 'extract RDF sample', 'argv': ['MDAnalysis', 'XTCReader random access'],
+                         'frames': len(rdf_indices), 'stride': rdf_info['stride']})
+    progress.report('pdc-structure: extracting the whole-leg and final-window samples' if rdf_info
                     else f'pdc-structure: extracting one sample of at most {MAX_FRAMES} frames')
-    # The two samples read the same trajectory independently; running them together makes the wall time the
-    # longer read instead of their sum (measured 37.4 -> 37.6 s on the 2.3 GB 500 ns file).
-    with ThreadPoolExecutor(max_workers=2 if rdf_arguments else 1) as pool:
-        futures = [pool.submit(_gmx, gmx, whole_arguments, work, stdin='0\n', timeout=EXTRACT_TIMEOUT_S)]
-        if rdf_arguments:
-            futures.append(pool.submit(_gmx, gmx, rdf_arguments, work, stdin='0\n', timeout=EXTRACT_TIMEOUT_S))
-        for future in futures:
-            future.result()
+    _extract_samples(work, trajectory, structure, whole_indices, rdf_indices)
     rdf_sample = SAMPLE
     if rdf_info is not None:
         rdf_header = trajectory_header.read(structure, work / RDF_SAMPLE)
@@ -1225,9 +1243,10 @@ def run(work, payload=None):
                 'last_ns': (round(first_ns + span_ns, 6) if first_ns is not None and span_ns is not None else None),
                 'span_ns': span_ns,
                 'frame_dt_ps': header.get('dt_ps'),
-                'read': ('one whole-leg gmx trjconv sample extracted and clustered on the detergent '
-                         '(sample.xtc) for shape, contacts and aggregation; a second final-window sample '
-                         '(rdf-sample.xtc) for the RDF curves; the header was read by trajectory_header.read'),
+                'read': ("MDAnalysis' XTCReader random access wrote one whole-leg sample and one final-window "
+                         'sample; the whole-leg sample was then clustered on the detergent (sample.xtc) for shape, '
+                         'contacts and aggregation, and the final-window sample (rdf-sample.xtc) feeds the RDF '
+                         'curves; the header was read by trajectory_header.read'),
                 'rdf': rdf_info}
     micelle = {'definition': ('largest connected cluster of tail beads, run criterion '
                               '(pdc_assessment.assess_micelle)'),

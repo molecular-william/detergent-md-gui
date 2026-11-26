@@ -10,6 +10,21 @@ state, what is next, what is open, and the measurements and incidents a reader h
 
 ## Current state (2026-11-24)
 
+- **pdc-structure: MDAnalysis random-access extraction replaces the two gmx trjconv reads (2026-11-26).** XTC is
+  sequential, so `gmx trjconv` decoded every frame before the sampled ones: 37.4 s for the whole-leg sample and
+  9.1 s for the final window on the 2.3 GB 500 ns file. `_extract_samples` opens the trajectory through symlinks in
+  a temporary directory, lets MDAnalysis build its XTC offset cache there, and seeks only the selected frames;
+  both samples together took **3.0 s**. A direct producer run fell from **67.75 s to 32.16 s**. The frames (393
+  whole, 400 final), RDF peaks (24.831, 52.059, 22.869, 197.541), pooled/head/tail contacts and Rg (4.732321) all
+  match the `gmx trjconv` samples; only the extraction changed, and GROMACS still clusters and measures.
+  MDAnalysis `InterRDF` test: 1.7–1.9 s per atom-level RDF, and after a 2.2 s COM/edge-tail preprocessing pass the
+  peak **positions** matched gmx (2.56/1.64/0.66 nm), but the synthetic reduced Universe needs its box and
+  normalization handled explicitly (the first test returned g ≈ 0.06), so `gmx rdf` remains the reported path.
+  The live attempt is still pending: a dashboard restart is needed for the new code version and
+  `OG_2ydo_130_libconf_500ns_2nm_gap` is running; do not restart until it finishes.
+  Checks: pdc-structure unit **33 passed**; full fast tier **3,232 passed / 1 xfailed**; full browser tier
+  **435 passed**; ruff clean.
+
 - **pdc-structure contacts: protein–head, protein–tail and pooled contacts now use the KD-tree pass (2026-11-26).**
   The producer already counted the water groups with a periodic `scipy cKDTree`; the same one-pass `_measure` now
   counts protein→head, protein→tail and pooled protein→detergent for an orthorhombic box. A triclinic box keeps
