@@ -10,6 +10,20 @@ state, what is next, what is open, and the measurements and incidents a reader h
 
 ## Current state (2026-11-24)
 
+- **pdc-structure contacts: protein–head, protein–tail and pooled contacts now use the KD-tree pass (2026-11-26).**
+  The producer already counted the water groups with a periodic `scipy cKDTree`; the same one-pass `_measure` now
+  counts protein→head, protein→tail and pooled protein→detergent for an orthorhombic box. A triclinic box keeps
+  `gmx mindist`. On the 393-frame live sample the counts match the previous `gmx mindist` record exactly: pooled
+  **774.807 ± 31.194**, protein–head **396.043 ± 19.672**, protein–tail **378.763 ± 12.338**; water is unchanged.
+  A direct producer run fell from **75.5 s to 67.75 s**. The live attempt is queued without a dashboard restart
+  because `OG_2ydo_130...` is running; the analysis worker imports the producer fresh.
+  RDF/gyrate assessment: `gmx rdf` already uses cell lists; the four calls (~9 s) could be replaced by a one-pass
+  MDAnalysis/`freud` KD-tree implementation, but the normalization and COM selections would have to be matched
+  exactly, so it was not adopted. `gmx gyrate` is O(N) per frame, not a pair problem (a KD-tree does not apply);
+  computing it in the existing MDAnalysis pass would save one sample read (~3 s) but was not done.
+  Checks: pdc-structure unit **33 passed**; full fast tier **3,232 passed / 1 xfailed**; full browser tier
+  **435 passed**; ruff clean.
+
 - **PDC analysis acceleration: the two trajectory extractions now run concurrently (2026-11-26).** The whole-leg
   sample and the final-window RDF sample read the same trajectory independently, so the producer starts both
   `gmx trjconv` processes in a `ThreadPoolExecutor`; the wall time is the longer read rather than their sum. A

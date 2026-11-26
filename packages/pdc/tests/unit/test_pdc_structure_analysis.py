@@ -459,6 +459,23 @@ def test_the_rdf_entries_include_protein_tail_and_use_the_payload_interval(tmp_p
     assert '-excl' not in rdf_calls[2]['arguments']
 
 
+def test_the_protein_contact_groups_use_the_sample_series_without_gmx(tmp_path):
+    plan = [{'first': 'protein', 'second': 'head', 'cutoff_key': 'contact_nm', 'available': True,
+             'definition': 'protein bead–head bead pairs', 'first_selection': 'protein',
+             'second_selection': 'head'}]
+    groups = structure._contact_groups(
+        tmp_path, 'gmx', [], 'run.tpr', plan, {'contact_nm': 0.6, 'water_cutoff_nm': 0.6},
+        protein_series={('protein', 'head'): [1, 3]}, protein_times=[0.0, 0.025])
+
+    assert groups[0]['mean'] == 2.0
+    assert groups[0]['tool'].startswith('producer periodic KD-tree')
+    pooled = structure._contacts(tmp_path, 'gmx', [], 'run.tpr', 'NG', 0.6,
+                                 protein_series={('protein', 'detergent'): [2, 4]},
+                                 protein_times=[0.0, 0.025])
+    assert pooled['mean'] == 3.0
+    assert pooled['tool'].startswith('producer periodic KD-tree')
+
+
 def test_the_edge_tail_is_the_recorded_tail_farthest_from_the_head_centre(tmp_path):
     (tmp_path / 'inputs').mkdir()
     (tmp_path / 'inputs' / 'detergent_CG.json').write_text(json.dumps({'beads': [

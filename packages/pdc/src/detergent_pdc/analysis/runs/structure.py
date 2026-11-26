@@ -559,13 +559,13 @@ CONTACT_GROUPS = (
 
 # --------------------------------------------------------------------------------------------- the MDAnalysis pass
 
-def _measure(work, structure, trajectory, criterion, water_cutoff_nm):
+def _measure(work, structure, trajectory, criterion, contact_nm, water_cutoff_nm):
     """Aggregation, the gyration tensor and the water contacts over the extracted sample, with the run's criterion.
 
     The sample is opened through symlinks in a temporary directory: MDAnalysis writes its `*_offsets.npz` cache
     beside the file it is given, and every file this producer leaves in `work` is published as the attempt's output.
-    The water contacts are counted in the same one pass as the aggregation; `gmx mindist` reads the water group from
-    the sample again for those two groups, which was the producer's largest cost.
+    The protein–detergent and water contact counts are all taken in this one pass with the periodic KD-tree when
+    the box is orthorhombic; `gmx mindist` reads the sample again only for a triclinic box.
     """
     residue = criterion['detergent_residue']
     tails = set(criterion['tail_beads'])
@@ -610,6 +610,7 @@ def _measure(work, structure, trajectory, criterion, water_cutoff_nm):
         frames = 0
         orthorhombic = None
         water_contacts = None
+        protein_contacts = None
         contact_times_ns = []
         for _step in universe.trajectory:
             frames += 1
@@ -628,6 +629,12 @@ def _measure(work, structure, trajectory, criterion, water_cutoff_nm):
                         water_contacts[('water', 'tail')] = []
                     if not water_contacts:
                         water_contacts = None
+                if orthorhombic and criterion['protein_present'] and len(protein):
+                    protein_contacts = {('protein', 'detergent'): []}
+                    if len(head_atoms):
+                        protein_contacts[('protein', 'head')] = []
+                    if len(tail_atoms):
+                        protein_contacts[('protein', 'tail')] = []
             if water_contacts is not None:
                 wrapped = np.mod(positions, box)
                 if ('water', 'head') in water_contacts:
@@ -636,6 +643,17 @@ def _measure(work, structure, trajectory, criterion, water_cutoff_nm):
                 if ('water', 'tail') in water_contacts:
                     water_contacts[('water', 'tail')].append(
                         periodic_contact_counts(wrapped[tail_atoms], wrapped[water_atoms], box, water_cutoff_nm))
+            if protein_contacts is not None:
+                wrapped = np.mod(positions, box)
+                if ('protein', 'head') in protein_contacts:
+                    protein_contacts[('protein', 'head')].append(
+                        periodic_contact_counts(wrapped[protein], wrapped[head_atoms], box, contact_nm))
+                if ('protein', 'tail') in protein_contacts:
+                    protein_contacts[('protein', 'tail')].append(
+                        periodic_contact_counts(wrapped[protein], wrapped[tail_atoms], box, contact_nm))
+                protein_contacts[('protein', 'detergent')].append(
+                    periodic_contact_counts(wrapped[protein], wrapped[cloud], box, contact_nm))
+            if water_contacts is not None or protein_contacts is not None:
                 contact_times_ns.append(round(float(_step.time) / 1000.0, 4))
             moved = unwrap(molecules, positions, box)
             if tails:
@@ -653,7 +671,8 @@ def _measure(work, structure, trajectory, criterion, water_cutoff_nm):
             'protein_beads': int(len(protein)), 'water_present': water_present,
             'box_nm': [float(value) for value in box_nm] if box_nm is not None else [],
             'largest': largest, 'counts': counts, 'free': free, 'sizes': sizes, 'eigenvalues': eigenvalues,
-            'water_contacts': water_contacts, 'contact_times_ns': contact_times_ns}
+            'water_contacts': water_contacts, 'protein_contacts': protein_contacts,
+            'contact_times_ns': contact_times_ns}
 
 
 # ------------------------------------------------------------------------------------------------------- the figures
@@ -935,35 +954,38 @@ def contact_group_plan(criterion, head_present, water_present):
     return plan
 
 
-def _contact_groups(work, gmx, commands, structure, plan, thresholds, *, water_series=None, water_times=None):
+def _contact_groups(work, gmx, commands, structure, plan, thresholds, *, protein_series=None,
+                    protein_times=None, water_series=None, water_times=None):
     """Protein–head/tail and water–head/tail bead contacts, per frame.
 
-    The protein groups use `gmx mindist -on`: one index file holds their selections and `mindist` is asked for one
-    group pair at a time (`-ng 1`), its two group numbers answering its two prompts. The water groups come from the
-    producer's own KD-tree pass over the sampled frames when the box is orthorhombic (`_measure`), because the same
-    pair counts from GROMACS over a 20k-bead water group were the producer's largest cost. A triclinic box, or a
-    sample this pass did not measure, keeps the GROMACS path for every group. The groups a run cannot measure are
-    reported with null numbers rather than dropped, so the panel's four rows are stable.
+    All four groups come from the producer's periodic KD-tree pass over the sampled frames when the box is
+    orthorhombic (`_measure`); the protein groups were the remaining `gmx mindist` calls. A triclinic box, or a
+    sample this pass did not measure, keeps the GROMACS path for those groups, then `gmx mindist -on` is asked for
+    one group pair at a time (`-ng 1`). The groups a run cannot measure are reported with null numbers rather than
+    dropped, so the panel's four rows are stable.
     """
     available = [group for group in plan if group['available']]
     measured = {}
     from_sample, from_gmx = [], []
     for group in available:
         key = (group['first'], group['second'])
-        if (group['first'] == 'water' and water_series is not None and key in water_series
-                and water_times is not None and len(water_times) == len(water_series[key])):
+        series = protein_series if group['first'] == 'protein' else water_series
+        times = protein_times if group['first'] == 'protein' else water_times
+        if series is not None and key in series and times is not None and len(times) == len(series[key]):
             from_sample.append(group)
         else:
             from_gmx.append(group)
     for group in from_sample:
         key = (group['first'], group['second'])
         cutoff = thresholds[group['cutoff_key']]
-        summary = block_summary(water_series[key])
+        series = protein_series if group['first'] == 'protein' else water_series
+        times = protein_times if group['first'] == 'protein' else water_times
+        summary = block_summary(series[key])
         measured[key] = {'first': group['first'], 'second': group['second'], 'cutoff_nm': float(cutoff),
                          'tool': 'producer periodic KD-tree (same pair definition as gmx mindist -on)',
                          'mean': round(summary['mean'], 3), 'sem': round(summary['stderr'], 3),
-                         'series': {'time_ns': [round(float(value), 4) for value in water_times],
-                                    'contacts': [round(float(value), 3) for value in water_series[key]]},
+                         'series': {'time_ns': [round(float(value), 4) for value in times],
+                                    'contacts': [round(float(value), 3) for value in series[key]]},
                          'definition': group['definition']}
     if from_gmx:
         selections = []
@@ -998,12 +1020,26 @@ def _contact_groups(work, gmx, commands, structure, plan, thresholds, *, water_s
             for group in plan]
 
 
-def _contacts(work, gmx, commands, structure, residue, cutoff_nm):
+def _contacts(work, gmx, commands, structure, residue, cutoff_nm, *, protein_series=None,
+              protein_times=None):
     """The pooled protein–detergent contacts the v1 record and the Run view read, per frame.
 
     The new groups split this interface into head and tail; this object stays because it is the v1 contract and the
-    Run view's one contact number, and because it is measured on the same sample with the same cutoff.
+    Run view's one contact number, and because it is measured on the same sample with the same cutoff. When the
+    producer's KD-tree pass measured the pooled `protein`/`detergent` pair, that series is used instead of a second
+    `gmx mindist` read.
     """
+    if (protein_series is not None and ('protein', 'detergent') in protein_series and protein_times is not None
+            and len(protein_times) == len(protein_series[('protein', 'detergent')])):
+        values = protein_series[('protein', 'detergent')]
+        summary = block_summary(values)
+        return {'definition': 'protein bead–detergent bead pairs within the cutoff, minimum image '
+                              '(one contact per bead pair); not hydrogen bonds',
+                'tool': 'producer periodic KD-tree (same pair definition as gmx mindist -on)',
+                'cutoff_nm': float(cutoff_nm), 'group': False,
+                'mean': round(summary['mean'], 3), 'sem': round(summary['stderr'], 3),
+                'series': {'time_ns': [round(float(value), 4) for value in protein_times],
+                           'contacts': [round(float(value), 3) for value in values]}}
     _invoke(gmx, commands, 'gmx select (index groups)',
             ['select', '-s', _work_name(work, structure), '-select', _protein_selection(residue),
              _detergent_selection(residue), '-on', 'contacts.ndx'], work)
@@ -1083,7 +1119,8 @@ def run(work, payload=None):
     (work / RAW_SAMPLE).unlink(missing_ok=True)
 
     thresholds = resolve_thresholds(payload, criterion['contact_nm'])
-    measured = _measure(work, structure, trajectory, criterion, thresholds['water_cutoff_nm'])
+    measured = _measure(work, structure, trajectory, criterion, thresholds['contact_nm'],
+                        thresholds['water_cutoff_nm'])
     box_nm = measured['box_nm']
     box_half = min(box_nm) / 2.0 if len(box_nm) == 3 and min(box_nm) > 0 else None
     requested_rmax_nm = thresholds['rdf_rmax_nm']
@@ -1133,15 +1170,18 @@ def run(work, payload=None):
                        edge_tail)
     group_plan = contact_group_plan(criterion, head_present, water_present)
     groups = _contact_groups(work, gmx, commands, source, group_plan, thresholds,
+                             protein_series=measured.get('protein_contacts'),
+                             protein_times=measured.get('contact_times_ns'),
                              water_series=measured.get('water_contacts'),
                              water_times=measured.get('contact_times_ns'))
     pooled = _contacts(work, gmx, commands, source, criterion['detergent_residue'],
-                       thresholds['contact_nm']) if criterion['protein_present'] else None
+                       thresholds['contact_nm'], protein_series=measured.get('protein_contacts'),
+                       protein_times=measured.get('contact_times_ns')) if criterion['protein_present'] else None
     contacts = {
         'definition': (pooled['definition'] if pooled else
                        'protein bead–detergent bead pairs within the cutoff, minimum image '
                        '(gmx mindist -on, one contact per bead pair); not hydrogen bonds'),
-        'tool': 'gmx mindist -on', 'group': False,
+        'tool': pooled['tool'] if pooled else 'gmx mindist -on', 'group': False,
         'cutoff_nm': thresholds['contact_nm'],
         'mean': pooled['mean'] if pooled else None,
         'sem': pooled['sem'] if pooled else None,
