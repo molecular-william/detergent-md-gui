@@ -12,7 +12,10 @@ nonbonded because GROMACS refuses multiple energy groups on the GPU.
 """
 from __future__ import annotations
 
+import math
+import os
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from dashboard import files
@@ -29,9 +32,9 @@ SAMPLE = 'sample.xtc'
 MDP = 'rerun.mdp'
 INDEX = 'energy.ndx'
 TPR = 'rerun.tpr'
-EDR = 'rerun.edr'
-LOG = 'rerun.log'
-TRR = 'rerun.trr'
+#: How many independent CPU reruns the sample is split into. Energy groups force CPU nonbonded, but the frames
+#: are independent, so four processes use the host's cores without changing the per-frame energies.
+CHUNKS = 4
 #: A 199-frame rerun of a 20k-bead system is seconds on CPU; the cap is for a stalled or enormous sample.
 RERUN_TIMEOUT_S = 1800
 #: The three reported pairs: `(first, second, label, gmx-energy label suffix)`. `first`/`second` are the group names
@@ -75,9 +78,9 @@ def sources(run_dir, payload=None):
 
 # --------------------------------------------------------------------------------------------------------- commands
 
-def _gmx(gmx, arguments, work, *, stdin=None, timeout=None):
+def _gmx(gmx, arguments, work, *, stdin=None, timeout=None, env=None):
     result = subprocess.run([gmx, *arguments], cwd=work, input=stdin, capture_output=True, text=True,
-                            timeout=timeout)
+                            timeout=timeout, env=env)
     if result.returncode:
         tail = ' / '.join(line.strip() for line in (result.stdout + result.stderr).splitlines() if line.strip())
         raise RuntimeError(f'gmx {arguments[0]} failed ({result.returncode}): {tail[-500:]}')
@@ -193,6 +196,18 @@ def _pair_records(data):
     return pairs
 
 
+def _combine_energy(datas):
+    """Concatenate the chunk EDR reads in frame order: the same terms, times and per-frame columns."""
+    labels = list(datas[0]['labels'])
+    times_ps = []
+    columns = [[] for _ in labels]
+    for data in datas:
+        times_ps.extend(data['times_ps'])
+        for position, label in enumerate(labels):
+            columns[position].extend(data['columns'][data['labels'].index(label)])
+    return {'labels': labels, 'times_ps': times_ps, 'columns': columns}
+
+
 # ------------------------------------------------------------------------------------------------------------- run
 
 def run(work, payload=None):
@@ -221,10 +236,11 @@ def run(work, payload=None):
     header = trajectory_header.read(structure_file, trajectory)
     if not header or not header.get('frames'):
         raise ValueError(f'{trajectory.name} states no readable frame count, so it cannot be sampled')
-    arguments, stride = structure.sample_arguments(header['frames'], header['first_ns'], header['dt_ps'])
+    _, stride = structure.sample_arguments(header['frames'], header['first_ns'], header['dt_ps'])
+    sample_indices = range(0, header['frames'], stride)
     commands = []
-    commands.append(_command('extract sample',
-                             ['trjconv', '-s', str(run_input), '-f', str(trajectory), '-o', SAMPLE, *arguments]))
+    commands.append({'step': 'extract sample', 'argv': ['MDAnalysis', 'XTCReader random access'],
+                     'frames': len(sample_indices), 'stride': stride})
     commands.append(_command('build index',
                              ['select', '-s', str(run_input), '-select', structure._protein_selection(residue),
                               structure._detergent_selection(residue), structure._water_selection(), 'all',
@@ -232,23 +248,43 @@ def run(work, payload=None):
     commands.append(_command('build rerun input',
                              ['grompp', '-f', MDP, '-c', str(geometry), '-p', str(topology), '-n', INDEX,
                               '-o', TPR, '-maxwarn', '2']))
-    commands.append(_command('rerun',  # the exact chain is recorded for a reader; `-nb cpu` is required by energy groups
-                             ['mdrun', '-s', TPR, '-rerun', SAMPLE, '-deffnm', 'rerun', '-nb', 'cpu']))
-
-    _gmx(gmx, ['trjconv', '-s', str(run_input), '-f', str(trajectory), '-o', SAMPLE, *arguments],
-         work, stdin='0\n', timeout=structure.EXTRACT_TIMEOUT_S)
+    structure.write_sample(work, trajectory, structure_file, sample_indices, SAMPLE)
     _gmx(gmx, ['select', '-s', str(run_input), '-select', structure._protein_selection(residue),
                structure._detergent_selection(residue), structure._water_selection(), 'all', '-on', INDEX], work)
     _rename_index(work / INDEX)
     _mdp_with_groups(mdp, work / MDP)
     _gmx(gmx, ['grompp', '-f', MDP, '-c', str(geometry), '-p', str(topology), '-n', INDEX, '-o', TPR,
                '-maxwarn', '2'], work)
-    threads = str(max(1, min(8, int((manifest.get('settings') or {}).get('mdrun_ntomp') or 8))))
-    _gmx(gmx, ['mdrun', '-s', TPR, '-rerun', SAMPLE, '-deffnm', 'rerun', '-nb', 'cpu', '-ntomp', threads,
-               '-pin', 'off'], work, timeout=RERUN_TIMEOUT_S)
+    frames = len(sample_indices)
+    chunk_size = max(1, math.ceil(frames / CHUNKS))
+    chunks = [list(range(start, min(start + chunk_size, frames))) for start in range(0, frames, chunk_size)]
+    total_threads = max(1, min(16, int((manifest.get('settings') or {}).get('mdrun_ntomp') or 8)))
+    chunk_threads = str(max(1, total_threads // len(chunks))) if chunks else '1'
+    for index, indices in enumerate(chunks):
+        structure.write_sample(work, SAMPLE, structure_file, indices, f'chunk{index}.xtc')
+        commands.append(_command(f'rerun chunk {index}',
+                                 ['mdrun', '-s', TPR, '-rerun', f'chunk{index}.xtc', '-deffnm', f'chunk{index}-run',
+                                  '-nb', 'cpu', '-ntomp', chunk_threads, '-pin', 'off']))
 
-    data, reason = read_energy(work / EDR, work, terms=TERMS)
-    energy_absent = reason
+    rerun_env = {**os.environ, 'OMP_NUM_THREADS': chunk_threads}
+
+    def _rerun_chunk(index):
+        _gmx(gmx, ['mdrun', '-s', TPR, '-rerun', f'chunk{index}.xtc', '-deffnm', f'chunk{index}-run',
+                   '-nb', 'cpu', '-ntomp', chunk_threads, '-pin', 'off'],
+             work, timeout=RERUN_TIMEOUT_S, env=rerun_env)
+
+    with ThreadPoolExecutor(max_workers=max(1, len(chunks))) as pool:
+        list(pool.map(_rerun_chunk, range(len(chunks))))
+
+    datas, reasons = [], []
+    for index in range(len(chunks)):
+        data, reason = read_energy(work / f'chunk{index}-run.edr', work, terms=TERMS)
+        if data:
+            datas.append(data)
+        elif reason:
+            reasons.append(reason)
+    data = _combine_energy(datas) if len(datas) == len(chunks) else None
+    energy_absent = None if data else ('; '.join(reasons) or 'the chunked rerun wrote no readable energy file')
     pairs = _pair_records(data) if data else [
         {'first': first, 'second': second, 'label': label,
          'lj_sr_mean_kj_mol': None, 'lj_sr_sem_kj_mol': None, 'coul_sr_mean_kj_mol': None,
@@ -294,8 +330,10 @@ def run(work, payload=None):
         'energy_absent': energy_absent,
     }
     files.atomic_json(work / RECORD, record)
-    for name in (MDP, INDEX, TPR, EDR, LOG, TRR):
+    for name in (MDP, INDEX, TPR):
         (work / name).unlink(missing_ok=True)
+    for path in work.glob('chunk*'):
+        path.unlink(missing_ok=True)
     for path in work.glob('#*'):
         path.unlink(missing_ok=True)
     return {'files': sorted(path.name for path in work.iterdir() if path.is_file()),

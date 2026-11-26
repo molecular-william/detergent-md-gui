@@ -24,6 +24,16 @@ def test_the_three_receptor_pairs_sum_their_lj_and_coulomb_columns():
                                    'coul_sr_kj_mol': [1.0, 2.0], 'total_kj_mol': [-9.0, -18.0]}
 
 
+def test_chunk_energy_reads_combine_in_frame_order():
+    first = {'labels': ['LJ-SR:Protein-Water'], 'times_ps': [0.0, 25.0], 'columns': [[-1.0, -2.0]]}
+    second = {'labels': ['LJ-SR:Protein-Water'], 'times_ps': [50.0, 75.0], 'columns': [[-3.0, -4.0]]}
+
+    combined = interaction_energy._combine_energy([first, second])
+
+    assert combined['times_ps'] == [0.0, 25.0, 50.0, 75.0]
+    assert combined['columns'] == [[-1.0, -2.0, -3.0, -4.0]]
+
+
 def test_the_reported_terms_are_the_six_receptor_cross_terms():
     assert interaction_energy.TERMS == (
         'LJ-SR:Protein-Detergent', 'Coul-SR:Protein-Detergent',

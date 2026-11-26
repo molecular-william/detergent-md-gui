@@ -345,7 +345,11 @@ def _fake_gmx(monkeypatch):
             (work / arguments[arguments.index('-od') + 1]).write_text('distribution\n')
         return None
 
+    def run(gmx, arguments, work, *, stdin=None, timeout=None):
+        return invoke(gmx, [], arguments[0], arguments, work, stdin=stdin, timeout=timeout)
+
     monkeypatch.setattr(structure, '_invoke', invoke)
+    monkeypatch.setattr(structure, '_gmx', run)
     return calls
 
 

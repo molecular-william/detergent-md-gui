@@ -27,6 +27,7 @@ import math
 import os
 import subprocess
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -674,6 +675,21 @@ def _measure(work, structure, trajectory, criterion, contact_nm, water_cutoff_nm
             'contact_times_ns': contact_times_ns}
 
 
+def write_sample(work, trajectory, structure, indices, name):
+    """Write selected frames of `trajectory` to `work/name` with MDAnalysis random access."""
+    trajectory, structure = Path(trajectory), Path(structure)
+    with tempfile.TemporaryDirectory(prefix='pdc-sample-extract-') as directory:
+        linked_structure = Path(directory) / f'structure{structure.suffix or ".gro"}'
+        linked_trajectory = Path(directory) / f'trajectory{trajectory.suffix or ".xtc"}'
+        os.symlink((Path(work) / structure).resolve(), linked_structure)
+        os.symlink((Path(work) / trajectory).resolve(), linked_trajectory)
+        universe = mda.Universe(str(linked_structure), str(linked_trajectory))
+        with mda.Writer(str(Path(work) / name), universe.atoms.n_atoms) as writer:
+            for index in indices:
+                universe.trajectory[int(index)]
+                writer.write(universe.atoms)
+
+
 def _extract_samples(work, trajectory, structure, whole_indices, rdf_indices):
     """Write the whole-leg and final-window samples with MDAnalysis' XTC random access.
 
@@ -909,6 +925,7 @@ def _rdf_entries(work, gmx, commands, structure, criterion, thresholds, head_pre
     """
     entries = []
     tail_label = f'tail ({edge_tail})' if edge_tail else 'tail'
+    plans = []
     for first, second, reference, selection, excl in rdf_pairs(criterion, head_present, edge_tail):
         name = f'rdf-{first}-{second}.xvg'
         extra = ['-excl'] if excl else (['-cut', '0.1'] if first == 'head' and second == 'head' else [])
@@ -916,8 +933,12 @@ def _rdf_entries(work, gmx, commands, structure, criterion, thresholds, head_pre
                      '-ref', reference, '-sel', selection,
                      '-bin', f'{thresholds["rdf_bin_nm"]:g}', '-rmax', f'{thresholds["rdf_rmax_nm"]:g}',
                      '-norm', 'rdf', '-o', name, *extra]
-        progress.report(f'pdc-structure: gmx rdf ({first}–{second})')
-        _invoke(gmx, commands, f'gmx rdf ({first}–{second})', arguments, work)
+        plans.append((first, second, name, excl, arguments))
+        commands.append({'step': f'gmx rdf ({first}–{second})', 'argv': ['gmx', *arguments]})
+    progress.report(f'pdc-structure: gmx rdf ({len(plans)} pairs, concurrent)')
+    with ThreadPoolExecutor(max_workers=max(1, len(plans))) as pool:
+        list(pool.map(lambda plan: _gmx(gmx, plan[4], work), plans))
+    for first, second, name, excl, _arguments in plans:
         r_nm, columns = parse_xvg(work / name)
         if not columns:
             raise RuntimeError(f'gmx rdf wrote no dataset for {first}–{second}')

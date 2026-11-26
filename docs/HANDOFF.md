@@ -10,6 +10,24 @@ state, what is next, what is open, and the measurements and incidents a reader h
 
 ## Current state (2026-11-24)
 
+- **PDC acceleration round 2: chunked interaction-energy rerun and concurrent RDFs (2026-11-26).**
+  The interaction-energy producer now extracts its sample with MDAnalysis random access and splits the CPU rerun
+  into four independent frame chunks (each `mdrun -rerun -nb cpu`, four OpenMP threads, OMP_NUM_THREADS aligned,
+  distinct `-deffnm chunk<N>-run` outputs); the chunk EDRs are concatenated in frame order. Direct run:
+  **52.15 s -> 15.75 s**, same 393 frames and values (receptor–detergent -1930.092295, receptor only -5709.701986,
+  receptor–water -6639.582287).
+  The four `gmx rdf` calls in `pdc-structure` now run concurrently; direct run **32.16 s -> 26.83 s**, same RDF
+  peaks (24.831, 52.059, 22.869, 197.541), contacts and Rg.
+  Trajectory-overview aggregation was **not** changed: its sphere prefilter is already measured as better than a
+  dense periodic KD-tree (2,450 candidate pairs of 18,336; the old dense matrix was 81 s of a 92 s overview), and
+  the profile's 2.9 s is that prefilter plus the exact atom-pair test. Preview remains cached (warm 1.3–2.4 s,
+  first derive 7–15 s); no change.
+  Live attempts remain pending: the dashboard has the previous code version cached and
+  `OG_2ydo_130_libconf_500ns_2nm_gap` is running. Restart and queue `pdc-structure`/`pdc-interaction-energy` after
+  it finishes.
+  Checks: pdc-structure unit **33 passed**; interaction-energy unit **3 passed**; full fast tier **3,233 passed /
+  1 xfailed**; full browser tier **435 passed**; ruff clean.
+
 - **pdc-structure: MDAnalysis random-access extraction replaces the two gmx trjconv reads (2026-11-26).** XTC is
   sequential, so `gmx trjconv` decoded every frame before the sampled ones: 37.4 s for the whole-leg sample and
   9.1 s for the final window on the 2.3 GB 500 ns file. `_extract_samples` opens the trajectory through symlinks in
