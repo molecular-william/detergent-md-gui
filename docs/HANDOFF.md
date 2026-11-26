@@ -15,7 +15,10 @@ state, what is next, what is open, and the measurements and incidents a reader h
   `gmx trjconv` processes in a `ThreadPoolExecutor`; the wall time is the longer read rather than their sum. A
   direct benchmark on the 2.3 GB 500 ns `whole.xtc`: whole sample 37.4 s, RDF sample 9.1 s serial 46.5 s, both
   together **37.6 s**. A direct producer run with the concurrent extraction was **75.5 s** (the previous
-  head-COM/edge-tail direct run was 80.8 s). The live attempt is queued after the restart.
+  head-COM/edge-tail direct run was 80.8 s). The live attempt `0006-20261126` (code `7261805`) completed in
+  **81.28 s**, down from **94.84 s** for the serial attempt `0005` (13.6 s, 14%). The dashboard restart overlapped
+  the start of `OG_2ydo_130_libconf_500ns_2nm_gap_131312`; its `mdrun` is alive and writing, so no further restart
+  was made.
   GPU: no useful path for these calculations. `gmx trjconv`, `gmx rdf`, `gmx gyrate` and `gmx mindist` are CPU
   analysis tools; only `mdrun` uses a GPU. The interaction-energy rerun must use CPU nonbonded because GROMACS does
   not support multiple energy groups on the GPU, and the six group-pair terms are the whole point. The remaining
