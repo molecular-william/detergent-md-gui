@@ -1087,6 +1087,10 @@ SASA_COLOURS = (('hydrophilic', 'Hydrophilic', '#2f6fd0'),
 SPATIAL_COLOURS = ('#2455b0', '#c98a1f')
 #: A backbone segment longer than this is a chain break, not a bond, and is not drawn as one.
 BACKBONE_JUMP_NM = 1.2
+#: The 3D camera: `zoom` enlarges the scene inside its axes without changing any marker, and `span` is half the
+#: axis width as a fraction of the widest span in the scene (the protein plus both point clouds).
+SPATIAL_ZOOM = 2.0
+SPATIAL_SPAN = 0.55
 
 
 def draw_sasa_figure(path, sasa, frames):
@@ -1143,11 +1147,11 @@ def _plot_backbone(axis, chain_positions):
             continue
         if index > start:
             segment = block[start:index + 1]
-            axis.plot(segment[:, 0], segment[:, 1], segment[:, 2], color='#8e99a5', linewidth=4.0, alpha=0.95)
+            axis.plot(segment[:, 0], segment[:, 1], segment[:, 2], color='#8e99a5', linewidth=2.3, alpha=0.95)
         start = index + 1
     segment = block[start:]
     if len(segment) >= 2:
-        axis.plot(segment[:, 0], segment[:, 1], segment[:, 2], color='#8e99a5', linewidth=4.0, alpha=0.95)
+        axis.plot(segment[:, 0], segment[:, 1], segment[:, 2], color='#8e99a5', linewidth=2.3, alpha=0.95)
 
 
 def draw_spatial_figure(path, spatial, protein_reference, protein_chains, frames):
@@ -1166,12 +1170,12 @@ def draw_spatial_figure(path, spatial, protein_reference, protein_chains, frames
     clouds = [np.asarray(molecule.get('positions_nm') or [], dtype=float) for molecule in molecules]
     limits = np.vstack([protein] + clouds)
     centre = limits.mean(axis=0)
-    span = float(np.ptp(limits, axis=0).max()) * 0.62 or 1.0
+    span = float(np.ptp(limits, axis=0).max()) * SPATIAL_SPAN or 1.0
     for index, (molecule, cloud, colour) in enumerate(zip(molecules, clouds, SPATIAL_COLOURS)):
         axis = figure.add_subplot(1, 2, index + 1, projection='3d')
         for chain in protein_chains or [np.arange(len(protein))]:
             _plot_backbone(axis, protein[np.asarray(chain, dtype=int)])
-        axis.scatter(protein[:, 0], protein[:, 1], protein[:, 2], s=24, color='#c7ced6', alpha=0.5,
+        axis.scatter(protein[:, 0], protein[:, 1], protein[:, 2], s=5, color='#c7ced6', alpha=0.35,
                      depthshade=False)
         if len(cloud):
             axis.scatter(cloud[:, 0], cloud[:, 1], cloud[:, 2], s=9, color=colour, alpha=0.5,
@@ -1179,7 +1183,7 @@ def draw_spatial_figure(path, spatial, protein_reference, protein_chains, frames
         axis.set_xlim(centre[0] - span, centre[0] + span)
         axis.set_ylim(centre[1] - span, centre[1] + span)
         axis.set_zlim(centre[2] - span, centre[2] + span)
-        axis.set_box_aspect((1, 1, 1))
+        axis.set_box_aspect((1, 1, 1), zoom=SPATIAL_ZOOM)
         axis.view_init(elev=18, azim=-60)
         axis.set_axis_off()
         axis.set_title(f"{molecule.get('name', 'detergent')} head COM · mean "
