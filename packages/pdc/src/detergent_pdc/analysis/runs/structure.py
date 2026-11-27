@@ -1143,11 +1143,11 @@ def _plot_backbone(axis, chain_positions):
             continue
         if index > start:
             segment = block[start:index + 1]
-            axis.plot(segment[:, 0], segment[:, 1], segment[:, 2], color='#8e99a5', linewidth=2.3, alpha=0.95)
+            axis.plot(segment[:, 0], segment[:, 1], segment[:, 2], color='#8e99a5', linewidth=4.0, alpha=0.95)
         start = index + 1
     segment = block[start:]
     if len(segment) >= 2:
-        axis.plot(segment[:, 0], segment[:, 1], segment[:, 2], color='#8e99a5', linewidth=2.3, alpha=0.95)
+        axis.plot(segment[:, 0], segment[:, 1], segment[:, 2], color='#8e99a5', linewidth=4.0, alpha=0.95)
 
 
 def draw_spatial_figure(path, spatial, protein_reference, protein_chains, frames):
@@ -1171,7 +1171,7 @@ def draw_spatial_figure(path, spatial, protein_reference, protein_chains, frames
         axis = figure.add_subplot(1, 2, index + 1, projection='3d')
         for chain in protein_chains or [np.arange(len(protein))]:
             _plot_backbone(axis, protein[np.asarray(chain, dtype=int)])
-        axis.scatter(protein[:, 0], protein[:, 1], protein[:, 2], s=5, color='#c7ced6', alpha=0.35,
+        axis.scatter(protein[:, 0], protein[:, 1], protein[:, 2], s=24, color='#c7ced6', alpha=0.5,
                      depthshade=False)
         if len(cloud):
             axis.scatter(cloud[:, 0], cloud[:, 1], cloud[:, 2], s=9, color=colour, alpha=0.5,
