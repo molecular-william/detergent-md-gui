@@ -38,9 +38,11 @@ JOBS = {'jobs': [
      'molecule_id': 'DDM', 'created': '2026-11-19T00:00:00+00:00'},
 ], 'total': 3, 'page': 1, 'limit': 100}
 
+#: The producer's committed figure names; the last two are the protein-surface figures a schema-2 record lacks.
+SURFACE_FIGURES = ('pdc-structure-sasa.png', 'pdc-structure-spatial.png')
 FIGURE_NAMES = ('pdc-structure-rdf.png', 'pdc-structure-contacts-protein.png',
                 'pdc-structure-contacts-water.png', 'pdc-structure-shape.png',
-                'pdc-structure-aggregation.png')
+                'pdc-structure-aggregation.png') + SURFACE_FIGURES
 ATTEMPT = 'analyses/pdc-structure/0002-20261124'
 OVERVIEW_DIRECTORY = 'analyses/trajectory-overview/0001-20261123'
 INTERACTION_DIRECTORY = 'analyses/pdc-interaction-energy/0001-20261123'
@@ -427,7 +429,8 @@ def test_a_v2_record_draws_every_metric_its_figures_and_the_overview(dashboard, 
 
 def test_the_layout_separates_statistics_tables_and_figures(dashboard, live_page):
     """Statistics left of a narrower Options; the micelle graphs full width; three tables in a row; RDF + protein
-    contacts in a row; water contacts + trajectory overview in a row; method and downloads together."""
+    contacts in a row; the two protein-surface figures in a row; water contacts + trajectory overview in a row;
+    method and downloads together."""
     browser.seed_pdc_run(dashboard, JOB, created='2026-11-20T00:00:00+00:00')
     page, errors = live_page
     # A fallback leg so the record also carries a notice, which must span the body like the status line and caveat.
@@ -453,7 +456,7 @@ def test_the_layout_separates_statistics_tables_and_figures(dashboard, live_page
     assert options.bounding_box()['width'] <= 621, options.bounding_box()
 
     figure_rows = body.locator('.pdc-analysis-row.pdc-figure-row')
-    expect(figure_rows).to_have_count(2)
+    expect(figure_rows).to_have_count(3)
     micelle_row = figure_rows.nth(0)
     assert grid_columns(micelle_row) == 2
     expect(micelle_row.locator('figure.analysis-figure')).to_have_count(2)
@@ -484,6 +487,25 @@ def test_the_layout_separates_statistics_tables_and_figures(dashboard, live_page
     figure_boxes = [figures.nth(index).bounding_box() for index in range(2)]
     assert max(box['width'] for box in figure_boxes) - min(box['width'] for box in figure_boxes) <= 1
     expect(analysis_row.locator('table')).to_have_count(0)
+
+    # The protein-surface row: the two new figures, two equal columns under their own heading, and each fetched
+    # through the artifact route the record named.
+    expect(body.locator('h4.pds-heading', has_text='Protein surface')).to_have_count(1)
+    surface_row = figure_rows.nth(2)
+    assert grid_columns(surface_row) == 2
+    surface_figures = surface_row.locator('figure.analysis-figure')
+    expect(surface_figures).to_have_count(2)
+    assert shares_a_row(surface_figures.nth(0), surface_figures.nth(1))
+    assert_right_of(surface_figures.nth(0), surface_figures.nth(1))
+    surface_boxes = [surface_figures.nth(index).bounding_box() for index in range(2)]
+    assert max(box['width'] for box in surface_boxes) - min(box['width'] for box in surface_boxes) <= 1
+    expect(surface_figures.nth(0).locator('figcaption')).to_contain_text('Protein SASA population')
+    expect(surface_figures.nth(1).locator('figcaption')).to_contain_text('Two representative detergents')
+    for index, name in enumerate(SURFACE_FIGURES):
+        expect(surface_figures.nth(index).locator('img')).to_have_attribute(
+            'src', re.compile(rf'/api/jobs/{JOB}/artifacts/{ATTEMPT}/output/abc123/{re.escape(name)}'
+                              r'\?inline=1$'))
+    expect(surface_row.locator('table')).to_have_count(0)
 
     # The water-bead graph and the trajectory overview share one two-column row.
     overview_row = body.locator('.pdc-analysis-row.pdc-overview-row')
@@ -516,7 +538,7 @@ def test_each_figure_row_is_equal_and_each_figure_is_separate_from_the_tables(da
     Stub(page, record=V2, tasks=[overview_task()], overview_data=OVERVIEW)
     page.goto(f'{live_page.base_url}{PANEL}?run={JOB}')
     body = page.locator('#pdc-analysis-body')
-    expect(body.locator('.pdc-analysis-row.pdc-figure-row')).to_have_count(2, timeout=30000)
+    expect(body.locator('.pdc-analysis-row.pdc-figure-row')).to_have_count(3, timeout=30000)
 
     micelle = body.locator('.pdc-analysis-row.pdc-figure-row').nth(0).locator('figure.analysis-figure')
     expect(micelle).to_have_count(2)
@@ -532,6 +554,14 @@ def test_each_figure_row_is_equal_and_each_figure_is_separate_from_the_tables(da
         expect(analysis.nth(index).locator('img')).to_have_attribute('loading', 'lazy')
     expect(analysis.nth(0).locator('figcaption')).to_contain_text('radial distribution')
     expect(analysis.nth(1).locator('figcaption')).to_contain_text('Protein–head')
+
+    surface = body.locator('.pdc-analysis-row.pdc-figure-row').nth(2).locator('figure.analysis-figure')
+    expect(surface).to_have_count(2)
+    assert shares_a_row(surface.nth(0), surface.nth(1))
+    for index in range(2):
+        expect(surface.nth(index).locator('img')).to_have_attribute('loading', 'lazy')
+    expect(surface.nth(0).locator('figcaption')).to_contain_text('Protein SASA population')
+    expect(surface.nth(1).locator('figcaption')).to_contain_text('Two representative detergents')
 
     overview_row = body.locator('.pdc-analysis-row.pdc-overview-row')
     expect(overview_row).to_have_count(1)
@@ -611,6 +641,28 @@ def test_a_v1_record_marks_the_new_metrics_not_measured(dashboard, live_page):
     expect(rdf_table.locator('tr', has_text='protein → head')).to_contain_text('0.47')
     expect(rdf_table.locator('tr', has_text='protein → tail')).to_contain_text('not measured')
     assert page.locator('img[src*="pdc-structure-rdf.png"]').count() == 0
+    # A v1 record carries none of the figure entries, so no figure row at all -- and no protein-surface row.
+    expect(body.locator('h4.pds-heading', has_text='Protein surface')).to_have_count(0)
+    expect(body.locator('.pdc-analysis-row.pdc-figure-row')).to_have_count(0)
+    for name in SURFACE_FIGURES:
+        assert page.locator(f'img[src*="{name}"]').count() == 0
+    assert errors == [], errors
+
+
+def test_a_record_without_the_surface_figures_has_no_protein_surface_row(dashboard, live_page):
+    """The figures array is the only contract: strip the two names and the tab renders exactly what it did before."""
+    browser.seed_pdc_run(dashboard, JOB, created='2026-11-20T00:00:00+00:00')
+    page, errors = live_page
+    record = {**V2, 'figures': [entry for entry in figure_paths() if entry['name'] not in SURFACE_FIGURES]}
+    Stub(page, record=record, tasks=[overview_task()], overview_data=OVERVIEW)
+    page.goto(f'{live_page.base_url}{PANEL}?run={JOB}')
+    body = page.locator('#pdc-analysis-body')
+    expect(page.locator('#pdc-analysis-stats')).to_contain_text('Radius of gyration', timeout=30000)
+    expect(body.locator('h4.pds-heading', has_text='Protein surface')).to_have_count(0)
+    expect(body.locator('.pdc-analysis-row.pdc-figure-row')).to_have_count(2)
+    for name in SURFACE_FIGURES:
+        assert page.locator(f'img[src*="{name}"]').count() == 0
+    expect(body.locator('.downloads a', has_text='pdc-structure-sasa.png')).to_have_count(0)
     assert errors == [], errors
 
 

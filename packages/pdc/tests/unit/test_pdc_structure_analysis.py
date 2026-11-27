@@ -14,7 +14,8 @@ import pytest
 from detergent_pdc.analysis.runs import structure
 
 REQUIRED = ('kind', 'schema_version', 'leg', 'sampling', 'thresholds', 'micelle', 'shape_nm', 'aggregation', 'rdf',
-            'contacts', 'figures', 'method', 'caveats', 'scientifically_validated', 'protein_present')
+            'contacts', 'sasa', 'spatial', 'figures', 'method', 'caveats', 'scientifically_validated',
+            'protein_present')
 
 
 def test_xvg_columns_are_labelled_by_their_own_legend_not_by_request_order(tmp_path):
@@ -138,7 +139,7 @@ def test_the_report_carries_every_field_the_schema_names_and_never_a_validation_
 
     assert set(REQUIRED) <= set(report), set(REQUIRED) - set(report)
     assert report['kind'] == 'pdc-structure'
-    assert report['schema_version'] == 2
+    assert report['schema_version'] == 3
     assert report['thresholds'] == thresholds
     assert report['figures'] == list(structure.FIGURES)
     assert report['scientifically_validated'] is False
@@ -153,7 +154,8 @@ def test_the_threshold_defaults_and_ranges_are_the_plan():
                                          'contact_nm': (0.2, 1.5), 'water_cutoff_nm': (0.2, 1.5)}
     assert structure.FIGURES == ('pdc-structure-rdf.png', 'pdc-structure-contacts-protein.png',
                                  'pdc-structure-contacts-water.png', 'pdc-structure-shape.png',
-                                 'pdc-structure-aggregation.png')
+                                 'pdc-structure-aggregation.png', 'pdc-structure-sasa.png',
+                                 'pdc-structure-spatial.png')
 
 
 def test_the_payload_accepts_blank_fields_and_returns_the_given_values_as_numbers():
@@ -294,7 +296,7 @@ def _figure_data():
     return rdf, groups, shape, aggregation, thresholds
 
 
-def test_the_five_per_metric_figures_are_published_non_empty_and_named_as_the_record_says(tmp_path):
+def test_the_seven_per_metric_figures_are_published_non_empty_and_named_as_the_record_says(tmp_path):
     rdf, groups, shape, aggregation, thresholds = _figure_data()
 
     names = structure.write_figures(tmp_path, rdf=rdf, contact_groups=groups, shape=shape,

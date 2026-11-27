@@ -10,6 +10,26 @@ state, what is next, what is open, and the measurements and incidents a reader h
 
 ## Current state (2026-11-24)
 
+- **PDC analysis: the protein's surface and two representative detergents (2026-11-27).** `pdc-structure` schema 3
+  adds two figures to the existing attempt, no new kind and no trajectory re-read. **Protein SASA**: Shrake–Rupley
+  over all protein + detergent CG beads (probe 0.191 nm, 1000 points) with the protein's own Martini 3 bead types
+  from its staged `molecule_*.itp`; radii are the size classes (R 0.264, S 0.230, T 0.191 nm), hydrophilic is bead
+  type base `Q`/`P`, hydrophobic `N`/`C`, and detergent beads occlude the protein (water and ions do not). The three
+  per-frame series are drawn as population/KDE curves. **Spatial**: the head-group centre of mass per sampled frame
+  for the two molecules with the lowest mean minimum-image distance to the protein centre of mass (body within the
+  run's contact distance in at least half the frames; `spatial.relaxed` says when the gate could not be filled),
+  drawn in the protein frame after a Kabsch fit on the backbone to frame 0. The sample is the whole-leg sample; the
+  page is `pdc-structure-sasa.png`/`pdc-structure-spatial.png`. The direct producer on `OG_2ydo_123_libconf_500ns-4`
+  took **41.5 s** (393 frames; previous direct run 32.16 s), SASA **75.7 / 41.4 / 117.1 nm²** (hydrophilic /
+  hydrophobic / total), selected **OG34** (mean 2.13 nm, body contact 78%) and **OG46** (2.28 nm, 77%). The assembly
+  is pinned by `test_the_protein_assembly_keeps_a_chain_whole_and_brings_it_beside_the_micelle`: a sign error in the
+  minimum-image shift had put the protein a box away from the micelle while every unit still ran. Decisions:
+  `docs/plans/2026-11-27-pdc-protein-surface-and-detergent-positions.md`; prototype/draft figures in
+  `docs/design/drafts/2026-11-27-pdc-protein-surface/`. Checks: pdc unit+integration **895 passed / 1 xfailed**;
+  full fast tier **3,240 passed / 1 xfailed**; PDC analysis browser **13 passed**; ruff clean. Live attempt pending:
+  the dashboard still runs the previous code and `OG_2ydo_130_libconf_500ns_1-5nm_gap_131312_rrf-2` is running;
+  restart and queue `pdc-structure` when it finishes (no restart was made).
+
 - **Run-view frame series draws the unit cell (2026-11-27).** `structures.series_pdb` accepts the sampled
   trajectory's box and writes one `CRYST1` record before the models; `frame_series.run` passes the box it already
   reads for the view. `run-view-trajectory.js` adds NGL's `unitcell` representation after the frame decorations,

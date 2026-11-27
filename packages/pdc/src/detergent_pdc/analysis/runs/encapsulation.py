@@ -207,7 +207,7 @@ def estimate(positions_nm, radii_nm, apolar, *, centre_nm, half_thickness_nm, co
     coverage = coverage_area_nm2(tails)
     positions = np.asarray(positions_nm, dtype=float)
     radii = np.asarray(radii_nm, dtype=float)
-    areas = _atom_sasa_nm2(positions, radii, probe_nm, points, residues)
+    areas = atom_sasa_nm2(positions, radii, probe_nm, points, residues)
     area = slab_area(areas, positions, apolar, centre_nm=centre_nm, half_thickness_nm=half_thickness_nm)
     if not area > 0:
         raise ValueError('the transmembrane slab holds no apolar surface, so there is nothing to size a belt '
@@ -217,7 +217,7 @@ def estimate(positions_nm, radii_nm, apolar, *, centre_nm, half_thickness_nm, co
             'atoms': int(len(positions)), **numbers}
 
 
-def _atom_sasa_nm2(positions_nm, radii_nm, probe_nm, points, residues=None):
+def atom_sasa_nm2(positions_nm, radii_nm, probe_nm, points, residues=None):
     """Atom-wise SASA in square nanometres, by the tested Shrake-Rupley implementation in biotite.
 
     biotite works in Angstrom, so the conversion happens here and nowhere else. `residues` are the structure's own

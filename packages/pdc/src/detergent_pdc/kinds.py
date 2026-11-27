@@ -13,10 +13,12 @@ KINDS = (
         'pdc-structure',
         (),
         structure.run,
-        "Structure \u00b7 shape, size, radial distribution and contacts",
-        "Radius of gyration, the run's own micelle size, radial distributions and bead contacts from one bounded "
-        "sample of the production leg. It measures the sampled frames and establishes no convergence.",
-        "nm, molecules, and bead counts",
+        "Structure \u00b7 shape, size, radial distribution, contacts and surface",
+        "Radius of gyration, the run's own micelle size, radial distributions, bead contacts, the protein's "
+        "hydrophilic/hydrophobic surface with detergent occlusion, and the two most persistently bound detergents' "
+        "head-group positions from one bounded sample of the production leg. It measures the sampled frames and "
+        "establishes no convergence.",
+        "nm, molecules, nm², and bead counts",
         records_gmx_version=True,
         source_hook=structure.sources),
     Kind(

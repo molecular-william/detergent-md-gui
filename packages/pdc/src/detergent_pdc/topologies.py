@@ -13,18 +13,22 @@ from dashboard.analysis.runs import layout, structures
 BUILD_STAGE = 'system'
 
 
-def read_protein_topologies(run_dir) -> list[dict]:
-    """The protein's moleculetypes, in trajectory (chain) order."""
+def _order(path):
+    # Chain order is the trajectory's leading-atom order, so `molecule_10` follows `molecule_9`; a name sort would
+    # put it before `molecule_2` and bond the wrong block.
+    suffix = path.stem.rsplit('_', 1)[-1]
+    return (0, int(suffix), path.name) if suffix.isdigit() else (1, 0, path.name)
+
+
+def protein_topology_paths(run_dir) -> list[Path]:
+    """The protein's martinize `molecule_*.itp` files, in trajectory (chain) order."""
     root = Path(run_dir)
     directory = layout.stage_dir(root, BUILD_STAGE)
     if directory is None or not (directory / 'cg').is_dir():
         return []
+    return sorted((directory / 'cg').glob('molecule_*.itp'), key=_order)
 
-    def order(path):
-        # Chain order is the trajectory's leading-atom order, so `molecule_10` follows `molecule_9`; a name sort
-        # would put it before `molecule_2` and bond the wrong block.
-        suffix = path.stem.rsplit('_', 1)[-1]
-        return (0, int(suffix), path.name) if suffix.isdigit() else (1, 0, path.name)
 
-    paths = sorted((directory / 'cg').glob('molecule_*.itp'), key=order)
-    return [structures.read_moleculetype(path) for path in paths] if paths else []
+def read_protein_topologies(run_dir) -> list[dict]:
+    """The protein's moleculetypes, in trajectory (chain) order."""
+    return [structures.read_moleculetype(path) for path in protein_topology_paths(run_dir)]

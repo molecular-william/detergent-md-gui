@@ -41,6 +41,8 @@ const FIGURES = {
   waterContacts: 'pdc-structure-contacts-water.png',
   shape: 'pdc-structure-shape.png',
   aggregation: 'pdc-structure-aggregation.png',
+  sasa: 'pdc-structure-sasa.png',
+  spatial: 'pdc-structure-spatial.png',
 };
 
 const number = (value) => {
@@ -885,6 +887,14 @@ export function createPdcAnalysis() {
       [FIGURES.proteinContacts, 'Protein–head and protein–tail contacts per sampled frame.'],
     ]);
     if (analysisFigures) host.append(analysisFigures);
+    // The protein's own surface: a record that predates the metric simply has neither figure, so no row appears.
+    const surfaceFigures = figureRow(current, paths, [
+      [FIGURES.sasa, 'Protein SASA population over the sampled frames: hydrophilic, hydrophobic and total '
+        + '(CG beads; detergent beads occlude the protein).'],
+      [FIGURES.spatial, 'Two representative detergents: the head-group centre of mass in each sampled frame, in '
+        + 'the protein frame.'],
+    ]);
+    if (surfaceFigures) host.append(heading('Protein surface'), surfaceFigures);
     // The water-bead figure and the trajectory overview share one two-column row.
     const waterPath = paths.get(FIGURES.waterContacts);
     const waterCell = waterPath
