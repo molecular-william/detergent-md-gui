@@ -131,7 +131,7 @@ function publishedMarkup(body, job, queue) {
     <div class="pds-notices">
       ${noProtein ? `<div class="pds-notice"><b>This run has no protein.</b> The protein–detergent interface is
         not defined for it, so only the detergent-only forms are reported: the micelle's shape and size,
-        detergent–detergent distributions, and no protein contact count.</div>` : ''}
+        whatever radial distribution the record carries, and the water-bead contacts.</div>` : ''}
       ${fallback ? `<div class="pds-notice"><b>This is the run's fallback production leg.</b>
         ${body.leg?.fallback_reason ? `The run recorded: “${cell(body.leg.fallback_reason)}” ` : ''}
         The production leg is <b>${cell(body.leg?.name)}</b> (<code>${cell(body.leg?.stage_directory)}</code>), and

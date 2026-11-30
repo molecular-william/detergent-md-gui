@@ -10,6 +10,21 @@ state, what is next, what is open, and the measurements and incidents a reader h
 
 ## Current state (2026-11-24)
 
+- **pdc-structure RDF: only the receptor's two rows (2026-11-30).** The user's request: remove the
+  `head COM – head COM` and `tail (TAIL1) – tail (TAIL1)` curves. `rdf_pairs` now states only `protein→head` and
+  `protein→tail`; both use `-ref "com of <protein> pbc"` and report the strongest shell. The `-excl` (tail–tail) and
+  `-cut 0.1` (head–head) arguments and the `excl`/`cut_nm` record fields are gone, and `first_peak` is deleted (only
+  the removed rows used it). `RDF_COLOURS` is two colours; a pair list that is empty (a micelle-only run now has no
+  RDF row at all) draws "not measured for this run" instead of an empty axis. The panel lists two rows and still
+  renders whatever a record carries, so an older attempt keeps its four rows and its published four-curve PNG; the
+  next computed attempt gets the two-curve figure. The producer runs two `gmx rdf` calls instead of four, on the
+  same RDF sample and thresholds.
+  The two receptor rows are unchanged: on `OG_2ydo_123_libconf_500ns-4` they still read head **2.60 nm / g 24.83**
+  and tail **1.65 nm / g 52.06**. The head curve's small shoulder at ~0.8–1.0 nm is the geometry of a point
+  reference inside the protein (its own beads are 0.28–4.6 nm from its COM), not a defect.
+  Checks: pdc-structure unit **32 passed**; pdc fast area **894 passed / 1 xfailed**; pdc analysis + Run view
+  browser **22 passed**; ruff clean. No attempt was recomputed: existing PNGs are immutable.
+
 - **PDC analysis improvements: equal figure rows, wider thresholds, run index, info tips, green dark mode
   (2026-11-30).** The user's six requests landed as one slice; plan and review draft are
   `docs/plans/2026-11-30-pdc-analysis-improvements.md` and

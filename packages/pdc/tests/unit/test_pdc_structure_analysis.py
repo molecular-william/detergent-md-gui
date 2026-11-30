@@ -116,12 +116,6 @@ def test_unwrap_does_not_move_a_molecule_already_beside_its_neighbour():
     assert np.allclose(moved, positions)
 
 
-def test_first_peak_is_the_first_interior_maximum_and_falls_back_to_the_global_one():
-    assert structure.first_peak([0, 1, 2, 3], [0, 0.5, 2.0, 0.4]) == (2.0, 2.0)
-    assert structure.first_peak([0, 1, 2], [0.1, 0.2, 0.3]) == (2.0, 0.3)
-    assert structure.first_peak([], []) == (None, None)
-
-
 def test_strongest_peak_ignores_a_short_range_depletion_bump():
     """The receptor-centre curve can have a below-bulk bump first; the shell is the highest point."""
     assert structure.strongest_peak([0, 1, 2, 3], [0, 0.3, 2.0, 0.4]) == (2.0, 2.0)
@@ -194,37 +188,33 @@ def test_the_effective_rmax_is_cut_to_half_the_shortest_box_edge():
     assert structure.effective_rmax(2.0, [0.0, 6.0, 7.0]) == 2.0
 
 
-def test_the_rdf_pairs_report_protein_tail_between_the_head_curve_and_the_packing_curves():
+def test_the_rdf_pairs_are_the_receptors_head_and_tail_rows():
     criterion = {'protein_present': True, 'detergent_residue': 'NG', 'tail_beads': ['T1', 'T2']}
 
     pairs = structure.rdf_pairs(criterion, head_present=True)
 
     assert [(first, second) for first, second, *_rest in pairs] == [
-        ('protein', 'head'), ('protein', 'tail'), ('head', 'head'), ('tail', 'tail')]
-    assert [excl for *_rest, excl in pairs] == [False, False, False, True]
-    # The two protein rows use the receptor's centre of mass; the head is the head-group COM and the fallback tail
-    # is the whole recorded tail group. Head–head is COM–COM, so it cannot use -excl.
+        ('protein', 'head'), ('protein', 'tail')]
+    # Both rows use the receptor's centre of mass; the head is the head-group COM and the fallback tail is the
+    # whole recorded tail group.
     assert pairs[0][2].startswith('com of ') and pairs[1][2].startswith('com of ')
-    assert pairs[2][2] == 'res_com of (resname NG and not name T1 T2)'
     assert pairs[0][3] == 'res_com of (resname NG and not name T1 T2)'
     assert 'name T1 T2' in pairs[1][3]
     edge = structure.rdf_pairs(criterion, head_present=True, edge_tail='T2')
     assert edge[1][3] == 'resname NG and name T2'
-    assert edge[3][3] == 'resname NG and name T2'
 
 
 def test_an_unmeasurable_rdf_pair_is_absent_rather_than_reported_as_zero():
     no_protein = {'protein_present': False, 'detergent_residue': 'NG', 'tail_beads': ['T1']}
-    assert [(first, second) for first, second, *_rest in structure.rdf_pairs(no_protein, head_present=True)] \
-        == [('head', 'head'), ('tail', 'tail')]
+    assert structure.rdf_pairs(no_protein, head_present=True) == []
 
     no_tails = {'protein_present': True, 'detergent_residue': 'NG', 'tail_beads': []}
     assert [(first, second) for first, second, *_rest in structure.rdf_pairs(no_tails, head_present=True)] \
-        == [('protein', 'head'), ('head', 'head')]
+        == [('protein', 'head')]
 
     all_tail = {'protein_present': True, 'detergent_residue': 'NG', 'tail_beads': ['T1']}
     assert [(first, second) for first, second, *_rest in structure.rdf_pairs(all_tail, head_present=False)] \
-        == [('protein', 'tail'), ('tail', 'tail')]
+        == [('protein', 'tail')]
 
 
 def test_the_four_contact_groups_stay_four_rows_and_null_what_the_run_cannot_measure():
@@ -269,10 +259,6 @@ def _figure_data():
          'first_peak_nm': 0.1, 'first_peak_g': 1.5},
         {'first': 'protein', 'second': 'tail', 'r_nm': [0.0, 0.1, 0.2], 'g': [0.0, 2.0, 0.9],
          'first_peak_nm': 0.1, 'first_peak_g': 2.0},
-        {'first': 'head', 'second': 'head', 'r_nm': [0.0, 0.1, 0.2], 'g': [0.0, 2.5, 1.0],
-         'first_peak_nm': 0.1, 'first_peak_g': 2.5},
-        {'first': 'tail', 'second': 'tail', 'r_nm': [0.0, 0.1, 0.2], 'g': [0.0, 3.0, 1.1],
-         'first_peak_nm': 0.1, 'first_peak_g': 3.0},
     ]
     groups = [
         {'first': 'protein', 'second': 'head', 'cutoff_nm': 0.6, 'mean': 200.0, 'sem': 5.0,
@@ -312,13 +298,13 @@ def test_the_seven_per_metric_figures_are_published_non_empty_and_named_as_the_r
 
 def test_a_figure_is_still_published_when_the_run_could_not_measure_that_metric(tmp_path):
     """A run with no protein and no aggregation still gets the named file: an absent picture is not a missing one."""
-    rdf, _groups, shape, aggregation, thresholds = _figure_data()
+    _rdf, _groups, shape, aggregation, thresholds = _figure_data()
     missing = [{'first': first, 'second': second, 'cutoff_nm': 0.6, 'mean': None, 'sem': None,
                 'series': None, 'definition': 'a definition'}
                for first, second in (('protein', 'head'), ('protein', 'tail'),
                                      ('water', 'head'), ('water', 'tail'))]
 
-    names = structure.write_figures(tmp_path, rdf=rdf, contact_groups=missing, shape=shape,
+    names = structure.write_figures(tmp_path, rdf=[], contact_groups=missing, shape=shape,
                                     aggregation=None, thresholds=thresholds, frames=3)
 
     assert names == list(structure.FIGURES)
@@ -449,10 +435,9 @@ def test_the_rdf_entries_include_protein_tail_and_use_the_payload_interval(tmp_p
     entries = structure._rdf_entries(tmp_path, 'gmx', [], source, criterion, thresholds, head_present=True)
 
     assert [(entry['first'], entry['second']) for entry in entries] == [
-        ('protein', 'head'), ('protein', 'tail'), ('head', 'head'), ('tail', 'tail')]
-    assert [entry['reference'] for entry in entries] == ['com', 'com', 'com', 'atom']
-    assert [entry['peak_kind'] for entry in entries] == [
-        'strongest_shell', 'strongest_shell', 'first_peak', 'first_peak']
+        ('protein', 'head'), ('protein', 'tail')]
+    assert [entry['reference'] for entry in entries] == ['com', 'com']
+    assert [entry['peak_kind'] for entry in entries] == ['strongest_shell', 'strongest_shell']
     assert {entry['bin_width_nm'] for entry in entries} == {0.1}
     assert {entry['r_max_nm'] for entry in entries} == {1.5}
     for call in calls:
@@ -460,9 +445,8 @@ def test_the_rdf_entries_include_protein_tail_and_use_the_payload_interval(tmp_p
         assert call['arguments'][call['arguments'].index('-rmax') + 1] == '1.5'
     assert calls[0]['arguments'][calls[0]['arguments'].index('-ref') + 1].startswith('com of ')
     rdf_calls = [call for call in calls if call['arguments'][0] == 'rdf']
-    assert '-excl' in rdf_calls[3]['arguments']
-    assert rdf_calls[2]['arguments'][rdf_calls[2]['arguments'].index('-cut') + 1] == '0.1'
-    assert '-excl' not in rdf_calls[2]['arguments']
+    assert len(rdf_calls) == 2
+    assert all('-excl' not in call['arguments'] and '-cut' not in call['arguments'] for call in rdf_calls)
 
 
 def test_the_protein_contact_groups_use_the_sample_series_without_gmx(tmp_path):

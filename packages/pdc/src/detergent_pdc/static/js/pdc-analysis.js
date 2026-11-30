@@ -34,9 +34,9 @@ const THRESHOLDS = [
   {key: 'water_cutoff_nm', input: '#pdc-opt-water', label: 'Water cutoff'},
 ];
 
-//: The four RDF pairs and the four contact groups, in the papers' order. A pair the record does not carry is a
+//: The two receptor RDF rows and the four contact groups, in the papers' order. A row the record does not carry is a
 //: state ("not measured"), never a zero.
-const RDF_PAIRS = [['protein', 'head'], ['protein', 'tail'], ['head', 'head'], ['tail', 'tail']];
+const RDF_PAIRS = [['protein', 'head'], ['protein', 'tail']];
 const CONTACT_GROUPS = [['protein', 'head'], ['protein', 'tail'], ['water', 'head'], ['water', 'tail']];
 
 //: The record's per-metric figure names, which are the producer's committed names.
@@ -773,16 +773,21 @@ export function createPdcAnalysis() {
         + ` (${cell(thousands(rdfSampling.frames_sampled))} frames, stride ${cell(rdfSampling.stride)}).`
       : '';
     const hint = (receptorCom
-      ? 'How crowded the detergent is at a distance from the receptor or from another detergent. g(r) = 1 is the '
-        + 'bulk average. The two protein rows use the receptor\'s centre of mass as one reference point and report '
-        + 'the strongest shell; head–head and tail–tail report their first peak. A pair this record does not carry '
+      ? 'How crowded the detergent is at a distance from the receptor. g(r) = 1 is the '
+        + 'bulk average. The two rows use the receptor\'s centre of mass as one reference point and report '
+        + 'the strongest shell. A row this record does not carry '
         + 'says “not measured”.'
-      : 'How crowded the other beads are at a distance from the protein or from each other. g(r) = 1 is the bulk '
-        + 'average. This record predates the receptor-centre rows; its protein rows use every protein bead. A pair '
+      : 'How crowded the other beads are at a distance from the protein. g(r) = 1 is the bulk '
+        + 'average. This record predates the receptor-centre rows; its protein rows use every protein bead. A row '
         + 'this record does not carry says “not measured”.') + groups + window;
     sub.append(subHead('Radial distribution', [['gmx rdf', 'kind'], ['data only', 'gmx']],
       infoTip('the radial distribution', hint)));
-    const rows = RDF_PAIRS.map(pair => {
+    // The pairs this record carries stay rows: an older attempt still reports its head–head and tail–tail curves,
+    // and its published figure still draws them.
+    const columns = [...RDF_PAIRS,
+                     ...curves.map(curve => [curve.first, curve.second])
+                            .filter(pair => !RDF_PAIRS.some(own => own[0] === pair[0] && own[1] === pair[1]))];
+    const rows = columns.map(pair => {
       const curve = byPair.get(pair.join('/'));
       const first = pair[0] === 'protein' && noProtein;
       return [[pairLabel(pair, curve), false],
@@ -1036,8 +1041,7 @@ export function createPdcAnalysis() {
     statsHost.append(micelleStats(record), overviewStats(current));
     if (record.protein_present === false) {
       host.append(noProteinNotice('The protein–detergent interface is not defined for it, so only the detergent-only '
-        + 'forms are reported: the micelle’s shape and size, the detergent–detergent distributions, and the '
-        + 'water-bead contacts.'));
+        + 'forms are reported: the micelle’s shape and size and the water-bead contacts.'));
     }
     if (!extensionLeg(record)) {
       host.append(notice('This is the run’s fallback production leg.',
@@ -1069,7 +1073,7 @@ export function createPdcAnalysis() {
     if (micelleFigures) host.append(micelleFigures);
     host.append(cellRow(3, [rdfTable(record), contactsTable(record), interactionEnergyTable(current)]));
     const analysisFigures = figureRow(current, paths, [
-      [FIGURES.rdf, 'The four radial distribution curves on one axis.'],
+      [FIGURES.rdf, 'The reported radial distribution curves on one axis.'],
       [FIGURES.proteinContacts, 'Protein–head and protein–tail contacts per sampled frame.'],
     ]);
     if (analysisFigures) host.append(analysisFigures);

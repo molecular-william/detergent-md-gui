@@ -5,7 +5,7 @@ The definitions are `docs/plans/2026-11-09-pdc-analyses-definitions.md` §3 and 
 `docs/plans/2026-11-27-pdc-protein-surface-and-detergent-positions.md`. The leg is the run's own segmenter's latest
 playable segment -- the extension when it ran, else the assessment. It is sampled once, with `gmx trjconv`, and every
 tool reads that one file: `gmx gyrate` for the radius of gyration, `gmx rdf` for the radial distributions (receptor
-COM→head, receptor COM→tail, head–head, tail–tail), `gmx select` + `gmx mindist -on` for the
+COM→head and receptor COM→tail), `gmx select` + `gmx mindist -on` for the
 protein–detergent groups and the pooled contact, and the producer's periodic KD-tree for the water–head /
 water–tail bead counts. One MDAnalysis pass over the same sample also gives the protein's coarse-grained
 hydrophilic/hydrophobic SASA (with the detergent beads as occluders) and the two representative detergents'
@@ -215,18 +215,6 @@ def effective_rmax(requested_nm, box_nm):
     box_nm = [float(value) for value in (box_nm or [])]
     half = min(box_nm) / 2.0 if len(box_nm) == 3 and min(box_nm) > 0 else None
     return round(min(float(requested_nm), half) if half else float(requested_nm), 4)
-
-
-def first_peak(r_nm, g):
-    """The first local maximum of `g`, as `(r_nm, g)`; the global maximum when the curve has no interior one."""
-    values = [float(value) for value in g]
-    if not values:
-        return None, None
-    for index in range(1, len(values) - 1):
-        if values[index] > 0 and values[index] >= values[index - 1] and values[index] >= values[index + 1]:
-            return float(r_nm[index]), values[index]
-    best = int(np.argmax(values))
-    return float(r_nm[best]), values[best]
 
 
 def strongest_peak(r_nm, g):
@@ -963,8 +951,8 @@ def _extract_samples(work, trajectory, structure, whole_indices, rdf_indices):
 
 # ------------------------------------------------------------------------------------------------------- the figures
 
-#: One colour per RDF pair, in report order: protein→head, protein→tail, head–head, tail–tail.
-RDF_COLOURS = ('#2455b0', '#c98a1f', '#2f7d5b', '#7a4fa0')
+#: One colour per RDF row, in report order: protein→head, protein→tail.
+RDF_COLOURS = ('#2455b0', '#c98a1f')
 #: One colour per contact group within a figure: the head group then the tail group.
 CONTACT_COLOURS = ('#2455b0', '#c98a1f')
 
@@ -999,7 +987,7 @@ def _rdf_label(entry):
 
 
 def draw_rdf_figure(path, rdf, thresholds, frames, window=None):
-    """The g(r) curves on one axis, each pair's reported peak marked and named in the legend."""
+    """The receptor's two g(r) curves on one axis, each row's reported peak marked and named in the legend."""
     figure = _figure((10, 6))
     axis = figure.subplots()
     for entry, colour in zip(rdf, RDF_COLOURS):
@@ -1009,7 +997,10 @@ def draw_rdf_figure(path, rdf, thresholds, frames, window=None):
         if peak_r is not None and peak_g is not None:
             axis.plot([peak_r], [peak_g], 'o', color=colour, markersize=4)
     axis.set(xlabel='r (nm)', ylabel='g(r)', title='Radial distribution · reported peaks marked')
-    axis.legend(frameon=False)
+    if rdf:
+        axis.legend(frameon=False)
+    else:
+        axis.text(.5, .5, 'not measured for this run', ha='center', va='center', transform=axis.transAxes)
     axis.grid(alpha=.18)
     where = (f' · final {window["window_ns"]:g} ns' if window else '')
     _note(figure, f'{frames} sampled frames{where} · bin {thresholds["rdf_bin_nm"]:g} nm · '
@@ -1251,7 +1242,7 @@ def build_report(*, leg, sampling, thresholds, micelle, shape, aggregation, rdf,
                    'reads the final-window file. The two '
                    "protein RDF rows use the receptor's centre of mass as one reference point and report the "
                    'strongest shell; the head row samples the head-group centre of mass and the tail row the '
-                   'edge-most tail bead. Head–head is COM–COM with a 0.1 nm minimum, and tail–tail the edge bead. '
+                   'edge-most tail bead. '
                    'The protein '
                    'groups are gmx mindist -on; the water groups are the same pair counts from a periodic KD-tree '
                    'over the sample, with gmx mindist as the fallback for a triclinic box. The '
@@ -1266,13 +1257,12 @@ def build_report(*, leg, sampling, thresholds, micelle, shape, aggregation, rdf,
 
 
 def rdf_pairs(criterion, head_present, edge_tail=None):
-    """The RDF pairs this report states, in report order, as `(first, second, reference, selection, excl)`.
+    """The RDF pairs this report states, in report order, as `(first, second, reference, selection)`.
 
     Protein→head and protein→tail use the receptor's **center of mass** as one reference point, the literature-style
     measurement of detergent organization around the receptor. The head is the per-molecule centre of mass of the
     head beads; the tail is the single edge-most tail bead when the model identifies one (`edge_tail`), else the
-    whole recorded tail group. Head–head is COM–COM, so it cannot use `-excl`; `_rdf_entries` gives it a short
-    `-cut` instead, which drops the r = 0 self pair. Tail–tail is an atom selection and keeps `-excl`.
+    whole recorded tail group. The detergent–detergent curves (head–head, tail–tail) are not reported.
     """
     residue, tails = criterion['detergent_residue'], criterion['tail_beads']
     head = _head_com_selection(residue, tails)
@@ -1281,57 +1271,49 @@ def rdf_pairs(criterion, head_present, edge_tail=None):
     pairs = []
     if criterion['protein_present']:
         if head_present:
-            pairs.append(('protein', 'head', receptor, head, False))
+            pairs.append(('protein', 'head', receptor, head))
         if tails:
-            pairs.append(('protein', 'tail', receptor, tail, False))
-    if head_present:
-        pairs.append(('head', 'head', head, head, False))
-    if tails:
-        pairs.append(('tail', 'tail', tail, tail, True))
+            pairs.append(('protein', 'tail', receptor, tail))
     return pairs
 
 
 def _rdf_entries(work, gmx, commands, structure, criterion, thresholds, head_present, sample=SAMPLE,
                  edge_tail=None):
-    """The radial distributions this report states.
+    """The radial distributions this report states: the receptor's centre to the head COM and to the edge tail.
 
-    The receptor rows report the **strongest shell** (`strongest_peak`); the detergent–detergent rows report their
-    **first contact peak** (`first_peak`). Head–head is COM–COM and cannot use `-excl`, so it drops the r = 0 self
-    pair with `-cut 0.1`; tail–tail is an atom selection and uses `-excl`.
+    Both rows report the **strongest shell** (`strongest_peak`): a receptor-centre RDF can have a small depletion
+    bump below bulk at short range, which a "first peak" would report instead of the detergent shell.
     """
     entries = []
     tail_label = f'tail ({edge_tail})' if edge_tail else 'tail'
     plans = []
-    for first, second, reference, selection, excl in rdf_pairs(criterion, head_present, edge_tail):
+    for first, second, reference, selection in rdf_pairs(criterion, head_present, edge_tail):
         name = f'rdf-{first}-{second}.xvg'
-        extra = ['-excl'] if excl else (['-cut', '0.1'] if first == 'head' and second == 'head' else [])
         arguments = ['rdf', '-s', _work_name(work, structure), '-f', sample,
                      '-ref', reference, '-sel', selection,
                      '-bin', f'{thresholds["rdf_bin_nm"]:g}', '-rmax', f'{thresholds["rdf_rmax_nm"]:g}',
-                     '-norm', 'rdf', '-o', name, *extra]
-        plans.append((first, second, name, excl, arguments))
+                     '-norm', 'rdf', '-o', name]
+        plans.append((first, second, name, arguments))
         commands.append({'step': f'gmx rdf ({first}–{second})', 'argv': ['gmx', *arguments]})
     progress.report(f'pdc-structure: gmx rdf ({len(plans)} pairs, concurrent)')
     with ThreadPoolExecutor(max_workers=max(1, len(plans))) as pool:
-        list(pool.map(lambda plan: _gmx(gmx, plan[4], work), plans))
-    for first, second, name, excl, _arguments in plans:
+        list(pool.map(lambda plan: _gmx(gmx, plan[3], work), plans))
+    for first, second, name, _arguments in plans:
         r_nm, columns = parse_xvg(work / name)
         if not columns:
             raise RuntimeError(f'gmx rdf wrote no dataset for {first}–{second}')
         legend = next(iter(columns))
         g = columns[legend]
-        peak_kind = 'strongest_shell' if first == 'protein' else 'first_peak'
-        peak_r, peak_g = (strongest_peak(r_nm, g) if peak_kind == 'strongest_shell' else first_peak(r_nm, g))
-        first_label = ('receptor COM' if first == 'protein' else
-                       'head COM' if first == 'head' else tail_label)
-        second_label = ('head COM' if second == 'head' else tail_label)
+        peak_r, peak_g = strongest_peak(r_nm, g)
+        first_label = 'receptor COM'
+        second_label = 'head COM' if second == 'head' else tail_label
         entries.append({'tool': 'gmx rdf', 'first': first, 'second': second,
                         'first_label': first_label, 'second_label': second_label,
-                        'reference': 'com' if first in ('protein', 'head') else 'atom',
-                        'peak_kind': peak_kind,
+                        'reference': 'com',
+                        'peak_kind': 'strongest_shell',
                         'r_nm': [round(value, 4) for value in r_nm],
                         'g': [round(value, 6) for value in g],
-                        'norm': 'rdf', 'excl': excl, 'cut_nm': 0.1 if first == 'head' else None,
+                        'norm': 'rdf',
                         'normalization': 'gmx rdf -norm rdf (bulk density per selection)',
                         'bin_width_nm': thresholds['rdf_bin_nm'], 'r_max_nm': thresholds['rdf_rmax_nm'],
                         'first_peak_nm': peak_r, 'first_peak_g': peak_g})
@@ -1717,9 +1699,7 @@ def run(work, payload=None):
         'Bead contacts, not hydrogen bonds: a Martini bead has no hydrogen, so gmx hbond cannot run on this system.',
         "The two protein RDF rows use the receptor's centre of mass as a single reference point (the "
         'literature-style measurement) and report the strongest shell; the head row samples the head-group centre '
-        'of mass and the tail row the edge-most tail bead. Head–head is COM–COM with a 0.1 nm minimum (a COM '
-        'reference cannot use topology exclusions, so the r = 0 self pair is dropped by the minimum instead); '
-        'tail–tail uses the edge bead and topology exclusions. A receptor-centre curve can have a small depletion '
+        'of mass and the tail row the edge-most tail bead. A receptor-centre curve can have a small depletion '
         'bump below bulk at short range, which the first local maximum would otherwise mistake for the shell.',
         'The gyration-tensor eigenvalues, asphericity and relative shape anisotropy are the producer\'s own, '
         "unweighted calculation; gmx gyrate's axis components are a different quantity reported beside them.",
@@ -1739,7 +1719,7 @@ def run(work, payload=None):
     if not criterion['aggregation_number']:
         caveats.append('The run records no requested aggregation number, so the criterion was run without one.')
     if not head_present:
-        caveats.append('The run names every detergent bead a tail, so no head bead set exists and the head–head, '
+        caveats.append('The run names every detergent bead a tail, so no head bead set exists and the '
                        'protein→head, protein–head and water–head measurements are not reported.')
     if not criterion['protein_present']:
         caveats.append('This run has no protein, so the protein–detergent interface is not defined; only the '

@@ -580,6 +580,9 @@ def test_a_v2_record_draws_every_metric_its_figures_and_the_overview(dashboard, 
     rdf_table = card(body, 'Radial distribution')
     expect(rdf_table.locator('tr', has_text='receptor COM → tail')).to_contain_text('0.96')
     expect(rdf_table.locator('tr', has_text='receptor COM → head')).to_contain_text('1.18')
+    # A v2 attempt still reports its detergent–detergent rows, and its published figure still draws them.
+    expect(rdf_table.locator('tr', has_text='head – head')).to_contain_text('0.71')
+    expect(rdf_table.locator('tr', has_text='tail – tail')).to_contain_text('0.54')
     # The method is behind the title's info button now; its dynamic head-group and window text is the record's own.
     rdf_tip = rdf_table.locator('.setting-tip')
     assert rdf_tip.is_hidden()
