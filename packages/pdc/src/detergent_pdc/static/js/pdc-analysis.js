@@ -20,6 +20,11 @@ const OVERVIEW = 'trajectory-overview';
 const INTERACTION = 'pdc-interaction-energy';
 const UNSETTLED = ('queued running').split(' ');
 
+//: The run index: `/api/jobs` pages at 100 rows, so the panel keeps asking while the answer says there is more.
+//: The cap keeps one tab from reading an unbounded list; crossing it is disclosed in the count line, never hidden.
+const RUN_PAGE = 100;
+const MAX_RUNS = 500;
+
 //: The kind's own four thresholds, in the order the options disclosure states them. The keys are the producer's
 //: payload names; a blank field is simply absent, which is what "the server default" means.
 const THRESHOLDS = [
@@ -102,13 +107,47 @@ function heading(text) {
   return line;
 }
 
-function subHead(title, chips) {
+function subHead(title, chips, help = null) {
   const line = document.createElement('div');
   line.className = 'pds-sub-head';
   const strong = document.createElement('b');
   strong.textContent = title;
   line.append(strong, ...chips.map(([label, kind]) => chip(label, kind)));
+  if (help) line.append(help);
   return line;
+}
+
+// The house info control (new-run.js's `attachHelpIcons`), here for a table title: a real focusable button whose
+// `aria-describedby` names the tooltip. Hover and keyboard focus show the tip (CSS); a click pins it for touch.
+function closeInfoTips() {
+  document.querySelectorAll('.pdc-analysis .setting-tip.is-open').forEach(tip => tip.classList.remove('is-open'));
+  const active = document.activeElement;
+  if (active?.classList?.contains('info-btn') && active.closest('.pdc-analysis')) active.blur();
+}
+
+function infoTip(label, text) {
+  const wrap = document.createElement('span');
+  wrap.className = 'field-help';
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'info-btn';
+  button.textContent = 'i';
+  button.setAttribute('aria-label', `About ${label}`);
+  const tip = document.createElement('span');
+  tip.className = 'setting-tip';
+  tip.id = `pdc-help-${label.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}`;
+  tip.setAttribute('role', 'tooltip');
+  tip.textContent = text;
+  button.setAttribute('aria-describedby', tip.id);
+  button.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const wasOpen = tip.classList.contains('is-open');
+    closeInfoTips();
+    if (!wasOpen) tip.classList.add('is-open');
+  });
+  wrap.append(button, tip);
+  return wrap;
 }
 
 function meta(label, value) {
@@ -233,6 +272,8 @@ export function createPdcAnalysis() {
   let wired = false;
   let ready = null;
   let runs = [];
+  let runsLoaded = false;
+  let runsTruncated = false;
   let current = null;
   let attempts = [];
   let record = null;
@@ -246,6 +287,10 @@ export function createPdcAnalysis() {
 
   const select = () => $('#pdc-analysis-run');
   const compute = () => $('#pdc-analysis-compute');
+  const search = () => $('#pdc-analysis-search');
+  const proteinFilter = () => $('#pdc-analysis-protein');
+  const detergentFilter = () => $('#pdc-analysis-detergent');
+  const countLine = () => $('#pdc-analysis-count');
   const title = () => $('#pdc-analysis-title');
   const identity = () => $('#pdc-analysis-identity');
   const status = () => $('#pdc-analysis-status');
@@ -287,38 +332,162 @@ export function createPdcAnalysis() {
   }
 
   function describe(job) {
-    return [job.label || job.id, job.molecule_id || 'molecule',
+    return [job.label || job.id, job.detergent || job.molecule_id || 'molecule',
             job.created ? String(job.created).slice(0, 10) : ''].filter(Boolean).join(' · ');
   }
 
   // ------------------------------------------------------------------------------------------------- the run
 
+  // A job's recorded protein is a path (`workspace/dashboard/proteins/2ydo.pdb`); the index groups by its basename,
+  // the same rule a pdc run label uses. A micelle-only job has no path, so it is search-only and never offered.
+  const proteinName = (job) => String(job?.protein || '').split('/').pop().replace(/\.pdb$/i, '');
+  const detergentName = (job) => String(job?.detergent || job?.molecule_id || '');
+  const words = (value) => String(value || '').toLowerCase().split(/\s+/).filter(Boolean);
+  const completedRuns = () => runs.filter(job => job.status === 'completed');
+  const filtersActive = () => Boolean((search()?.value || '').trim()
+    || proteinFilter()?.value || detergentFilter()?.value);
+  const micelleOnly = () => Boolean(current) && !proteinName(current);
+
+  function matchesSearch(job, query) {
+    const haystack = [job.label, job.id, proteinName(job), detergentName(job), job.created]
+      .join(' ').toLowerCase();
+    return words(query).every(word => haystack.includes(word));
+  }
+
+  // The offered list is the protein–detergent runs; micelle-only runs join it only when a non-empty search matches
+  // them, and the protein filter is not applied to them (they have no protein to filter on).
+  function filteredRuns() {
+    const query = (search()?.value || '').trim();
+    const protein = proteinFilter()?.value || '';
+    const detergent = detergentFilter()?.value || '';
+    const base = completedRuns().filter(job => !detergent || detergentName(job) === detergent);
+    const proteinRuns = base.filter(job => proteinName(job)
+      && (!protein || proteinName(job) === protein) && matchesSearch(job, query));
+    const micelle = query
+      ? base.filter(job => !proteinName(job) && matchesSearch(job, query)) : [];
+    return {proteinRuns, micelle};
+  }
+
+  function setFiltersEnabled(on) {
+    for (const element of [search(), proteinFilter(), detergentFilter()]) {
+      if (element) element.disabled = !on;
+    }
+  }
+
+  function populateFilters() {
+    const offered = completedRuns();
+    const proteins = [...new Set(offered.map(proteinName).filter(Boolean))].sort();
+    const detergents = [...new Set(offered.map(detergentName).filter(Boolean))].sort();
+    proteinFilter().replaceChildren(new Option('All proteins', ''),
+      ...proteins.map(name => new Option(name, name)));
+    detergentFilter().replaceChildren(new Option('All detergents', ''),
+      ...detergents.map(name => new Option(name, name)));
+  }
+
+  function renderPicker() {
+    if (!runsLoaded) return;
+    const picker = select();
+    const {proteinRuns, micelle} = filteredRuns();
+    const groups = new Map();
+    for (const job of proteinRuns) {
+      const name = proteinName(job);
+      if (!groups.has(name)) groups.set(name, []);
+      groups.get(name).push(job);
+    }
+    picker.replaceChildren();
+    const shown = new Set([...proteinRuns, ...micelle].map(job => job.id));
+    if (shown.size) picker.append(new Option('Choose a completed run', ''));
+    for (const name of [...groups.keys()].sort()) {
+      const group = document.createElement('optgroup');
+      group.label = name;
+      for (const job of groups.get(name)) {
+        group.append(new Option(`${job.label || job.id} · ${detergentName(job)}`, job.id));
+      }
+      picker.append(group);
+    }
+    if (micelle.length) {
+      const group = document.createElement('optgroup');
+      group.label = 'Micelle-only · no protein';
+      for (const job of micelle) {
+        group.append(new Option(`${job.label || job.id} · ${detergentName(job)} · micelle only`, job.id));
+      }
+      picker.append(group);
+    }
+    // A run chosen by `?run=` or `window.pdcSetRun` keeps an option even when the active filters hide it, so the
+    // control never states a selection it does not hold.
+    const job = current ? runs.find(candidate => candidate.id === current.id) : null;
+    if (job && job.status === 'completed' && !shown.has(job.id)) {
+      const group = document.createElement('optgroup');
+      group.label = 'Selected run';
+      group.append(new Option(`${job.label || job.id} · outside the filter`, job.id));
+      picker.append(group);
+    }
+    if (!shown.size && !(job && job.status === 'completed')) {
+      picker.append(new Option(filtersActive() ? 'No run matches these filters'
+        : 'No completed protein–detergent run yet', ''));
+    }
+    picker.value = job && job.status === 'completed' ? job.id : '';
+  }
+
+  function renderCount() {
+    const host = countLine();
+    if (!host) return;
+    const {proteinRuns, micelle} = filteredRuns();
+    const totalProtein = completedRuns().filter(job => proteinName(job)).length;
+    const totalMicelle = completedRuns().filter(job => !proteinName(job)).length;
+    const parts = [
+      `<b>${proteinRuns.length}</b> of ${totalProtein} protein–detergent `
+        + `${totalProtein === 1 ? 'run' : 'runs'} offered`,
+      `<b>${totalMicelle}</b> micelle-only ${totalMicelle === 1 ? 'run' : 'runs'} searchable, `
+        + 'not listed by default',
+    ];
+    if (micelle.length) {
+      parts.push(`<b>${micelle.length}</b> micelle-only `
+        + `${micelle.length === 1 ? 'match' : 'matches'} shown`
+        + (proteinFilter()?.value ? ' (protein filter not applied to micelle-only runs)' : ''));
+    }
+    if (runsTruncated) parts.push(`the run list was truncated to the first ${runs.length} pdc runs`);
+    host.innerHTML = parts.join(' · ');
+  }
+
   async function loadRuns() {
     const picker = select();
     picker.replaceChildren(new Option('Looking for completed runs…', ''));
     picker.disabled = true;
-    let payload;
+    setFiltersEnabled(false);
+    runs = [];
+    runsLoaded = false;
+    runsTruncated = false;
+    let total = 0;
     try {
-      payload = await api('/api/jobs?limit=100');
+      let page = 1;
+      while (page <= Math.ceil(MAX_RUNS / RUN_PAGE)) {
+        const payload = await api(`/api/jobs?run_type=pdc&limit=${RUN_PAGE}&page=${page}`);
+        const batch = Array.isArray(payload.jobs) ? payload.jobs : [];
+        runs.push(...batch);
+        total = number(payload.total) ?? runs.length;
+        if (runs.length >= total || batch.length < RUN_PAGE) break;
+        page += 1;
+      }
     } catch (error) {
       picker.replaceChildren(new Option('The run list could not be read', ''));
+      if (countLine()) countLine().textContent = `The run list could not be read: ${error.message}`;
       note = `The run list could not be read: ${error.message}`;
       renderStatus();
       return;
     }
-    runs = (payload.jobs || []).filter(job => job.run_type === 'pdc');
-    const completed = runs.filter(job => job.status === 'completed');
-    picker.replaceChildren(
-      new Option(completed.length ? 'Choose a completed run'
-        : 'No completed protein-detergent run yet', ''),
-      ...completed.map(job => new Option(`${describe(job)} · ${job.status}`, job.id)));
-    picker.disabled = !completed.length;
+    runs = runs.filter(job => job.run_type === 'pdc');
+    runsTruncated = runs.length < total;
+    runsLoaded = true;
+    populateFilters();
+    setFiltersEnabled(true);
+    picker.disabled = false;
+    renderPicker();
+    renderCount();
   }
 
   async function choose(id) {
     const job = runs.find(candidate => candidate.id === id) || null;
-    const picker = select();
-    picker.value = job && job.status === 'completed' ? job.id : '';
     reflectUrl(id || '');
     await loadJob(job);
   }
@@ -329,7 +498,9 @@ export function createPdcAnalysis() {
     clearTimer();
     resetObjectUrls();
     current = job ? {id: job.id, label: job.label, molecule_id: job.molecule_id,
+                     detergent: job.detergent, protein: job.protein,
                      status: job.status, created: job.created} : null;
+    renderPicker();
     attempts = [];
     record = null;
     overview = null;
@@ -602,15 +773,15 @@ export function createPdcAnalysis() {
         + ` (${cell(thousands(rdfSampling.frames_sampled))} frames, stride ${cell(rdfSampling.stride)}).`
       : '';
     const hint = (receptorCom
-      ? `How crowded the detergent is at a distance from the receptor or from another detergent. <b>g(r) = 1</b>
-         is the bulk average. The two protein rows use the receptor's centre of mass as one reference point and
-         report the strongest shell; head–head and tail–tail report their first peak. A pair this record
-         does not carry says “not measured”.`
-      : `How crowded the other beads are at a distance from the protein or from each other. <b>g(r) = 1</b> is the
-         bulk average. This record predates the receptor-centre rows; its protein rows use every protein bead. A pair
-         this record does not carry says “not measured”.`) + groups + window;
-    sub.append(subHead('Radial distribution', [['gmx rdf', 'kind'], ['data only', 'gmx']]));
-    sub.insertAdjacentHTML('beforeend', `<p class="pds-hint">${hint}</p>`);
+      ? 'How crowded the detergent is at a distance from the receptor or from another detergent. g(r) = 1 is the '
+        + 'bulk average. The two protein rows use the receptor\'s centre of mass as one reference point and report '
+        + 'the strongest shell; head–head and tail–tail report their first peak. A pair this record does not carry '
+        + 'says “not measured”.'
+      : 'How crowded the other beads are at a distance from the protein or from each other. g(r) = 1 is the bulk '
+        + 'average. This record predates the receptor-centre rows; its protein rows use every protein bead. A pair '
+        + 'this record does not carry says “not measured”.') + groups + window;
+    sub.append(subHead('Radial distribution', [['gmx rdf', 'kind'], ['data only', 'gmx']],
+      infoTip('the radial distribution', hint)));
     const rows = RDF_PAIRS.map(pair => {
       const curve = byPair.get(pair.join('/'));
       const first = pair[0] === 'protein' && noProtein;
@@ -629,10 +800,10 @@ export function createPdcAnalysis() {
     const groups = Array.isArray(contacts.groups) ? contacts.groups : [];
     const byGroup = new Map(groups.map(group => [`${group.first}/${group.second}`, group]));
     const noProtein = body.protein_present === false;
-    sub.append(subHead('Contacts', [['bead contacts · pair counts', 'kind'], ['not hydrogen bonds', 'gmx']]));
-    sub.insertAdjacentHTML('beforeend', `<p class="pds-hint">Bead pairs within the cutoff, minimum image. These are
-      <b>contacts</b>, not bonds and not hydrogen bonds; the water numbers count Martini <b>W beads</b> near the head
-      or tail, not an all-atom hydration number.</p>`);
+    sub.append(subHead('Contacts', [['bead contacts · pair counts', 'kind'], ['not hydrogen bonds', 'gmx']],
+      infoTip('the contacts table', 'Bead pairs within the cutoff, minimum image. These are contacts, not bonds and '
+        + 'not hydrogen bonds; the water numbers count Martini W beads near the head or tail, not an all-atom '
+        + 'hydration number.')));
     const rows = CONTACT_GROUPS.map(pair => {
       const group = byGroup.get(pair.join('/'));
       const protein = pair[0] === 'protein';
@@ -711,15 +882,24 @@ export function createPdcAnalysis() {
   function interactionEnergyTable(job) {
     const sub = document.createElement('div');
     sub.className = 'pds-sub pdc-energy-table';
+    // The method and its caveat live in the title's info button; the numbers stay in the table. The frame count is
+    // the record's own when there is one, so the tooltip reads as the table's own method.
+    const frames = number(interaction?.data?.sampling?.frames_sampled);
+    const tip = 'Short-range Lennard-Jones plus reaction-field Coulomb between the receptor and the detergent, the '
+      + 'receptor itself, and water — from a rerun of the sampled frames.'
+      + (interaction && !interaction.missing && interaction.data
+        ? ` Values in kJ/mol; mean over ${frames === null ? 'the sampled frames' : `${thousands(frames)} frames`}, `
+          + 'SEM in the record. Short-range LJ and reaction-field Coulomb only; the rows are not additive to the '
+          + 'total potential and exclude bonded terms.'
+        : '');
     sub.append(subHead('Receptor interaction energy', [['pdc-interaction-energy', 'kind'],
-                                                       ['short-range · not a free energy', 'gmx']]));
+                                                       ['short-range · not a free energy', 'gmx']],
+      infoTip('the receptor interaction energy', tip)));
     if (!interaction || interaction.missing) {
       const reason = interaction?.error || (interaction?.failed
         ? `The latest interaction-energy attempt ${interaction.failed.status}: ${interaction.failed.error || 'no reason recorded'}.`
         : null);
-      sub.insertAdjacentHTML('beforeend', `<p class="pds-hint">Short-range Lennard-Jones plus reaction-field Coulomb
-        between the receptor and the detergent, the receptor itself, and water — from a rerun of the sampled frames.</p>
-        <div class="pds-empty"><b>Not computed.</b> ${cell(reason || 'This run has no receptor interaction energy yet.')}</div>`);
+      sub.insertAdjacentHTML('beforeend', `<div class="pds-empty"><b>Not computed.</b> ${cell(reason || 'This run has no receptor interaction energy yet.')}</div>`);
       if (interaction?.pending) {
         sub.insertAdjacentHTML('beforeend',
           `<p class="pds-meta"><span class="pds-dot"></span> The interaction-energy attempt is ${cell(interaction.pending.status)}.</p>`);
@@ -741,9 +921,6 @@ export function createPdcAnalysis() {
       [number(pair.total_mean_kj_mol) === null ? '—' : fixed(pair.total_mean_kj_mol, 1), true],
     ]);
     sub.append(table([['Pair', false], ['LJ-SR', true], ['Coul-SR', true], ['Total', true]], rows));
-    sub.insertAdjacentHTML('beforeend', `<p class="pds-hint">Values in kJ/mol; mean over
-      ${cell(thousands(data.sampling?.frames_sampled))} frames, SEM in the record. Short-range LJ and reaction-field
-      Coulomb only; the rows are not additive to the total potential and exclude bonded terms.</p>`);
     if (data.energy_absent) sub.append(meta('Energy absent:', data.energy_absent));
     return sub;
   }
@@ -826,6 +1003,10 @@ export function createPdcAnalysis() {
     return sub;
   }
 
+  function noProteinNotice(sentence) {
+    return notice('This run has no protein.', sentence);
+  }
+
   function render() {
     resetObjectUrls();
     updateControls();
@@ -839,6 +1020,11 @@ export function createPdcAnalysis() {
     if (current.status !== 'completed') return;
     if (!record) {
       statsHost.append(micellePlaceholder(), overviewStats(current));
+      // The summary names the run's own protein, so a micelle-only run says so before it has a record.
+      if (micelleOnly()) {
+        host.append(noProteinNotice('It is a micelle-only run; the protein–detergent interface is not defined, so '
+          + 'the protein tables and the SASA and spatial figures say “not measured”.'));
+      }
       host.append(emptyState('Nothing computed yet.',
         'Shape, micelle size, radial distribution and bead contacts are read from one bounded sample of this run’s '
         + 'production leg with gmx gyrate, gmx rdf and the bead-contact counts. Use Compute structure above.'));
@@ -849,9 +1035,9 @@ export function createPdcAnalysis() {
       || (Array.isArray(record.contacts?.groups) && record.contacts.groups.length));
     statsHost.append(micelleStats(record), overviewStats(current));
     if (record.protein_present === false) {
-      host.append(notice('This run has no protein.',
-        'The protein–detergent interface is not defined for it, so only the detergent-only forms are reported: the '
-        + 'micelle’s shape and size, the detergent–detergent distributions, and the water-bead contacts.'));
+      host.append(noProteinNotice('The protein–detergent interface is not defined for it, so only the detergent-only '
+        + 'forms are reported: the micelle’s shape and size, the detergent–detergent distributions, and the '
+        + 'water-bead contacts.'));
     }
     if (!extensionLeg(record)) {
       host.append(notice('This is the run’s fallback production leg.',
@@ -926,6 +1112,15 @@ export function createPdcAnalysis() {
   function wire() {
     select().addEventListener('change', () => choose(select().value || ''));
     compute().addEventListener('click', requestStructure);
+    for (const element of [search(), proteinFilter(), detergentFilter()]) {
+      if (element) element.addEventListener('input', () => { renderPicker(); renderCount(); });
+    }
+    // The engine's new-run module closes `.setting-tip.is-open` document-wide too; repeating it here keeps the tab's
+    // tips working on their own, and it is what blurs the button so keyboard focus releases the tooltip.
+    document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeInfoTips(); });
+    document.addEventListener('click', (event) => {
+      if (!event.target.closest?.('.pdc-analysis .field-help')) closeInfoTips();
+    });
     // Back on the tab: the same read the poll would make, so a reader who left while an attempt ran sees its
     // result without waiting for the next tick. A hidden tab keeps its own timer -- the attempt settles by itself.
     document.addEventListener('dashboard:tab', (event) => {
@@ -946,18 +1141,15 @@ export function createPdcAnalysis() {
     }
     const job = runs.find(candidate => candidate.id === wanted);
     if (!job) {
-      select().value = '';
       await loadJob(null);
       noticeMissing(wanted);
       return $('#pdc');
     }
     if (job.status !== 'completed') {
-      select().value = '';
       reflectUrl(wanted);
       await loadJob(job);
       return $('#pdc');
     }
-    select().value = job.id;
     await loadJob(job);
     return $('#pdc');
   }

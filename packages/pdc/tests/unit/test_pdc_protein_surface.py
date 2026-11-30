@@ -10,6 +10,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 from detergent_pdc.analysis.runs import protein_surface, structure
+from PIL import Image
 
 
 def test_the_martini_type_grammar_gives_the_size_and_the_polarity():
@@ -130,6 +131,9 @@ def test_the_seven_figures_are_published_with_the_surface_data(tmp_path):
         assert path.is_file(), name
         assert path.stat().st_size > 0, name
         assert path.read_bytes()[:8] == b'\x89PNG\r\n\x1a\n', name
+        # One canvas for every per-metric figure: 10x6 in at 150 dpi, so the analysis rows share one aspect.
+        with Image.open(path) as image:
+            assert image.size == (1500, 900), name
 
 
 def test_the_report_carries_the_surface_and_the_positions():

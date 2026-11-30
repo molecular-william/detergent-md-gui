@@ -383,8 +383,8 @@ reads as its slug), and `methods` is the distinct set runs actually record, labe
 `METHOD_LABELS` — the same map the run card's Method column uses, so a card and the box that narrows to it cannot
 disagree. `/api/jobs` takes each of `run_type`, `status` and `method` repeated
 (`?run_type=cg&run_type=pdc`); one value answers exactly as it did before, which is why the Run view's one-type
-read and Complexes' `?limit=100` are unchanged, and an unknown run type in a list is still a 400 naming the
-vocabulary. A tick applies at once, returns to page 1, clears the remembered `ETag`, and is sent by the ten-second
+read and Complexes' `?run_type=pdc&limit=100` index are unchanged, and an unknown run type in a list is still a 400
+naming the vocabulary. A tick applies at once, returns to page 1, clears the remembered `ETag`, and is sent by the ten-second
 poll too; the choice is saved in browser storage under `runsFilters`, and the panel opens itself when one is
 active. A narrowed table that matches nothing says "No runs match these filters" with a Clear filters action, which
 is never the "No runs yet" sentence a workspace with no runs gets.

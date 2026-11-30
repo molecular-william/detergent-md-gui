@@ -8,12 +8,23 @@
         <p class="identity" id="pdc-analysis-identity"></p>
       </div>
       <div class="controls">
+        <label for="pdc-analysis-search">Search
+          <input id="pdc-analysis-search" type="search" placeholder="label, id, protein, detergent"
+                 autocomplete="off" disabled>
+        </label>
+        <label for="pdc-analysis-protein">Protein
+          <select id="pdc-analysis-protein" disabled><option value="">All proteins</option></select>
+        </label>
+        <label for="pdc-analysis-detergent">Detergent
+          <select id="pdc-analysis-detergent" disabled><option value="">All detergents</option></select>
+        </label>
         <label for="pdc-analysis-run">Run
-          <select id="pdc-analysis-run" aria-label="Completed protein-detergent run"></select>
+          <select id="pdc-analysis-run" aria-label="Completed runs: protein-detergent by default, micelle-only through search"></select>
         </label>
         <button id="pdc-analysis-compute" type="button" disabled>Compute structure</button>
       </div>
     </div>
+    <p class="pdc-analysis-count" id="pdc-analysis-count" role="status"></p>
     <div class="pdc-analysis-top">
       <div id="pdc-analysis-stats" class="pdc-analysis-stats"></div>
       <details class="analysis-options" open>

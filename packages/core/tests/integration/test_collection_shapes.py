@@ -5,6 +5,7 @@
 dashboard's own `Array.isArray(jobs) ? jobs : []` was one -- and a caller that forgot it
 read a job list as an object and silently saw nothing.
 """
+import json
 
 
 def seed(dashboard, count=3):
@@ -85,3 +86,31 @@ def test_the_run_list_states_what_each_run_weighs_in_trajectories(dashboard):
 
     assert summary['trajectory_bytes'] == 2 * 1024 ** 3
     assert full['trajectory_bytes'] == 2 * 1024 ** 3
+
+
+def test_the_job_list_carries_a_protein_the_record_does_not(dashboard):
+    """The pdc run index groups the list by protein, and the list it reads is the summary.
+
+    A record written before `protein` was a job field must not make its run look protein-free: the manifest it wrote
+    names the structure. A micelle-only run records the absence as an empty string and must gain no key at all.
+    """
+    job = seed(dashboard, 1)[0]
+    job.update({'run_type': 'pdc'})
+    dashboard.coordinator.database().replace([job])
+    run_dir = dashboard.coordinator.RUNS / job['id']
+    run_dir.mkdir(parents=True)
+    manifest = run_dir / 'manifest.json'
+    manifest.write_text(json.dumps({'run_type': 'pdc', 'protein': 'molecules/2ydo/v1/2ydo.pdb'}))
+
+    for query in ('?run_type=pdc', '?view=full&run_type=pdc'):
+        assert dashboard.client.get('/api/jobs' + query).get_json()['jobs'][0]['protein'] \
+            == 'molecules/2ydo/v1/2ydo.pdb', query
+
+    job.update({'protein': '2ydo'})
+    dashboard.coordinator.database().replace([job])
+    assert dashboard.client.get('/api/jobs?run_type=pdc').get_json()['jobs'][0]['protein'] == '2ydo'
+
+    manifest.write_text(json.dumps({'run_type': 'pdc', 'protein': ''}))
+    job.pop('protein')
+    dashboard.coordinator.database().replace([job])
+    assert 'protein' not in dashboard.client.get('/api/jobs?run_type=pdc').get_json()['jobs'][0]

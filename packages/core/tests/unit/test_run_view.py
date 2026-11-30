@@ -115,6 +115,29 @@ def test_the_summary_shape_hides_the_heavy_fields(tmp_path):
     assert summary['detail_revision']
 
 
+def test_the_protein_is_in_the_summary_when_the_record_names_one(tmp_path):
+    """The run index groups pdc runs by protein and reads the list's summary, so the field must survive the allowlist."""
+    view = views.run_view(job(run_type='pdc', protein='1AT9'), run_dir=tmp_path,
+                          manifest={'stages': [], 'protein': 'proteins/1AT9.pdb'}, summary=True)
+    assert view['protein'] == '1AT9'
+
+
+def test_the_protein_falls_back_to_the_manifest_in_both_views(tmp_path):
+    """An older pdc record predates its own `protein` field; the manifest it wrote is the only place that names it."""
+    manifest = {'stages': [], 'protein': 'molecules/2ydo/v1/2ydo.pdb'}
+    for summary in (False, True):
+        view = views.run_view(job(run_type='pdc'), run_dir=tmp_path, manifest=manifest, summary=summary)
+        assert view['protein'] == 'molecules/2ydo/v1/2ydo.pdb', summary
+
+
+def test_a_micelle_only_manifest_adds_no_protein_key(tmp_path):
+    """A micelle-only run records the absence as an empty string; the row must not gain a key for it."""
+    for summary in (False, True):
+        view = views.run_view(job(run_type='pdc'), run_dir=tmp_path,
+                              manifest={'stages': [], 'protein': ''}, summary=summary)
+        assert 'protein' not in view, summary
+
+
 def test_elapsed_time_comes_from_the_recorded_timestamps(tmp_path):
     record = job(status='running', started_at='2026-09-24T00:00:00+00:00', ended_at='2026-09-24T00:10:00+00:00')
     view = views.run_view(record, run_dir=tmp_path, manifest={'stages': []})

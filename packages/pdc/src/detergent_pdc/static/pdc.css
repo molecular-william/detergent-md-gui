@@ -10,6 +10,12 @@
   letter-spacing:.04em;text-transform:uppercase;color:var(--muted);font-weight:700}
 .pdc-analysis .controls select{font:inherit;font-size:12.5px;padding:6px 8px;border:1px solid var(--line);
   border-radius:8px;background:var(--surface);color:var(--ink);min-width:280px;max-width:100%}
+.pdc-analysis .controls input[type=search]{font:inherit;font-size:12.5px;padding:6px 8px;border:1px solid var(--line);
+  border-radius:8px;background:var(--surface);color:var(--ink);width:210px;max-width:100%}
+.pdc-analysis .controls select#pdc-analysis-protein,
+.pdc-analysis .controls select#pdc-analysis-detergent{min-width:150px}
+.pdc-analysis .pdc-analysis-count{font-size:12px;color:var(--muted);margin:6px 0 0}
+.pdc-analysis .pdc-analysis-count b{color:var(--ink)}
 .pdc-analysis .analysis-options{border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin:12px 0 4px;
   background:var(--surface-2)}
 .pdc-analysis .analysis-options summary{cursor:pointer;font-weight:650;font-size:12.5px}
@@ -40,7 +46,7 @@
 .pdc-analysis .pdc-analysis-stats .pds-figures{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
   gap:6px 12px}
 .pdc-analysis .pdc-analysis-stats .pds-fig b{font-size:14px}
-.pdc-analysis .pdc-analysis-top .analysis-options{margin:0;height:100%;max-width:620px;justify-self:end}
+.pdc-analysis .pdc-analysis-top .analysis-options{margin:0;height:100%;max-width:700px;justify-self:end}
 .pdc-analysis .pdc-analysis-top .opt-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 .pdc-analysis .pdc-analysis-body{display:flex;flex-direction:column;gap:14px;margin-top:14px}
 .pdc-analysis .pdc-analysis-body > .pds-notice,
@@ -75,11 +81,11 @@
 .new-pdc-diagram-figure{margin:10px 0 0}
 .new-pdc-workflow-svg{width:100%;height:auto;display:block;background:#f7fafd;border:1px solid var(--line);border-radius:8px}
 .new-pdc-flow-node rect{fill:#fff;stroke:#9db4c9;stroke-width:1.2}
-.new-pdc-flow-node text{font:600 13px/1.2 system-ui,sans-serif;fill:#16324a;text-anchor:middle}
-.new-pdc-flow-node text.sub{font:400 10.5px/1.2 system-ui,sans-serif;fill:#5b7085}
+.new-pdc-flow-node text{font:600 13px/1.2 system-ui,sans-serif;fill:var(--ink);text-anchor:middle}
+.new-pdc-flow-node text.sub{font:400 10.5px/1.2 system-ui,sans-serif;fill:var(--muted)}
 .new-pdc-flow-node.new-pdc-backmap-node rect{fill:#fff7e8;stroke:#c9963c}
-.new-pdc-flow-link{stroke:#8aa2b8;stroke-width:1.4;fill:none}
-.new-pdc-flow-arrow-head{fill:#8aa2b8}
+.new-pdc-flow-link{stroke:var(--muted);stroke-width:1.4;fill:none}
+.new-pdc-flow-arrow-head{fill:var(--muted)}
 .new-pdc-diagram figcaption{margin-top:8px;font-size:12px;color:var(--muted)}
 .new-pdc-estimate,.new-pdc-estimate-table{border-collapse:collapse;font-size:13px;margin-top:8px}
 .new-pdc-estimate td,.new-pdc-estimate-table td{padding:2px 14px 2px 0}
@@ -276,13 +282,29 @@
 .pds-sub:first-of-type{border-top:0}
 .pds-sub-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin:0 0 2px}
 .pds-sub-head b{font-size:13.5px}
+/* The three table titles carry their method as an info button rather than a permanent paragraph: the same house
+   control the run form uses (`new-run.js` `attachHelpIcons`/`new-run.css`), here scoped to the analysis card. The
+   tooltip is anchored to the card's title row, not the 18 px button, so `min(24rem,100%)` is capped by the card and
+   the three-column row cannot overflow. Hover and keyboard focus show it; a click pins it for touch. */
+.pdc-analysis .pds-sub-head{position:relative}
+.pdc-analysis .field-help{display:inline-flex;align-items:center;margin-left:2px;vertical-align:middle}
+.pdc-analysis .info-btn{width:18px;height:18px;min-width:18px;padding:0;border-radius:50%;border:1px solid var(--line);
+  background:var(--surface-3);color:var(--accent-ink);font:700 11px/1 system-ui,sans-serif;cursor:help}
+.pdc-analysis .info-btn:hover,.pdc-analysis .info-btn:focus-visible{background:var(--surface-2);
+  outline:2px solid var(--accent);outline-offset:1px}
+.pdc-analysis .setting-tip{position:absolute;left:0;top:calc(100% + 4px);z-index:30;width:min(24rem,100%);
+  padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface-3);color:var(--ink);
+  font-size:12px;line-height:1.45;font-weight:400;text-transform:none;letter-spacing:normal;
+  box-shadow:0 8px 24px rgba(0,0,0,.28);display:none}
+.pdc-analysis .field-help:hover .setting-tip,.pdc-analysis .field-help:focus-within .setting-tip,
+.pdc-analysis .setting-tip.is-open{display:block}
 .pds-chip{font-size:10.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;border-radius:999px;
   padding:1px 8px;border:1px solid var(--line)}
 .pds-chip.kind{background:#e8efff;color:#2455b0;border-color:#c3d4f5}
 .pds-chip.gmx{background:#f1f3f6;color:#53677e;border-color:#dde3ea}
 .pds-status{font:12px/1.5 ui-monospace,monospace;color:var(--muted);margin:5px 0 8px;display:flex;
   align-items:center;gap:6px;flex-wrap:wrap}
-.pds-dot{width:7px;height:7px;border-radius:50%;background:#b8c4d3;display:inline-block}
+.pds-dot{width:7px;height:7px;border-radius:50%;background:var(--muted);display:inline-block}
 .pds-dot.live{background:#36a269}
 .pds-empty{text-align:center;padding:16px 10px;color:var(--muted);font-size:12.5px;background:#f7f9fc;
   border:1px dashed var(--line);border-radius:9px;margin:8px 0 2px}

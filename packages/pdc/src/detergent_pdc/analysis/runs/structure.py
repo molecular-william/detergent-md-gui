@@ -980,7 +980,15 @@ def _figure(figsize=(10, 6)):
 
 
 def _note(figure, text):
-    """A figure's own method footnote: the sample size and the cutoff belong on the picture, not only in the JSON."""
+    """A figure's own method footnote: the sample size and the cutoff belong on the picture, not only in the JSON.
+
+    The band below the axes is reserved centrally rather than per figure, so the note never sits on a bottom
+    x-axis label. The engine's rect is [left, bottom, width, height] in figure coordinates, so the height stops at
+    the figure's top (1.0 - 0.055); a figure with no layout engine keeps the plain note.
+    """
+    engine = figure.get_layout_engine()
+    if engine is not None:
+        engine.set(rect=(0.0, 0.055, 1.0, 0.945))
     figure.text(0.01, 0.005, text, fontsize=7.5, color='#5a697d')
 
 
@@ -1036,7 +1044,7 @@ def draw_contact_figure(path, groups, first, title, frames):
 
 def draw_shape_figure(path, shape, frames):
     """Rg, asphericity and relative shape anisotropy over the sampled frames."""
-    figure = _figure((11, 9))
+    figure = _figure((10, 6))
     axes = figure.subplots(3, 1)
     panels = (('rg', 'series', 'rg_nm', 'Radius of gyration', 'Rg (nm)'),
               ('asphericity_nm2', 'series', 'values', 'Asphericity', 'nm²'),
@@ -1097,7 +1105,7 @@ def draw_sasa_figure(path, sasa, frames):
     """Population curves of the protein's hydrophilic, hydrophobic and total SASA over the sampled frames."""
     from scipy.stats import gaussian_kde
 
-    figure = _figure((9, 6))
+    figure = _figure((10, 6))
     axis = figure.subplots()
     plotted = False
     for key, label, colour in SASA_COLOURS:
@@ -1129,7 +1137,6 @@ def draw_sasa_figure(path, sasa, frames):
     axis.grid(alpha=.18)
     _note(figure, f'{frames} sampled frames · CG beads, Shrake–Rupley, probe {protein_surface.PROBE_NM:g} nm · '
                   'detergent beads occlude the protein · water and ions do not')
-    figure.get_layout_engine().set(rect=(0.0, 0.06, 1.0, 1.0))
     figure.savefig(path, dpi=150)
 
 
@@ -1156,7 +1163,7 @@ def _plot_backbone(axis, chain_positions):
 
 def draw_spatial_figure(path, spatial, protein_reference, protein_chains, frames):
     """Two representative detergents' head-group positions in the protein frame, one panel each."""
-    figure = _figure((11.5, 5.4))
+    figure = _figure((10, 6))
     molecules = list((spatial or {}).get('molecules') or [])
     if not molecules or protein_reference is None:
         axis = figure.subplots()
@@ -1187,7 +1194,7 @@ def draw_spatial_figure(path, spatial, protein_reference, protein_chains, frames
         axis.view_init(elev=18, azim=-60)
         axis.set_axis_off()
         axis.set_title(f"{molecule.get('name', 'detergent')} head COM · mean "
-                       f"{molecule.get('mean_distance_nm', 0.0):.2f} nm to the protein COM · in contact "
+                       f"{molecule.get('mean_distance_nm', 0.0):.2f} nm\nin contact "
                        f"{molecule.get('contact_share', 0.0):.0%} of frames", fontsize=9.5)
     figure.suptitle('Two representative detergents · head-group centre of mass in the protein frame', fontsize=12)
     _note(figure, f'{frames} sampled frames · one point per frame · protein-aligned on backbone beads to frame 0 · '

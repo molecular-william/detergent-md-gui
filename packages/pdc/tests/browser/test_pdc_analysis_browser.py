@@ -13,13 +13,15 @@ from __future__ import annotations
 
 import base64
 import re
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from playwright.sync_api import expect
 
 from tests.harness import browser
 
 JOB = '0000000000bd'
+PROTEIN_RUN = '0000000000c0'
+MICELLE_RUN = '0000000000c1'
 RUNNING = '0000000000be'
 CG_RUN = '0000000000bf'
 PANEL = '/protein-detergent/complexes'
@@ -29,14 +31,32 @@ RUN_LIST = '/protein-detergent/runs'
 PNG = base64.b64decode(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==')
 
-JOBS = {'jobs': [
+#: The run index: two completed protein–detergent runs on different proteins, one completed micelle-only run (no
+#: protein, so search-only), a running run (reachable by `?run=` but not offered) and a CG run the pdc request filters.
+JOBS = [
     {'id': JOB, 'run_type': 'pdc', 'status': 'completed', 'label': 'DM_2ydo_144_libconf_500ns',
-     'molecule_id': 'DDM', 'created': '2026-11-20T00:00:00+00:00'},
+     'molecule_id': 'DDM', 'detergent': 'DM', 'protein': 'workspace/dashboard/proteins/2ydo.pdb',
+     'created': '2026-11-20T00:00:00+00:00'},
+    {'id': PROTEIN_RUN, 'run_type': 'pdc', 'status': 'completed', 'label': 'OG_1abc_130_libconf_500ns',
+     'molecule_id': 'OG', 'detergent': 'OG', 'protein': 'workspace/dashboard/proteins/1abc.pdb',
+     'created': '2026-11-22T00:00:00+00:00'},
+    {'id': MICELLE_RUN, 'run_type': 'pdc', 'status': 'completed', 'label': 'DM_micelle_144_1conf_500ns',
+     'molecule_id': 'DDM', 'detergent': 'DM', 'protein': '',
+     'created': '2026-11-18T00:00:00+00:00'},
     {'id': RUNNING, 'run_type': 'pdc', 'status': 'running', 'label': 'DDM_2ydo_192_libconf_500ns-4',
-     'molecule_id': 'DDM', 'created': '2026-11-21T00:00:00+00:00'},
+     'molecule_id': 'DDM', 'detergent': 'DDM', 'protein': 'workspace/dashboard/proteins/2ydo.pdb',
+     'created': '2026-11-21T00:00:00+00:00'},
     {'id': CG_RUN, 'run_type': 'cg', 'status': 'completed', 'label': 'a CG run',
      'molecule_id': 'DDM', 'created': '2026-11-19T00:00:00+00:00'},
-], 'total': 3, 'page': 1, 'limit': 100}
+]
+
+
+def protein_run(index):
+    """One completed protein–detergent job, for a run list longer than a page."""
+    return {'id': f'page-run-{index:03d}', 'run_type': 'pdc', 'status': 'completed',
+            'label': f'DM_2ydo_{index}_libconf_500ns', 'molecule_id': 'DDM', 'detergent': 'DM',
+            'protein': 'workspace/dashboard/proteins/2ydo.pdb',
+            'created': '2026-11-20T00:00:00+00:00'}
 
 #: The producer's committed figure names; the last two are the protein-surface figures a schema-2 record lacks.
 SURFACE_FIGURES = ('pdc-structure-sasa.png', 'pdc-structure-spatial.png')
@@ -60,7 +80,8 @@ V2 = {
             'chosen_by': 'the latest playable production segment', 'fallback_reason': None},
     'sampling': {'frames_in_file': 45001, 'frames_sampled': 200, 'stride': 226, 'first_ns': 0.0,
                  'last_ns': 900.0, 'span_ns': 900.0, 'frame_dt_ps': 20.0,
-                 'read': 'one gmx trjconv sample extracted once'},
+                 'read': 'one gmx trjconv sample extracted once',
+                 'rdf': {'basis': 'last 100 ns', 'frames_sampled': 200, 'stride': 226}},
     'thresholds': {'rdf_bin_nm': 0.05, 'rdf_rmax_nm': 2.0, 'contact_nm': 0.6, 'water_cutoff_nm': 0.6},
     'micelle': {'definition': 'largest connected cluster of tail beads, the run criterion',
                 'contact_nm': 0.6, 'aggregation_number_requested': 144,
@@ -91,6 +112,8 @@ V2 = {
          'g': [0.1, 0.2], 'norm': 'rdf', 'excl': True, 'bin_width_nm': 0.05, 'r_max_nm': 2.0,
          'first_peak_nm': 0.54, 'first_peak_g': 2.45},
     ],
+    'rdf_groups': {'head': {'definition': 'S beads within the contact distance'},
+                   'tail': {'definition': 'the tail beads C1–C3'}},
     'contacts': {
         'definition': 'beads of the second selection within r of the first, minimum image; not hydrogen bonds',
         'tool': 'gmx mindist -on', 'group': False, 'cutoff_nm': 0.6, 'mean': 318.0, 'sem': 11.0,
@@ -193,28 +216,43 @@ def task(kind, status, *, error=None, directory=None, created='2026-11-24T10:00:
 
 
 class Stub:
-    """The panel's five reads, answered from one mutable state rather than from five separate stubs.
+    """The panel's reads, answered from one mutable state rather than from separate stubs.
 
-    `record` is the `pdc-structure` answer (``None`` -> the 404), `tasks` the analyses summary, and `overview_data`
-    the published overview the artifact route serves when a `completed` overview task names a directory.
+    `record` is the `pdc-structure` answer for any run (``None`` -> the 404), `tasks` the analyses summary, and
+    `overview_data` the published overview the artifact route serves when a `completed` overview task names a
+    directory. `job_list` is the run index a paged `/api/jobs?run_type=pdc` request walks; every job id shares the
+    same record state.
     """
 
-    def __init__(self, page, *, record=None, tasks=(), overview_data=None, interaction_data=None):
+    def __init__(self, page, *, record=None, tasks=(), overview_data=None, interaction_data=None, job_list=None):
         self.page = page
         self.record = record
         self.tasks = list(tasks)
         self.overview_data = overview_data
         self.interaction_data = interaction_data
+        self.jobs = list(JOBS if job_list is None else job_list)
         self.posts = []
         self.summary_reads = 0
+        self.job_requests = []
         self.after_post = None
         self.on_summary = None
-        page.route(re.compile(r'/api/jobs\?limit=100$'), lambda route: route.fulfill(json=JOBS))
-        page.route(re.compile(rf'/api/jobs/{JOB}/pdc-structure$'), self.structure)
-        page.route(re.compile(rf'/api/jobs/{JOB}/trajectory-overview$'), self.overview)
-        page.route(re.compile(rf'/api/jobs/{JOB}/pdc-interaction-energy$'), self.interaction)
-        page.route(re.compile(rf'/api/jobs/{JOB}/analyses\?view=summary$'), self.summary)
-        page.route(re.compile(rf'/api/jobs/{JOB}/artifacts/'), self.artifact)
+        page.route(re.compile(r'/api/jobs\?run_type=pdc&limit=\d+&page=\d+$'), self.job_list)
+        page.route(re.compile(r'/api/jobs/([^/]+)/pdc-structure$'), self.structure)
+        page.route(re.compile(r'/api/jobs/([^/]+)/trajectory-overview$'), self.overview)
+        page.route(re.compile(r'/api/jobs/([^/]+)/pdc-interaction-energy$'), self.interaction)
+        page.route(re.compile(r'/api/jobs/([^/]+)/analyses\?view=summary$'), self.summary)
+        page.route(re.compile(r'/api/jobs/([^/]+)/artifacts/'), self.artifact)
+
+    def job_list(self, route):
+        query = parse_qs(urlsplit(route.request.url).query)
+        run_type = (query.get('run_type') or [''])[0]
+        limit = int((query.get('limit') or ['100'])[0])
+        page = int((query.get('page') or ['1'])[0])
+        self.job_requests.append((page, limit))
+        matching = [job for job in self.jobs if not run_type or job.get('run_type') == run_type]
+        start = (page - 1) * limit
+        route.fulfill(json={'jobs': matching[start:start + limit], 'total': len(matching),
+                            'page': page, 'limit': limit})
 
     def structure(self, route):
         if route.request.method == 'POST':
@@ -259,7 +297,7 @@ class Stub:
         route.fulfill(json=self.tasks)
 
     def artifact(self, route):
-        path = unquote(urlsplit(route.request.url).path.split(f'/api/jobs/{JOB}/artifacts/', 1)[1])
+        path = unquote(urlsplit(route.request.url).path.split('/artifacts/', 1)[1])
         if path.endswith('result.json'):
             route.fulfill(json={'output_directory': 'output/hash'})
         elif path.endswith('trajectory-overview.json') and self.overview_data is not None:
@@ -311,6 +349,12 @@ def assert_right_of(left, right):
         f'{right} is not beside {left}: {first} {second}')
 
 
+def card(body, title):
+    """A table card by its own heading. The Downloads card links `pdc-structure-contacts-*.png`, so a plain
+    `has_text="Contacts"` would match it too."""
+    return body.locator(f'.pds-sub:has(.pds-sub-head b:text-is("{title}"))')
+
+
 def test_the_tab_is_pdc_analysis_and_lists_only_completed_pdc_runs(dashboard, live_page):
     browser.seed_pdc_run(dashboard, JOB, created='2026-11-20T00:00:00+00:00')
     page, errors = live_page
@@ -323,16 +367,158 @@ def test_the_tab_is_pdc_analysis_and_lists_only_completed_pdc_runs(dashboard, li
     expect(page.locator('#pdc')).to_be_visible()
 
     picker = page.locator('#pdc-analysis-run')
-    expect(picker.locator('option')).to_have_count(2, timeout=30000)
-    expect(picker.locator('option').nth(1)).to_contain_text('DM_2ydo_144_libconf_500ns')
+    expect(picker.locator('option')).to_have_count(3, timeout=30000)
+    expect(picker).to_contain_text('DM_2ydo_144_libconf_500ns')
+    expect(picker).to_contain_text('OG_1abc_130_libconf_500ns')
+    groups = picker.locator('optgroup')
+    expect(groups).to_have_count(2)
+    expect(groups.nth(0)).to_have_attribute('label', '1abc')
+    expect(groups.nth(1)).to_have_attribute('label', '2ydo')
     offered = picker.inner_html()
     assert RUNNING not in offered and CG_RUN not in offered, offered
+    # A micelle-only run has no protein, so it is searchable but not offered by default.
+    assert MICELLE_RUN not in offered, offered
+    count = page.locator('#pdc-analysis-count')
+    expect(count).to_contain_text('2 of 2 protein–detergent runs offered')
+    expect(count).to_contain_text('1 micelle-only run searchable, not listed by default')
+    # The filters arrive with their data: two proteins (1abc, 2ydo) and two detergents (DM, OG) among completed runs.
+    expect(page.locator('#pdc-analysis-protein')).to_be_enabled()
+    expect(page.locator('#pdc-analysis-protein option')).to_have_count(3)
+    expect(page.locator('#pdc-analysis-detergent option')).to_have_count(3)
 
     picker.select_option(JOB)
     expect(page.locator('#pdc-analysis-title')).to_have_text('DM_2ydo_144_libconf_500ns')
     body = page.locator('#pdc-analysis-body')
     expect(body).to_contain_text('Nothing computed yet', timeout=30000)
     expect(page.locator('#pdc-analysis-compute')).to_be_enabled()
+    assert errors == [], errors
+
+
+def test_micelle_only_runs_are_search_only_and_load_without_a_record(dashboard, live_page):
+    """A micelle-only run is not offered by default; a search reveals it, it loads, and it says it has no protein."""
+    browser.seed_pdc_run(dashboard, JOB, created='2026-11-20T00:00:00+00:00')
+    page, errors = live_page
+    Stub(page)
+    page.goto(f'{live_page.base_url}{PANEL}')
+    picker = page.locator('#pdc-analysis-run')
+    count = page.locator('#pdc-analysis-count')
+    expect(picker.locator('optgroup')).to_have_count(2, timeout=30000)
+    assert MICELLE_RUN not in picker.inner_html()
+    expect(count).to_contain_text('1 micelle-only run searchable, not listed by default')
+
+    search = page.locator('#pdc-analysis-search')
+    search.fill('micelle')
+    group = picker.locator('optgroup[label="Micelle-only · no protein"]')
+    expect(group).to_have_count(1)
+    expect(group).to_contain_text('DM_micelle_144_1conf_500ns · DM · micelle only')
+    expect(count).to_contain_text('1 micelle-only match shown')
+
+    picker.select_option(MICELLE_RUN)
+    expect(page.locator('#pdc-analysis-title')).to_have_text('DM_micelle_144_1conf_500ns')
+    body = page.locator('#pdc-analysis-body')
+    # The run's summary says it has no protein, so the notice is readable before any record exists.
+    expect(body).to_contain_text('This run has no protein', timeout=30000)
+    expect(body).to_contain_text('Nothing computed yet')
+    expect(page.locator('#pdc-analysis-compute')).to_be_enabled()
+
+    # Clearing the search would hide it; the selected run stays as a truthful transient option.
+    search.fill('')
+    expect(picker).to_have_value(MICELLE_RUN)
+    expect(picker.locator('optgroup[label="Selected run"]')).to_have_count(1)
+    expect(picker).to_contain_text('DM_micelle_144_1conf_500ns · outside the filter')
+    expect(body).to_contain_text('This run has no protein')
+    assert errors == [], errors
+
+
+def test_the_run_index_groups_by_protein_and_filters(dashboard, live_page):
+    browser.seed_pdc_run(dashboard, JOB, created='2026-11-20T00:00:00+00:00')
+    page, errors = live_page
+    Stub(page)
+    page.goto(f'{live_page.base_url}{PANEL}')
+    picker = page.locator('#pdc-analysis-run')
+    count = page.locator('#pdc-analysis-count')
+    protein = page.locator('#pdc-analysis-protein')
+    detergent = page.locator('#pdc-analysis-detergent')
+    search = page.locator('#pdc-analysis-search')
+    expect(picker.locator('optgroup')).to_have_count(2, timeout=30000)
+    expect(count).to_contain_text('2 of 2 protein–detergent runs offered')
+
+    # One protein filter narrows the list and the count; the other protein's run disappears.
+    protein.select_option('2ydo')
+    expect(picker.locator('option')).to_have_count(2)
+    expect(picker).to_contain_text('DM_2ydo_144_libconf_500ns')
+    assert 'OG_1abc_130_libconf_500ns' not in picker.inner_html()
+    expect(count).to_contain_text('1 of 2 protein–detergent runs offered')
+
+    # A protein and a detergent that never meet leave a named empty state, never a silent empty list.
+    detergent.select_option('OG')
+    expect(picker.locator('option')).to_have_count(1)
+    expect(picker).to_contain_text('No run matches these filters')
+    expect(count).to_contain_text('0 of 2 protein–detergent runs offered')
+
+    # The detergent filter alone finds the second run; the search matches a date and every word.
+    protein.select_option('')
+    expect(picker.locator('option')).to_have_count(2)
+    expect(picker).to_contain_text('OG_1abc_130_libconf_500ns')
+    search.fill('2026-11-22')
+    expect(picker).to_contain_text('OG_1abc_130_libconf_500ns')
+    search.fill('OG 1abc')
+    expect(picker).to_contain_text('OG_1abc_130_libconf_500ns')
+    assert 'DM_2ydo_144_libconf_500ns' not in picker.inner_html()
+
+    # Micelle-only runs are search-only; the detergent filter applies to them, the protein filter does not.
+    search.fill('micelle')
+    assert 'Micelle-only · no protein' not in picker.inner_html()  # the DM micelle run fails the OG filter
+    detergent.select_option('')
+    protein.select_option('1abc')
+    expect(picker.locator('optgroup[label="Micelle-only · no protein"]')).to_have_count(1)
+    expect(count).to_contain_text('(protein filter not applied to micelle-only runs)')
+    assert errors == [], errors
+
+
+def test_a_selected_run_outside_the_filters_stays_in_the_picker(dashboard, live_page):
+    browser.seed_pdc_run(dashboard, JOB, created='2026-11-20T00:00:00+00:00')
+    page, errors = live_page
+    Stub(page, record=V2)
+    page.goto(f'{live_page.base_url}{PANEL}?run={JOB}')
+    picker = page.locator('#pdc-analysis-run')
+    expect(picker).to_have_value(JOB, timeout=30000)
+
+    # A filter that hides the selected run keeps it as a transient "Selected run" option.
+    page.locator('#pdc-analysis-protein').select_option('1abc')
+    expect(picker).to_have_value(JOB)
+    expect(picker).to_contain_text('DM_2ydo_144_libconf_500ns · outside the filter')
+
+    # `window.pdcSetRun` still selects a run the filters then hide.
+    page.evaluate(f"window.pdcSetRun('{PROTEIN_RUN}')")
+    expect(page.locator('#pdc-analysis-title')).to_have_text('OG_1abc_130_libconf_500ns')
+    expect(picker).to_have_value(PROTEIN_RUN)
+    page.locator('#pdc-analysis-protein').select_option('2ydo')
+    expect(picker).to_have_value(PROTEIN_RUN)
+    expect(picker).to_contain_text('OG_1abc_130_libconf_500ns · outside the filter')
+    expect(page.locator('#pdc-analysis-title')).to_have_text('OG_1abc_130_libconf_500ns')
+    assert errors == [], errors
+
+
+def test_the_run_index_reads_every_page(dashboard, live_page):
+    browser.seed_pdc_run(dashboard, JOB, created='2026-11-20T00:00:00+00:00')
+    page, errors = live_page
+    stub = Stub(page, job_list=[protein_run(index) for index in range(130)])
+    page.goto(f'{live_page.base_url}{PANEL}')
+    expect(page.locator('#pdc-analysis-count')).to_contain_text(
+        '130 of 130 protein–detergent runs offered', timeout=30000)
+    assert stub.job_requests == [(1, 100), (2, 100)], stub.job_requests
+    assert errors == [], errors
+
+
+def test_the_run_index_discloses_truncation(dashboard, live_page):
+    browser.seed_pdc_run(dashboard, JOB, created='2026-11-20T00:00:00+00:00')
+    page, errors = live_page
+    stub = Stub(page, job_list=[protein_run(index) for index in range(501)])
+    page.goto(f'{live_page.base_url}{PANEL}')
+    count = page.locator('#pdc-analysis-count')
+    expect(count).to_contain_text('truncated to the first 500 pdc runs', timeout=30000)
+    assert [request[0] for request in stub.job_requests] == [1, 2, 3, 4, 5], stub.job_requests
     assert errors == [], errors
 
 
@@ -391,12 +577,27 @@ def test_a_v2_record_draws_every_metric_its_figures_and_the_overview(dashboard, 
     # tables keep only their own numbers.
     expect(stats.locator('.pds-fig', has_text='Radius of gyration')).to_contain_text('3.21')
     expect(stats.locator('.pds-fig', has_text='Largest cluster')).to_contain_text('141')
-    rdf_table = body.locator('.pds-sub', has_text='Radial distribution')
+    rdf_table = card(body, 'Radial distribution')
     expect(rdf_table.locator('tr', has_text='receptor COM → tail')).to_contain_text('0.96')
     expect(rdf_table.locator('tr', has_text='receptor COM → head')).to_contain_text('1.18')
-    expect(rdf_table).to_contain_text('strongest shell')
-    contacts_table = body.locator('.pds-sub', has_text='Contacts')
+    # The method is behind the title's info button now; its dynamic head-group and window text is the record's own.
+    rdf_tip = rdf_table.locator('.setting-tip')
+    assert rdf_tip.is_hidden()
+    rdf_table.get_by_role('button', name='About the radial distribution').hover()
+    expect(rdf_tip).to_be_visible()
+    expect(rdf_tip).to_contain_text('strongest shell')
+    expect(rdf_tip).to_contain_text('Head = S beads within the contact distance')
+    expect(rdf_tip).to_contain_text('Sampled from the last 100 ns')
+    page.mouse.move(0, 0)
+    expect(rdf_tip).to_be_hidden()
+    contacts_table = card(body, 'Contacts')
     expect(contacts_table.locator('tr', has_text='water – head')).to_contain_text('1842')
+    # The permanent hint paragraph is gone from both cards; the method lives in the button's tooltip.
+    expect(rdf_table.locator('p.pds-hint')).to_have_count(0)
+    expect(contacts_table.locator('p.pds-hint')).to_have_count(0)
+    contacts_table.get_by_role('button', name='About the contacts table').hover()
+    expect(contacts_table.locator('.setting-tip')).to_contain_text('not bonds and not hydrogen bonds')
+    page.mouse.move(0, 0)
     expect(body).to_contain_text('scientifically_validated: false')
 
     # Each per-metric PNG is fetched from the artifact route at the path the record's route gave.
@@ -427,6 +628,54 @@ def test_a_v2_record_draws_every_metric_its_figures_and_the_overview(dashboard, 
     assert errors == [], errors
 
 
+def test_the_table_info_tips_open_and_close(dashboard, live_page):
+    """Hover and keyboard focus show a table's method; a click pins it; Escape and an outside click close it."""
+    browser.seed_pdc_run(dashboard, JOB, created='2026-11-20T00:00:00+00:00')
+    page, errors = live_page
+    Stub(page, record=V2)
+    page.goto(f'{live_page.base_url}{PANEL}?run={JOB}')
+    body = page.locator('#pdc-analysis-body')
+    rdf_card = card(body, 'Radial distribution')
+    expect(rdf_card).to_have_count(1, timeout=30000)
+    button = rdf_card.get_by_role('button', name='About the radial distribution')
+    tip = rdf_card.locator('.setting-tip')
+    assert tip.is_hidden()
+
+    button.hover()
+    expect(tip).to_be_visible()
+    page.mouse.move(0, 0)
+    expect(tip).to_be_hidden()
+
+    button.focus()
+    expect(tip).to_be_visible()
+    page.keyboard.press('Escape')
+    expect(tip).to_be_hidden()
+
+    # A click pins the tip for touch; moving the pointer away leaves it open, Escape closes it.
+    button.click()
+    page.mouse.move(0, 0)
+    expect(tip).to_be_visible()
+    page.keyboard.press('Escape')
+    expect(tip).to_be_hidden()
+
+    button.click()
+    page.mouse.move(0, 0)
+    expect(tip).to_be_visible()
+    page.locator('#pdc-analysis-title').click()
+    expect(tip).to_be_hidden()
+
+    # Capped to the card: it neither overflows the three-column cell nor widens the page.
+    button.click()
+    page.mouse.move(0, 0)
+    expect(tip).to_be_visible()
+    tip_box, card_box = tip.bounding_box(), rdf_card.bounding_box()
+    assert tip_box and card_box, (tip_box, card_box)
+    assert tip_box['x'] >= card_box['x'] - 1, (tip_box, card_box)
+    assert tip_box['x'] + tip_box['width'] <= card_box['x'] + card_box['width'] + 1, (tip_box, card_box)
+    browser.assert_no_horizontal_scroll(page)
+    assert errors == [], errors
+
+
 def test_the_layout_separates_statistics_tables_and_figures(dashboard, live_page):
     """Statistics left of a narrower Options; the micelle graphs full width; three tables in a row; RDF + protein
     contacts in a row; the two protein-surface figures in a row; water contacts + trajectory overview in a row;
@@ -449,11 +698,11 @@ def test_the_layout_separates_statistics_tables_and_figures(dashboard, live_page
     expect(protein).to_have_count(1)
     options = page.locator('.pdc-analysis-top > .analysis-options')
     # Both statistics blocks sit left of the options; the protein block is one row below the micelle block. The
-    # options table itself is capped narrower than the right-hand column.
+    # options table itself is capped at 700 px -- narrower than the 794 px right-hand column at this window.
     assert_right_of(micelle, options)
     assert_right_of(protein, options)
     assert protein.bounding_box()['y'] >= micelle.bounding_box()['y'] + micelle.bounding_box()['height'] - 1
-    assert options.bounding_box()['width'] <= 621, options.bounding_box()
+    assert abs(options.bounding_box()['width'] - 700) <= 1, options.bounding_box()
 
     figure_rows = body.locator('.pdc-analysis-row.pdc-figure-row')
     expect(figure_rows).to_have_count(3)
@@ -612,11 +861,19 @@ def test_the_receptor_interaction_table_replaces_the_total_energy_terms(dashboar
     body = page.locator('#pdc-analysis-body')
     expect(body).to_contain_text('Receptor interaction energy', timeout=30000)
 
-    table = body.locator('.pds-sub', has_text='Receptor interaction energy')
+    table = card(body, 'Receptor interaction energy')
     expect(table.locator('tr', has_text='Receptor – detergent')).to_contain_text('-1929.3')
     expect(table.locator('tr', has_text='Receptor only')).to_contain_text('-5720.5')
     expect(table.locator('tr', has_text='Receptor – water')).to_contain_text('-6612.6')
-    expect(table).to_contain_text('not additive')
+    # The method and the not-additive caveat moved into the title's info button; the frame count is the record's own.
+    expect(table.locator('p.pds-hint')).to_have_count(0)
+    table.get_by_role('button', name='About the receptor interaction energy').hover()
+    tip = table.locator('.setting-tip')
+    expect(tip).to_be_visible()
+    expect(tip).to_contain_text('not additive')
+    expect(tip).to_contain_text('mean over 199 frames')
+    page.mouse.move(0, 0)
+    expect(tip).to_be_hidden()
     expect(table.get_by_role('button', name='Compute interaction energy')).to_have_count(0)
     # The whole-system energy table is gone; the receptor rows are the energy table now.
     expect(body.locator('.pds-sub', has_text='Energy terms')).to_have_count(0)
@@ -632,7 +889,7 @@ def test_a_v1_record_marks_the_new_metrics_not_measured(dashboard, live_page):
     expect(page.locator('#pdc-analysis-stats')).to_contain_text('Radius of gyration', timeout=30000)
     expect(body).to_contain_text('This record predates the new metrics')
     rdf_table = body.locator('.pds-sub', has_text='Radial distribution')
-    contacts_table = body.locator('.pds-sub', has_text='Contacts')
+    contacts_table = card(body, 'Contacts')
     expect(contacts_table.locator('tr', has_text='protein → tail')).to_contain_text('not measured')
     expect(contacts_table.locator('tr', has_text='water – head')).to_contain_text('not measured')
     expect(contacts_table.locator('tr', has_text='water – tail')).to_contain_text('not measured')
@@ -685,7 +942,7 @@ def test_a_record_with_no_protein_and_a_fallback_leg_says_both(dashboard, live_p
     expect(body).to_contain_text('This run has no protein', timeout=30000)
     expect(body).to_contain_text('fallback production leg')
     expect(body).to_contain_text('out-of-micelle removal off')
-    contacts_table = body.locator('.pds-sub', has_text='Contacts')
+    contacts_table = card(body, 'Contacts')
     expect(contacts_table.locator('tr', has_text='protein → head')).to_contain_text('not defined')
     expect(contacts_table.locator('tr', has_text='water – head')).to_contain_text('1842')
     assert errors == [], errors

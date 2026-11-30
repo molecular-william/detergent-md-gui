@@ -26,7 +26,7 @@ from . import progress as stage_progress
 from . import stage_settings
 
 VISIBLE_FIELDS = frozenset((
-    'id','label','detergent','molecule_name','molecule_id','method','profile',
+    'id','label','detergent','molecule_name','molecule_id','method','profile','protein',
     'status','stage','created','started_at','ended_at','error',
     'artifact_revision','run_type','execution_kind','trajectory_bytes',
 ))
@@ -435,6 +435,10 @@ def run_view(job, *, run_dir=None, manifest=None, ownership=None, busy=False, co
               if k not in HIDDEN_FIELDS and (not summary or k in VISIBLE_FIELDS)}
     result['metadata_warnings'] = []
     supplied_manifest = manifest or {}
+    # The record is the authority, but an older pdc record predates its own protein field while the manifest it wrote
+    # always names the structure: without the fallback a run the protein index can find would be listed as protein-free.
+    if not result.get('protein') and supplied_manifest.get('protein'):
+        result['protein'] = supplied_manifest['protein']
     # The job record is the authority for a run whose manifest is partial or predates `run_type`; the stage helpers
     # resolve an adapter by this field, and a view must not report a readable run as one with no run type.
     manifest = {**supplied_manifest, 'run_type': supplied_manifest.get('run_type') or job.get('run_type')}

@@ -10,6 +10,33 @@ state, what is next, what is open, and the measurements and incidents a reader h
 
 ## Current state (2026-11-24)
 
+- **PDC analysis improvements: equal figure rows, wider thresholds, run index, info tips, green dark mode
+  (2026-11-30).** The user's six requests landed as one slice; plan and review draft are
+  `docs/plans/2026-11-30-pdc-analysis-improvements.md` and
+  `docs/design/drafts/2026-11-30-pdc-analysis-improvements/index.html`.
+  **Figures:** every per-metric canvas is 10×6 in (1500×900 at 150 dpi), so all three figure rows are the same
+  height (794×480.4 in the live browser at 1700 px). `_note()` now reserves the bottom band centrally
+  (`rect=(0, 0.055, 1, 0.945)`; the rect is `[left,bottom,width,height]`), and the spatial panel titles wrap after
+  the mean distance. Old attempts keep their old-size PNGs until recomputed.
+  **Panel:** the thresholds box is 700 px with the 1fr split (decision B); Search / Protein / Detergent controls
+  and a status line sit beside the Run picker; the picker is grouped by protein basename and pages
+  `?run_type=pdc&limit=100` up to 500 runs with truncation disclosed. Micelle-only runs are **search-only**: not in
+  the default list, revealed by a matching search in a `Micelle-only · no protein` group, loadable with a
+  no-protein notice; a selected run hidden by filters keeps a transient `Selected run` option, so `?run=` and
+  `window.pdcSetRun` still work. The RDF/Contacts/Interaction hints are now accessible info buttons (hover, focus,
+  click-pin, Escape), and the PDC workflow labels/arrows/dot use theme ink/muted.
+  **Core:** `/api/jobs` summaries carry `protein` (job record, manifest fallback; micelle-only rows get no key), so
+  the live list reports 9 protein runs and 5 micelle-only of 14 pdc runs. Dark mode is forest green (`--bg
+  #0b1410`, `--ink #d5e8dd`, `--accent #1f7f4e`), running stays teal, completed green, red/amber unchanged; light
+  stays blue. See the plan for the contrast table.
+  Live: the dashboard was restarted when no run was active; a new `pdc-structure` attempt `0002-20261130` on
+  `OG_2ydo_130_libconf_500ns_1-5nm_gap_131312_rrf-2` completed in ~48 s and published all seven PNGs at 1500×900
+  (SASA 75.9 / 38.3 / 114.2 nm², selected OG99 2.45 nm/81% and OG102 2.48 nm/72%), and the live panel was checked
+  (green dark body `rgb(11, 20, 16)`, options 700 px, equal rows, info tip, micelle-only search/load). The attempt's
+  code version is `4045123-dirty`; later attempts use the committed code.
+  Checks: full fast tier **3,244 passed / 1 xfailed**; full browser tier **442 passed**; PDC browser **19 passed**;
+  theme browser **1 passed**; core fast **2,047 passed** (lane); ruff clean. No active run at restart.
+
 - **PDC analysis: the protein's surface and two representative detergents (2026-11-27).** `pdc-structure` schema 3
   adds two figures to the existing attempt, no new kind and no trajectory re-read. **Protein SASA**: Shrake–Rupley
   over all protein + detergent CG beads (probe 0.191 nm, 1000 points) with the protein's own Martini 3 bead types
