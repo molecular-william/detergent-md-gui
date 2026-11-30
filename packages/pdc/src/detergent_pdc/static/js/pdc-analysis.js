@@ -247,7 +247,7 @@ function csvText(body, overview, interaction) {
   }
   for (const group of body.contacts?.groups || []) {
     const pair = `${group.first}_${group.second}`;
-    add('contacts', `${pair}_mean`, group.mean, 'beads');
+    add('contacts', `${pair}_mean`, group.mean, group.unit || 'beads');
     add('contacts', `${pair}_sem`, group.sem, 'beads');
     add('contacts', `${pair}_cutoff`, group.cutoff_nm, 'nm');
     (group.series?.time_ns || []).forEach((time, index) =>
@@ -805,28 +805,32 @@ export function createPdcAnalysis() {
     const groups = Array.isArray(contacts.groups) ? contacts.groups : [];
     const byGroup = new Map(groups.map(group => [`${group.first}/${group.second}`, group]));
     const noProtein = body.protein_present === false;
-    sub.append(subHead('Contacts', [['bead contacts · pair counts', 'kind'], ['not hydrogen bonds', 'gmx']],
-      infoTip('the contacts table', 'Bead pairs within the cutoff, minimum image. These are contacts, not bonds and '
-        + 'not hydrogen bonds; the water numbers count Martini W beads near the head or tail, not an all-atom '
-        + 'hydration number.')));
+    sub.append(subHead('Contacts', [['contacts · molecules or bead pairs', 'kind'],
+      ['not hydrogen bonds', 'gmx']],
+      infoTip('the contacts table', 'The two protein rows count detergents: a molecule is in contact when its '
+        + 'head-group centre of mass (head row) or its edge-most tail bead (tail row) is within the cutoff of a '
+        + 'protein bead, so a group with more beads is not reported as busier. The water rows count bead pairs, and '
+        + 'a W bead stands for several waters. These are contacts, not bonds and not hydrogen bonds.')));
     const rows = CONTACT_GROUPS.map(pair => {
       const group = byGroup.get(pair.join('/'));
       const protein = pair[0] === 'protein';
       // A group the run cannot measure keeps its row with a null mean -- never a zero -- so the state is read
       // from the number, not from the row's presence.
       const measured = Boolean(group) && number(group.mean) !== null;
+      // A record this old states no unit; every group it carried was a bead-pair count.
+      const unit = group?.unit || 'beads';
       return [[pairLabel(pair), false],
               [measured ? fixed(group.cutoff_nm, 2) : '—', true],
-              [measured ? `${fixed(group.mean, 0)} ± ${fixed(group.sem, 1)}`
+              [measured ? `${fixed(group.mean, 0)} ± ${fixed(group.sem, 1)} ${cell(unit)}`
                 : (protein && noProtein ? 'not defined' : 'not measured'), true]];
     });
     if (!groups.length && contacts && number(contacts.mean) !== null) {
       // The v1 record keeps one pooled protein–detergent count; it is shown as what it is, not as a group.
       rows.push([['protein – all detergent (pooled)', false],
                  [fixed(contacts.cutoff_nm, 2), true],
-                 [`${fixed(contacts.mean, 0)} ± ${fixed(contacts.sem, 1)}`, true]]);
+                 [`${fixed(contacts.mean, 0)} ± ${fixed(contacts.sem, 1)} beads`, true]]);
     }
-    sub.append(table([['Group', false], ['Cutoff (nm)', true], ['Mean ± SEM (beads)', true]], rows));
+    sub.append(table([['Group', false], ['Cutoff (nm)', true], ['Mean ± SEM', true]], rows));
     return sub;
   }
 

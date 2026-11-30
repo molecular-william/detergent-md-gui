@@ -341,7 +341,7 @@ def _fake_gmx(monkeypatch):
     return calls
 
 
-def test_the_contact_groups_run_one_mindist_per_available_group_with_its_own_cutoff(tmp_path, monkeypatch):
+def test_the_water_groups_run_one_mindist_each_and_the_protein_rows_stay_unmeasured(tmp_path, monkeypatch):
     criterion = {'protein_present': True, 'detergent_residue': 'NG', 'tail_beads': ['T1']}
     plan = structure.contact_group_plan(criterion, head_present=True, water_present=True)
     thresholds = {'rdf_bin_nm': 0.05, 'rdf_rmax_nm': 2.0, 'contact_nm': 0.7, 'water_cutoff_nm': 0.5}
@@ -353,11 +353,14 @@ def test_the_contact_groups_run_one_mindist_per_available_group_with_its_own_cut
 
     assert [(group['first'], group['second']) for group in groups] == [
         ('protein', 'head'), ('protein', 'tail'), ('water', 'head'), ('water', 'tail')]
-    assert all(group['mean'] == 3.0 and group['sem'] == 1.0 for group in groups)
+    # A molecule count has no `gmx mindist` form, so a protein row without the producer's pass is not measured.
+    assert [group['mean'] for group in groups] == [None, None, 3.0, 3.0]
+    assert [group['sem'] for group in groups] == [None, None, 1.0, 1.0]
     assert [group['cutoff_nm'] for group in groups] == [0.7, 0.7, 0.5, 0.5]
+    assert [group['unit'] for group in groups] == ['molecules', 'molecules', 'bead pairs', 'bead pairs']
     mindists = [call for call in calls if call['arguments'][0] == 'mindist']
-    assert len(mindists) == 4
-    assert [call['arguments'][call['arguments'].index('-d') + 1] for call in mindists] == ['0.7', '0.7', '0.5', '0.5']
+    assert len(mindists) == 2
+    assert [call['arguments'][call['arguments'].index('-d') + 1] for call in mindists] == ['0.5', '0.5']
     # Each call names its otherwise-default distance output, and the producer removes it so only the contact XVG is
     # published -- not `mindist.xvg` with one GROMACS `#mindist.xvg.N#` backup per group.
     assert all(call['arguments'][call['arguments'].index('-o') + 1] == structure.MINDIST_DISTANCE
@@ -369,7 +372,7 @@ def test_the_contact_groups_run_one_mindist_per_available_group_with_its_own_cut
     assert not list(tmp_path.glob('#mindist*')), 'no GROMACS backup of the default output is left behind'
     # The selections are staged once; each mindist answers its two prompts with group numbers.
     assert len([call for call in calls if call['arguments'][0] == 'select']) == 1
-    assert mindists[0]['stdin'] == '0\n1\n' and mindists[2]['stdin'] == '3\n1\n'
+    assert mindists[0]['stdin'] == '0\n1\n' and mindists[1]['stdin'] == '0\n2\n'
 
 
 def test_a_periodic_contact_count_matches_a_brute_force_minimum_image_count():
@@ -389,8 +392,42 @@ def test_a_periodic_contact_count_matches_a_brute_force_minimum_image_count():
     assert structure.periodic_contact_counts(np.empty((0, 3)), second, box, 0.2) == 0
 
 
-def test_the_water_groups_use_the_measured_series_and_only_the_protein_groups_run_gmx(tmp_path, monkeypatch):
-    """The measured water counts are the group entries; GROMACS is not asked for them again."""
+def test_the_cell_conversion_scales_lengths_only_and_keeps_the_angles_in_degrees():
+    """A whole-array division turns 90 degrees into 9 and reads an orthorhombic box as triclinic."""
+    cell = structure._cell_nm([165.25, 165.25, 126.37, 90.0, 90.0, 90.0])
+
+    assert np.allclose(cell[:3], [16.525, 16.525, 12.637])
+    assert np.allclose(cell[3:], 90.0)
+
+
+def test_molecule_contacts_count_molecules_not_their_beads():
+    """The head row counts a molecule once by its head-group COM; the tail row counts its one edge bead."""
+    cell = np.array([2.0, 2.0, 2.0])
+    protein = np.array([[0.0, 0.0, 0.0]])
+    positions = np.array([
+        [0.30, 0.0, 0.0], [0.40, 0.0, 0.0],    # molecule 1 head: COM 0.35 nm
+        [1.80, 0.0, 0.0], [1.90, 0.0, 0.0],    # molecule 2 head: COM 1.85 nm, 0.15 nm across the face
+        [1.00, 0.0, 0.0], [1.10, 0.0, 0.0],    # molecule 3 head: COM 1.05 nm
+        [0.20, 0.0, 0.0],                      # molecule 1 edge tail bead
+        [1.85, 0.0, 0.0],                      # molecule 2 edge tail bead, 0.15 nm across the face
+        [1.00, 0.0, 0.0],                      # molecule 3 edge tail bead
+    ])
+    heads = [np.array([0, 1]), np.array([2, 3]), np.array([4, 5])]
+    tails = [np.array([6]), np.array([7]), np.array([8])]
+
+    # Two of the three molecules are within 0.4 nm, on either side of the box face; the third is not.
+    assert structure.molecule_contacts(heads, positions, protein, cell, 0.4, centre_of_mass=True) == 2
+    assert structure.molecule_contacts(tails, positions, protein, cell, 0.4, centre_of_mass=False) == 2
+    assert structure.molecule_contacts(heads, positions, protein, cell, 0.01, centre_of_mass=True) == 0
+    assert structure.molecule_contacts([], positions, protein, cell, 0.4, centre_of_mass=True) == 0
+    # A triclinic cell keeps the same answer through the distance array that the protein surface uses for it.
+    assert structure.molecule_contacts(heads, positions, protein,
+                                       np.array([2.0, 2.0, 2.0, 90.0, 90.0, 90.0]), 0.4,
+                                       centre_of_mass=True, orthorhombic=False) == 2
+
+
+def test_the_water_groups_use_the_measured_series_and_the_protein_rows_never_fall_back(tmp_path, monkeypatch):
+    """The measured counts are the group entries; GROMACS is not asked for them again."""
     criterion = {'protein_present': True, 'detergent_residue': 'NG', 'tail_beads': ['T1']}
     plan = structure.contact_group_plan(criterion, head_present=True, water_present=True)
     thresholds = {'rdf_bin_nm': 0.05, 'rdf_rmax_nm': 2.0, 'contact_nm': 0.7, 'water_cutoff_nm': 0.5}
@@ -403,7 +440,9 @@ def test_the_water_groups_use_the_measured_series_and_only_the_protein_groups_ru
         water_series={('water', 'head'): [10, 20], ('water', 'tail'): [1, 2]}, water_times=[0.0, 10.0])
 
     mindists = [call for call in calls if call['arguments'][0] == 'mindist']
-    assert [call['step'] for call in mindists] == ['gmx mindist (protein–head)', 'gmx mindist (protein–tail)']
+    assert mindists == [], 'a molecule count is not a bead-pair count, so mindist cannot answer a protein row'
+    protein = [group for group in groups if group['first'] == 'protein']
+    assert [group['mean'] for group in protein] == [None, None]
     water = {(group['first'], group['second']): group for group in groups if group['first'] == 'water'}
     assert water[('water', 'head')]['mean'] == 15.0
     assert water[('water', 'head')]['series'] == {'time_ns': [0.0, 10.0], 'contacts': [10.0, 20.0]}
@@ -451,14 +490,15 @@ def test_the_rdf_entries_include_protein_tail_and_use_the_payload_interval(tmp_p
 
 def test_the_protein_contact_groups_use_the_sample_series_without_gmx(tmp_path):
     plan = [{'first': 'protein', 'second': 'head', 'cutoff_key': 'contact_nm', 'available': True,
-             'definition': 'protein bead–head bead pairs', 'first_selection': 'protein',
-             'second_selection': 'head'}]
+             'unit': 'molecules', 'definition': 'detergents whose head-group centre of mass is in contact',
+             'first_selection': 'protein', 'second_selection': 'head'}]
     groups = structure._contact_groups(
         tmp_path, 'gmx', [], 'run.tpr', plan, {'contact_nm': 0.6, 'water_cutoff_nm': 0.6},
         protein_series={('protein', 'head'): [1, 3]}, protein_times=[0.0, 0.025])
 
     assert groups[0]['mean'] == 2.0
-    assert groups[0]['tool'].startswith('producer periodic KD-tree')
+    assert groups[0]['tool'] == 'producer periodic KD-tree (one point per molecule)'
+    assert groups[0]['unit'] == 'molecules'
     pooled = structure._contacts(tmp_path, 'gmx', [], 'run.tpr', 'NG', 0.6,
                                  protein_series={('protein', 'detergent'): [2, 4]},
                                  protein_times=[0.0, 0.025])

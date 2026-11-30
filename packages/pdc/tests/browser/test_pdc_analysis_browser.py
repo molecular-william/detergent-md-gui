@@ -12,6 +12,7 @@ found through `GET /api/jobs/<id>/analyses?view=summary` and read through the sa
 from __future__ import annotations
 
 import base64
+import copy
 import re
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -628,6 +629,27 @@ def test_a_v2_record_draws_every_metric_its_figures_and_the_overview(dashboard, 
     banned = [word for word in ('verdict', 'mild', 'harsh', 'trend', 'slope')
               if re.search(rf'\b{word}\b', words, re.IGNORECASE)]
     assert not banned, f'the panel states a conclusion: {banned}'
+    assert errors == [], errors
+
+
+def test_a_record_that_names_its_units_states_molecules_for_the_protein_rows(dashboard, live_page):
+    """The two protein rows count detergents; only the water rows are bead-pair counts, and each row says its own."""
+    browser.seed_pdc_run(dashboard, JOB, created='2026-11-20T00:00:00+00:00')
+    page, errors = live_page
+    record = copy.deepcopy(V2)
+    record['contacts']['groups'] = [
+        {**group, 'unit': 'molecules' if group['first'] == 'protein' else 'bead pairs'}
+        for group in V2['contacts']['groups']]
+    Stub(page, record=record, tasks=[overview_task()], overview_data=OVERVIEW)
+    page.goto(f'{live_page.base_url}{PANEL}?run={JOB}')
+    body = page.locator('#pdc-analysis-body')
+    expect(page.locator('#pdc-analysis-stats')).to_contain_text('Radius of gyration', timeout=30000)
+
+    contacts_table = card(body, 'Contacts')
+    expect(contacts_table.locator('tr', has_text='protein → head')).to_contain_text('molecules')
+    expect(contacts_table.locator('tr', has_text='water – head')).to_contain_text('bead pairs')
+    # An older record states no unit; its groups were bead counts, so the table keeps saying beads.
+    assert 'beads' in V2['contacts']['groups'][0].get('unit', 'beads')
     assert errors == [], errors
 
 

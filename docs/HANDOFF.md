@@ -10,6 +10,26 @@ state, what is next, what is open, and the measurements and incidents a reader h
 
 ## Current state (2026-11-24)
 
+- **pdc-structure protein contacts: molecules, one point per molecule (2026-11-30).** The user's request, after the
+  DDM record showed protein–head 729.9 ± 63.2 beating protein–tail 345.1 ± 29.8: those rows were **bead-pair** counts,
+  and DDM has eight head beads to three tail beads, so the head side won on bead count before any chemistry entered.
+  The two protein rows now count **detergents**: a molecule is in contact when its head-group centre of mass (head
+  row) or its edge-most tail bead (tail row; the tail-group centre of mass when the run's model names no edge bead)
+  is within `contact_nm` of any protein bead, minimum image. The user chose those two points (the RDF rows' points)
+  and the run's 0.6 nm cutoff. `gmx mindist -on` no longer answers either protein row — it counts pairs — so the
+  producer's MDAnalysis pass measures them for an orthorhombic *or* triclinic cell (`molecule_contacts`, the distance
+  array for triclinic). The water rows and the pooled v1 count stay bead-pair counts, and every group entry carries
+  `unit` (`molecules` / `bead pairs`); the panel prints it on each row and falls back to `beads` for old records.
+  Live on `DDM_2ydo_192_libconf_500ns-5` attempt `0007-20261130` (payload `contact_nm: 0.6`, code `d6d9825-dirty`,
+  **64.6 s**): protein–head **27.60 ± 2.16 molecules**, protein–tail **30.88 ± 2.48 molecules** — the tail now leads —
+  water 5219.7/458.0 and pooled 1075.1 unchanged, and no `gmx mindist` ran for the protein rows. The live check
+  caught a bug the unit tests could not: dividing the whole `dimensions` array by 10 sent 90° to 9°, so the box read
+  as triclinic and the distance array used a nonsense cell — attempt `0006-20261130` reported 139.8/139.7 in
+  **395 s**. `_cell_nm` scales the lengths only and a unit test pins it; `0006` stays in history as the pre-fix
+  attempt.
+  Checks: pdc-structure unit **34 passed**; pdc fast area **896 passed / 1 xfailed**; pdc analysis + Run view
+  browser **23 passed**; ruff clean; full fast tier at the gate.
+
 - **pdc-structure RDF: only the receptor's two rows (2026-11-30).** The user's request: remove the
   `head COM – head COM` and `tail (TAIL1) – tail (TAIL1)` curves. `rdf_pairs` now states only `protein→head` and
   `protein→tail`; both use `-ref "com of <protein> pbc"` and report the strongest shell. The `-excl` (tail–tail) and

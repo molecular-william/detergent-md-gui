@@ -612,19 +612,70 @@ def periodic_contact_counts(first, second, box, cutoff_nm):
     return int(np.count_nonzero(np.einsum('ij,ij->i', difference, difference) <= cutoff_nm ** 2))
 
 
+def _cell_nm(dimensions):
+    """MDAnalysis' Å lengths and degree angles as an all-nm cell: only the lengths are scaled.
+
+    Scaling the whole six-value `dimensions` array turns a 90 degree angle into 9, which reads as a triclinic box
+    and sends the distance array a nonsense cell; that mistake produced 140 molecule contacts where the answer was 1.
+    """
+    cell = np.array(dimensions, dtype=float)
+    cell[:3] /= 10.0
+    return cell
+
+
+def _nearest_protein_distance(points, protein, cell, orthorhombic):
+    """Distance from each point to the nearest protein bead, minimum image, in nm.
+
+    An orthorhombic cell uses a periodic KD-tree; a triclinic one falls back to MDAnalysis' own distance array,
+    which is the pass the protein surface already uses for that cell.
+    """
+    points = np.asarray(points, dtype=float)
+    protein = np.asarray(protein, dtype=float)
+    if len(points) == 0 or len(protein) == 0:
+        return np.full(len(points), np.inf)
+    if orthorhombic:
+        cell = np.asarray(cell, dtype=float)
+        return cKDTree(np.mod(protein, cell[:3]), boxsize=cell[:3]).query(
+            np.mod(points, cell[:3]), k=1)[0]
+    from MDAnalysis.lib.distances import distance_array
+    return distance_array(points, protein, box=cell).min(axis=1)
+
+
+def molecule_contacts(groups, positions, protein, cell, cutoff_nm, *, centre_of_mass, orthorhombic=True):
+    """How many molecules are in contact: their one representative point is within `cutoff_nm` of a protein bead.
+
+    `groups` are per-molecule atom-index groups. With `centre_of_mass` the point is the group's centre of mass (a
+    head group); otherwise the group is one bead (the edge-most tail bead) and its position is the point. Counting
+    molecules rather than bead pairs keeps two groups of different bead count comparable: DDM has eight head beads
+    and three tail beads, and a pair count would report the head group as busier before any chemistry entered.
+    """
+    if not groups:
+        return 0
+    coordinates = np.asarray(positions, dtype=float)
+    if centre_of_mass:
+        points = np.array([coordinates[group].mean(axis=0) for group in groups])
+    else:
+        points = np.array([coordinates[int(group[0])] for group in groups])
+    distances = _nearest_protein_distance(points, protein, cell, orthorhombic)
+    return int(np.count_nonzero(distances <= cutoff_nm))
+
+
 #: The four contact groups the report states, in the order the panel reads them. `first`/`second` are the labels the
-#: report and the panel use; the cutoff is a thresholds key, never a literal, because the payload can move it.
+#: report and the panel use; the cutoff is a thresholds key, never a literal, because the payload can move it. The
+#: two protein rows count detergents (one point per molecule, the same points the RDF rows sample); the water rows
+#: stay bead-pair counts, because a W bead stands for several waters and the two sides are not one molecule each.
 CONTACT_GROUPS = (
-    ('protein', 'head', 'contact_nm',
-     'protein bead–head bead pairs within the cutoff, minimum image (one contact per bead pair); '
+    ('protein', 'head', 'contact_nm', 'molecules',
+     'detergents whose head-group centre of mass is within the cutoff of any protein bead, minimum image '
+     '(one contact per molecule); not hydrogen bonds'),
+    ('protein', 'tail', 'contact_nm', 'molecules',
+     'detergents whose edge-most tail bead is within the cutoff of any protein bead, minimum image '
+     '(one contact per molecule; the tail-group centre of mass when the run names no edge bead); '
      'not hydrogen bonds'),
-    ('protein', 'tail', 'contact_nm',
-     'protein bead–tail bead pairs within the cutoff, minimum image (one contact per bead pair); '
-     'not hydrogen bonds'),
-    ('water', 'head', 'water_cutoff_nm',
+    ('water', 'head', 'water_cutoff_nm', 'bead pairs',
      'W beads within the cutoff of a head bead, minimum image (one contact per bead pair); a bead '
      'coordination count, not an all-atom hydration number, and not hydrogen bonds'),
-    ('water', 'tail', 'water_cutoff_nm',
+    ('water', 'tail', 'water_cutoff_nm', 'bead pairs',
      'W beads within the cutoff of a tail bead, minimum image (one contact per bead pair); a bead '
      'coordination count, not an all-atom hydration number, and not hydrogen bonds'),
 )
@@ -632,14 +683,17 @@ CONTACT_GROUPS = (
 
 # --------------------------------------------------------------------------------------------- the MDAnalysis pass
 
-def _measure(work, structure, trajectory, criterion, contact_nm, water_cutoff_nm, *,
+def _measure(work, structure, trajectory, criterion, contact_nm, water_cutoff_nm, *, edge_tail=None,
              protein_models=(), detergent_bead_types=None):
     """Aggregation, the gyration tensor, the water contacts, the protein surface and the bound detergent positions.
 
     The sample is opened through symlinks in a temporary directory: MDAnalysis writes its `*_offsets.npz` cache
     beside the file it is given, and every file this producer leaves in `work` is published as the attempt's output.
-    The protein–detergent and water contact counts are all taken in this one pass with the periodic KD-tree when
-    the box is orthorhombic; `gmx mindist` reads the sample again only for a triclinic box.
+    The protein contacts are per-molecule counts in this one pass -- a detergent is in contact when its head-group
+    centre of mass, or its edge-most tail bead, is within the cutoff of any protein bead -- and the water contacts
+    are bead-pair counts from the same pass. The pooled protein–detergent count stays a bead-pair count for the v1
+    contract and is measured here too when the box is orthorhombic; `gmx mindist` reads the sample again only for a
+    triclinic box's pooled count.
 
     The new measurements join the same pass. The detergent coordinates are left as the clustered sample wrote them
     and the protein is translated, as one rigid body, to the image beside the micelle; the surface is then computed
@@ -686,6 +740,13 @@ def _measure(work, structure, trajectory, criterion, contact_nm, water_cutoff_nm
         tail_atoms = np.concatenate(tail_groups) if tail_groups else np.array([], dtype=int)
         head_beads = int(len(head_atoms))
         molecule_starts = np.cumsum([0] + [len(group) for group in molecules])[:-1]
+        # The two contact points, one per molecule: the head-group centre of mass, and the edge-most tail bead the
+        # run's model names. A model that names no edge bead (or a tail bead the run's own tail list lacks) keeps
+        # the tail group's centre of mass instead -- a stated fallback, not a guessed bead.
+        atom_names = np.asarray([str(name).strip() for name in universe.atoms.names])
+        tail_points = ([[int(index) for index in group if atom_names[index] == edge_tail]
+                        for group in tail_groups] if edge_tail else [])
+        tail_is_edge = bool(tail_points) and all(len(points) == 1 for points in tail_points)
 
         # --- the protein's bead model and the detergent's, for the surface; each is a state, never a guessed number.
         protein_names = [str(universe.atoms[int(index)].name).strip() for index in protein]
@@ -770,12 +831,14 @@ def _measure(work, structure, trajectory, criterion, contact_nm, water_cutoff_nm
         for _step in universe.trajectory:
             frames += 1
             positions = universe.atoms.positions / 10.0
-            box = np.asarray(universe.dimensions[:3], dtype=float) / 10.0
+            cell = _cell_nm(universe.dimensions)
+            box = cell[:3]
             if box_nm is None:
                 box_nm = box
-                # `cKDTree` has a rectangular `boxsize` only; a triclinic box keeps the GROMACS path, which is
-                # why the water contacts are optional in this record.
-                orthorhombic = bool(np.allclose(np.asarray(universe.dimensions, dtype=float)[3:], 90.0))
+                # `cKDTree` has a rectangular `boxsize` only; a triclinic box keeps the GROMACS path for the water
+                # contacts, which is why those are optional in this record. The protein rows count molecules, which
+                # the distance array measures for either cell, and the pooled pair count keeps GROMACS there.
+                orthorhombic = bool(np.allclose(cell[3:], 90.0))
                 if orthorhombic and len(water_atoms):
                     water_contacts = {}
                     if len(head_atoms):
@@ -784,12 +847,17 @@ def _measure(work, structure, trajectory, criterion, contact_nm, water_cutoff_nm
                         water_contacts[('water', 'tail')] = []
                     if not water_contacts:
                         water_contacts = None
-                if orthorhombic and criterion['protein_present'] and len(protein):
-                    protein_contacts = {('protein', 'detergent'): []}
+                if criterion['protein_present'] and len(protein):
+                    if orthorhombic:
+                        protein_contacts = {('protein', 'detergent'): []}
+                    else:
+                        protein_contacts = {}
                     if len(head_atoms):
                         protein_contacts[('protein', 'head')] = []
                     if len(tail_atoms):
                         protein_contacts[('protein', 'tail')] = []
+                    if not protein_contacts:
+                        protein_contacts = None
             if water_contacts is not None:
                 wrapped = np.mod(positions, box)
                 if ('water', 'head') in water_contacts:
@@ -799,14 +867,18 @@ def _measure(work, structure, trajectory, criterion, contact_nm, water_cutoff_nm
                     water_contacts[('water', 'tail')].append(
                         periodic_contact_counts(wrapped[tail_atoms], wrapped[water_atoms], box, water_cutoff_nm))
             if protein_contacts is not None:
-                wrapped = np.mod(positions, box)
                 if ('protein', 'head') in protein_contacts:
                     protein_contacts[('protein', 'head')].append(
-                        periodic_contact_counts(wrapped[protein], wrapped[head_atoms], box, contact_nm))
+                        molecule_contacts(head_groups, positions, positions[protein], cell, contact_nm,
+                                          centre_of_mass=True, orthorhombic=orthorhombic))
                 if ('protein', 'tail') in protein_contacts:
                     protein_contacts[('protein', 'tail')].append(
-                        periodic_contact_counts(wrapped[protein], wrapped[tail_atoms], box, contact_nm))
-                protein_contacts[('protein', 'detergent')].append(
+                        molecule_contacts(tail_points if tail_is_edge else tail_groups, positions,
+                                          positions[protein], cell, contact_nm,
+                                          centre_of_mass=not tail_is_edge, orthorhombic=orthorhombic))
+                if ('protein', 'detergent') in protein_contacts:
+                    wrapped = np.mod(positions, box)
+                    protein_contacts[('protein', 'detergent')].append(
                     periodic_contact_counts(wrapped[protein], wrapped[cloud], box, contact_nm))
             if water_contacts is not None or protein_contacts is not None:
                 contact_times_ns.append(round(float(_step.time) / 1000.0, 4))
@@ -1008,7 +1080,7 @@ def draw_rdf_figure(path, rdf, thresholds, frames, window=None):
     figure.savefig(path, dpi=150)
 
 
-def draw_contact_figure(path, groups, first, title, frames):
+def draw_contact_figure(path, groups, first, title, frames, unit='bead pairs'):
     """One contact figure: the per-frame counts of the two groups whose first selection is `first`."""
     figure = _figure((10, 6))
     axis = figure.subplots()
@@ -1021,15 +1093,16 @@ def draw_contact_figure(path, groups, first, title, frames):
         axis.plot(series['time_ns'], series['contacts'], color=colour, linewidth=1.0, label=label)
         plotted += 1
     cutoff = next((entry['cutoff_nm'] for entry in groups if entry['first'] == first), None)
+    ylabel = 'detergents in contact' if unit == 'molecules' else f'contacts ({unit})'
     if plotted:
-        axis.set(xlabel='time (ns)', ylabel='contacts (bead pairs)',
-                 title=f'{title} · cutoff {cutoff:g} nm')
+        axis.set(xlabel='time (ns)', ylabel=ylabel, title=f'{title} · cutoff {cutoff:g} nm')
         axis.legend(frameon=False)
     else:
         axis.text(.5, .5, 'not measured for this run', ha='center', va='center', transform=axis.transAxes)
         axis.set(title=title)
     axis.grid(alpha=.18)
-    _note(figure, f'{frames} sampled frames · minimum image, one contact per bead pair · not hydrogen bonds')
+    per = 'one contact per molecule' if unit == 'molecules' else 'one contact per bead pair'
+    _note(figure, f'{frames} sampled frames · minimum image, {per} · not hydrogen bonds')
     figure.savefig(path, dpi=150)
 
 
@@ -1200,8 +1273,10 @@ def write_figures(work, *, rdf, contact_groups, shape, aggregation, thresholds, 
     work = Path(work)
     draw_rdf_figure(work / FIGURES[0], rdf, thresholds, rdf_frames if rdf_frames is not None else frames,
                     rdf_window)
-    draw_contact_figure(work / FIGURES[1], contact_groups, 'protein', 'Protein–detergent contacts', frames)
-    draw_contact_figure(work / FIGURES[2], contact_groups, 'water', 'Water-bead contacts', frames)
+    draw_contact_figure(work / FIGURES[1], contact_groups, 'protein', 'Protein–detergent contacts', frames,
+                        unit='molecules')
+    draw_contact_figure(work / FIGURES[2], contact_groups, 'water', 'Water-bead contacts', frames,
+                        unit='bead pairs')
     draw_shape_figure(work / FIGURES[3], shape, frames)
     draw_aggregation_figure(work / FIGURES[4], aggregation, frames)
     draw_sasa_figure(work / FIGURES[5], sasa, frames)
@@ -1238,14 +1313,17 @@ def build_report(*, leg, sampling, thresholds, micelle, shape, aggregation, rdf,
         'commands': commands,
         'method': ("one production leg: MDAnalysis' XTC random-access reader wrote a whole-leg sample for the "
                    'shape, contacts and aggregation numbers, and a second final-window sample for the radial '
-                   'distributions; gmx gyrate (Rg) and the bead-contact pair counts read the whole-leg file, gmx rdf '
-                   'reads the final-window file. The two '
+                   'distributions, and the protein contacts and the water bead counts; gmx gyrate (Rg), the gyration '
+                   'tensor and the aggregation numbers read the whole-leg file, gmx rdf reads the final-window file. '
+                   'The two '
                    "protein RDF rows use the receptor's centre of mass as one reference point and report the "
                    'strongest shell; the head row samples the head-group centre of mass and the tail row the '
                    'edge-most tail bead. '
-                   'The protein '
-                   'groups are gmx mindist -on; the water groups are the same pair counts from a periodic KD-tree '
-                   'over the sample, with gmx mindist as the fallback for a triclinic box. The '
+                   'The two protein contact rows count detergents, one point per molecule: a detergent is in '
+                   'contact when its head-group centre of mass (head row) or its edge-most tail bead (tail row) is '
+                   'within the cutoff of any protein bead. The water rows are bead-pair counts from the same '
+                   'periodic KD-tree pass, with gmx mindist as the fallback for a triclinic box; the pooled '
+                   'protein–detergent count stays a bead-pair count. The '
                    "micelle membership is the run's own criterion (pdc_assessment.assess_micelle: tail beads "
                    'within the contact distance, largest connected cluster); the gyration tensor and its shape '
                    "numbers are the producer's own (numpy eigvalsh: b = λ1 - (λ2 + λ3)/2, "
@@ -1345,12 +1423,12 @@ def contact_group_plan(criterion, head_present, water_present):
     head = _head_selection(residue, tails)
     tail = _tail_selection(residue, tails)
     plan = []
-    for first, second, cutoff_key, definition in CONTACT_GROUPS:
+    for first, second, cutoff_key, unit, definition in CONTACT_GROUPS:
         first_selection = _protein_selection(residue) if first == 'protein' else _water_selection()
         second_selection = head if second == 'head' else tail
         available = (water_present if first == 'water' else criterion['protein_present']) \
             and (head_present if second == 'head' else bool(tails))
-        plan.append({'first': first, 'second': second, 'cutoff_key': cutoff_key,
+        plan.append({'first': first, 'second': second, 'cutoff_key': cutoff_key, 'unit': unit,
                      'first_selection': first_selection, 'second_selection': second_selection,
                      'available': available, 'definition': definition})
     return plan
@@ -1358,13 +1436,14 @@ def contact_group_plan(criterion, head_present, water_present):
 
 def _contact_groups(work, gmx, commands, structure, plan, thresholds, *, protein_series=None,
                     protein_times=None, water_series=None, water_times=None):
-    """Protein–head/tail and water–head/tail bead contacts, per frame.
+    """The four contact rows, per frame.
 
-    All four groups come from the producer's periodic KD-tree pass over the sampled frames when the box is
-    orthorhombic (`_measure`); the protein groups were the remaining `gmx mindist` calls. A triclinic box, or a
-    sample this pass did not measure, keeps the GROMACS path for those groups, then `gmx mindist -on` is asked for
-    one group pair at a time (`-ng 1`). The groups a run cannot measure are reported with null numbers rather than
-    dropped, so the panel's four rows are stable.
+    The two protein rows are molecule counts the producer's MDAnalysis pass measured (head-group centre of mass and
+    edge-most tail bead; `molecules`), and they have no GROMACS fallback: `gmx mindist -on` counts bead pairs, which
+    is not the number those rows report. The water rows are bead-pair counts from the same pass when the box is
+    orthorhombic, and a triclinic box, or a sample this pass did not measure, keeps `gmx mindist -on` for them (one
+    group pair at a time, `-ng 1`). A group a run cannot measure is reported with null numbers rather than dropped,
+    so the panel's four rows are stable.
     """
     available = [group for group in plan if group['available']]
     measured = {}
@@ -1375,6 +1454,8 @@ def _contact_groups(work, gmx, commands, structure, plan, thresholds, *, protein
         times = protein_times if group['first'] == 'protein' else water_times
         if series is not None and key in series and times is not None and len(times) == len(series[key]):
             from_sample.append(group)
+        elif group['first'] == 'protein':
+            continue  # a molecule count has no `gmx mindist` form; the row stays unmeasured
         else:
             from_gmx.append(group)
     for group in from_sample:
@@ -1384,7 +1465,9 @@ def _contact_groups(work, gmx, commands, structure, plan, thresholds, *, protein
         times = protein_times if group['first'] == 'protein' else water_times
         summary = block_summary(series[key])
         measured[key] = {'first': group['first'], 'second': group['second'], 'cutoff_nm': float(cutoff),
-                         'tool': 'producer periodic KD-tree (same pair definition as gmx mindist -on)',
+                         'tool': ('producer periodic KD-tree (one point per molecule)' if group['first'] == 'protein'
+                                  else 'producer periodic KD-tree (same pair definition as gmx mindist -on)'),
+                         'unit': group['unit'],
                          'mean': round(summary['mean'], 3), 'sem': round(summary['stderr'], 3),
                          'series': {'time_ns': [round(float(value), 4) for value in times],
                                     'contacts': [round(float(value), 3) for value in series[key]]},
@@ -1414,11 +1497,13 @@ def _contact_groups(work, gmx, commands, structure, plan, thresholds, *, protein
             (work / MINDIST_DISTRIBUTION).unlink(missing_ok=True)
             entry = _contact_reading(work / name, cutoff, group['first'], group['second'], group['definition'])
             entry['tool'] = 'gmx mindist -on'
+            entry['unit'] = group['unit']
             measured[(group['first'], group['second'])] = entry
     return [measured.get((group['first'], group['second']))
             or {'first': group['first'], 'second': group['second'],
                 'cutoff_nm': thresholds[group['cutoff_key']], 'tool': None,
-                'mean': None, 'sem': None, 'series': None, 'definition': group['definition']}
+                'unit': group['unit'], 'mean': None, 'sem': None, 'series': None,
+                'definition': group['definition']}
             for group in plan]
 
 
@@ -1517,7 +1602,8 @@ def run(work, payload=None):
 
     thresholds = resolve_thresholds(payload, criterion['contact_nm'])
     measured = _measure(work, structure, trajectory, criterion, thresholds['contact_nm'],
-                        thresholds['water_cutoff_nm'], protein_models=_staged_protein_models(work),
+                        thresholds['water_cutoff_nm'], edge_tail=edge_tail,
+                        protein_models=_staged_protein_models(work),
                         detergent_bead_types=_staged_detergent_bead_types(work))
     box_nm = measured['box_nm']
     box_half = min(box_nm) / 2.0 if len(box_nm) == 3 and min(box_nm) > 0 else None
@@ -1696,7 +1782,9 @@ def run(work, payload=None):
         'reads it, so a micelle across a box face is one object. gmx gyrate is mass-weighted over the detergent '
         'beads; the gyration tensor is the producer\'s own unweighted eigenvalues, so the two Rg numbers are '
         'not one measurement.',
-        'Bead contacts, not hydrogen bonds: a Martini bead has no hydrogen, so gmx hbond cannot run on this system.',
+        'Bead contacts, not hydrogen bonds: a Martini bead has no hydrogen, so gmx hbond cannot run on this system. '
+        'The two protein rows count molecules (one contact per molecule, so two groups with different bead counts '
+        'compare); the water rows and the pooled number are bead-pair counts.',
         "The two protein RDF rows use the receptor's centre of mass as a single reference point (the "
         'literature-style measurement) and report the strongest shell; the head row samples the head-group centre '
         'of mass and the tail row the edge-most tail bead. A receptor-centre curve can have a small depletion '
