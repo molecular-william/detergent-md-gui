@@ -1,0 +1,621 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Compare PDC runs · draft for review</title>
+<link rel="stylesheet" href="../../../packages/core/src/dashboard/web/static/dashboard.css">
+<link rel="stylesheet" href="../../../packages/core/src/dashboard/web/static/workspaces.css">
+<link rel="stylesheet" href="../../../packages/core/src/dashboard/web/static/new-run.css">
+<link rel="stylesheet" href="../../../packages/pdc/src/detergent_pdc/static/pdc.css">
+<style>
+  /* ---- draft chrome ------------------------------------------------------------------------------------------ */
+  body { padding: 14px 24px 24px; }
+  main.compare-page { max-width: 1240px; margin: 0 auto; padding: 0; }
+  .draft-banner { background: #fffbe6; border: 1px solid #e6d78a; border-radius: 10px; padding: 14px 18px; margin: 0 auto 18px; max-width: 1240px; }
+  .draft-banner h2 { margin: 0 0 6px; font-size: 17px; }
+  .draft-banner p { font-size: 13px; line-height: 1.55; margin: 4px 0; }
+  .draft-notes { max-width: 1240px; margin: 18px auto 0; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; }
+  .draft-notes h2 { margin: 0 0 8px; font-size: 16px; }
+  .draft-notes h3 { margin: 16px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  .draft-notes p, .draft-notes li { font-size: 13px; line-height: 1.55; }
+  .draft-notes ul, .draft-notes ol { margin: 4px 0 0; padding-left: 20px; }
+
+  /* ---- page head --------------------------------------------------------------------------------------------- */
+  .compare-head { display: flex; flex-wrap: wrap; gap: 14px 20px; align-items: flex-end; justify-content: space-between; margin-bottom: 14px; }
+  .compare-head h1 { margin: 2px 0 4px; font-size: 24px; }
+  .compare-head .hint { max-width: 720px; margin: 0; }
+  .compare-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .compare-actions .soon { opacity: .55; cursor: not-allowed; }
+
+  /* ---- layout ------------------------------------------------------------------------------------------------ */
+  .compare-layout { display: grid; grid-template-columns: 330px minmax(0, 1fr); gap: 16px; align-items: start; }
+  @media (max-width: 1000px) { .compare-layout { grid-template-columns: 1fr; } }
+  .compare-main { display: flex; flex-direction: column; gap: 16px; }
+
+  /* ---- run rail ---------------------------------------------------------------------------------------------- */
+  .run-rail h2 { margin: 0 0 2px; font-size: 14px; }
+  .run-rail .hint { margin: 0 0 10px; }
+  .run-rail input[type=search] { width: 100%; font: inherit; font-size: 12.5px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 8px; }
+  .run-list { list-style: none; margin: 0; padding: 0; max-height: 460px; overflow: auto; }
+  .run-list li { border-top: 1px solid var(--line); }
+  .run-list li:first-child { border-top: 0; }
+  .run-row { display: grid; grid-template-columns: 16px 12px minmax(0, 1fr); gap: 8px; align-items: start; padding: 8px 2px; cursor: pointer; }
+  .run-row input { margin: 3px 0 0; }
+  .run-swatch { width: 12px; height: 12px; border-radius: 3px; margin-top: 2px; }
+  .run-name { font-size: 12.5px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .run-meta { font-size: 11px; color: var(--muted); line-height: 1.45; }
+  .run-row .warn { color: #9a6b00; }
+  .rail-summary { font-size: 11.5px; color: var(--muted); margin: 10px 0 0; }
+  .rail-summary b { color: var(--ink); }
+
+  /* ---- chart card -------------------------------------------------------------------------------------------- */
+  .chart-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-bottom: 12px; }
+  .chart-tab { background: #fff; color: var(--ink); border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; font-size: 12.5px; cursor: pointer; }
+  .chart-tab[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .chart-area svg { display: block; width: 100%; height: auto; }
+  .chart-note { font-size: 12px; color: var(--muted); margin: 10px 0 0; line-height: 1.5; }
+  .chart-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 10px 0 0; font-size: 11.5px; color: var(--muted); }
+  .chart-legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .chart-legend i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+  .chart-legend i.line { height: 3px; border-radius: 2px; width: 16px; }
+  .empty { padding: 28px 10px; text-align: center; color: var(--muted); font-size: 13px; }
+  .subpanel-label { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 700; margin: 4px 0 0; }
+
+  /* ---- conditions table -------------------------------------------------------------------------------------- */
+  .conditions h2 { margin: 0 0 2px; font-size: 14px; }
+  .conditions .hint { margin: 0 0 10px; }
+  .conditions table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .conditions th, .conditions td { text-align: left; padding: 6px 8px; border-top: 1px solid var(--line); vertical-align: top; }
+  .conditions th { font-size: 10.5px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); border-top: 0; }
+  .conditions td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .conditions .mono { font-family: ui-monospace, monospace; font-size: 11px; white-space: nowrap; }
+  .conditions td:first-child, .conditions td:last-child { white-space: nowrap; }
+  .conditions .flag { color: #9a6b00; }
+  .conditions .row-off td { color: var(--muted); }
+
+  /* ---- annotation editor (energy tab) ------------------------------------------------------------------------ */
+  .ann-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px 14px; margin: 12px 0 0; }
+  .ann-grid label { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+  .ann-grid input { width: 76px; font: inherit; font-size: 12px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; }
+</style>
+</head>
+<body>
+
+<div class="draft-banner">
+  <h2>Draft: comparing protein–detergent runs</h2>
+  <p>Static draft for review — mock data, one page, no backend. The numbers marked “draft” are invented; the DDM and OG
+  values are the real ones from this workspace's published attempts. Nothing here is wired to a route yet.</p>
+  <p>What it proposes: a <b>Compare runs</b> tab inside the protein–detergent workspace, driven by the
+  <b>records the analyses already publish</b> — no trajectory is read, no analysis is re-run. Pick runs on the left,
+  switch chart on top, read the conditions table underneath.</p>
+</div>
+
+<main class="compare-page">
+  <header class="compare-head">
+    <div>
+      <p class="eyebrow">Protein–detergent · analysis</p>
+      <h1>Compare runs</h1>
+      <p class="hint">Every chart here is drawn from published analysis records: the contact groups, the radial
+      distribution curves, the protein surface and the receptor interaction energy. A run is read at one attempt, and
+      the table under the figure says which.</p>
+    </div>
+    <div class="compare-actions">
+      <button type="button" class="secondary">Export PNG</button>
+      <button type="button" class="secondary">Export CSV</button>
+      <button type="button" class="secondary soon" disabled title="Next slice: queue a pdc-comparison analysis so the figure and its inputs are recorded">Pin as analysis</button>
+    </div>
+  </header>
+
+  <div class="compare-layout">
+    <aside class="run-rail card">
+      <h2>Runs</h2>
+      <p class="hint">Only completed runs with a published structure analysis are listed. The colour is the detergent's,
+      the same in every figure.</p>
+      <input type="search" id="run-filter" placeholder="Filter by detergent or run id" aria-label="Filter runs">
+      <ul class="run-list" id="run-list"></ul>
+      <p class="rail-summary" id="rail-summary"></p>
+    </aside>
+
+    <section class="compare-main">
+      <div class="card">
+        <div class="chart-tabs" role="tablist" aria-label="Comparison chart">
+          <button class="chart-tab" role="tab" data-chart="contacts" aria-selected="true">Contacts</button>
+          <button class="chart-tab" role="tab" data-chart="rdf" aria-selected="false">Radial distribution</button>
+          <button class="chart-tab" role="tab" data-chart="energy" aria-selected="false">Energy vs measured</button>
+          <button class="chart-tab" role="tab" data-chart="shape" aria-selected="false">Shape and surface</button>
+          <button class="chart-tab" role="tab" data-chart="distributions" aria-selected="false">Distributions</button>
+        </div>
+        <div class="chart-area" id="chart" role="tabpanel" aria-live="polite"></div>
+        <p class="chart-note" id="chart-note"></p>
+        <div class="chart-legend" id="chart-legend"></div>
+      </div>
+
+      <div class="card conditions">
+        <h2>Conditions</h2>
+        <p class="hint">What actually differs between the selected runs. A row the figures cannot compare is flagged here
+        and hatched in the chart rather than plotted as if it were the same measurement.</p>
+        <table>
+          <thead>
+            <tr>
+              <th>Run</th><th>Detergent</th><th class="num">N<sub>agg</sub></th><th>Protein</th><th>Leg</th>
+              <th class="num">Frames</th><th class="num">Contact</th><th>Attempt</th>
+            </tr>
+          </thead>
+          <tbody id="conditions-body"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</main>
+
+<div class="draft-notes">
+  <h2>What this draft is proposing</h2>
+
+  <h3>Data source</h3>
+  <p>Nothing is recomputed. Each run's published records already carry what these charts need: contact means, SEMs and
+  per-frame series; the full radial-distribution arrays; the protein surface series; the receptor interaction energy.
+  The page reads them by attempt id, so a figure can always be traced to the numbers behind it.</p>
+
+  <h3>The five charts, mapped to the papers</h3>
+  <ol>
+    <li><b>Contacts</b> — grouped bars per run, split into two panels because the units differ: protein rows count
+    <b>molecules</b>, water rows count <b>bead pairs</b>. Papers: Fig 1C of the branched-detergent paper (grouped energy
+    and contact bars).</li>
+    <li><b>Radial distribution</b> — every selected run's curve on one axes, plus the papers' derived scalar: the
+    <b>tail-minus-head area within 1 nm</b>. Paper: Fig 4A of the branched paper and Fig 2 of the short-chain paper.</li>
+    <li><b>Energy vs measured</b> — receptor–detergent energy against a value the user types per run (a measured T<sub>m</sub>,
+    say), with a least-squares line and R². Paper: Fig 3 of the short-chain paper, Fig 1B of the branched paper.</li>
+    <li><b>Shape and surface</b> — radius of gyration, shape anisotropy and protein SASA as small bars. Papers: shape
+    discussion around Fig 2 of the branched paper.</li>
+    <li><b>Distributions</b> — per-run scatter of radius of gyration against shape anisotropy, the cheap version of the
+    papers' 2-D population maps.</li>
+  </ol>
+
+  <h3>Decisions this draft is asking you to make</h3>
+  <ul>
+    <li><b>Where it lives</b>: a tab inside the protein–detergent workspace (shown), or its own workspace module.</li>
+    <li><b>Attempt choice</b>: newest completed attempt per run (shown), or whatever attempt the run's analysis panel
+    last displayed. The table prints the attempt either way.</li>
+    <li><b>Mismatched runs</b>: hatch and flag (shown) or hide. The cutoff mismatch example is the amber run in the
+    rail.</li>
+    <li><b>Colour</b>: by detergent (shown — the PI's rule), or by run.</li>
+    <li><b>Export</b>: PNG and CSV now, and a “pin as analysis” later that records the figure with its inputs.</li>
+  </ul>
+
+  <h3>Suggested slices</h3>
+  <ol>
+    <li>Read-only page: run picker, conditions table, contacts bars. No new record, no new compute.</li>
+    <li>Radial distribution overlay and the head-minus-tail area bar.</li>
+    <li>Energy-vs-measured scatter with the typed annotation values.</li>
+    <li>Shape/distribution charts, then export, then the recorded <code>pdc-comparison</code> analysis.</li>
+  </ol>
+</div>
+
+<script>
+/* ============================================================================================================== */
+/* Mock records. DDM and OG carry their real published numbers; the rest are draft values, named as such.        */
+/* ============================================================================================================== */
+const COLOURS = {
+  DDM: '#2455b0', DM: '#c98a1f', OG: '#2f7d5b', NG: '#7a4fa0', NM: '#b4485f', '—': '#8a94a6',
+};
+
+const RUNS = [
+  { id: 'DDM_2ydo_192_libconf_500ns-5', detergent: 'DDM', agg: 192, protein: '2ydo', leg: 'assessment',
+    attempt: '0007-20261130', frames: 395, contact: 0.6, comparable: true, real: true,
+    head: [27.6, 2.2], tail: [30.9, 2.5], waterHead: [5219.7, 63.0], waterTail: [458.0, 30.0],
+    rdf: { head: [3.00, 12.3, 0.95], tail: [1.50, 25.8, 0.70] },
+    energy: -2100, measured: 60, rg: [2.42, 0.05], anis: [0.62, 0.02], sasa: [21.4, 0.3] },
+  { id: 'OG_2ydo_123_libconf_500ns-4', detergent: 'OG', agg: 123, protein: '2ydo', leg: 'assessment',
+    attempt: '0011-20261202', frames: 393, contact: 0.6, comparable: true, real: true,
+    head: [28.0, 1.0], tail: [52.4, 2.2], waterHead: [2160.6, 30.6], waterTail: [389.1, 17.5],
+    rdf: { head: [2.60, 24.8, 1.05], tail: [1.65, 52.1, 0.75] },
+    energy: -1930, measured: 42, rg: [2.26, 0.04], anis: [0.58, 0.02], sasa: [23.7, 0.4] },
+  { id: 'DM_2ydo_144_libconf_500ns-2', detergent: 'DM', agg: 144, protein: '2ydo', leg: 'assessment',
+    attempt: '0004-20261130', frames: 393, contact: 0.6, comparable: true, real: false,
+    head: [26.2, 1.4], tail: [38.5, 2.0], waterHead: [3120.4, 44.0], waterTail: [420.6, 22.0],
+    rdf: { head: [2.75, 18.0, 1.00], tail: [1.60, 38.0, 0.72] },
+    energy: -1985, measured: 48, rg: [2.33, 0.05], anis: [0.60, 0.02], sasa: [22.3, 0.4] },
+  { id: 'NG_2ydo_155_libconf_500ns-5', detergent: 'NG', agg: 155, protein: '2ydo', leg: 'assessment',
+    attempt: '0003-20261130', frames: 395, contact: 0.6, comparable: true, real: false,
+    head: [25.8, 1.6], tail: [41.2, 2.4], waterHead: [2860.1, 51.0], waterTail: [405.3, 21.0],
+    rdf: { head: [2.40, 20.5, 0.95], tail: [1.55, 41.0, 0.70] },
+    energy: -1840, measured: 45, rg: [2.38, 0.05], anis: [0.61, 0.02], sasa: [22.0, 0.4] },
+  { id: 'NM_2ydo_130_libconf_500ns-2', detergent: 'NM', agg: 130, protein: '2ydo', leg: 'assessment',
+    attempt: '0003-20261130', frames: 397, contact: 0.6, comparable: true, real: false,
+    head: [27.1, 1.2], tail: [46.9, 2.1], waterHead: [2540.8, 40.0], waterTail: [398.7, 18.0],
+    rdf: { head: [2.95, 16.0, 1.10], tail: [1.70, 44.0, 0.80] },
+    energy: -2205, measured: 55, rg: [2.30, 0.04], anis: [0.59, 0.02], sasa: [22.8, 0.3] },
+  { id: 'OG_micelle_123_1conf_500ns-3', detergent: 'OG', agg: 123, protein: '—', leg: 'assessment',
+    attempt: '0005-20261130', frames: 395, contact: 0.7, comparable: false, real: false,
+    head: [24.0, 1.8], tail: [49.0, 2.6], waterHead: [2280.3, 36.0], waterTail: [402.1, 19.0],
+    rdf: { head: [2.50, 22.0, 1.00], tail: [1.60, 50.0, 0.75] },
+    energy: null, measured: null, rg: [2.20, 0.06], anis: [0.55, 0.03], sasa: [null, null] },
+];
+
+const selected = new Set(RUNS.slice(0, 4).map(run => run.id));
+let chartKind = 'contacts';
+
+/* ============================================================================================================== */
+/* Helpers                                                                                                       */
+/* ============================================================================================================== */
+const esc = text => String(text).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+const colourOf = run => COLOURS[run.detergent] || COLOURS['—'];
+const fmt = (value, digits = 1) => value == null ? '—' : Number(value).toFixed(digits);
+const chosen = () => RUNS.filter(run => selected.has(run.id));
+
+function axisFrame(width, height, pad, xTicks, yTicks, xMax, yMin, yMax, xLabel, yLabel) {
+  const left = pad.l, right = width - pad.r, top = pad.t, bottom = height - pad.b;
+  const parts = [`<rect x="${left}" y="${top}" width="${right - left}" height="${bottom - top}" fill="#fff" stroke="var(--line)"/>`];
+  for (const tick of yTicks) {
+    const y = bottom - ((tick - yMin) / (yMax - yMin)) * (bottom - top);
+    parts.push(`<line x1="${left}" x2="${right}" y1="${y}" y2="${y}" stroke="#e8edf3"/>`);
+    parts.push(`<text x="${left - 6}" y="${y + 4}" text-anchor="end" font-size="10" fill="#7c8899">${esc(tick)}</text>`);
+  }
+  for (const tick of xTicks) {
+    const x = left + (tick / xMax) * (right - left);
+    parts.push(`<line x1="${x}" x2="${x}" y1="${top}" y2="${bottom}" stroke="#e8edf3"/>`);
+    parts.push(`<text x="${x}" y="${bottom + 14}" text-anchor="middle" font-size="10" fill="#7c8899">${esc(tick)}</text>`);
+  }
+  parts.push(`<text x="${(left + right) / 2}" y="${height - 4}" text-anchor="middle" font-size="10.5" fill="#5a697d">${esc(xLabel)}</text>`);
+  parts.push(`<text x="12" y="${top - 8}" font-size="10.5" fill="#5a697d">${esc(yLabel)}</text>`);
+  return { parts, left, right, top, bottom };
+}
+
+function emptyState(text) {
+  document.getElementById('chart').innerHTML = `<p class="empty">${esc(text)}</p>`;
+  document.getElementById('chart-legend').innerHTML = '';
+}
+
+/* ============================================================================================================== */
+/* Contacts: two panels, because the units differ                                                               */
+/* ============================================================================================================== */
+function contactsChart() {
+  const runs = chosen();
+  if (!runs.length) return emptyState('Select at least one run to compare.');
+  const width = 980, height = 300, pad = { l: 52, r: 16, t: 22, b: 40 };
+  const panels = [
+    { key: 'protein', label: 'Protein contacts · molecules in contact', fields: [['head', 'head COM'], ['tail', 'edge tail bead']] },
+    { key: 'water', label: 'Water contacts · bead pairs', fields: [['waterHead', 'water–head'], ['waterTail', 'water–tail']] },
+  ];
+  let html = '';
+  for (const panel of panels) {
+    const maxValue = Math.max(1, ...runs.flatMap(run => [run[panel.fields[0][0]][0], run[panel.fields[1][0]][0]]));
+    const step = maxValue > 200 ? Math.ceil(maxValue / 4 / 100) * 100 : Math.max(1, Math.ceil(maxValue / 4));
+    const yTicks = [];
+    for (let value = 0; value <= maxValue; value += step) yTicks.push(value);
+    const frame = axisFrame(width, height, pad, [], yTicks, 1, 0, yTicks[yTicks.length - 1], '', panel.label);
+    const { left, right, top, bottom } = frame;
+    const slot = (right - left) / runs.length;
+    const barWidth = Math.min(34, slot / 3.2);
+    const parts = [];
+    runs.forEach((run, index) => {
+      const centre = left + slot * (index + 0.5);
+      panel.fields.forEach((field, fieldIndex) => {
+        const [value, sem] = run[field[0]];
+        const scale = frameScale(value, maxValue, top, bottom);
+        const x = centre - barWidth - 3 + fieldIndex * (barWidth + 6);
+        const y = scale(value);
+        const alpha = run.comparable ? 1 : 0.35;
+        parts.push(`<rect x="${x}" y="${y}" width="${barWidth}" height="${bottom - y}" fill="${colourOf(run)}" opacity="${alpha}" rx="2"/>`);
+        const semTop = scale(Math.min(value + sem, maxValue));
+        parts.push(`<line x1="${x + barWidth / 2}" x2="${x + barWidth / 2}" y1="${semTop}" y2="${scale(Math.max(value - sem, 0))}" stroke="#20303f" stroke-width="1.2"/>`);
+        parts.push(`<line x1="${x + barWidth / 2 - 4}" x2="${x + barWidth / 2 + 4}" y1="${semTop}" y2="${semTop}" stroke="#20303f" stroke-width="1.2"/>`);
+        if (!run.comparable) parts.push(`<rect x="${x}" y="${top}" width="${barWidth}" height="${bottom - top}" fill="url(#hatch)" opacity=".9"/>`);
+      });
+      parts.push(`<text x="${centre}" y="${bottom + 14}" text-anchor="middle" font-size="10" fill="#5a697d">${esc(run.detergent)}</text>`);
+      if (!run.comparable) parts.push(`<text x="${centre}" y="${top - 6}" text-anchor="middle" font-size="9.5" fill="#9a6b00">cutoff ${run.contact} nm</text>`);
+    });
+    html += `<p class="subpanel-label">${esc(panel.label)}</p>` +
+      `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(panel.label)}">${hatchDefs()}<g>${frame.parts.join('')}${parts.join('')}</g></svg>`;
+  }
+  document.getElementById('chart').innerHTML = html;
+  document.getElementById('chart-note').textContent =
+    'Bars are the per-frame mean of each run\'s own sample, whiskers the SEM over those frames. The two panels are separate because the protein rows count molecules and the water rows count bead pairs — mixing them would manufacture a ranking. A hatched bar is a run whose contact cutoff differs; it is drawn but not ranked.';
+  legend(runs);
+}
+
+function frameScale(value, max, top, bottom) {
+  return v => bottom - (v / max) * (bottom - top);
+}
+
+function hatchDefs() {
+  return `<defs><pattern id="hatch" width="6" height="6" patternTransform="rotate(45)" patternUnits="userSpaceOnUse">
+    <line x1="0" y1="0" x2="0" y2="6" stroke="#9a6b00" stroke-width="1.5" opacity=".55"/></pattern></defs>`;
+}
+
+function legend(runs) {
+  document.getElementById('chart-legend').innerHTML = runs.map(run =>
+    `<span><i style="background:${colourOf(run)}"></i>${esc(run.detergent)} · N<sub>agg</sub> ${run.agg}${run.comparable ? '' : ' · not comparable'}</span>`).join('');
+}
+
+/* ============================================================================================================== */
+/* Radial distribution: overlay of one pair, plus the papers' area scalar                                       */
+/* ============================================================================================================== */
+function gaussian(peakDistance, peakHeight, width, r) {
+  const shoulder = 0.35 * peakHeight * Math.exp(-((r - Math.max(0.6, peakDistance - 0.9)) ** 2) / (2 * (0.55 ** 2)));
+  // A real g(r) is zero below the first contact distance; the draft's onset keeps the curves honest about that.
+  const onset = 1 / (1 + Math.exp(-(r - 0.55) / 0.07));
+  return (peakHeight * Math.exp(-((r - peakDistance) ** 2) / (2 * (width ** 2))) + shoulder) * onset;
+}
+
+function rdfChart() {
+  const runs = chosen();
+  if (!runs.length) return emptyState('Select at least one run to compare.');
+  const width = 980, height = 340, pad = { l: 52, r: 16, t: 24, b: 40 };
+  const maxG = Math.max(...runs.flatMap(run => [run.rdf.head[1], run.rdf.tail[1]])) * 1.12;
+  const maxR = 4.0;
+  const yTicks = [];
+  for (let value = 0; value <= maxG; value += Math.max(10, Math.round(maxG / 4 / 5) * 5)) yTicks.push(value);
+  const frame = axisFrame(width, height, pad, [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4], yTicks, maxR, 0, yTicks[yTicks.length - 1], 'r (nm)', 'g(r)');
+  const { left, right, top, bottom } = frame;
+  const parts = [];
+  for (const run of runs) {
+    for (const [field, dash] of [['head', ''], ['tail', '4 3']]) {
+      const [peakDistance, peakHeight, sigma] = run.rdf[field];
+      const points = [];
+      for (let i = 0; i <= 200; i += 1) {
+        const r = (i / 200) * maxR;
+        const g = gaussian(peakDistance, peakHeight, sigma, r);
+        points.push(`${(left + (r / maxR) * (right - left)).toFixed(1)},${(bottom - (g / maxG) * (bottom - top)).toFixed(1)}`);
+      }
+      parts.push(`<polyline points="${points.join(' ')}" fill="none" stroke="${colourOf(run)}" stroke-width="2"` +
+        (dash ? ` stroke-dasharray="${dash}"` : '') + (run.comparable ? '' : ' opacity=".45"') + '/>');
+    }
+  }
+  // The derived scalar: tail-minus-head area within 1 nm, as a small bar strip under the plot.
+  const areas = runs.map(run => [run, rdfAreaDifference(run)]);
+  const maxArea = Math.max(1, ...areas.map(([, value]) => Math.abs(value)));
+  const strip = areaStrip(areas, maxArea);
+  document.getElementById('chart').innerHTML =
+    `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Radial distribution comparison"><g>${frame.parts.join('')}${parts.join('')}</g></svg>` +
+    `<p class="subpanel-label">Tail minus head density within 1 nm · the papers' single comparable number</p>` + strip;
+  document.getElementById('chart-note').textContent =
+    'Solid is the head-group curve, dashed the edge-most tail bead, both receptor-COM referenced as in the analysis. Overlaying runs is legitimate only when their bin, r_max and contact distance agree; the conditions table shows them. The bar strip gives one number per run, so detergents can be ranked without reading seven curves.';
+  legend(runs);
+}
+
+function rdfAreaDifference(run) {
+  // Integral of (tail - head) g(r) dr over 0..1 nm, in nm.
+  let area = 0;
+  for (let i = 0; i < 100; i += 1) {
+    const r = (i + 0.5) / 100;
+    area += (gaussian(run.rdf.tail[0], run.rdf.tail[1], run.rdf.tail[2], r) -
+             gaussian(run.rdf.head[0], run.rdf.head[1], run.rdf.head[2], r)) / 100;
+  }
+  return area;
+}
+
+function areaStrip(areas, maxArea) {
+  const width = 980, rowHeight = 26;
+  const barMax = 520;
+  const parts = areas.map(([run, value], index) => {
+    const y = index * rowHeight;
+    const widthOf = Math.abs(value) / maxArea * barMax;
+    return `<text x="0" y="${y + 15}" font-size="10.5" fill="#5a697d">${esc(run.detergent)} · N ${run.agg}</text>` +
+      `<rect x="150" y="${y + 5}" width="${widthOf}" height="11" fill="${colourOf(run)}" rx="2" opacity="${run.comparable ? 1 : .4}"/>` +
+      `<text x="${150 + widthOf + 8}" y="${y + 15}" font-size="10.5" fill="#5a697d">${value.toFixed(2)} g·nm</text>`;
+  });
+  return `<svg viewBox="0 0 ${width} ${areas.length * rowHeight}" role="img" aria-label="Tail minus head area">${parts.join('')}</svg>`;
+}
+
+/* ============================================================================================================== */
+/* Energy vs a measured value                                                                                   */
+/* ============================================================================================================== */
+function regression(points) {
+  const n = points.length;
+  if (n < 2) return null;
+  const meanX = points.reduce((sum, [x]) => sum + x, 0) / n;
+  const meanY = points.reduce((sum, [, y]) => sum + y, 0) / n;
+  let sxy = 0, sxx = 0, syy = 0;
+  for (const [x, y] of points) { sxy += (x - meanX) * (y - meanY); sxx += (x - meanX) ** 2; syy += (y - meanY) ** 2; }
+  if (!sxx) return null;
+  const slope = sxy / sxx;
+  return { slope, intercept: meanY - slope * meanX, r2: syy ? (sxy * sxy) / (sxx * syy) : 0 };
+}
+
+function energyChart() {
+  const runs = chosen().filter(run => run.energy != null && run.measured != null);
+  if (!runs.length) return emptyState('No selected run has both an interaction energy and a measured value yet. Type the measured values below.');
+  const width = 980, height = 360, pad = { l: 70, r: 24, t: 24, b: 44 };
+  const energies = runs.map(run => run.energy), measured = runs.map(run => run.measured);
+  const xMin = Math.min(...energies) - 150, xMax = Math.max(...energies) + 150;
+  const yMin = Math.min(...measured) - 6, yMax = Math.max(...measured) + 6;
+  const frame = axisFrame(width, height, pad, [], [], 1, 0, 1, 'Receptor–detergent interaction energy (kJ/mol)', 'Measured value (the user types it)');
+  const { left, right, top, bottom } = frame;
+  const x = value => left + ((value - xMin) / (xMax - xMin)) * (right - left);
+  const y = value => bottom - ((value - yMin) / (yMax - yMin)) * (bottom - top);
+  const parts = [];
+  const clip = `clipPath id="energy-clip"` && `<clipPath id="energy-clip"><rect x="${left}" y="${top}" width="${right - left}" height="${bottom - top}"/></clipPath>`;
+  const yStep = Math.max(2, Math.ceil((yMax - yMin) / 5 / 2) * 2);
+  for (let i = 0; i <= 4; i += 1) {
+    const value = Math.round(xMin + (i / 4) * (xMax - xMin));
+    parts.push(`<text x="${x(value)}" y="${bottom + 16}" text-anchor="middle" font-size="10" fill="#7c8899">${value}</text>`);
+    const measuredTick = Math.round(yMin + (i / 4) * (yMax - yMin));
+    parts.push(`<text x="${left - 6}" y="${y(measuredTick) + 4}" text-anchor="end" font-size="10" fill="#7c8899">${measuredTick}</text>`);
+    parts.push(`<line x1="${left}" x2="${right}" y1="${y(measuredTick)}" y2="${y(measuredTick)}" stroke="#e8edf3"/>`);
+  }
+  const fit = regression(runs.map(run => [run.energy, run.measured]));
+  if (fit) {
+    const lineX1 = xMin, lineY1 = fit.intercept + fit.slope * xMin;
+    const lineX2 = xMax, lineY2 = fit.intercept + fit.slope * xMax;
+    parts.push(`<line x1="${x(lineX1)}" y1="${y(lineY1)}" x2="${x(lineX2)}" y2="${y(lineY2)}" stroke="#20303f" stroke-width="1.4" stroke-dasharray="6 4" clip-path="url(#energy-clip)"/>`);
+    parts.push(`<text x="${right - 10}" y="${top + 16}" text-anchor="end" font-size="11" fill="#20303f">R² = ${fit.r2.toFixed(4)}</text>`);
+  }
+  for (const run of runs) {
+    parts.push(`<circle cx="${x(run.energy)}" cy="${y(run.measured)}" r="7" fill="${colourOf(run)}" stroke="#fff" stroke-width="1.5"/>`);
+    parts.push(`<text x="${x(run.energy)}" y="${y(run.measured) - 12}" text-anchor="middle" font-size="10" fill="#5a697d">${esc(run.detergent)}</text>`);
+  }
+  document.getElementById('chart').innerHTML =
+    `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Energy against a measured value">${clip}<g>${frame.parts.join('')}${parts.join('')}</g></svg>` +
+    annotationEditor();
+  document.getElementById('chart-note').textContent =
+    'One point per run, coloured by detergent — the figure both papers use to turn simulations into a prediction. The dashed line is a least-squares fit over the selected runs and R² is printed on it. A run with no energy record (a micelle-only run, or one that has not computed the energy analysis) cannot take part and is not plotted.';
+  legend(runs);
+}
+
+function annotationEditor() {
+  const runs = chosen().filter(run => run.energy != null);
+  return `<p class="subpanel-label">Measured value per run · stored with the comparison, never with the run</p>` +
+    `<div class="ann-grid">${runs.map(run =>
+      `<label>${esc(run.detergent)} · N ${run.agg}<input type="number" step="0.1" value="${run.measured ?? ''}" data-ann="${esc(run.id)}" aria-label="Measured value for ${esc(run.id)}"></label>`).join('')}</div>`;
+}
+
+document.addEventListener('change', event => {
+  const input = event.target.closest('input[data-ann]');
+  if (!input) return;
+  const run = RUNS.find(entry => entry.id === input.dataset.ann);
+  if (!run) return;
+  const value = Number(input.value);
+  run.measured = Number.isFinite(value) && input.value !== '' ? value : null;
+  render();
+});
+
+/* ============================================================================================================== */
+/* Shape and surface: three small panels                                                                        */
+/* ============================================================================================================== */
+function shapeChart() {
+  const runs = chosen();
+  if (!runs.length) return emptyState('Select at least one run to compare.');
+  const panels = [
+    { label: 'Radius of gyration · rg (nm)', field: 'rg', unit: 'nm' },
+    { label: 'Shape anisotropy · κ²', field: 'anis', unit: '' },
+    { label: 'Protein SASA · nm²', field: 'sasa', unit: 'nm²' },
+  ];
+  const width = 980, height = 150;
+  let html = '';
+  for (const panel of panels) {
+    const values = runs.map(run => run[panel.field][0]).filter(value => value != null);
+    if (!values.length) { html += `<p class="subpanel-label">${esc(panel.label)}</p><p class="empty">No selected run records this.</p>`; continue; }
+    const maxValue = Math.max(...values) * 1.25;
+    const left = 60, right = width - 16, top = 8, bottom = height - 26;
+    const slot = (right - left) / runs.length;
+    const barWidth = Math.min(48, slot * 0.55);
+    const parts = runs.map((run, index) => {
+      const [value, sem] = run[panel.field];
+      if (value == null) return `<text x="${left + slot * (index + .5)}" y="${bottom + 14}" text-anchor="middle" font-size="10" fill="#9aa6b4">${esc(run.detergent)}</text>`;
+      const barHeight = (value / maxValue) * (bottom - top);
+      const x = left + slot * (index + .5) - barWidth / 2;
+      return `<rect x="${x}" y="${bottom - barHeight}" width="${barWidth}" height="${barHeight}" fill="${colourOf(run)}" rx="2" opacity="${run.comparable ? 1 : .4}"/>` +
+        `<text x="${x + barWidth / 2}" y="${bottom - barHeight - 5}" text-anchor="middle" font-size="10" fill="#5a697d">${fmt(value, 2)}</text>` +
+        `<text x="${left + slot * (index + .5)}" y="${bottom + 14}" text-anchor="middle" font-size="10" fill="#5a697d">${esc(run.detergent)}</text>`;
+    });
+    html += `<p class="subpanel-label">${esc(panel.label)}</p><svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(panel.label)}">${parts.join('')}</svg>`;
+  }
+  document.getElementById('chart').innerHTML = html;
+  document.getElementById('chart-note').textContent =
+    'Three separate panels rather than one, because the numbers carry different units and a shared axis would invite a comparison that does not exist. A micelle-only run has no protein surface, so it is blank there, not zero.';
+  legend(runs);
+}
+
+/* ============================================================================================================== */
+/* Distributions: per-run scatter of radius of gyration against shape anisotropy                                */
+/* ============================================================================================================== */
+function cloud(run, count = 90) {
+  // Deterministic pseudo-random cloud around the run's mean, so the draft is stable between reloads.
+  let seed = [...run.id].reduce((sum, ch) => sum + ch.charCodeAt(0), 0);
+  const random = () => { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
+  const points = [];
+  for (let i = 0; i < count; i += 1) {
+    const angle = random() * Math.PI * 2, radius = Math.sqrt(random());
+    points.push([run.rg[0] + Math.cos(angle) * radius * run.rg[1] * 2.2,
+                 run.anis[0] + Math.sin(angle) * radius * run.anis[1] * 2.2]);
+  }
+  return points;
+}
+
+function distributionsChart() {
+  const runs = chosen();
+  if (!runs.length) return emptyState('Select at least one run to compare.');
+  const perRow = 2;
+  const cellWidth = 470, cellHeight = 210;
+  let html = '';
+  for (let index = 0; index < runs.length; index += perRow) {
+    const row = runs.slice(index, index + perRow);
+    const parts = row.map((run, column) => {
+      const offsetX = column * cellWidth;
+      const points = cloud(run);
+      const xRange = [2.0, 2.7], yRange = [0.45, 0.75];
+      const toX = value => offsetX + 60 + ((value - xRange[0]) / (xRange[1] - xRange[0])) * (cellWidth - 100);
+      const toY = value => 20 + (1 - (value - yRange[0]) / (yRange[1] - yRange[0])) * (cellHeight - 70);
+      const dots = points.map(([x, y]) => `<circle cx="${toX(x).toFixed(1)}" cy="${toY(y).toFixed(1)}" r="2.2" fill="${colourOf(run)}" opacity=".55"/>`).join('');
+      return `<rect x="${offsetX + 60}" y="20" width="${cellWidth - 100}" height="${cellHeight - 70}" fill="#fff" stroke="var(--line)"/>` +
+        `<text x="${offsetX + 60}" y="14" font-size="10.5" fill="#5a697d">${esc(run.detergent)} · N ${run.agg} · attempt ${esc(run.attempt)}</text>` +
+        dots + `<text x="${offsetX + 60 + (cellWidth - 100) / 2}" y="${cellHeight - 12}" text-anchor="middle" font-size="10" fill="#5a697d">rg (nm) →</text>` +
+        `<text x="${offsetX + 50}" y="${20 + (cellHeight - 70) / 2}" text-anchor="middle" font-size="10" fill="#5a697d" transform="rotate(-90 ${offsetX + 50} ${20 + (cellHeight - 70) / 2})">κ² →</text>`;
+    });
+    html += `<svg viewBox="0 0 ${cellWidth * perRow} ${cellHeight}" role="img" aria-label="Distributions">${parts.join('')}</svg>`;
+  }
+  document.getElementById('chart').innerHTML = html;
+  document.getElementById('chart-note').textContent =
+    'Per-frame populations, the cheap version of the papers\' 2-D conformational maps: two runs whose means agree can still differ in spread. The draft draws a stable synthetic cloud; the real one would use the per-frame rg and anisotropy series the structure analysis already records.';
+  legend(runs);
+}
+
+/* ============================================================================================================== */
+/* Conditions table                                                                                             */
+/* ============================================================================================================== */
+function conditionsTable() {
+  const body = document.getElementById('conditions-body');
+  body.innerHTML = chosen().map(run => {
+    const flag = run.comparable ? '' : '<span class="flag"> · contact cutoff differs</span>';
+    const protein = run.protein === '—' ? '<span class="flag">none · micelle only</span>' : esc(run.protein);
+    return `<tr class="${run.comparable ? '' : 'row-off'}">
+      <td class="mono">${esc(run.id)}</td>
+      <td><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${colourOf(run)};margin-right:5px"></span>${esc(run.detergent)}${flag}</td>
+      <td class="num">${run.agg}</td>
+      <td>${protein}</td>
+      <td>${esc(run.leg)}</td>
+      <td class="num">${run.frames}</td>
+      <td class="num">${run.contact} nm</td>
+      <td class="mono">${esc(run.attempt)}</td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="8" class="hint">No run selected.</td></tr>';
+}
+
+/* ============================================================================================================== */
+/* Wiring                                                                                                        */
+/* ============================================================================================================== */
+function renderRail() {
+  const filter = document.getElementById('run-filter').value.trim().toLowerCase();
+  const visible = RUNS.filter(run => !filter ||
+    run.id.toLowerCase().includes(filter) || run.detergent.toLowerCase().includes(filter) ||
+    (run.protein || '').toLowerCase().includes(filter));
+  document.getElementById('run-list').innerHTML = visible.map(run => `
+    <li><label class="run-row">
+      <input type="checkbox" ${selected.has(run.id) ? 'checked' : ''} data-run="${esc(run.id)}">
+      <span class="run-swatch" style="background:${colourOf(run)}"></span>
+      <span>
+        <span class="run-name">${esc(run.detergent)} · N ${run.agg} · ${esc(run.protein)}</span>
+        <span class="run-meta">${esc(run.id)}<br>${run.frames} frames · attempt ${esc(run.attempt)}${run.comparable ? '' : ' · <span class="warn">not comparable</span>'}</span>
+      </span>
+    </label></li>`).join('');
+  document.querySelectorAll('#run-list input[data-run]').forEach(input => {
+    input.addEventListener('change', () => {
+      input.checked ? selected.add(input.dataset.run) : selected.delete(input.dataset.run);
+      renderRail();
+      render();
+    });
+  });
+  const runs = chosen();
+  const notComparable = runs.filter(run => !run.comparable).length;
+  document.getElementById('rail-summary').innerHTML =
+    `<b>${runs.length}</b> selected · <b>${notComparable}</b> flagged as not comparable`;
+}
+
+function render() {
+  document.querySelectorAll('.chart-tab').forEach(tab => tab.setAttribute('aria-selected', String(tab.dataset.chart === chartKind)));
+  const renderers = { contacts: contactsChart, rdf: rdfChart, energy: energyChart, shape: shapeChart, distributions: distributionsChart };
+  renderers[chartKind]();
+  conditionsTable();
+}
+
+document.querySelectorAll('.chart-tab').forEach(tab => tab.addEventListener('click', () => {
+  chartKind = tab.dataset.chart;
+  render();
+}));
+document.getElementById('run-filter').addEventListener('input', renderRail);
+renderRail();
+render();
+</script>
+</body>
+</html>
