@@ -1151,6 +1151,14 @@ state, what is next, what is open, and the measurements and incidents a reader h
 
 ## Next session
 
+**Next: stop writing `whole.xtc`, then migrate the 31 GB on disk (plan written 2026-12-02, not implemented).** The
+readers are already off the derived copy (commits `149e89c`, `84dc97f`). Plan:
+`docs/plans/2026-12-02-stop-writing-whole-trajectories.md`. Slices: (1) the three `trjconv … -o prod/whole.xtc` lines
+in `pdc_assessment.sh` (normal *and* resume) and `pdc_extension.sh`, plus the `pdc_trajectory` layout role naming the
+raw file first; (2) `cli/migrate_whole_trajectories.py` (report / `--apply` with a per-run ledger / `--rollback`,
+which rebuilds rather than restores); (3) the migration itself and its four verifications. Measured inventory:
+**14 pdc runs, 14 `prod/whole.xtc` files, 31.0 GB, every one with `run.xtc` beside it, no `whole.xtc.json` sidecar**.
+
 **2026-11-18 analysis performance round: built (seven slices, two waves).**
 Plan and execution record: `docs/plans/2026-11-18-analysis-performance-round.md`. What the audit found first, because
 it frames everything below: the tab is **hybrid** by design (`pdc-structure` is GROMACS tools plus one NumPy/MDAnalysis
