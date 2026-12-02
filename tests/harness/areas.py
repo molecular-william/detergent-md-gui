@@ -120,6 +120,7 @@ AREAS = {
         'unit/test_gpu_launchers.py', 'unit/test_mdrun_gpu*.py', 'unit/test_protocol.py', 'unit/test_profiles.py',
         'unit/test_domain_errors.py', 'unit/test_named_defaults.py', 'unit/test_migrate_digests.py',
         'unit/test_migrate_run_layout.py', 'unit/test_migrate_run_types.py', 'unit/test_migrate_named_analyses.py',
+        'unit/test_migrate_whole_trajectories.py',
         'unit/test_migrate_named_records.py', 'unit/test_migrate_mapping_identities.py',
         'unit/test_migrate_molecule_versions.py', 'unit/test_migrate_reference_pins.py',
         'unit/test_rename_runs.py', 'unit/test_mdp_writer.py', 'unit/test_nonbonded_settings.py',

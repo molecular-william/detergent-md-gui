@@ -10,6 +10,21 @@ state, what is next, what is open, and the measurements and incidents a reader h
 
 ## Current state (2026-11-24)
 
+- **The migration that removes the 31 GB of derived copies (2026-12-02).** `dashboard.cli.migrate_whole_trajectories`
+  follows the repository's migration shape: a report by default (nothing written), `--apply` deleting
+  `stages/*/prod/whole.xtc` (and a `whole.xtc.json` beside it) only where `stages/*/prod/run.xtc` exists, a ledger at
+  `<workspace>/.whole-trajectory-migration/ledger.json` recording the raw file's size, sha256 and frame count, the
+  deleted size and the exact conversion command (with its `System`/`System` answers), and `--rollback`, which rebuilds
+  each entry with that command, checks the raw digest first and keeps the ledger when a rebuild fails. It refuses
+  while a job or analysis is working (the job database's queued/running/cancelling statuses, or an attempt's
+  `.work-*` directory), refuses a leg with no raw trajectory or no `.tpr`, and touches only the two derived names.
+  Dry run on this workspace: **14 legs ready, 30,997.4 MB (31.0 GB) reclaimable, 0 removed, 0 skipped.** `--apply` is
+  not run yet: the deletion is irreversible except by a 93 s rebuild per leg, so it waits for the user's go. After it,
+  the plan's four verifications (segment table, `frame_source`, the `/trajectory` URL, one frame series + overview)
+  are the acceptance step.
+  Checks: migration unit **7 passed**; test-areas table green with the new module named; full fast tier at the gate;
+  ruff clean.
+
 - **The pdc stages stop writing the converted whole trajectory (2026-12-02).** `pdc_assessment.sh` (normal and
   `MDRUN_CONTINUE` resume path) and `pdc_extension.sh` no longer run `gmx trjconv -pbc mol -center … -o
   prod/whole.xtc`: a leg keeps one trajectory, mdrun's `prod/run.xtc`, and every reader takes the frames it needs
