@@ -186,6 +186,23 @@ def test_sources_stages_the_energy_file_one_stage_up(tmp_path):
     assert entries['stages/08_extension/md.edr'] == stage.parent / 'md.edr'
 
 
+def test_sources_stage_the_raw_leg_trajectory_and_its_run_input(tmp_path, monkeypatch):
+    """A pdc segment names both files; the overview reads the raw one and gathers its own sampled frames with it."""
+    stage = write_run(tmp_path)
+    (stage / 'run.xtc').write_text('raw')
+    (stage / 'run.tpr').write_text('tpr')
+    monkeypatch.setattr(trajectory_overview, '_segment', lambda run_dir: {
+        'name': 'CG extension MD', 'trajectory': 'stages/08_extension/prod/whole.xtc',
+        'structure': 'stages/08_extension/prod/run.gro', 'raw': 'stages/08_extension/prod/run.xtc'})
+
+    entries = trajectory_overview.sources(tmp_path)
+
+    assert entries['stages/08_extension/prod/run.xtc'] == stage / 'run.xtc'
+    assert 'stages/08_extension/prod/whole.xtc' not in entries
+    assert entries['stages/08_extension/prod/run.tpr'] == stage / 'run.tpr', \
+        'the gather reads the molecule split from the run input'
+
+
 def test_the_overview_reads_the_energy_file_one_stage_up(tmp_path, monkeypatch):
     """The same run the user saw: the trajectory is under `prod/`, the energy one stage above it."""
     stage = write_run(tmp_path)

@@ -92,6 +92,13 @@ def segments(root: Path) -> list[dict]:
                 group += 1
             entry['trajectory'] = engine.relative(root, trajectory)
             entry['group'] = group
+            # The leg's own mdrun output, not the stage's conversion of it: the Run view's series and an analysis
+            # that fixes the periodic boundary on its own frames read this, so nothing has to keep the 2.8 GB
+            # `whole.xtc` alive. Absent where the stage wrote no conversion; consumers then keep `trajectory`.
+            raw = next((layout.stage_path(root, stage, option) for option in trajectory_names or ()
+                        if Path(option).name != 'whole.xtc'), None)
+            if raw is not None and raw != trajectory:
+                entry['raw'] = engine.relative(root, raw)
         found.append(entry)
         previous_atoms = count if trajectory is not None else previous_atoms
     return found

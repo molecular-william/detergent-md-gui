@@ -106,6 +106,10 @@ def test_a_numbered_run_resolves_its_topology_trajectory_and_segments(tmp_path):
     # Run-relative paths carry the `stages/` prefix: that is the spelling the artifact and structure routes take.
     assert by_name['CG extension MD']['trajectory'] == 'stages/08_extension/prod/whole.xtc'
     assert by_name['CG assessment MD']['trajectory'] == 'stages/06_assessment/prod/whole.xtc'
+    # The leg's own mdrun output beside the stage's conversion: the Run view's series and an analysis that gathers
+    # its own frames read this, so the 2.8 GB whole.xtc is no longer on their path.
+    assert by_name['CG extension MD']['raw'] == 'stages/08_extension/prod/run.xtc'
+    assert 'raw' not in by_name['CG assessment MD'], 'this fixture wrote no run.xtc there; consumers keep trajectory'
     assert by_name['Micelle assessment']['structure'] == 'stages/07_micelle_assessment/kept.gro'
     assert by_name['Back-mapping (CG2AT2)']['structure'] == \
         'stages/10_backmap/FINAL/FINAL/final_cg2at_neutral.pdb'

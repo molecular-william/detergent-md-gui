@@ -221,7 +221,7 @@ def open_panel(page, live_page, workspace, run_id):
 
 
 def open_run(dashboard, live_page, run_id, *, identity='latest-copy', tasks=None, why=None, log='', hold=False,
-             recorded=True):
+             recorded=True, raw=False):
     """The run, its stubbed answers and the record of what the block asked for.
 
     `recorded` is the trajectory header read: `False` stubs an answer whose `frames`/`time_ns` are null, the state a
@@ -233,6 +233,10 @@ def open_run(dashboard, live_page, run_id, *, identity='latest-copy', tasks=None
     # `bonded-parameterization.js` carries for its own poll.
     page.add_init_script('window.__runViewPollMs = 25')
     answer = segments_answer(run_id)
+    if raw:
+        # A pdc segment: the stage's conversion beside the leg's own mdrun output. The block builds from the raw one.
+        for entry in answer['segments']:
+            entry['raw'] = entry['trajectory'].replace('/whole.xtc', '/run.xtc')
     if not recorded:
         for entry in answer['segments']:
             entry['frames'] = None
@@ -468,6 +472,20 @@ def test_submit_sends_the_eleven_key_body_for_the_chosen_controls(dashboard, liv
                                 'end_ns': 12, 'interval_ns': 0.5, 'atoms': 'ca', 'pbc': 'mol',
                                 'boxcenter': 'zero', 'center': True, 'fit': 'rot+trans', 'group': 'fragment:B'}], \
         state['posted']
+    assert errors == [], errors
+
+
+def test_a_segment_that_offers_its_raw_trajectory_builds_from_it_and_gathers_molecules(dashboard, live_page):
+    """A pdc leg's `whole.xtc` is 2.8 GB and needs a 93 s rebuild; the block asks for the leg's own `run.xtc` and
+    lets the producer gather each molecule (its `pbc: mol` view), which it does on the frames it writes."""
+    page, errors, state = open_run(dashboard, live_page, ENGINE_RUN, raw=True)
+
+    page.locator('#run-view-build-A').click()
+    page.locator('#run-view-submit-A').click()
+
+    assert state['posted'], 'the build was never sent'
+    assert state['posted'][0]['trajectory'].endswith('/run.xtc'), state['posted'][0]
+    assert state['posted'][0]['pbc'] == 'mol', 'a raw leg trajectory is gathered, not played as written'
     assert errors == [], errors
 
 

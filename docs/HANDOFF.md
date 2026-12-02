@@ -10,6 +10,24 @@ state, what is next, what is open, and the measurements and incidents a reader h
 
 ## Current state (2026-11-24)
 
+- **The Run view and the overview read the raw leg trajectory (2026-12-02).** The second half of the plan that took
+  the analyses off the 2.8 GB `whole.xtc`: the pdc segmenter now exports `raw` (the leg's own `prod/run.xtc`) beside
+  the stage's conversion, and both consumers use it. The Run view's Trajectory block builds its series from `raw` and
+  gathers each molecule itself (`pbc: mol` is its default for a segment that names one), so Play no longer reads the
+  converted file; a browser test pins the posted body (raw trajectory, `pbc: mol`). The trajectory overview stages
+  `raw` plus its `.tpr`, samples at most 400 frames and gathers them with `gmx trjconv -pbc mol -center` on the
+  sample -- exactly the operation the stage ran on 20,001 frames -- and deletes the sample before the record, which
+  states the treatment in `sample`. A tree with no run input (a fixture, or a run that kept none) is gathered per
+  molecule in numpy, the same half-box minimum-image move `_unwrap` documents. The `/trajectory` route reads the
+  header and identity of `raw` and serves its URL, so no API consumer points at a file a future run will not write.
+  Live on `OG_2ydo_123_libconf_500ns-4`: overview attempt `0003-20261202` (source `stages/06_assessment/prod/run.xtc`,
+  393 frames, stride 51) reproduces attempt `0002-20261126` exactly -- RMSD 5.504408 nm, Rg 2.467257 vs 2.467258 nm,
+  largest aggregate 76.738 molecules, Potential -705813.339455 -- and a frame series built from `run.xtc` with
+  `pbc: mol` published 120 models (14 MB PDB). The download control is **not** being built (the user's decision), and
+  water stays inside the analysis samples (also skipped by the user).
+  Checks: overview + layout-reader unit **41 passed**; run-view trajectory browser **29 passed**; the route's
+  integration test with the browser tier **35 passed**; full fast tier **3248 passed / 1 xfailed**; ruff clean.
+
 - **pdc analyses sample from the raw trajectory (2026-12-02).** The user asked how to accelerate the derived
   `whole.xtc` rebuild (93 s, 2.8 GB per production leg) and whether a distance shell could replace it. Benchmarked
   first: a 40-frame sample taken from the leg's own `prod/run.xtc` by MDAnalysis random access and made whole with

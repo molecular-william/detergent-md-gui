@@ -510,7 +510,11 @@ def run_trajectory_api(jid):
         entry['first_ns'] = None
         entry['dt_ps'] = None
         if entry.get('trajectory'):
-            source = segments_module.present(run_dir, entry['trajectory'])
+            # The leg's own mdrun output when the segmenter names one: the Run view's series reads it (it gathers
+            # each molecule itself), and the URL below serves it, so no consumer depends on the stage's converted
+            # whole file any more.
+            relative = entry.get('raw') or entry['trajectory']
+            source = segments_module.present(run_dir, relative)
             if source is not None:
                 # The segment's own content identity: a series built from these bytes can say which trajectory it
                 # sampled, and a panel can tell a trajectory that was replaced from one whose path merely moved.
@@ -531,7 +535,7 @@ def run_trajectory_api(jid):
                                   if structure and structure.lower().endswith('.pdb')
                                   else (f'/api/jobs/{jid}/structure?path={quote(structure)}'
                                         if structure else None))
-        entry['trajectory_url'] = (f'/api/jobs/{jid}/artifacts/{quote(entry["trajectory"])}'
+        entry['trajectory_url'] = (f'/api/jobs/{jid}/artifacts/{quote(entry.get("raw") or entry["trajectory"])}'
                                    if entry.get('trajectory') else None)
     answer['id'] = jid
     return jsonify(answer)

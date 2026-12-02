@@ -179,13 +179,15 @@ export function trajectoryMarkup(side) {
 //: atoms are beads), everything for an atomistic one, an automatic cadence, no bounds and the file's own view.
 export function defaultArguments(entry, runType) {
   return {
-    trajectory: entry.trajectory,
+    trajectory: entry.raw || entry.trajectory,
     structure: entry.structure || null,
     start_ns: null,
     end_ns: null,
     interval_ns: null,
-    atoms: isCoarseGrained(entry.trajectory, runType) ? 'beads' : 'all',
-    pbc: 'none',
+    atoms: isCoarseGrained(entry.raw || entry.trajectory, runType) ? 'beads' : 'all',
+    // A segment that offers its raw mdrun output writes molecules across a box face as two pieces, so the series
+    // gathers each molecule by default. A segment with no raw file already names a whole one and keeps "as written".
+    pbc: entry.raw ? 'mol' : 'none',
     boxcenter: 'tric',
     center: false,
     fit: 'none',
@@ -528,7 +530,7 @@ export function createTrajectory({root, side, stageOf, artifactText, decorate}) 
   // neither the centre nor the fit uses one, which is the same default the server fills for itself.
   function formArguments(entry) {
     return {
-      trajectory: entry.trajectory,
+      trajectory: entry.raw || entry.trajectory,
       structure: entry.structure || null,
       start_ns: numberOrNull(startInput.value),
       end_ns: numberOrNull(endInput.value),

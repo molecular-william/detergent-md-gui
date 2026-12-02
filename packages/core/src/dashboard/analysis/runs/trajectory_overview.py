@@ -164,9 +164,14 @@ def sources(run_dir, payload=None):
     chosen = _segment(run_dir)
     if chosen is None:
         return {}
-    entries = frame_series.sources(run_dir, {'trajectory': chosen['trajectory'],
-                                             'structure': chosen['structure']})
-    trajectory = segments.present(run_dir, chosen['trajectory'])
+    # The leg's own mdrun output when the segmenter names one: the producer gathers the frames it samples with
+    # `trjconv`, so the 2.8 GB `whole.xtc` a pdc stage derives is no longer read here.
+    relative = chosen.get('raw') or chosen['trajectory']
+    entries = frame_series.sources(run_dir, {'trajectory': relative, 'structure': chosen['structure']})
+    trajectory = segments.present(run_dir, relative)
+    run_input = _run_input_beside(trajectory) if trajectory is not None else None
+    if run_input is not None and run_input.is_relative_to(run_dir):
+        entries[str(run_input.relative_to(run_dir))] = run_input
     if trajectory is not None:
         edr = _energy_beside(trajectory)
         if edr is None and _run_type(run_dir) == 'aa_only':
@@ -192,6 +197,69 @@ def _chosen(work):
     except readers.MissingStructure as error:
         raise ValueError(f'the run stages no structure beside {error.trajectory.name}, so its atoms cannot be '
                          'read') from None
+
+
+#: The frames this producer samples, made whole: written beside the record and removed before it is returned.
+SAMPLE = 'overview-sample.xtc'
+
+
+def _run_input_beside(trajectory):
+    """The leg's run input beside a trajectory: its own stem, then `run.tpr`, then `topol.tpr`."""
+    directory = Path(trajectory).parent
+    for name in (f'{Path(trajectory).stem}.tpr', 'run.tpr', 'topol.tpr'):
+        candidate = directory / name
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _whole_sample(work, trajectory, structure, indices):
+    """Write the sampled frames of the staged trajectory, made whole, and answer `(universe, treatment)`.
+
+    The staged trajectory is the leg's own mdrun output, where a molecule across a box face is written as two pieces.
+    Every number below is molecular geometry, and `_unwrap` moves whole molecules into one image rather than gluing a
+    split one back together, so the frames are gathered before they are measured -- at sample size, not on the leg's
+    2.8 GB. Measured on the 500 ns leg: 0.2 s to write 40 frames by indexed reads and 0.8 s for the conversion,
+    against 93 s for the stage's converted `whole.xtc`. The sample is an intermediate; `run` deletes it.
+
+    The gather is `gmx trjconv -pbc mol -center`, the tool and the operation the stage itself used, so the positions
+    are the ones that conversion produces. A tree with no run input beside its trajectory (a fixture, or a run that
+    kept no `.tpr`) has no tool to read the molecule split with, so its molecules are gathered in numpy instead: each
+    molecule's atoms move to the image nearest its first atom. That is the same minimum-image move `_unwrap`
+    documents, and its limit is the same one -- a molecule wider than half a box is not one image.
+    """
+    raw, target = work / 'overview-raw.xtc', Path(work) / SAMPLE
+    gmx, tpr = tools.tool_path('gmx'), _run_input_beside(trajectory)
+    universe = mda.Universe(str(structure), str(trajectory))
+    if gmx is not None and tpr is not None:
+        with mda.Writer(str(raw), universe.atoms.n_atoms) as writer:
+            for index in indices:
+                universe.trajectory[int(index)]
+                writer.write(universe.atoms)
+        result = subprocess.run([gmx, 'trjconv', '-s', str(tpr), '-f', str(raw), '-o', str(target), '-pbc', 'mol',
+                                 '-center'], cwd=str(work), input='System\nSystem\n', capture_output=True,
+                                text=True, timeout=1800)
+        raw.unlink(missing_ok=True)
+        if result.returncode:
+            raise RuntimeError(f'gmx trjconv could not gather the sampled frames ({result.returncode}): '
+                               + (result.stderr.strip().splitlines() or ['no message'])[-1])
+        return mda.Universe(str(structure), str(target)), 'gmx trjconv -pbc mol -center on the sampled frames'
+    protein, _ = _protein(universe, work)
+    groups = _molecules(universe, protein)
+    with mda.Writer(str(target), universe.atoms.n_atoms) as writer:
+        for index in indices:
+            universe.trajectory[int(index)]
+            positions = universe.atoms.positions.copy()
+            box = np.asarray(universe.dimensions[:3], dtype=float) if universe.dimensions is not None else np.zeros(0)
+            if box.size == 3 and np.all(box > 0):
+                for group in groups:
+                    anchored = positions[group] - positions[group[0]]
+                    anchored -= box * np.round(anchored / box)
+                    positions[group] = positions[group[0]] + anchored
+                universe.atoms.positions = positions
+            writer.write(universe.atoms)
+    return mda.Universe(str(structure), str(target)), (
+        'minimum-image gather per molecule in numpy (no run input beside the trajectory)')
 
 
 def _protein(universe, work):
@@ -750,12 +818,14 @@ def run(work, payload=None):
         raise RuntimeError('MDAnalysis and scipy are required for a trajectory overview')
     work = Path(work)
     trajectory, structure = _chosen(work)
-    universe = mda.Universe(str(structure), str(trajectory))
-    frames = len(universe.trajectory)
-    if frames < 1:
+    frames_in_file = len(mda.Universe(str(structure), str(trajectory)).trajectory)
+    if frames_in_file < 1:
         raise ValueError(f'{trajectory.name} holds no frames')
-    stride = readers.frame_stride(frames)
-    indices = list(range(0, frames, stride))
+    stride = readers.frame_stride(frames_in_file)
+    indices = list(range(0, frames_in_file, stride))
+    universe, sample_treatment = _whole_sample(work, trajectory, structure, indices)
+    frames = len(universe.trajectory)
+    indices = list(range(frames))
 
     universe.trajectory[indices[0]]
     box = np.asarray(universe.dimensions[:3], dtype=float)
@@ -870,8 +940,9 @@ def run(work, payload=None):
         'trajectory': str(trajectory.relative_to(work)),
         'structure': str(structure.relative_to(work)),
         'frames_sampled': len(indices),
-        'frames_in_file': frames,
+        'frames_in_file': frames_in_file,
         'stride': stride,
+        'sample': {'frames': frames, 'file': SAMPLE, 'treatment': sample_treatment, 'removed': True},
         'subject': subject,
         'molecules': len(molecules),
         'contact_nm': threshold,
@@ -908,6 +979,7 @@ def run(work, payload=None):
     if not pair_cap:
         record['end_to_end_absent'] = (f'the subject has {len(selection)} atoms, above the {PAIR_ATOM_CAP}-atom cap '
                                        'for the O(N²) end-to-end distance')
+    (Path(work) / SAMPLE).unlink(missing_ok=True)
     files.atomic_json(work / 'trajectory-overview.json', record)
     return {'files': ['trajectory-overview.png', 'trajectory-overview.json'],
             'figure': 'trajectory-overview.png', 'frames': len(indices), 'molecules': len(molecules),
