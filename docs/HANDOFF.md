@@ -10,6 +10,22 @@ state, what is next, what is open, and the measurements and incidents a reader h
 
 ## Current state (2026-11-24)
 
+- **The 31 GB migration ran, and the check caught one real gap (2026-12-02).** `migrate_whole_trajectories --apply`
+  deleted the 14 derived `prod/whole.xtc` copies (**30,997.4 MB freed**; the runs tree is 37 GB now) and wrote
+  `workspace/dashboard/.whole-trajectory-migration/ledger.json` with each leg's raw size, sha256, frame count, deleted
+  size and conversion command. Verification then failed for **every** run: an assessment-only run has no extension
+  leg, `frame_source` walks the extension's roles first, and no role for the assessment's raw file existed — the
+  migration had left them with "offers no trajectory to review" even though `run.xtc` was there. `layout.ROLES` now
+  carries two roles per leg (`pdc_assessment_raw_trajectory` is new; the extension's raw role already existed) and
+  `REVIEW_SOURCES` walks all four, pinned by a test that removes the extension and the conversion from a fixture.
+  After the fix: **14/14 runs resolve a playable leg and an existing frame source**, **14/14 `/trajectory` answers a
+  raw-URL whose artifact the route serves (206)**, the post-migration overview (attempt `0004-20261202`) reproduces
+  `0003-20261202` exactly (RMSD 5.504408, Rg 2.467258, largest aggregate 76.738, Potential -705813.339455), and a
+  frame series built from `run.xtc` published 120 models (14 MB). `--rollback` was not exercised on live data; its
+  rebuild path is unit-tested and the ledger carries the digest guard.
+  Checks: segment + layout-reader unit **17 passed**; migration unit **7 passed**; pdc fast area at the gate; ruff
+  clean.
+
 - **The migration that removes the 31 GB of derived copies (2026-12-02).** `dashboard.cli.migrate_whole_trajectories`
   follows the repository's migration shape: a report by default (nothing written), `--apply` deleting
   `stages/*/prod/whole.xtc` (and a `whole.xtc.json` beside it) only where `stages/*/prod/run.xtc` exists, a ledger at

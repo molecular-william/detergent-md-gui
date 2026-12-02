@@ -21,14 +21,16 @@ STAGE_DIRECTORIES = {
 DETERGENT_TOPOLOGY = 'detergent_CG.itp'
 
 ROLES = {
-    # The extension's production: whole-box first, because a frame read raw shows molecules broken across the
-    # periodic boundary. Two spellings get two roles, because `resolve` refuses a role spelled twice and a run holds
-    # both the whole-box and the raw file.
+    # The production trajectories as two roles per leg, because `resolve` refuses a role two spellings satisfy: a run
+    # written before 2026-12-02 holds the stage's converted `whole.xtc` and its own `run.xtc` side by side. The raw
+    # role is what a run holds after the stage stopped converting (and after the migration deleted the copies).
     'pdc_trajectory': ('08_extension/prod/whole.xtc', '4_extension/prod/whole.xtc'),
     'pdc_raw_trajectory': ('08_extension/prod/run.xtc', '4_extension/prod/run.xtc'),
     'pdc_structure': ('08_extension/prod/run.gro', '4_extension/prod/run.gro'),
-    # A run whose removal path is off (or that never reached the extension) still has production MD to review.
+    # A run whose removal path is off (or that never reached the extension) still has production MD to review, and it
+    # needs its own raw role: without it an assessment-only run whose converted copy was deleted had no frame source.
     'pdc_assessment_trajectory': ('06_assessment/prod/whole.xtc', '2_assessment/prod/whole.xtc'),
+    'pdc_assessment_raw_trajectory': ('06_assessment/prod/run.xtc', '2_assessment/prod/run.xtc'),
     'pdc_assessment_structure': ('06_assessment/prod/run.gro', '2_assessment/prod/run.gro'),
 }
 
@@ -38,6 +40,7 @@ REVIEW_SOURCES = (
     ('pdc_trajectory', 'pdc_structure'),
     ('pdc_raw_trajectory', 'pdc_structure'),
     ('pdc_assessment_trajectory', 'pdc_assessment_structure'),
+    ('pdc_assessment_raw_trajectory', 'pdc_assessment_structure'),
 )
 
 

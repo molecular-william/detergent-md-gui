@@ -105,8 +105,25 @@ def test_a_run_without_its_converted_trajectory_resolves_the_raw_one(tmp_path):
     assert by_name['CG assessment MD']['trajectory'].endswith('prod/run.xtc')
     assert by_name['CG extension MD']['trajectory'].endswith('prod/run.xtc')
     trajectory, structure, role = layout.frame_source(root)
-    assert role == 'pdc_raw_trajectory', 'the layout role for the raw file is the one that resolves'
+    assert role == 'pdc_raw_trajectory', 'the role for the raw file is the one that resolves'
     assert trajectory.name == 'run.xtc' and structure.name == 'run.gro'
+
+
+def test_an_assessment_only_run_resolves_its_raw_trajectory(tmp_path):
+    """An assessment-only run has no extension leg: the assessment role must resolve its raw file, or a migrated
+    run answers "no trajectory to review" even though its trajectory is there."""
+    root = pdc_run(tmp_path)
+    for name in ('4_extension', '5_assessment'):
+        for path in sorted((root / name).rglob('*'), reverse=True):
+            path.unlink() if path.is_file() else path.rmdir()
+        (root / name).rmdir()
+    for whole in root.rglob('prod/whole.xtc'):
+        whole.unlink()
+
+    trajectory, structure, role = layout.frame_source(root)
+
+    assert role == 'pdc_assessment_raw_trajectory', 'the assessment leg answers when the extension is absent'
+    assert trajectory.name == 'run.xtc' and '2_assessment' in str(trajectory) and structure.name == 'run.gro'
 
 
 def test_a_leg_with_no_trajectory_is_listed_for_its_structure_and_holds_no_group(tmp_path):
