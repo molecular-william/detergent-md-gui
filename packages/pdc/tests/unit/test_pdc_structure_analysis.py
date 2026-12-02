@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import math
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -528,16 +529,60 @@ def test_the_sample_is_clustered_on_the_detergent_before_any_tool_reads_it():
     """Whole molecules are not enough: on `d17de0a443f3` the stored sample's Rg was 6.48 nm and the clustered one 1.96 nm.
 
     The two answers to trjconv's prompts are the detergent (group 1, built second) and everything (group 0), and the
-    file every tool reads is the clustered one, never the raw extraction.
+    file every tool reads is the clustered one, never the whole sample the clustering read.
     """
     steps, arguments, stdin = structure.cluster_steps('run.tpr', 'DDM')
 
     assert steps == [['select', '-s', 'run.tpr', '-select', 'all', 'resname DDM', '-on', 'cluster.ndx']]
     assert arguments[:2] == ['trjconv', '-s'] and arguments[-2:] == ['-pbc', 'cluster']
-    assert arguments[arguments.index('-f') + 1] == structure.RAW_SAMPLE
+    assert arguments[arguments.index('-f') + 1] == structure.WHOLE_SAMPLE
     assert arguments[arguments.index('-o') + 1] == structure.SAMPLE
-    assert structure.SAMPLE != structure.RAW_SAMPLE
+    assert structure.SAMPLE != structure.WHOLE_SAMPLE
     assert stdin == '1\n0\n', 'cluster group is the detergent, the output group is everything'
+
+
+def test_both_samples_are_made_whole_before_clustering():
+    """The analyses stage the leg's raw run.xtc, where a molecule across a box face is written as two pieces.
+
+    Fixing the leg's whole trajectory cost 93 s and 2.8 GB for 20,001 frames; fixing the samples costs seconds and
+    was measured to reproduce that trajectory's positions to 1.2e-4 nm. Both samples need the fix, because the RDF
+    reads head and tail positions and a broken molecule would put them on the wrong side of the box.
+    """
+    calls, stdin = structure.whole_steps('run.tpr')
+
+    assert stdin == 'System\nSystem\n', 'centre group and output group are both the whole system'
+    assert len(calls) == 2
+    whole_leg, rdf = calls
+    for arguments in (whole_leg, rdf):
+        assert arguments[:3] == ['trjconv', '-s', 'run.tpr']
+        assert arguments[arguments.index('-pbc') + 1] == 'mol'
+        assert '-center' in arguments
+    assert (whole_leg[whole_leg.index('-f') + 1], whole_leg[whole_leg.index('-o') + 1]) == \
+        (structure.RAW_SAMPLE, structure.WHOLE_SAMPLE)
+    assert (rdf[rdf.index('-f') + 1], rdf[rdf.index('-o') + 1]) == \
+        (structure.RDF_RAW, structure.RDF_SAMPLE)
+    assert structure.WHOLE_SAMPLE != structure.RAW_SAMPLE != structure.SAMPLE
+
+
+def test_sources_stage_the_raw_trajectory_not_the_whole_copy(tmp_path, monkeypatch):
+    """The leg's derived whole.xtc is 2.8 GB and needs a 93 s rebuild; the analyses read the raw run.xtc instead."""
+    stage = tmp_path / 'run' / 'stages' / '06_assessment' / 'prod'
+    stage.mkdir(parents=True)
+    for name in ('whole.xtc', 'run.xtc', 'run.gro'):
+        (stage / name).write_bytes(b'x')
+    relative = 'stages/06_assessment/prod'
+    monkeypatch.setattr(structure, '_run_type', lambda run_dir: 'pdc')
+    monkeypatch.setattr(structure.engine_segments, 'segments',
+                        lambda run_dir, run_type: {'segments': [{'trajectory': f'{relative}/whole.xtc',
+                                                                 'structure': f'{relative}/run.gro'}]})
+    monkeypatch.setattr(structure.engine_segments, 'present',
+                        lambda root, path: (Path(root) / path) if path and (Path(root) / path).is_file() else None)
+
+    entries = structure.sources(tmp_path / 'run')
+
+    assert f'{relative}/run.xtc' in entries, 'the raw trajectory is what the sample is taken from'
+    assert f'{relative}/whole.xtc' not in entries, 'staging both would make the reader pick the larger file'
+    assert f'{relative}/run.gro' in entries
 
 
 def test_a_failed_gmx_call_reports_the_reason_not_the_mpi_shutdown_banner():

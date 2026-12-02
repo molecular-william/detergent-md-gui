@@ -66,9 +66,15 @@ MINDIST_DISTANCE = 'mindist-distance.out'
 MINDIST_DISTRIBUTION = 'mindist-distance-distribution.xvg'
 #: The extraction's own output, deleted after clustering so only the file every tool reads is published.
 RAW_SAMPLE = 'sample-raw.xtc'
+#: `sample-raw.xtc` made whole (`trjconv -pbc mol -center`), then clustered into `SAMPLE`. The leg's raw `run.xtc` is
+#: what this attempt stages, so the periodic-boundary fix is paid at sample size (a few seconds), not on the leg's
+#: 2.8 GB derived copy.
+WHOLE_SAMPLE = 'sample-whole.xtc'
 #: The RDF curves' own sample: the final window of the leg, so they describe the late organization rather than the
 #: whole trajectory. The other measurements keep the whole-leg sample.
 RDF_SAMPLE = 'rdf-sample.xtc'
+#: The RDF extraction's own output, made whole into `RDF_SAMPLE` and then deleted.
+RDF_RAW = 'rdf-raw.xtc'
 RDF_WINDOW_NS = 100.0
 #: The radial distribution's own interval: 0.05 nm bins, out to 8 nm as the literature-style receptor-centre
 #: measurement needs the detergent shell (~2-3 nm). Both are the analysis's choice, not the run's (Q8); `r_max` is
@@ -414,11 +420,15 @@ def _staged_detergent_bead_types(work):
 # ----------------------------------------------------------------------------------------------------------- the leg
 
 def sources(run_dir, payload=None):
-    """Stage exactly what this report reads: the chosen leg's trajectory, structure and run input, its assessment.
+    """Stage exactly what this report reads: the leg's raw trajectory, structure and run input, its assessment.
 
     The leg is the pdc segmenter's latest playable segment (`segments.py:50-97`), which for a removal run is the
     extension and for a removal-off run is the assessment. `09_final_assessment` can never be chosen: it writes no
     trajectory. The run's manifest is staged by the worker itself.
+
+    The trajectory is the leg's own `run.xtc`, not the stage's `whole.xtc`: the samples are made whole at sample size
+    (`whole_steps`), so the 2.8 GB derived copy is never read and never needs rebuilding for an analysis. The raw
+    file is mdrun's output, so it is always there; a run that somehow keeps only the whole copy still resolves.
     """
     run_dir = Path(run_dir)
     answer = engine_segments.segments(run_dir, _run_type(run_dir))
@@ -428,9 +438,12 @@ def sources(run_dir, payload=None):
         return {}
     chosen = playable[-1]
     entries = {}
-    for field in ('trajectory', 'structure'):
-        relative = chosen.get(field)
-        path = engine_segments.present(run_dir, relative) if relative else None
+    trajectory = engine_segments.present(run_dir, chosen['trajectory'])
+    raw = engine_segments.present(run_dir, str(Path(chosen['trajectory']).with_name('run.xtc')))
+    if raw is not None:
+        trajectory = raw
+    for field, path in (('trajectory', trajectory),
+                        ('structure', engine_segments.present(run_dir, chosen.get('structure')))):
         if path is not None:
             entries[str(path.relative_to(run_dir))] = path
     run_input = _run_input(run_dir, chosen['trajectory'])
@@ -476,6 +489,21 @@ def _stage_directory(trajectory):
 
 # ---------------------------------------------------------------------------------------------------------- GROMACS
 
+def whole_steps(source):
+    """The two `trjconv -pbc mol -center` calls that make the extracted samples' molecules whole.
+
+    The analyses stage the leg's raw `run.xtc`, where a molecule across a box face is written as two pieces; every
+    measurement that needs molecular geometry (a detergent's size, the protein's shape) would read those pieces as
+    one stretched molecule. Fixing the leg's whole trajectory costs 93 s and 2.8 GB for 20,001 frames; fixing the
+    sample costs a few seconds for 400 frames and was measured to reproduce the trajectory's positions to 1.2e-4 nm.
+    `trjconv` asks twice -- which group to centre and which to write -- and `System` answers both, as the stage
+    scripts already do. The RDF sample's call is included only when that sample exists.
+    """
+    return ([['trjconv', '-s', source, '-f', RAW_SAMPLE, '-o', WHOLE_SAMPLE, '-pbc', 'mol', '-center'],
+             ['trjconv', '-s', source, '-f', RDF_RAW, '-o', RDF_SAMPLE, '-pbc', 'mol', '-center']],
+            'System\nSystem\n')
+
+
 def cluster_steps(source, residue):
     """The two GROMACS calls that put the assembly in one periodic image before any tool reads the sample.
 
@@ -484,9 +512,10 @@ def cluster_steps(source, residue):
     the staged `whole.xtc`, 1.96 nm once clustered — the wrong answer is a factor of three, so this is part of the
     measurement, not a polish. `trjconv` asks twice: which group to cluster (the detergent) and which to write
     (everything). The index is built with `all` first and the detergent second, so the answers are `1` and `0`.
+    The input is `WHOLE_SAMPLE`, which `whole_steps` has already made whole.
     """
     return ([['select', '-s', source, '-select', 'all', f'resname {residue}', '-on', 'cluster.ndx']],
-            ['trjconv', '-s', source, '-f', RAW_SAMPLE, '-n', 'cluster.ndx', '-o', SAMPLE, '-pbc', 'cluster'],
+            ['trjconv', '-s', source, '-f', WHOLE_SAMPLE, '-n', 'cluster.ndx', '-o', SAMPLE, '-pbc', 'cluster'],
             '1\n0\n')
 
 
@@ -1003,8 +1032,10 @@ def _extract_samples(work, trajectory, structure, whole_indices, rdf_indices):
     XTC is sequential, so `gmx trjconv` reads and decodes every frame before the sampled ones; on the 2.3 GB 500 ns
     file that was 37.4 s for the whole sample and 9.1 s for the final window. MDAnalysis' XTCReader builds a frame
     offset cache once (beside the symlink in a temporary directory, never in the run tree) and then seeks straight to
-    the selected frames; the same two samples took 3.0 s together. The atoms, coordinates, times and box are
-    unchanged; GROMACS still does the clustering and every measurement on the written samples.
+    the selected frames; the same two samples took 3.0 s together.
+
+    The frames are written exactly as the leg's trajectory holds them, so a molecule across a box face is still in
+    two pieces here; `whole_steps` fixes that at sample size, and `cluster_steps` then puts the assembly in one image.
     """
     with tempfile.TemporaryDirectory(prefix='pdc-structure-extract-') as directory:
         linked_structure = Path(directory) / f'structure{structure.suffix or ".gro"}'
@@ -1012,7 +1043,7 @@ def _extract_samples(work, trajectory, structure, whole_indices, rdf_indices):
         os.symlink((work / structure).resolve(), linked_structure)
         os.symlink((work / trajectory).resolve(), linked_trajectory)
         universe = mda.Universe(str(linked_structure), str(linked_trajectory))
-        for name, indices in ((RAW_SAMPLE, whole_indices), (RDF_SAMPLE, rdf_indices)):
+        for name, indices in ((RAW_SAMPLE, whole_indices), (RDF_RAW, rdf_indices)):
             if not indices:
                 continue
             with mda.Writer(str(work / name), universe.atoms.n_atoms) as writer:
@@ -1311,9 +1342,11 @@ def build_report(*, leg, sampling, thresholds, micelle, shape, aggregation, rdf,
         'spatial': spatial,
         'figures': list(figures),
         'commands': commands,
-        'method': ("one production leg: MDAnalysis' XTC random-access reader wrote a whole-leg sample for the "
-                   'shape, contacts and aggregation numbers, and a second final-window sample for the radial '
-                   'distributions, and the protein contacts and the water bead counts; gmx gyrate (Rg), the gyration '
+        'method': ("one production leg, read from the leg's own run.xtc: MDAnalysis' XTC random-access reader "
+                   'wrote a whole-leg sample for the shape, contacts and aggregation numbers, and a second '
+                   'final-window sample for the radial distributions, and the protein contacts and the water bead '
+                   'counts; both samples were made whole with gmx trjconv -pbc mol -center at sample size, so the '
+                   "leg's derived whole.xtc is never read. gmx gyrate (Rg), the gyration "
                    'tensor and the aggregation numbers read the whole-leg file, gmx rdf reads the final-window file. '
                    'The two '
                    "protein RDF rows use the receptor's centre of mass as one reference point and report the "
@@ -1584,6 +1617,13 @@ def run(work, payload=None):
     progress.report('pdc-structure: extracting the whole-leg and final-window samples' if rdf_info
                     else f'pdc-structure: extracting one sample of at most {MAX_FRAMES} frames')
     _extract_samples(work, trajectory, structure, whole_indices, rdf_indices)
+    whole_arguments, whole_stdin = whole_steps(_work_name(work, source))
+    progress.report('pdc-structure: making the samples whole')
+    for step, arguments in zip(('gmx trjconv -pbc mol -center (whole-leg sample)',
+                               'gmx trjconv -pbc mol -center (final-window sample)'), whole_arguments):
+        # The final-window sample exists only when the leg is long enough to have one.
+        if (work / arguments[4]).is_file():
+            _invoke(gmx, commands, step, arguments, work, stdin=whole_stdin, timeout=EXTRACT_TIMEOUT_S)
     rdf_sample = SAMPLE
     if rdf_info is not None:
         rdf_header = trajectory_header.read(structure, work / RDF_SAMPLE)
@@ -1598,7 +1638,8 @@ def run(work, payload=None):
     progress.report('pdc-structure: clustering the sample on the detergent')
     _invoke(gmx, commands, 'gmx trjconv -pbc cluster', cluster_arguments, work, stdin=cluster_stdin,
             timeout=EXTRACT_TIMEOUT_S)
-    (work / RAW_SAMPLE).unlink(missing_ok=True)
+    for name in (RAW_SAMPLE, WHOLE_SAMPLE, RDF_RAW):
+        (work / name).unlink(missing_ok=True)
 
     thresholds = resolve_thresholds(payload, criterion['contact_nm'])
     measured = _measure(work, structure, trajectory, criterion, thresholds['contact_nm'],
@@ -1709,8 +1750,9 @@ def run(work, payload=None):
                 'last_ns': (round(first_ns + span_ns, 6) if first_ns is not None and span_ns is not None else None),
                 'span_ns': span_ns,
                 'frame_dt_ps': header.get('dt_ps'),
-                'read': ("MDAnalysis' XTCReader random access wrote one whole-leg sample and one final-window "
-                         'sample; the whole-leg sample was then clustered on the detergent (sample.xtc) for shape, '
+                'read': ("the leg's raw run.xtc: MDAnalysis' XTCReader random access wrote one whole-leg sample and "
+                         'one final-window sample; both were made whole with gmx trjconv -pbc mol -center at sample '
+                         'size, the whole-leg sample was then clustered on the detergent (sample.xtc) for shape, '
                          'contacts and aggregation, and the final-window sample (rdf-sample.xtc) feeds the RDF '
                          'curves; the header was read by trajectory_header.read'),
                 'rdf': rdf_info,

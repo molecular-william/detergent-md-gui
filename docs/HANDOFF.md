@@ -10,6 +10,26 @@ state, what is next, what is open, and the measurements and incidents a reader h
 
 ## Current state (2026-11-24)
 
+- **pdc analyses sample from the raw trajectory (2026-12-02).** The user asked how to accelerate the derived
+  `whole.xtc` rebuild (93 s, 2.8 GB per production leg) and whether a distance shell could replace it. Benchmarked
+  first: a 40-frame sample taken from the leg's own `prod/run.xtc` by MDAnalysis random access and made whole with
+  `trjconv -pbc mol -center` reproduces the whole trajectory's positions to **1.2e-4 nm**, with identical protein Rg
+  (2.263 nm) and identical water–head counts, for **0.2 s + 0.78 s** instead of a minute and a half. The shell was
+  rejected by measurement: the union of 0.6 nm shells over the producer's 400-frame window is **100 % of the box
+  water** (water exchanges completely between samples) and a frame-0 shell loses 83 % of the count one sample later.
+  So `structure.sources()` stages the leg's **raw `run.xtc`**; both producers make their samples whole at sample size
+  (`whole_steps`: `sample-raw.xtc → sample-whole.xtc`, `rdf-raw.xtc → rdf-sample.xtc`) and `cluster_steps` reads
+  `sample-whole.xtc`; `pdc-interaction-energy` gets the same fix before its `grompp`/rerun. The stage still writes
+  `whole.xtc` for the Run view and the download — dropping it is the follow-up that frees the 2.8 GB per leg. Plan:
+  `docs/plans/2026-12-02-pdc-analyses-sample-from-the-raw-trajectory.md`. Live on
+  `OG_2ydo_123_libconf_500ns-4` attempt `0011-20261202` (payload `contact_nm: 0.6`, **54.8 s**, sources
+  `stages/06_assessment/prod/run.xtc`): water–head **2160.601** / water–tail **389.107** and RDF peaks
+  **2.6 nm / 1.65 nm** identical to the whole.xtc attempt `0007`, and `pdc-interaction-energy` attempt
+  `0003-20261202` reproduced all three pair energies to **0.01 kJ/mol**. Attempt `0010` failed on a return-shape bug
+  the unit test now pins.
+  Checks: pdc-structure + pdc-interaction-energy unit **39 passed**; pdc fast area **898 passed / 1 xfailed**; ruff
+  clean; full fast tier at the gate.
+
 - **pdc-structure protein contacts: molecules, one point per molecule (2026-11-30).** The user's request, after the
   DDM record showed protein–head 729.9 ± 63.2 beating protein–tail 345.1 ± 29.8: those rows were **bead-pair** counts,
   and DDM has eight head beads to three tail beads, so the head side won on bead count before any chemistry entered.

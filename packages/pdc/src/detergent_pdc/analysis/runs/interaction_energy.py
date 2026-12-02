@@ -248,7 +248,15 @@ def run(work, payload=None):
     commands.append(_command('build rerun input',
                              ['grompp', '-f', MDP, '-c', str(geometry), '-p', str(topology), '-n', INDEX,
                               '-o', TPR, '-maxwarn', '2']))
-    structure.write_sample(work, trajectory, structure_file, sample_indices, SAMPLE)
+    structure.write_sample(work, trajectory, structure_file, sample_indices, structure.RAW_SAMPLE)
+    # The leg's raw trajectory writes a molecule across a box face as two pieces; the rerun would compute its bonds
+    # from that. Making the sample whole costs a second here and removes the need for the leg's 2.8 GB whole.xtc.
+    commands.append(_command('make sample whole',
+                             ['trjconv', '-s', str(run_input), '-f', structure.RAW_SAMPLE, '-o', SAMPLE,
+                              '-pbc', 'mol', '-center']))
+    _gmx(gmx, ['trjconv', '-s', str(run_input), '-f', structure.RAW_SAMPLE, '-o', SAMPLE,
+               '-pbc', 'mol', '-center'], work, stdin='System\nSystem\n')
+    (work / structure.RAW_SAMPLE).unlink(missing_ok=True)
     _gmx(gmx, ['select', '-s', str(run_input), '-select', structure._protein_selection(residue),
                structure._detergent_selection(residue), structure._water_selection(), 'all', '-on', INDEX], work)
     _rename_index(work / INDEX)
