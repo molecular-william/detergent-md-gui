@@ -31,5 +31,4 @@ cp -f ../../inputs/extension.mdp ../../inputs/extension.ps ../../inputs/minimiza
 # than a command: it reads the assessment's own removal record and the run's settings and does the one they imply.
 "$PYTHON" -m detergent_pdc.execution.scripts.pdc_extension --settings ../../inputs/pdc-settings.json --stage . \
   --assessment ../07_micelle_assessment --assessment-stage ../06_assessment
-# `-center` asks twice: the group to centre on, then the group to write. One answer reads EOF on the second.
-printf 'System\nSystem\n' | gmx trjconv -f prod/run.xtc -s prod/run.tpr -pbc mol -center -o prod/whole.xtc
+# The trajectory is `prod/run.xtc`, mdrun's own output; readers gather the frames they use, so it is not converted.

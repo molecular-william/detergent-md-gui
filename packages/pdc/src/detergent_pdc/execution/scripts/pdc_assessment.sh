@@ -19,11 +19,10 @@
 set -euxo pipefail
 
 # A resumed stage keeps the directory the failed attempt left, so the copy and the grompp in front of the production
-# mdrun already happened. Only that mdrun re-runs -- from the checkpoint, appending to its trajectory -- and then the
-# whole-system trjconv, so the trajectory the run view reads includes the appended frames.
+# mdrun already happened. Only that mdrun re-runs -- from the checkpoint, appending to its trajectory. The leg's
+# trajectory is `prod/run.xtc`; readers gather the frames they use, so no converted copy is written here.
 if [ -n "${MDRUN_CONTINUE:-}" ]; then
   ${MDRUN_LAUNCHER:-}gmx mdrun -deffnm prod/run -cpi "$MDRUN_CONTINUE" -append ${MDRUN_FLAGS:--ntomp 8} -v
-  printf 'System\nSystem\n' | gmx trjconv -f prod/run.xtc -s prod/run.tpr -pbc mol -center -o prod/whole.xtc
   exit 0
 fi
 
@@ -45,8 +44,6 @@ if [ -f ../05_npt/system.cpt ]; then CHECKPOINT="-t ../05_npt/system.cpt"; else 
 gmx grompp -f assessment.mdp -p system.top -c system.gro $CHECKPOINT -o prod/run.tpr -maxwarn 1
 ${MDRUN_LAUNCHER:-}gmx mdrun -deffnm prod/run ${MDRUN_FLAGS:--ntomp 8} -v
 
-# The trajectory is written molecule-whole below, because the run view's segments need molecules that have not
-# been broken at periodic boundaries.
-# Two answers, not one: `-center` asks which group to centre on and then which group to write, and a single answer
-# leaves the second prompt reading EOF -- "Fatal error: Cannot read from input" -- after the MD has already run.
-printf 'System\nSystem\n' | gmx trjconv -f prod/run.xtc -s prod/run.tpr -pbc mol -center -o prod/whole.xtc
+# The trajectory is `prod/run.xtc`, mdrun's own output. Nothing converts it here: every reader takes the frames it
+# needs from it and gathers the molecules itself (the analyses at sample size, the Run view's series in-process), and
+# the whole-trajectory panel can rebuild a converted copy on demand.

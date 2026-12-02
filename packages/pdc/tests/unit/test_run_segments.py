@@ -29,6 +29,7 @@ def pdc_run(root: Path) -> Path:
     write(root / '4_npt/system.xtc', size=140)
     write(root / '2_assessment/prod/run.gro', GRO.format(count=40))
     write(root / '2_assessment/prod/whole.xtc', size=160)
+    write(root / '2_assessment/prod/run.xtc', size=70)
     write(root / '4_extension/prod/run.gro', GRO.format(count=32))
     write(root / '4_extension/prod/whole.xtc', size=180)
     write(root / '4_extension/prod/run.xtc', size=90)
@@ -85,6 +86,27 @@ def test_the_whole_box_trajectory_is_preferred_over_the_raw_one(tmp_path):
 
     assert by_name['CG assessment MD']['trajectory'].endswith('whole.xtc')
     assert by_name['CG extension MD']['trajectory'].endswith('whole.xtc')
+    # ... and the leg's own mdrun output is named beside it, which is what the analyses and the Run view read.
+    assert by_name['CG assessment MD']['raw'].endswith('prod/run.xtc')
+    assert by_name['CG extension MD']['raw'].endswith('prod/run.xtc')
+
+
+def test_a_run_without_its_converted_trajectory_resolves_the_raw_one(tmp_path):
+    """The stage scripts no longer write `prod/whole.xtc`; a new run, or a migrated one, still plays and analyses."""
+    root = pdc_run(tmp_path)
+    removed = 0
+    for whole in root.rglob('prod/whole.xtc'):
+        whole.unlink()
+        removed += 1
+    assert removed == 2, 'the fixture holds the assessment and the extension conversion'
+
+    answer = segments.segments(root, 'pdc')
+    by_name = {entry['name']: entry for entry in answer['segments']}
+    assert by_name['CG assessment MD']['trajectory'].endswith('prod/run.xtc')
+    assert by_name['CG extension MD']['trajectory'].endswith('prod/run.xtc')
+    trajectory, structure, role = layout.frame_source(root)
+    assert role == 'pdc_raw_trajectory', 'the layout role for the raw file is the one that resolves'
+    assert trajectory.name == 'run.xtc' and structure.name == 'run.gro'
 
 
 def test_a_leg_with_no_trajectory_is_listed_for_its_structure_and_holds_no_group(tmp_path):

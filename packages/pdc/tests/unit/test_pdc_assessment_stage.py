@@ -154,8 +154,8 @@ def test_a_topology_without_a_molecules_section_records_no_counts(tmp_path):
     assert pdc_solvate.molecules(topology) == {}
 
 
-def test_a_resumed_assessment_re_runs_the_production_leg_and_its_trjconv(tmp_path):
-    """Resume names `prod/run.cpt`: the copy and grompp are behind it, so only that mdrun and the post-step re-run."""
+def test_a_resumed_assessment_re_runs_the_production_leg_and_no_conversion(tmp_path):
+    """Resume names `prod/run.cpt`: the copy and grompp are behind it, so only that mdrun re-runs."""
     checkpoint = tmp_path / 'prod' / 'run.cpt'
 
     done = run_script(script_of(ASSESSMENT), tmp_path, environment={'MDRUN_CONTINUE': str(checkpoint)})
@@ -164,12 +164,11 @@ def test_a_resumed_assessment_re_runs_the_production_leg_and_its_trjconv(tmp_pat
     assert f'+ gmx mdrun -deffnm prod/run -cpi {checkpoint} -append -ntomp 8 -v' in done.stderr
     assert 'grompp' not in done.stderr, 'the resumed assessment does not rebuild its tpr'
     assert 'cp -f' not in done.stderr and 'mkdir' not in done.stderr
-    assert '+ gmx trjconv -f prod/run.xtc -s prod/run.tpr -pbc mol -center -o prod/whole.xtc' in done.stderr, \
-        'the whole-system trajectory must include the appended frames'
+    assert 'trjconv' not in done.stderr, 'the leg keeps one trajectory: mdrun appends to run.xtc'
 
 
 def test_the_assessment_without_a_continue_checkpoint_runs_the_commands_it_always_did(tmp_path):
-    """Without `MDRUN_CONTINUE` the trace is today's: copy, grompp from the NPT checkpoint, mdrun, trjconv."""
+    """Without `MDRUN_CONTINUE`: copy, grompp from the NPT checkpoint, mdrun, and no conversion."""
     run = prepared_run(tmp_path, settings={'assessment_ns': 100})
     stage = stage_dir(run, ASSESSMENT)
     previous = stage_dir(run, 'NPT equilibration')
@@ -184,7 +183,7 @@ def test_the_assessment_without_a_continue_checkpoint_runs_the_commands_it_alway
                     '+ cp -f ../../inputs/assessment.mdp .',
                     '+ gmx grompp -f assessment.mdp -p system.top -c system.gro -t ../05_npt/system.cpt '
                     '-o prod/run.tpr -maxwarn 1',
-                    '+ gmx mdrun -deffnm prod/run -ntomp 8 -v',
-                    '+ gmx trjconv -f prod/run.xtc -s prod/run.tpr -pbc mol -center -o prod/whole.xtc'):
+                    '+ gmx mdrun -deffnm prod/run -ntomp 8 -v'):
         assert command in done.stderr, (command, done.stderr)
     assert '-cpi' not in done.stderr and '-append' not in done.stderr
+    assert 'trjconv' not in done.stderr, 'the leg keeps one trajectory: prod/run.xtc'

@@ -85,10 +85,11 @@ def test_the_assessment_leg_takes_the_npt_checkpoint_only_when_the_npt_leg_left_
     assert not any(str(entry).endswith('system.cpt') for entry in declared)
 
 
-def test_the_assessment_leg_still_writes_a_molecule_whole_trajectory():
+def test_the_assessment_leg_leaves_its_trajectory_as_mdrun_wrote_it():
     script = script_of(ASSESSMENT).read_text()
 
-    assert '-pbc mol -center -o prod/whole.xtc' in script
+    assert 'trjconv' not in script, 'readers gather their own frames; the leg keeps one trajectory'
+    assert 'prod/whole.xtc' not in script
     assert 'pdc_snapshot' not in script, 'the assessment no longer samples a snapshot series'
 
 

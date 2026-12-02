@@ -10,6 +10,18 @@ state, what is next, what is open, and the measurements and incidents a reader h
 
 ## Current state (2026-11-24)
 
+- **The pdc stages stop writing the converted whole trajectory (2026-12-02).** `pdc_assessment.sh` (normal and
+  `MDRUN_CONTINUE` resume path) and `pdc_extension.sh` no longer run `gmx trjconv -pbc mol -center … -o
+  prod/whole.xtc`: a leg keeps one trajectory, mdrun's `prod/run.xtc`, and every reader takes the frames it needs
+  from it (the analyses and the overview gather at sample size, the Run view's series in-process). The segmenter
+  names the leg's own raw file on every production stage even when no conversion exists, so the Run view's payload
+  and `pbc: mol` default do not depend on the old file; the layout's `pdc_raw_trajectory` role is the fallback that
+  keeps `frame_source` resolving a migrated run (pinned by a new test that deletes the fixture's conversions). The
+  stage tests now assert the conversion is *absent* on both the normal and the resume path. Live: the 14 existing
+  runs still resolve through either file — a read-only check over all of them found 14/14 with a playable raw
+  trajectory and 14/14 analyses staged from `run.xtc` before anything was deleted.
+  Checks: pdc fast area **899 passed / 1 xfailed**; core fast area **2048 passed**; ruff clean.
+
 - **The Run view and the overview read the raw leg trajectory (2026-12-02).** The second half of the plan that took
   the analyses off the 2.8 GB `whole.xtc`: the pdc segmenter now exports `raw` (the leg's own `prod/run.xtc`) beside
   the stage's conversion, and both consumers use it. The Run view's Trajectory block builds its series from `raw` and
