@@ -1,0 +1,192 @@
+"""The compare-runs assembly: one row per run, and the one place comparability is decided.
+
+The page draws a comparison from records the analysis already published; this module turns a run's manifest, its
+newest `assessment.json` and that published record into the row the page reads, and marks the rows that cannot be
+compared on equal terms. It is pure over dicts and paths, so the rules can be tested without a Flask app or a run.
+
+Two kinds of mismatch matter, and both are stated in words rather than dropped:
+
+* the run was measured differently (a different contact cutoff, water cutoff or RDF bin, an older record whose
+  contact rows counted bead pairs instead of molecules, or a different production leg), so its number cannot sit in
+  the same ranking as the others;
+* the run has no published record at all, which is not zero and not missing data to be filled in.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from detergent_pdc.analysis.runs import structure
+
+#: The most runs one comparison accepts: the page draws grouped bars, so a larger selection is unreadable before it
+#: is slow. The route and the page read it from here so the two cannot disagree.
+MAX_RUNS = 12
+
+#: The threshold fields compared across runs, in the order a reason sentence names them: `(key, label)`.
+THRESHOLDS = (
+    ('contact_nm', 'contact cutoff'),
+    ('water_cutoff_nm', 'water cutoff'),
+    ('rdf_bin_nm', 'RDF bin'),
+    ('rdf_rmax_nm', 'RDF r_max'),
+)
+
+#: The fields whose disagreement makes two runs incomparable. `rdf_rmax_nm` is deliberately absent: it is derived from
+#: the run's own box (half the shortest edge), so two runs in different boxes differ there even when every measurement
+#: choice agrees -- measured on DDM 6.3186 nm against OG 6.3927 nm, which would flag a real comparison on the box
+#: alone. The row still states the run's own limit, and a drawn curve is clipped to the selection's common r_max.
+AGREEMENT = tuple(entry for entry in THRESHOLDS if entry[0] != 'rdf_rmax_nm')
+
+#: The value a contact group without a `unit` states: the record predates the molecule-count rows, so its number is
+#: a bead-pair count and cannot sit beside a molecule count.
+LEGACY_UNIT = 'bead pairs'
+
+
+def read_json(path):
+    """A JSON file beside the run, or `None` when it is absent or unreadable: a missing record is a state, not an error."""
+    try:
+        return json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def newest_assessment(run_dir):
+    """The run's own newest `stages/*/assessment.json`, or `None` for a run that wrote none."""
+    found = sorted(Path(run_dir).glob('stages/*/assessment.json'), key=lambda path: path.stat().st_mtime)
+    return read_json(found[-1]) if found else None
+
+
+# ------------------------------------------------------------------------------------------------------------------
+# One row
+
+
+def row(run_id, label, manifest, assessment, record, attempt):
+    """The contract's row for one run: its own names and thresholds if it has a record, and honest nulls if not."""
+    criterion = _criterion(manifest, assessment)
+    protein = str((manifest or {}).get('protein') or '').strip()
+    record = record or {}
+    return {
+        'run': str(run_id),
+        'label': str(label or run_id),
+        'detergent': criterion['detergent_residue'],
+        'aggregation_number': criterion['aggregation_number'],
+        'protein': Path(protein).stem if protein else '',
+        'leg': _leg(record.get('leg')),
+        'attempt': str(attempt) if attempt else None,
+        'frames': _frames(record),
+        'thresholds': _thresholds(record),
+        'contacts': {'groups': _groups(record)},
+    }
+
+
+def _criterion(manifest, assessment):
+    """The values the analysis used (`structure._criterion`), or the manifest's own settings when it refuses.
+
+    `_criterion` refuses a run that records no detergent residue. That is a run this page must still list -- a
+    comparison that hides it looks like missing data -- so the settings answer instead and the fields it cannot
+    supply stay `None` rather than being guessed.
+    """
+    try:
+        return structure._criterion(manifest or {}, assessment)
+    except ValueError:
+        settings = (manifest or {}).get('settings') or {}
+        model = settings.get('detergent_model') or {}
+        aggregation = settings.get('aggregation_number')
+        return {'detergent_residue': model.get('residue') or None,
+                'tail_beads': [str(name) for name in settings.get('tail_beads') or []],
+                'contact_nm': settings.get('contact_nm'),
+                'aggregation_number': int(aggregation) if aggregation else None,
+                'protein_present': bool(str((manifest or {}).get('protein') or '').strip())}
+
+
+def _leg(leg):
+    """The record's leg as `{name, stage}`, or `None` when the record predates the field."""
+    if not isinstance(leg, dict) or not leg:
+        return None
+    name = leg.get('name')
+    stage = leg.get('stage_directory') or leg.get('stage')
+    if not name and not stage:
+        return None
+    return {'name': name, 'stage': stage}
+
+
+def _frames(record):
+    sampling = record.get('sampling') or {}
+    frames = sampling.get('frames_sampled')
+    return int(frames) if isinstance(frames, (int, float)) else None
+
+
+def _thresholds(record):
+    values = record.get('thresholds') or {}
+    if not values:
+        return None
+    return {key: values.get(key) for key, _label in THRESHOLDS}
+
+
+def _groups(record):
+    """The contact rows the page draws: first/second/unit/mean/sem, never the per-frame series."""
+    return [{'first': group.get('first'), 'second': group.get('second'), 'unit': group.get('unit'),
+             'mean': group.get('mean'), 'sem': group.get('sem')}
+            for group in (record.get('contacts') or {}).get('groups') or []]
+
+
+# ------------------------------------------------------------------------------------------------------------------
+# Comparability
+
+
+def comparability(rows):
+    """Mark every row that cannot be compared with the selection, and say why in the row itself.
+
+    The first row with a published record is the reference: a row whose cutoffs, contact unit or production leg
+    differs from it is flagged with the field and both values. A row with no record is flagged with that sentence.
+    One selected run is comparable to itself.
+    """
+    published = [row for row in rows if row.get('attempt')]
+    reference = published[0] if published else None
+    for entry in rows:
+        reasons = []
+        if not entry.get('attempt'):
+            reasons.append('no published pdc-structure analysis')
+        elif reference is not None and entry is not reference:
+            reasons.extend(_threshold_reasons(entry, reference))
+            reasons.extend(_unit_reasons(entry, reference))
+            reasons.extend(_leg_reasons(entry, reference))
+        entry['comparability'] = {'ok': not reasons, 'reasons': reasons}
+    return rows
+
+
+def _threshold_reasons(entry, reference):
+    mine, theirs = entry.get('thresholds') or {}, reference.get('thresholds') or {}
+    reasons = []
+    for key, label in AGREEMENT:
+        if mine.get(key) != theirs.get(key):
+            reasons.append(f'{label} {_number(mine.get(key))} nm differs from {_number(theirs.get(key))} nm')
+    return reasons
+
+
+def _unit_reasons(entry, reference):
+    mine, theirs = _units(entry), _units(reference)
+    if not mine or not theirs or mine == theirs:
+        return []
+    if LEGACY_UNIT in mine and 'molecules' in theirs:
+        return ['contact unit is bead pairs (older analysis) while the others count molecules']
+    return [f"contact unit {'/'.join(sorted(mine))} differs from {'/'.join(sorted(theirs))}"]
+
+
+def _units(entry):
+    """The units the row's contact groups state, with a missing one read as the legacy bead-pair count."""
+    return {str(group.get('unit') or LEGACY_UNIT) for group in (entry.get('contacts') or {}).get('groups') or []}
+
+
+def _leg_reasons(entry, reference):
+    mine = (entry.get('leg') or {}).get('name')
+    theirs = (reference.get('leg') or {}).get('name')
+    if mine == theirs:
+        return []
+    return [f'production leg {mine or "not recorded"} differs from {theirs or "not recorded"}']
+
+
+def _number(value):
+    """A cutoff as a person reads it: `0.6`, not `0.6000000000000001`."""
+    if isinstance(value, (int, float)):
+        return f'{value:g}'
+    return 'not recorded'

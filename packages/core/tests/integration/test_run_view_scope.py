@@ -56,15 +56,17 @@ def test_the_panel_is_the_open_one_when_the_url_names_it(dashboard):
 
 
 def test_the_sub_tab_rows_match_the_registered_panels(dashboard):
-    """Validation has seven tabs after Mapping Validation retired; no other label moved."""
+    """Validation has seven tabs after Mapping Validation retired; the protein-detergent workspace has five,
+    the compare tab added after its analysis tab."""
     with dashboard.client as client:
         validation = client.get('/detergent-validation/run-view').get_data(as_text=True)
         simulations = client.get('/protein-detergent/run-view').get_data(as_text=True)
     assert validation.count('class="subtab"') == 7
-    assert simulations.count('class="subtab"') == 4
+    assert simulations.count('class="subtab"') == 5
     for label in ('Runs', 'New run', 'Bead Assignment', 'Bond Interactions', 'Combinations', 'Osmotic Series'):
         assert f'>{label}</span>' in validation, f'{label} is missing from the run-view page'
     assert '>Mapping Validation</span>' not in validation, 'the retired tab is still offered'
+    assert '>Compare runs</span>' in simulations, 'the compare tab is missing from the protein-detergent page'
     assert '>Run view</span>' in validation and '>Run view</span>' in simulations
 
 

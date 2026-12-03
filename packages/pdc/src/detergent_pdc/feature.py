@@ -180,7 +180,8 @@ FEATURE = features.Feature(
     templates=PACKAGE / 'templates',
     static=PACKAGE / 'static',
     styles=('pdc.css',),
-    panel_modules={'pdc': ('js/pdc-analysis.js', 'createPdcAnalysis')},
+    panel_modules={'pdc': ('js/pdc-analysis.js', 'createPdcAnalysis'),
+                   'compare': ('js/pdc-compare.js', 'createPdcCompare')},
     # The thresholds `pdc-structure` records are a queue-time contract too: the producer's ranges decide, so a bad
     # value is refused before an attempt exists.
     kind_payload={'pdc-structure': structure_measurement},
@@ -197,7 +198,7 @@ FEATURE = features.Feature(
         'slug': 'protein-detergent',
         'label': 'Protein-detergent simulations',
         'blurb': 'Set up and run a protein with its detergent, and read the results.',
-        'tabs': ('runs', 'run-view', 'new-run', 'complexes'),
+        'tabs': ('runs', 'run-view', 'new-run', 'complexes', 'compare'),
         'panel_labels': {'new-run': 'Protein-Detergent Simulations'},
         'run_types': ('pdc',),
         # This workspace's New run form and its heading sentence are this feature's fragments: the shell renders what
@@ -205,8 +206,8 @@ FEATURE = features.Feature(
         'form_fragment': 'fragments/new-run-pdc.html',
         'form_blurb': 'fragments/new-run-pdc-blurb.html',
     }),
-    panels=(('complexes', ('PDC analysis', '\u2b21')),),
-    tab_ids=(('complexes', 'pdc'),),
+    panels=(('complexes', ('PDC analysis', '\u2b21')), ('compare', ('Compare runs', '\u2263'))),
+    tab_ids=(('complexes', 'pdc'), ('compare', 'compare')),
     # A prepared pdc run records the engine spelling `dashboard/execution/scripts/pdc_*.sh`; the files live here now,
     # and the resolver looks for them in this distribution before the engine's own scripts directory.
     code_prefixes=(('dashboard/execution/scripts/', 'detergent_pdc', 'execution/scripts/'),

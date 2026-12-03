@@ -43,8 +43,11 @@ One new route in the pdc blueprint: `GET /api/pdc/compare?runs=<id,id,...>`.
   - `rdf` — the entries with their arrays, `sasa` and `shape` summaries, `aggregation` (for later slices);
   - `comparability` — `{ok: bool, reasons: [str]}`.
 - **Comparability rules, in one server-side function** (the only place that decides):
-  - the contact cutoff, the water cutoff and the RDF bin/r_max must agree across the selection; a run that differs is
-    flagged with the field and both values;
+  - the contact cutoff, the water cutoff and the RDF bin must agree across the selection; a run that differs is
+    flagged with the field and both values. `rdf_rmax_nm` is stated by the row but **not** compared: it is half the
+    run's own shortest box edge, so two runs in different boxes always differ there (measured: DDM 6.3186 nm vs OG
+    6.3927 nm) and flagging it would make a comparison of otherwise identical measurements impossible; a drawn curve
+    is clipped to the selection's common limit instead;
   - the contact `unit` must agree; a record with no `unit` counts bead pairs (pre-molecule-count attempts), so it is
     flagged against molecule-count rows;
   - the production leg must agree (an assessment-leg number is not an extension-leg number);

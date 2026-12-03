@@ -1,0 +1,56 @@
+<section id="compare" class="panel" role="tabpanel" aria-labelledby="tab-compare"{% if panel != 'compare' %} hidden{% endif %}>
+  <div class="section-heading"><div><h2>Compare runs</h2><p>Compare completed protein-detergent runs side by side. Every chart is drawn from published analysis records; nothing is recomputed, and no trajectory is read.</p></div></div>
+  <section class="card pdc-compare" role="group" aria-label="Compare runs">
+    <div class="panel-head">
+      <div>
+        <p class="state">Compare runs · completed runs only</p>
+        <h3>Choose runs</h3>
+      </div>
+      <div class="controls">
+        <label for="pdc-compare-filter">Search
+          <input id="pdc-compare-filter" type="search" placeholder="label, id, detergent, protein" autocomplete="off">
+        </label>
+        <button id="pdc-compare-refresh" type="button" class="secondary">Refresh</button>
+        <button id="pdc-compare-csv" type="button" class="secondary">Export CSV</button>
+      </div>
+    </div>
+    <div class="pdc-compare-layout">
+      <aside class="pdc-compare-rail" aria-label="Runs to compare">
+        <p class="hint">Each run is read at the same attempt its PDC analysis panel last showed — the newest published one.</p>
+        <ul class="pdc-compare-runs" id="pdc-compare-runs"></ul>
+        <p class="pdc-compare-count" id="pdc-compare-count" role="status"></p>
+      </aside>
+      <div class="pdc-compare-main">
+        <div class="pdc-compare-colours">
+          <label for="pdc-compare-palette">Colours
+            <select id="pdc-compare-palette">
+              <option value="detergent">Detergent colours (default)</option>
+              <option value="tab10">matplotlib tab10</option>
+              <option value="tab20">matplotlib tab20</option>
+              <option value="deep">seaborn deep</option>
+              <option value="muted">seaborn muted</option>
+              <option value="bright">seaborn bright</option>
+              <option value="colorblind">seaborn colorblind</option>
+              <option value="pastel">seaborn pastel</option>
+              <option value="dark">seaborn dark</option>
+            </select>
+          </label>
+          <details class="pdc-compare-overrides">
+            <summary>Per-run colours</summary>
+            <div id="pdc-compare-colours" class="pdc-compare-colour-inputs"></div>
+          </details>
+        </div>
+        <div id="pdc-compare-chart" class="pdc-compare-chart" role="group" aria-label="Contact comparison"></div>
+        <p class="pdc-compare-note" id="pdc-compare-note" role="status"></p>
+        <div class="pdc-compare-legend" id="pdc-compare-legend"></div>
+        <div class="pdc-compare-conditions-wrap table-scroll">
+          <table class="pdc-compare-conditions">
+            <caption class="sr-only">What differs between the selected runs</caption>
+            <thead><tr><th scope="col">Run</th><th scope="col">Detergent</th><th scope="col">N<sub>agg</sub></th><th scope="col">Protein</th><th scope="col">Leg</th><th scope="col">Frames</th><th scope="col">Contact</th><th scope="col">Attempt</th></tr></thead>
+            <tbody id="pdc-compare-conditions"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+</section>

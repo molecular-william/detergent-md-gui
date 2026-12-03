@@ -6,10 +6,13 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from dashboard import paths
+from dashboard.execution.coordination import errors
 from dashboard.web.routes.analyses import newest_published
 from dashboard.web.routes.common import coordinator, json_object
+from detergent_pdc import palettes
 from detergent_pdc.execution import rebuild_whole
 from detergent_pdc.execution.adapters import pdc, pdc_box, pdc_import
+from detergent_pdc.web import compare
 from flask import Blueprint, Response, abort, current_app, jsonify, request
 
 blueprint = Blueprint('pdc', __name__)
@@ -70,6 +73,38 @@ def pdc_structure_api(job_id):
                     'attempt': attempt.name,
                     'published_at': datetime.fromtimestamp(attempt.stat().st_mtime, timezone.utc).isoformat(),
                     'source': str(path.relative_to(c.RUNS))})
+
+
+@blueprint.get('/api/pdc/compare')
+def compare_runs_api():
+    """The selected runs' published structure records, assembled for the Compare runs tab.
+
+    The page compares runs; this route is the one place their numbers and their comparability are assembled. It
+    reads only published artifacts -- the newest `pdc-structure` attempt of each run, which is the same record the
+    PDC analysis panel shows -- and refuses a selection it cannot draw rather than quietly dropping a run. The
+    record's per-frame series is not sent: the chart needs the mean and the SEM, and the distributions slice will
+    ask for the series explicitly.
+    """
+    ids = [part.strip() for part in (request.args.get('runs') or '').split(',') if part.strip()]
+    if not 1 <= len(ids) <= compare.MAX_RUNS:
+        raise ValueError('runs must name 1–12 protein-detergent run ids')
+    c = coordinator()
+    rows = []
+    for run_id in ids:
+        try:
+            job = c.lookup(run_id)
+        except (errors.RunNotFound, KeyError, OSError):
+            raise ValueError(f'unknown run {run_id}') from None
+        if job.get('run_type') != 'pdc':
+            raise ValueError(f'{run_id} is not a protein-detergent run')
+        run_dir = c.run_path(job)
+        found = newest_published(c, job, 'pdc-structure', 'pdc-structure.json')
+        record, attempt = (found[1], found[0].name) if found else (None, None)
+        rows.append(compare.row(run_id, job.get('label') or run_id,
+                                compare.read_json(run_dir / 'manifest.json') or {},
+                                compare.newest_assessment(run_dir), record, attempt))
+    return jsonify({'runs': compare.comparability(rows), 'palettes': palettes.book(),
+                    'limits': {'runs': compare.MAX_RUNS}})
 
 
 @blueprint.get('/api/jobs/<job_id>/pdc-interaction-energy')

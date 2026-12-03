@@ -10,6 +10,29 @@ state, what is next, what is open, and the measurements and incidents a reader h
 
 ## Current state (2026-11-24)
 
+- **Compare runs: a fifth protein-detergent tab (2026-12-03).** Built from the user's reviewed decisions: the tab
+  (`compare`, glyph ≣) reads each run's **newest published `pdc-structure` attempt** — the same record the PDC analysis
+  panel shows — and draws two contacts panels (molecules for protein rows, bead pairs for water rows), a conditions
+  table (detergent, N_agg, protein, leg, frames, contact cutoff, attempt id) and the palette menu (detergent colours by
+  default, matplotlib tab10/tab20, seaborn deep/muted/bright/colorblind/pastel/dark, per-run overrides kept in
+  `localStorage`). A run measured differently is **hatched and flagged**: its bars keep their colour at reduced opacity
+  under a diagonal pattern, and the reason is stated in the rail row, the conditions row and the bar's hover title;
+  it is not ranked. `GET /api/pdc/compare?runs=…` is the one assembler (`web/compare.py`), the palette book is one Python
+  module (`palettes.py`) served to the page, and the page never recomputes anything.
+  Two decisions the work forced: **`rdf_rmax_nm` is not compared** — it is half each run's own shortest box edge
+  (DDM 6.3186 nm vs OG 6.3927 nm), so flagging it made every real pair incomparable; the row still states it and a
+  curve is clipped to the common limit. And the **default selection prefers runs that already hold a completed
+  `pdc-structure`** — the newest runs in this workspace mostly do not, and opening the tab on three "no published
+  analysis" rows was the first live failure.
+  Live: the tab on the real workspace opens on four comparable runs (OG, NM, NG, DM) with their attempt ids
+  (0002-20261130, 0001-20261130, 0001-20261130, 0002-20261130), the two panels drawn with SEM whiskers, and 0 flagged;
+  the route flags a micelle-only record correctly (`contact cutoff 0.5 nm differs from 0.6 nm`, `contact unit is bead
+  pairs (older analysis) while the others count molecules`). The tab-count assertion in `test_run_view_scope.py` now
+  pins five protein-detergent tabs and the Compare runs label.
+  Checks: compare unit **12 passed**; compare + PDC-analysis browser **7 passed** (compare file) and **26 passed** with
+  the analysis tab; full fast tier **3269 passed / 1 xfailed**; ruff clean; the module parses under
+  `node --input-type=module --check`; the live page rendered with no console errors.
+
 - **The 31 GB migration ran, and the check caught one real gap (2026-12-02).** `migrate_whole_trajectories --apply`
   deleted the 14 derived `prod/whole.xtc` copies (**30,997.4 MB freed**; the runs tree is 37 GB now) and wrote
   `workspace/dashboard/.whole-trajectory-migration/ledger.json` with each leg's raw size, sha256, frame count, deleted
