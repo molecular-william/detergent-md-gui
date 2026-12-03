@@ -29,9 +29,15 @@ state, what is next, what is open, and the measurements and incidents a reader h
   the route flags a micelle-only record correctly (`contact cutoff 0.5 nm differs from 0.6 nm`, `contact unit is bead
   pairs (older analysis) while the others count molecules`). The tab-count assertion in `test_run_view_scope.py` now
   pins five protein-detergent tabs and the Compare runs label.
-  Checks: compare unit **12 passed**; compare + PDC-analysis browser **7 passed** (compare file) and **26 passed** with
-  the analysis tab; full fast tier **3269 passed / 1 xfailed**; ruff clean; the module parses under
-  `node --input-type=module --check`; the live page rendered with no console errors.
+  The live check then caught two false flags, both now fixed in the one rule: the unit rule compared the *set* of every
+  contact group (water rows are bead pairs in every record, so a new record always looked mixed), and the cutoff rule
+  compared a **protein** cutoff on a run that measures no protein. Each threshold and the unit rule now apply only to
+  the rows they size, so a micelle-only run is comparable on the water rows it contributes while an older record whose
+  protein rows are bead pairs is still flagged. After the fix the pair `OG_2ydo_130…_rrf-2` (attempt 0002, bead-pair
+  protein rows) against DDM (attempt 0007, molecules) stays flagged, and the micelle-only run against DDM is comparable.
+  Checks: compare unit **14 passed**; compare + PDC-analysis browser **27 passed**; full fast tier **3271 passed /
+  1 xfailed**; ruff clean; the module parses under `node --input-type=module --check`; the live page rendered with no
+  console errors.
 
 - **The 31 GB migration ran, and the check caught one real gap (2026-12-02).** `migrate_whole_trajectories --apply`
   deleted the 14 derived `prod/whole.xtc` copies (**30,997.4 MB freed**; the runs tree is 37 GB now) and wrote

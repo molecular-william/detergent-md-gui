@@ -40,6 +40,11 @@ AGREEMENT = tuple(entry for entry in THRESHOLDS if entry[0] != 'rdf_rmax_nm')
 #: a bead-pair count and cannot sit beside a molecule count.
 LEGACY_UNIT = 'bead pairs'
 
+#: The rows each agreement threshold applies to: `contact_nm` sizes the protein rows, `water_cutoff_nm` the water rows,
+#: and the RDF bin every record's curves. A run that measures no protein rows cannot be made incomparable on the protein
+#: cutoff -- the comparison draws nothing there -- so the scope is checked before a difference is reported.
+THRESHOLD_SCOPE = {'contact_nm': 'protein', 'water_cutoff_nm': 'water', 'rdf_bin_nm': None}
+
 
 def read_json(path):
     """A JSON file beside the run, or `None` when it is absent or unreadable: a missing record is a state, not an error."""
@@ -158,9 +163,19 @@ def _threshold_reasons(entry, reference):
     mine, theirs = entry.get('thresholds') or {}, reference.get('thresholds') or {}
     reasons = []
     for key, label in AGREEMENT:
-        if mine.get(key) != theirs.get(key):
-            reasons.append(f'{label} {_number(mine.get(key))} nm differs from {_number(theirs.get(key))} nm')
+        if mine.get(key) == theirs.get(key):
+            continue
+        scope = THRESHOLD_SCOPE.get(key)
+        if scope and not (_measures(entry, scope) and _measures(reference, scope)):
+            continue
+        reasons.append(f'{label} {_number(mine.get(key))} nm differs from {_number(theirs.get(key))} nm')
     return reasons
+
+
+def _measures(entry, first):
+    """Whether the row reports a contact mean for that side: a micelle-only run has protein rows with null means."""
+    return any(group.get('first') == first and group.get('mean') is not None
+               for group in (entry.get('contacts') or {}).get('groups') or [])
 
 
 def _unit_reasons(entry, reference):
@@ -173,8 +188,15 @@ def _unit_reasons(entry, reference):
 
 
 def _units(entry):
-    """The units the row's contact groups state, with a missing one read as the legacy bead-pair count."""
-    return {str(group.get('unit') or LEGACY_UNIT) for group in (entry.get('contacts') or {}).get('groups') or []}
+    """The unit the row's measured protein contact rows state, a missing one read as the legacy bead-pair count.
+
+    Water rows are bead pairs in every record, so including them made the reason say "bead pairs/molecules" for a
+    record that was merely missing the molecule-count change. A row with no measured protein contact has no unit to
+    compare: a micelle-only run draws no protein bar, so it cannot be incomparable by unit.
+    """
+    groups = (entry.get('contacts') or {}).get('groups') or []
+    return {str(group.get('unit') or LEGACY_UNIT) for group in groups
+            if group.get('first') == 'protein' and group.get('mean') is not None}
 
 
 def _leg_reasons(entry, reference):

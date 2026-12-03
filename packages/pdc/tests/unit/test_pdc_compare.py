@@ -116,6 +116,43 @@ def test_a_record_without_a_contact_unit_is_a_legacy_bead_pair_count():
         'ok': False, 'reasons': ['contact unit is bead pairs (older analysis) while the others count molecules']}
 
 
+def micelle_record():
+    """A micelle-only run's record: protein rows with null means, water rows the run did measure."""
+    return {
+        'leg': {'name': 'CG assessment MD', 'stage_directory': '06_assessment'},
+        'sampling': {'frames_sampled': 199},
+        'thresholds': {'contact_nm': 0.5, 'water_cutoff_nm': 0.6, 'rdf_bin_nm': 0.05, 'rdf_rmax_nm': 2.0},
+        'contacts': {'groups': [
+            {'first': 'protein', 'second': 'head', 'unit': None, 'mean': None, 'sem': None},
+            {'first': 'water', 'second': 'head', 'unit': None, 'mean': 1996.085, 'sem': 4.645},
+        ]},
+    }
+
+
+def test_a_micelle_only_run_is_not_flagged_for_a_protein_cutoff_it_never_measures():
+    """Its protein rows are null, so the drawn water rows are all it contributes; the cutoff that sizes the absent
+    protein rows cannot make it incomparable. The row still states its own threshold."""
+    first = row('run-1')
+    second = compare.row('run-2', 'run-2 label', MANIFEST, None, micelle_record(), '0001-20261030')
+
+    rows = compare.comparability([first, second])
+
+    assert rows[1]['comparability'] == {'ok': True, 'reasons': []}
+    assert rows[1]['thresholds']['contact_nm'] == 0.5
+
+
+def test_a_legacy_water_row_is_not_a_molecule_count_mismatch():
+    """Water rows are bead pairs in every record; only the protein rows changed to a molecule count, so a missing
+    unit on a water row is not the mismatch the reader must see."""
+    first, second = row('run-1'), row('run-2')
+    second['contacts']['groups'] = [{**second['contacts']['groups'][0], 'unit': 'molecules'},
+                                    {**second['contacts']['groups'][1], 'unit': None}]
+
+    rows = compare.comparability([first, second])
+
+    assert rows[1]['comparability'] == {'ok': True, 'reasons': []}
+
+
 def test_a_different_production_leg_is_flagged():
     rows = compare.comparability([row('run-1'), row('run-2', leg='CG extension MD')])
 
