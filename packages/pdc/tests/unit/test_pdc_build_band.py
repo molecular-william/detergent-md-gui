@@ -283,8 +283,8 @@ def test_a_self_assembled_build_keeps_the_box_its_generator_sampled_in(tmp_path)
                                                settings['aggregation_number'], settings['seed'],
                                                radius_nm=settings['radius_nm'], mode='self-assembly',
                                                margin_nm=settings['box_margin_nm'],
-                                               initial_z_nm=settings.get('initial_z_nm')
-                                               or pdc_placement.DEFAULT_INITIAL_Z_NM, body_profile=None)
+                                               placement_margin_nm=settings.get('placement_margin_nm', 0.0),
+                                               initial_z_nm=settings.get('initial_z_nm'), body_profile=None)
     centres = detergent_centres(stage) - np.asarray(report['centring']['shift_nm'])
     assert np.allclose(centres, np.asarray(placement['centers']), atol=1e-3), \
         'the built cloud is the generator\'s own, unchanged by the box work'

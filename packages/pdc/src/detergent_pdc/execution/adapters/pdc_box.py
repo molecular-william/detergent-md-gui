@@ -77,8 +77,8 @@ def cell(shape, lengths):
             'minimum_image_nm': round(float(minimum), 6)}
 
 
-def _cell(stated, required, axis):
-    """A stated dimension, or the derived one when none is stated; smaller than the system needs is widened.
+def cell_axis(stated, required, axis):
+    """One axis of a stated cell: the stated dimension, or the derived one; smaller than needed is widened.
 
     The stated number is honoured exactly when it can hold the system. A smaller one cannot be: the cell grows to the
     requirement, and the caller compares the stated number with the written box to report the widening (the axis is
@@ -126,7 +126,8 @@ def initial_box(points, margin_nm=2.0, initial_z_nm=6.0, initial_x_nm=None, init
     if margin_nm <= 0 or initial_z_nm <= 0:
         raise ValueError('box extents must be positive')
     x, y = auto_initial_xy(points, margin_nm=margin_nm)
-    return [_cell(initial_x_nm, x, 'x'), _cell(initial_y_nm, y, 'y'), round(float(initial_z_nm), 6)]
+    return [cell_axis(initial_x_nm, x, 'x'), cell_axis(initial_y_nm, y, 'y'),
+            round(float(initial_z_nm), 6)]
 
 
 
@@ -151,7 +152,7 @@ def extended_box(xy, placed_points, margin_nm=2.0, initial_z_nm=None):
         raise ValueError('box extents must be positive')
     zs = [float(point[2]) for point in placed_points]
     z = max(zs) - min(zs) + 2 * margin_nm
-    return [round(float(xy[0]), 6), round(float(xy[1]), 6), _cell(initial_z_nm, z, 'z')]
+    return [round(float(xy[0]), 6), round(float(xy[1]), 6), cell_axis(initial_z_nm, z, 'z')]
 
 
 def membrane_box(points, half_thickness_nm, margin_nm=2.0, initial_z_nm=None, belt_reach_nm=0.0,
@@ -212,9 +213,9 @@ def membrane_box(points, half_thickness_nm, margin_nm=2.0, initial_z_nm=None, be
     # reach, whichever is larger, and the membrane's z.
     required = [max(initial[0], 2 * radial + 2 * margin_nm), max(initial[1], 2 * radial + 2 * margin_nm),
                 2 * (reach + margin_nm)]
-    return [_cell(initial_x_nm, required[0], 'x'),
-            _cell(initial_y_nm, required[1], 'y'),
-            _cell(initial_z_nm, required[2], 'z')]
+    return [cell_axis(initial_x_nm, required[0], 'x'),
+            cell_axis(initial_y_nm, required[1], 'y'),
+            cell_axis(initial_z_nm, required[2], 'z')]
 
 
 def centre_nm(box):

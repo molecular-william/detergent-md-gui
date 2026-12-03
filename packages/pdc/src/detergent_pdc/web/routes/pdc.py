@@ -734,6 +734,8 @@ def preview_choices(source):
                 'protein_chains': requested_chains(source)}
     choices = pdc.validate_payload(supplied)
     choices['box_margin_nm'] = number('box_margin_nm', float(pdc.DEFAULTS['box_margin_nm']))
+    choices['placement_margin_nm'] = number('placement_margin_nm',
+                                           float(pdc.DEFAULTS['placement_margin_nm']))
     choices['initial_z_nm'] = number('initial_z_nm', None)
     choices['initial_x_nm'] = box_side('initial_x_nm')
     choices['initial_y_nm'] = box_side('initial_y_nm')
@@ -865,6 +867,7 @@ def pdc_preview_placement():
             aggregation_number=choices['aggregation_number'], placement_mode=choices['placement_mode'],
             seed=choices['seed'], box_margin_nm=choices['box_margin_nm'], initial_z_nm=choices['initial_z_nm'],
             initial_x_nm=choices['initial_x_nm'], initial_y_nm=choices['initial_y_nm'],
+            placement_margin_nm=choices['placement_margin_nm'],
             box_shape=choices['box_shape'],
             belt_gap_nm=choices['belt_gap_nm'],
             min_body_gap_nm=choices['min_body_gap_nm'], belt_axial_window_nm=choices['belt_axial_window_nm'],

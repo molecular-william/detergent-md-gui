@@ -29,7 +29,7 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
                    'box_margin_nm', 'initial_z_nm', 'initial_x_nm', 'initial_y_nm', 'contact_nm', 'selection_threshold_fraction', 'belt_gap_nm',
                    'min_body_gap_nm', 'belt_axial_window_nm', 'belt_vertical_spread_nm', 'belt_offset_nm',
                    'belt_outlier_distance_nm',
-                   'nstlog', 'nstenergy', 'nstxtcout', 'xtc_precision', 'nstcomm',
+                   'nstlog', 'nstenergy', 'nstxtcout', 'xtc_precision', 'nstcomm', 'placement_margin_nm',
                    'pdc_nvt_dt_fs', 'pdc_npt_dt_fs', 'pdc_assessment_dt_fs', 'pdc_extension_dt_fs',
                    'pdc_minimisation_steps', 'pdc_minimisation_emtol', 'pdc_minimisation_emstep',
                    'verlet_buffer_tolerance', 'rlist', 'rcoulomb', 'rvdw',
@@ -1287,7 +1287,9 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
             axialWindow: field('belt_axial_window_nm').value || '',
             verticalSpread: field('belt_vertical_spread_nm').value || '',
             outlierDistance: field('belt_outlier_distance_nm').value || '',
-            margin: field('box_margin_nm').value || '', initial_z: field('initial_z_nm').value || '',
+            margin: field('box_margin_nm').value || '',
+            placementMargin: field('placement_margin_nm').value || '',
+            initial_z: field('initial_z_nm').value || '',
             initial_x: field('initial_x_nm').value || '', initial_y: field('initial_y_nm').value || '',
             boxShape: field('box_shape')?.value || 'rectangular',
             offset: field('belt_offset_nm').value || '',
@@ -1298,7 +1300,8 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
   // coarse-graining re-derives instead. The shape spec joins them because resolving a library reads trajectories:
   // a changed library is a different draw, and a build from runs can be the expensive part of the derive.
   const previewExpensive = inputs => `${inputs.protein}|${inputs.chains.join(',')}|${inputs.mapping}|${inputs.molecule}|${inputs.prepare}|${inputs.shape}`;
-  const previewCheap = inputs => [inputs.count, inputs.mode, inputs.seed, inputs.margin, inputs.initial_z,
+  const previewCheap = inputs => [inputs.count, inputs.mode, inputs.seed, inputs.margin, inputs.placementMargin,
+                                  inputs.initial_z,
                                   inputs.initial_x, inputs.initial_y, inputs.boxShape,
                                   inputs.offset, inputs.gap, inputs.bodyGap, inputs.axialWindow, inputs.verticalSpread,
                                   inputs.outlierDistance,
@@ -1425,6 +1428,7 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
     if (inputs.chains.length) query.set('chains', inputs.chains.join(','));
     if (inputs.mapping) query.set('mapping_candidate', inputs.mapping);
     if (inputs.margin) query.set('box_margin_nm', inputs.margin);
+    if (inputs.placementMargin) query.set('placement_margin_nm', inputs.placementMargin);
     if (inputs.initial_z) query.set('initial_z_nm', inputs.initial_z);
     if (inputs.initial_x) query.set('initial_x_nm', inputs.initial_x);
     if (inputs.initial_y) query.set('initial_y_nm', inputs.initial_y);

@@ -10,6 +10,25 @@ state, what is next, what is open, and the measurements and incidents a reader h
 
 ## Current state (2026-11-24)
 
+- **Placement margin: the detergent cloud starts inside the unit cell (2026-12-03).** The user asked that, for a
+  self-assembly build, the initial placement box be "just 2 nm smaller than the unit cell, with this parameter being
+  tunable", and chose **2 nm total per dimension** (half off each wall, 1 nm), a new **Placement margin (nm)** field
+  defaulting to 2.0, and that the micelle-only cloud honour a stated cell too. `placement_margin_nm` is advertised by the
+  pdc adapter (`SETTING_SPECS`, `DEFAULTS`), inset into `_self_assemble`'s sampling region only — every
+  `initial_box`/`membrane_box`/`extended_box` cell value is unchanged — with a non-positive inset refused by name
+  ("placement margin 10 nm leaves no room in the 6 nm z extent"); a micelle-only build with no stated box keeps the
+  radius cube, because its cell is derived from the cloud. **An old prepared run rebuilds its own region:** the build
+  reads a missing key as 0.0, while a new run records the 2.0 default at admission. `pdc_build.py` records the value
+  beside `box_margin_nm`; `pdc_preview.preview` and the admission's preview call forward it, and the interactive
+  preview route now forwards the form's value (the panel sends it with the derive request), so the dry frame is the
+  region the run will be built in. `pdc_box._cell` became public `cell_axis` so the placement shares the stated-axis
+  rule instead of re-spelling it.
+  Live: the New run form shows **Placement margin nm = 2** with its Default button, and the page renders with no console
+  errors. Tests pin the inset bounds (1 nm off each wall for a 20 × 20 × 6 cell at margin 2), the no-room refusal, the
+  micelle-only stated-cell case, the missing-key fallback, the advertisement, and the derive request carrying the value.
+  Checks: the lane's placement/build/preview/new-run suite **121 passed** plus the four browser files **67 passed**;
+  pdc fast area 927 passed / 1 xfailed; full fast tier at the gate; ruff clean.
+
 - **Compare runs, slices 2–4: the four remaining charts (2026-12-03).** `/api/pdc/compare` now also carries each
   row's RDF curves (`rdf`, the full arrays), the interaction-energy pairs from its own newest published
   `pdc-interaction-energy` attempt (`energy.attempt` and the three pairs), and the recorded SASA, shape and aggregation

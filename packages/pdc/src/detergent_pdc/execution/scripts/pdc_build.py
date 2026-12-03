@@ -660,6 +660,9 @@ def build(stage: Path) -> int:
         'placement_mode': mode,
         'radius_nm': settings['radius_nm'],
         'box_margin_nm': settings['box_margin_nm'],
+        # The region the detergents were drawn in is this much smaller than the cell, per dimension. A run prepared
+        # before the setting existed has no key and is built (and recorded) as 0.0: its own region, unchanged.
+        'placement_margin_nm': float(settings.get('placement_margin_nm', 0.0)),
         'initial_z_nm': settings.get('initial_z_nm'),
         # The stated x/y floors, or `None` when the run left them blank and the box derives its footprint. Recorded so
         # a reader can tell a stated starting cell from a derived one.
@@ -730,9 +733,14 @@ def build(stage: Path) -> int:
     placement = pdc_placement.place_detergents(points, template, settings['aggregation_number'],
                                                settings['seed'], radius_nm=settings['radius_nm'], mode=mode,
                                                margin_nm=settings['box_margin_nm'],
-                                               initial_z_nm=insertion_z,
-                                               initial_x_nm=settings.get('initial_x_nm'),
-                                               initial_y_nm=settings.get('initial_y_nm'), frame=frame,
+                                               # The stated starting cell, blank when the run left a field empty: the
+                                               # sampler needs to know whether anything was stated at all, and a
+                                               # shaped cell's stated numbers describe the rectangular cell it does not
+                                               # use, so they are `None` there. The placement margin insets the region
+                                               # the sampler draws in and never the cell.
+                                               placement_margin_nm=float(settings.get('placement_margin_nm', 0.0)),
+                                               initial_z_nm=stated_z,
+                                               initial_x_nm=stated_x, initial_y_nm=stated_y, frame=frame,
                                                conformations=library.conformations() if library is not None else None,
                                                belt_gap_nm=settings.get('belt_gap_nm', 0.0),
                                                min_body_gap_nm=settings.get(

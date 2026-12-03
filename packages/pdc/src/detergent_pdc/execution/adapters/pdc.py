@@ -48,6 +48,10 @@ INPUTS_DIRECTORY = run_inputs.INPUTS_DIRECTORY
 
 DEFAULTS = {'salt_molar': 0.15, 'aggregation_number': 150, 'assessment_ns': 100, 'extension_ns': 900,
             'selection_threshold_fraction': 0.10, 'attempts_max': 3, 'box_margin_nm': 2.0,
+            # How much smaller than the cell the region the detergents are drawn in is, in total in each
+            # dimension: half of it comes off each wall. 0 is the cell's own box. A run prepared before this
+            # setting has no key, and the build reads a missing one as 0.0 so it rebuilds its own region.
+            'placement_margin_nm': pdc_placement.DEFAULT_PLACEMENT_MARGIN_NM,
             # The historical rectangular cell, or one of the validation panel's four single-edge shapes.
             'box_shape': pdc_box.DEFAULT_SHAPE,
             # No `initial_z_nm` entry: a blank starting-box z is "nothing stated" -- the build's insertion box keeps
@@ -171,6 +175,9 @@ SETTING_SPECS = {
     'aggregation_number': ('Detergent aggregation number', 1, 1000),
     'salt_molar': ('Salt concentration (M)', 0.0, 5.0),
     'box_margin_nm': ('Box margin (nm)', 0.5, 10.0),
+    # The region the detergents are placed in is this much smaller than the cell, in total per dimension (half
+    # off each wall). 0 states the cell's own box; a run prepared before the setting has no key and builds 0.0.
+    'placement_margin_nm': ('Placement margin (nm)', 0.5, 10.0),
     'initial_z_nm': ('Initial z box (nm)', 1.0, 50.0),
     # A stated starting box in x/y, as a floor rather than a ceiling: a number below the protein's own footprint plus
     # the margin does not shrink the box (`pdc_box.initial_box`). Deliberately no `DEFAULTS` entry, like the per-leg

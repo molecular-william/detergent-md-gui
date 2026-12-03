@@ -77,6 +77,59 @@ def test_self_assembly_places_exactly_n_inside_the_box_and_clear_of_the_protein(
     assert not any('overlap' in issue for issue in placed['issues']), placed['issues']
 
 
+def test_the_placement_region_is_the_stated_cell_inset_by_the_placement_margin(tmp_path):
+    """The cloud is drawn inside a box `placement_margin_nm` smaller than the cell in total, so half of it comes off
+    each wall. The cell itself is the stated one -- 20 x 20 x 6 nm -- and only the region the sampler draws in shrinks.
+    """
+    placed = pdc_placement.place_detergents(_protein(), _template(tmp_path), 20, seed=11, mode='self-assembly',
+                                            margin_nm=MARGIN_NM, initial_z_nm=6.0,
+                                            initial_x_nm=20.0, initial_y_nm=20.0, placement_margin_nm=2.0)
+
+    assert placed['valid'], placed['issues']
+    centres = np.asarray(placed['centers'])
+    half = np.array([20.0, 20.0, 6.0]) / 2.0 - 2.0 / 2.0
+    assert (np.abs(centres) <= half + 1e-9).all(), (centres.min(axis=0), centres.max(axis=0))
+
+
+def test_without_the_placement_margin_the_region_reaches_the_full_cell(tmp_path):
+    """0 is the cell's own extent, which is every run before the setting: the seed's draw reaches a z wall the inset
+    region would have kept it away from."""
+    placed = pdc_placement.place_detergents(_protein(), _template(tmp_path), 20, seed=11, mode='self-assembly',
+                                            margin_nm=MARGIN_NM, initial_z_nm=6.0,
+                                            initial_x_nm=20.0, initial_y_nm=20.0, placement_margin_nm=0.0)
+
+    centres = np.asarray(placed['centers'])
+    assert (np.abs(centres) <= np.array([10.0, 10.0, 3.0]) + 1e-9).all()
+    assert (np.abs(centres[:, 2]) > 2.0 + 1e-9).any(), 'the full-cell region is not the inset one'
+
+
+def test_a_placement_margin_that_leaves_no_room_names_the_margin_and_the_dimension(tmp_path):
+    with pytest.raises(ValueError, match=r'10 nm.*6 nm z'):
+        pdc_placement.place_detergents(_protein(), _template(tmp_path), 4, seed=1, mode='self-assembly',
+                                       initial_z_nm=6.0, initial_x_nm=20.0, initial_y_nm=20.0,
+                                       placement_margin_nm=10.0)
+
+
+def test_a_micelle_that_states_its_box_is_inset_by_the_placement_margin(tmp_path):
+    placed = pdc_placement.place_detergents(None, _template(tmp_path), 12, seed=3, mode='self-assembly',
+                                            initial_x_nm=20.0, initial_y_nm=20.0, initial_z_nm=6.0,
+                                            placement_margin_nm=2.0)
+
+    centres = np.asarray(placed['centers'])
+    assert (np.abs(centres) <= np.array([9.0, 9.0, 2.0]) + 1e-9).all(), (centres.min(axis=0), centres.max(axis=0))
+
+
+def test_a_micelle_that_states_no_box_keeps_its_radius_cube(tmp_path):
+    """No stated axis means the cell is derived from the cloud itself, so there is no cell to inset: the margin is
+    ignored and the radius cube stands, byte for byte (the docstring of `_self_assemble` says so)."""
+    template = _template(tmp_path)
+    inset = pdc_placement.place_detergents(None, template, 12, seed=3, mode='self-assembly',
+                                           placement_margin_nm=2.0)
+    plain = pdc_placement.place_detergents(None, template, 12, seed=3, mode='self-assembly')
+
+    assert inset['centers'] == plain['centers']
+
+
 def test_the_seed_decides_a_self_assembled_placement(tmp_path):
     first = pdc_placement.place_detergents(_protein(), _template(tmp_path), 16, seed=5, mode='self-assembly')
     again = pdc_placement.place_detergents(_protein(), _template(tmp_path), 16, seed=5, mode='self-assembly')
@@ -174,6 +227,30 @@ def test_the_lattice_is_what_a_build_does_when_no_mode_is_stated(tmp_path):
     assert report['placement_mode'] == 'lattice'
     manifest = json.loads((run / 'manifest.json').read_text())
     assert manifest['settings']['placement_mode'] == 'lattice'
+
+
+def test_a_missing_placement_margin_builds_the_old_region(tmp_path):
+    """A settings file written before the key existed has none; the build reads it as 0.0, so the cloud is the region
+    that run was placed with -- not the new 2 nm default. Stating 0.0 rebuilds exactly the same system."""
+    from detergent_pdc.execution.scripts import pdc_build
+
+    run, stage = _prepared_run(tmp_path, placement_mode='self-assembly')
+    settings = json.loads((stage / pdc.SETTINGS_NAME).read_text())
+    assert settings['placement_margin_nm'] == 2.0, 'a new run records the default'
+    assert pdc_build.build(stage) == 0
+    new_default = (stage / 'system.gro').read_bytes()
+
+    old = {key: value for key, value in settings.items() if key != 'placement_margin_nm'}
+    (stage / pdc.SETTINGS_NAME).write_text(json.dumps(old))
+    assert pdc_build.build(stage) == 0
+    missing = (stage / 'system.gro').read_bytes()
+    assert json.loads((stage / pdc.REPORT_NAME).read_text())['placement_margin_nm'] == 0.0
+
+    (stage / pdc.SETTINGS_NAME).write_text(json.dumps({**old, 'placement_margin_nm': 0.0}))
+    assert pdc_build.build(stage) == 0
+
+    assert (stage / 'system.gro').read_bytes() == missing, 'a missing key is 0.0, not the new default'
+    assert missing != new_default, 'the new default does inset the region'
 
 
 def _minimal_root(tmp_path: Path) -> Path:

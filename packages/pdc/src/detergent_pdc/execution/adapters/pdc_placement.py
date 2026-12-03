@@ -166,6 +166,10 @@ def tail_bead(bead) -> bool:
 
 # The box the protein is inserted into, when the caller does not state the run's own numbers: the adapter's defaults.
 DEFAULT_MARGIN_NM = 2.0
+#: The default placement margin: how much smaller than the cell the region the detergents are drawn in
+#: is, in total per dimension (half off each wall). The build passes the run's own value; the preview
+#: opens on this one.
+DEFAULT_PLACEMENT_MARGIN_NM = 2.0
 DEFAULT_INITIAL_Z_NM = 6.0
 # The builder's overlap gate (`micelle.validation.validate_positions`'s default). The self-assembly sampler has to
 # respect the same number, or it hands back a placement the builder's own gate then refuses; the belt's own draw
@@ -649,7 +653,8 @@ def _profile_record(profile) -> dict | None:
 
 def place_detergents(protein_points, template, aggregation_number, seed, *, radius_nm=DEFAULT_RADIUS_NM,
                      min_clearance_nm=MIN_CLEARANCE_NM, mode=DEFAULT_PLACEMENT_MODE, margin_nm=DEFAULT_MARGIN_NM,
-                     initial_z_nm=DEFAULT_INITIAL_Z_NM, initial_x_nm=None, initial_y_nm=None,
+                     initial_z_nm=None, initial_x_nm=None, initial_y_nm=None,
+                     placement_margin_nm=DEFAULT_PLACEMENT_MARGIN_NM,
                      frame=None, conformations=None,
                      belt_gap_nm=0.0, belt_floor_nm=0.0,
                      min_body_gap_nm=DEFAULT_MIN_BODY_GAP_NM,
@@ -706,6 +711,8 @@ def place_detergents(protein_points, template, aggregation_number, seed, *, radi
     """
     if aggregation_number < 1:
         raise ValueError('a placement needs at least one detergent')
+    if float(placement_margin_nm) < 0:
+        raise ValueError('the placement margin cannot be negative')
     if radius_nm <= 0 or min_clearance_nm < 0:
         raise ValueError('the placement radius must be positive and the clearance cannot be negative')
     if belt_gap_nm < 0:
@@ -776,7 +783,8 @@ def place_detergents(protein_points, template, aggregation_number, seed, *, radi
         centers, directions = _self_assemble(points, aggregation_number, seed, radius_nm=radius_nm,
                                              min_clearance_nm=min_clearance_nm, margin_nm=margin_nm,
                                              initial_z_nm=initial_z_nm, initial_x_nm=initial_x_nm,
-                                             initial_y_nm=initial_y_nm, profile=profile)
+                                             initial_y_nm=initial_y_nm,
+                                             placement_margin_nm=float(placement_margin_nm), profile=profile)
 
     if band is not None:
         centers = _translate_belt(band, centers, belt_offset_nm)
@@ -1672,13 +1680,20 @@ def _plane_basis(axis):
 
 
 def _self_assemble(points, count, seed, *, radius_nm, min_clearance_nm, margin_nm, initial_z_nm,
-                   initial_x_nm=None, initial_y_nm=None, profile=None):
-    """A random cloud of `count` detergents inside the box the protein is inserted into, off the protein.
+                   initial_x_nm=None, initial_y_nm=None, placement_margin_nm=0.0, profile=None):
+    """A random cloud of `count` detergents inside the cell the protein is inserted into, off the protein.
 
     The region is the box `pdc_box.initial_box` states for the protein -- the protein's own extent plus the margin in
-    x and y, and the stated initial z -- centred on the protein, so every detergent is inside the box the run's own
-    report records. An empty micelle has no extent to measure, so its region is a cube that follows the requested
-    radius, which is the scale the lattice would have used.
+    x and y, and the stated initial z -- centred on the protein, and then inset by `placement_margin_nm`:
+    `placement_margin_nm` is the total amount the region is smaller than the cell in each dimension, so half of it
+    comes off each wall and the cell itself is unchanged. `0.0` is the cell's own extent, which is exactly every
+    placement before the setting existed and what an old prepared run's missing key reads as.
+
+    An empty micelle has no extent to measure: a run that states a starting box (any of `initial_x_nm`,
+    `initial_y_nm`, `initial_z_nm`) is sampled inside that cell, per axis by the box module's own rule (a stated
+    value is the dimension, a blank axis falls back to the radius cube's axis), then inset like the protein's region.
+    An empty micelle that states no axis keeps the radius cube unchanged: its cell is derived from the cloud itself,
+    so there is no cell to inset.
 
     **Orientation is drawn, not inherited.** Each detergent's direction is a normal draw (three Gaussian components,
     normalised) from the same generator and in the same order as its site, so the cloud's orientations are uniform on
@@ -1694,13 +1709,28 @@ def _self_assemble(points, count, seed, *, radius_nm, min_clearance_nm, margin_n
     within `BEAD_CLEARANCE_NM` of a protein bead, is discarded, not nudged.
     """
     rng = np.random.default_rng(seed)
+    cell = None
     if points is not None and len(points):
         middle = points.mean(axis=0)
-        extents = np.asarray(_initial_box(points, margin_nm, initial_z_nm,
-                                          initial_x_nm, initial_y_nm), dtype=float)
+        z = DEFAULT_INITIAL_Z_NM if initial_z_nm is None else initial_z_nm
+        cell = np.asarray(_initial_box(points, margin_nm, z, initial_x_nm, initial_y_nm), dtype=float)
     else:
         middle = np.zeros(3, dtype=float)
-        extents = np.full(3, 2.0 * radius_nm, dtype=float)
+        cube = 2.0 * radius_nm
+        if any(value is not None for value in (initial_x_nm, initial_y_nm, initial_z_nm)):
+            z = DEFAULT_INITIAL_Z_NM if initial_z_nm is None else initial_z_nm
+            from detergent_pdc.execution.adapters.pdc_box import cell_axis
+            cell = np.asarray([cell_axis(initial_x_nm, cube, 'x'), cell_axis(initial_y_nm, cube, 'y'),
+                               cell_axis(z, cube, 'z')], dtype=float)
+        else:
+            # No stated box: the cell is the cloud itself, so it is not the cell the margin insets.
+            extents = np.full(3, cube, dtype=float)
+    if cell is not None:
+        extents = cell - float(placement_margin_nm)
+        if np.any(extents <= 0.0):
+            index = int(np.argmin(extents))
+            raise ValueError(f'placement margin {float(placement_margin_nm):g} nm leaves no room in the '
+                             f'{cell[index]:g} nm {"xyz"[index]} extent of the placement cell')
     low, high = middle - extents / 2.0, middle + extents / 2.0
 
     accepted: list[np.ndarray] = []

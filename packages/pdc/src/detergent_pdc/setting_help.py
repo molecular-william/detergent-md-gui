@@ -58,6 +58,10 @@ _BOX_MARGIN = ('the clearance between a box face and the system (dashboard text,
                "the protein's own footprint plus this margin on each side, and a membrane-stating protein's box is "
                'centred on its membrane with at least this margin to the furthest atom or the belt. 2 nm is the '
                'default, and it is what a blank x or y box is derived from')
+_PLACEMENT_MARGIN = ('the detergent cloud is placed inside a box this much smaller than the unit cell, in total, '
+                     'in each dimension -- half of it comes off each wall in x, y and z. The cell itself is unchanged: '
+                     'only the region the detergents are drawn in shrinks. 0 is the cell\'s own box; 2 nm is the '
+                     'default, so 1 nm stays free at every wall')
 _INITIAL_XY = ('the starting cell\'s {axis} dimension in nm (dashboard text, not GROMACS): blank is the box the '
                "preview draws -- the protein's footprint plus the box margin, widened to the belt's radial reach when "
                'a belt is placed -- and a stated number is the cell\'s dimension, drawn and run exactly whenever it '
@@ -166,6 +170,7 @@ HELP = {
     'salt_molar': _SALT,
     'pdc_seed': _SEED,
     'box_margin_nm': _BOX_MARGIN,
+    'placement_margin_nm': _PLACEMENT_MARGIN,
     'box_shape': _BOX_SHAPE,
     'initial_x_nm': _INITIAL_XY.format(axis='x'),
     'initial_y_nm': _INITIAL_XY.format(axis='y'),

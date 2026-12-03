@@ -93,6 +93,7 @@ def _box_warnings(payload):
         molecule_id=payload.get('molecule_id') or None,
         aggregation_number=choices['aggregation_number'], placement_mode=choices['placement_mode'],
         box_margin_nm=number('box_margin_nm', float(defaults['box_margin_nm'])),
+        placement_margin_nm=number('placement_margin_nm', float(defaults['placement_margin_nm'])),
         initial_z_nm=number('initial_z_nm'), initial_x_nm=number('initial_x_nm'),
         initial_y_nm=number('initial_y_nm'),
         box_shape=(payload.get('box_shape') or defaults['box_shape']),

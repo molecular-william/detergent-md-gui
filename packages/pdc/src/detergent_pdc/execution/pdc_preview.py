@@ -564,7 +564,8 @@ def _frame(*, beads, placement, box, model, library, record, cg, basis, cost, st
 def preview(*, project_root, cache_root, template, seed, protein=None, chains=None, mapping=None,
             molecule_id=None, aggregation_number=150, placement_mode=pdc_placement.DEFAULT_PLACEMENT_MODE,
             box_margin_nm=pdc_placement.DEFAULT_MARGIN_NM, initial_z_nm=None,
-            initial_x_nm=None, initial_y_nm=None, box_shape=pdc_box.DEFAULT_SHAPE,
+            initial_x_nm=None, initial_y_nm=None,
+            placement_margin_nm=pdc_placement.DEFAULT_PLACEMENT_MARGIN_NM, box_shape=pdc_box.DEFAULT_SHAPE,
             radius_nm=pdc_placement.DEFAULT_RADIUS_NM, executable=None, prepare_protein=False,
             prepare_executable=None, conformation_library=None, workspace=None, belt_gap_nm=0.0,
             min_body_gap_nm=pdc_placement.DEFAULT_MIN_BODY_GAP_NM,
@@ -622,7 +623,12 @@ def preview(*, project_root, cache_root, template, seed, protein=None, chains=No
     it calls here. `far_radial_nm` is the run's outlier distance: a placed head this far beyond the belt's median is
     re-tried by the placement, and 0 turns that repair off.
 
-    `initial_x_nm`/`initial_y_nm`/`initial_z_nm` are the run's stated starting cell, passed to the same box rule the
+    `placement_margin_nm` is how much smaller than the cell the detergents' placement region is, in total in each
+    dimension (half off each wall); it insets only the region the sampler draws in -- the drawn cell is the run's own
+    -- and `0.0` is the cell's own extent, every placement before the setting. It defaults to the setting's own
+    default: the interactive preview route does not forward the form's value, so the default build is what it
+    draws; `feature.admission` passes the form's value, which is what the queue measures. `initial_x_nm`/`initial_y_nm`/
+    `initial_z_nm` are the run's stated starting cell, passed to the same box rule the
     build uses (`pdc_box.initial_box`/`membrane_box`/`extended_box`). A stated number is the cell's exact dimension
     whenever it can hold the protein and the belt; a smaller one is widened to the requirement by `_cell` and the
     difference is recorded in `basis['box_notes']` (the queue refuses such a cell before a job exists). `None` is the
@@ -645,13 +651,11 @@ def preview(*, project_root, cache_root, template, seed, protein=None, chains=No
     if box_shape not in pdc_box.SHAPES:
         raise ValueError(f'box shape must be one of {", ".join(pdc_box.SHAPES)}, not {box_shape!r}')
     stated_z = None if initial_z_nm is None else float(initial_z_nm)
-    insertion_z = stated_z if stated_z is not None else pdc_placement.DEFAULT_INITIAL_Z_NM
     initial_x = None if initial_x_nm is None else float(initial_x_nm)
     initial_y = None if initial_y_nm is None else float(initial_y_nm)
     if box_shape != pdc_box.DEFAULT_SHAPE:
         # A shaped cell derives its one edge; the stated insertion numbers describe the rectangular cell.
         stated_z = initial_x = initial_y = None
-        insertion_z = pdc_placement.DEFAULT_INITIAL_Z_NM
     radius = float(radius_nm)
     mode = pdc_placement.canonical_mode(placement_mode)
 
@@ -831,8 +835,9 @@ def preview(*, project_root, cache_root, template, seed, protein=None, chains=No
     points = [list(bead['position']) for bead in beads]
     started_placement = time.perf_counter()
     placement = pdc_placement.place_detergents(points, record, aggregation_number, seed, radius_nm=radius, mode=mode,
-                                              margin_nm=margin, initial_z_nm=insertion_z,
+                                              margin_nm=margin, initial_z_nm=stated_z,
                                               initial_x_nm=initial_x, initial_y_nm=initial_y,
+                                              placement_margin_nm=float(placement_margin_nm),
                                               frame=frame,
                                               conformations=conformations, belt_gap_nm=float(belt_gap_nm),
                                               min_body_gap_nm=float(min_body_gap_nm),

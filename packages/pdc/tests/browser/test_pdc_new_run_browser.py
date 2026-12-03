@@ -357,7 +357,7 @@ def test_the_groups_are_sections_inside_the_run_and_stage_settings(dashboard, li
     # Seven: the run configuration and the starting box were folded in on 2026-11-24, and joined by the five groups
     # the retired Other run options fold used to hold.
     assert groups.count() == 7, 'the option groups are not sections of the fieldset'
-    assert page.locator('#run-form .new-option-group [name]').count() == 36, 'a control was lost with the fold'
+    assert page.locator('#run-form .new-option-group [name]').count() == 37, 'a control was lost with the fold'
     for index in range(7):
         group = groups.nth(index)
         expect(group.locator(':scope > h4.new-option-title')).to_be_visible()
@@ -424,7 +424,7 @@ def test_the_stage_settings_start_on_the_catalogues_own_numbers(dashboard, live_
     # rather than raced.
     assert {name for name, value in values.items() if value in ('', None) and name != 'label'} == {
         'pdc_nvt_dt_fs', 'pdc_npt_dt_fs', 'pdc_assessment_dt_fs', 'pdc_extension_dt_fs',
-        'initial_x_nm', 'initial_y_nm', 'initial_z_nm'}, values
+        'initial_x_nm', 'initial_y_nm', 'initial_z_nm', 'placement_margin_nm'}, values
     assert errors == [], errors
 
 
@@ -594,12 +594,15 @@ def test_the_belt_packing_controls_start_on_their_defaults_and_only_show_for_a_b
     axial.fill('1.1')
     vertical.fill('2.2')
     outlier.fill('1.2')
+    # The placement margin insets where the detergents are drawn, so the preview must derive the same region the run
+    # would build in: a tuned value travels with the derive request, like the belt's own numbers.
+    page.locator('[name=placement_margin_nm]').fill('3')
     with page.expect_request(re.compile(r'/api/pdc/preview/placement')) as captured:
         page.locator('.new-pdc-preview-derive').click()
     url = captured.value.url
     assert ('belt_gap_nm=0.5' in url and 'min_body_gap_nm=0.4' in url
             and 'belt_axial_window_nm=1.1' in url and 'belt_vertical_spread_nm=2.2' in url
-            and 'belt_outlier_distance_nm=1.2' in url), url
+            and 'belt_outlier_distance_nm=1.2' in url and 'placement_margin_nm=3' in url), url
     assert errors == [], errors
 
 
