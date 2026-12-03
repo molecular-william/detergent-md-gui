@@ -251,7 +251,7 @@ class AnalysisCoordinator:
             worker.cancel.set()
         return task
 
-    def queue(self, jid, kind, payload, *, automatic=False):
+    def queue(self, jid, kind, payload, *, automatic=False, refresh=False):
         owner = self.owner
         if not kinds.known(kind):
             raise RunNotFound('Unknown analysis')
@@ -281,8 +281,10 @@ class AnalysisCoordinator:
                     return record, 202
                 if record is not None and record.get('identity') == wanted \
                         and record['status'] in ('completed', 'skipped'):
-                    # The same arguments over the same sources are the same series: nothing is rebuilt.
-                    return record, 200
+                    # The same arguments over the same sources are the same series: nothing is rebuilt. A person who
+                    # asked to refresh it gets a rebuild in place instead (one record per run, as for any build).
+                    if not refresh:
+                        return record, 200
             else:
                 for task in reversed(tasks):
                     if automatic and task.get('kind') == kind and task['status'] in ('queued', 'running', 'completed',
@@ -293,8 +295,11 @@ class AnalysisCoordinator:
                         # A skip is an answer, not an absence: the same sources and code will skip again. Reusing it
                         # is what stops a run whose producer cannot succeed from re-queueing itself every twenty
                         # seconds forever. A moved source, an edited payload or a changed code version is a new
-                        # identity, so a later attempt is still allowed; a person's Recompute asks through the same
-                        # door and gets the same answer while nothing has changed.
+                        # identity, so a later attempt is still allowed. `refresh` is the one way to say "compute it
+                        # again over the same inputs": it steps past a settled attempt (an active one is still
+                        # returned, never duplicated) and the next attempt number is minted below.
+                        if refresh and task['status'] in ('completed', 'skipped'):
+                            break
                         return task, 200 if task['status'] in ('completed', 'skipped') else 202
             if any(key[0] == jid for key in list(owner.ANALYSIS_WORKERS)):
                 raise RunBusy('An analysis is already active for this run')

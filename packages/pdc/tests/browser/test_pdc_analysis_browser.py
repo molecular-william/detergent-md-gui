@@ -238,7 +238,7 @@ class Stub:
         self.after_post = None
         self.on_summary = None
         page.route(re.compile(r'/api/jobs\?run_type=pdc&limit=\d+&page=\d+$'), self.job_list)
-        page.route(re.compile(r'/api/jobs/([^/]+)/pdc-structure$'), self.structure)
+        page.route(re.compile(r'/api/jobs/([^/]+)/pdc-structure(?:\?.*)?$'), self.structure)
         page.route(re.compile(r'/api/jobs/([^/]+)/trajectory-overview$'), self.overview)
         page.route(re.compile(r'/api/jobs/([^/]+)/pdc-interaction-energy$'), self.interaction)
         page.route(re.compile(r'/api/jobs/([^/]+)/analyses\?view=summary$'), self.summary)
@@ -257,7 +257,8 @@ class Stub:
 
     def structure(self, route):
         if route.request.method == 'POST':
-            self.posts.append(('pdc-structure', route.request.post_data_json or {}))
+            self.posts.append(('pdc-structure', route.request.post_data_json or {},
+                               'refresh=1' in route.request.url))
             if self.after_post:
                 self.after_post('pdc-structure')
             route.fulfill(status=202, json={'id': 'queued-1', 'kind': 'pdc-structure',
@@ -554,14 +555,17 @@ def test_compute_structure_posts_the_thresholds_and_draws_the_published_record(d
     compute = page.locator('#pdc-analysis-compute')
     compute.click()
     expect(compute).to_be_enabled(timeout=30000)
-    assert stub.posts == [('pdc-structure', {})], stub.posts
+    # The button asks for a fresh attempt (`refresh=1`): the queue otherwise answers the existing one when nothing
+    # about the request changed, which made a second press look dead.
+    assert stub.posts == [('pdc-structure', {}, True)], stub.posts
     expect(page.locator('#pdc-analysis-stats')).to_contain_text('Radius of gyration', timeout=30000)
+    expect(compute).to_have_text('Recompute structure')
 
     # A stated threshold travels alone; the blank fields stay absent, which is what "the default" means.
     page.locator('#pdc-opt-bin').fill('0.1')
     compute.click()
     expect(compute).to_be_enabled(timeout=30000)
-    assert stub.posts[1] == ('pdc-structure', {'rdf_bin_nm': 0.1}), stub.posts[1]
+    assert stub.posts[1] == ('pdc-structure', {'rdf_bin_nm': 0.1}, True), stub.posts[1]
     assert errors == [], errors
 
 

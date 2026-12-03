@@ -607,17 +607,22 @@ export function createPdcAnalysis() {
     const button = compute();
     if (!button) return;
     button.disabled = !ready || busy || pending;
-    button.textContent = busy ? 'Queueing…' : pending ? 'Computing…' : 'Compute structure';
+    const published = attempts.some(task => task.kind === KIND && task.status === 'completed');
+    button.textContent = busy ? 'Queueing…' : pending ? 'Computing…'
+      : published ? 'Recompute structure' : 'Compute structure';
   }
 
-  async function queue(kind, payload) {
+  async function queue(kind, payload, { force = false } = {}) {
     if (!current || current.status !== 'completed' || busy) return;
     busy = true;
     note = '';
     updateControls();
     renderStatus();
     try {
-      await api(`/api/jobs/${encodeURIComponent(current.id)}/${kind}`, {
+      // The structure button always asks for a fresh attempt: the queue otherwise answers the existing one when
+      // nothing about the request changed, which made a person's second press look like a dead button.
+      const suffix = force ? '?refresh=1' : '';
+      await api(`/api/jobs/${encodeURIComponent(current.id)}/${kind}${suffix}`, {
         method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)});
     } catch (error) {
       busy = false;
@@ -640,7 +645,7 @@ export function createPdcAnalysis() {
       renderStatus();
       return;
     }
-    queue(KIND, payload);
+    queue(KIND, payload, {force: true});
   }
 
   // -------------------------------------------------------------------------------------------------- the view

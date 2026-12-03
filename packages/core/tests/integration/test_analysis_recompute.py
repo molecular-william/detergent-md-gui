@@ -241,3 +241,41 @@ def _publish(attempt, report):
     (attempt / 'result.json').write_text(json.dumps({'output_directory': 'output/key'}))
     (output / 'bonded-cross-check.json').write_text(json.dumps(report))
 
+
+
+def test_an_explicit_refresh_mints_a_new_attempt_over_unchanged_inputs(dashboard, monkeypatch):
+    """The compute button asks for a fresh attempt: without the flag the queue answers the existing one, which made a
+    person's second press look like a dead button. An active attempt is still never duplicated."""
+    coordinator, _ = seed(dashboard)
+    monkeypatch.setattr(coordinator.analysis_coordinator, 'run', lambda *args: None)
+    first, status = coordinator.analysis_coordinator.queue(JID, 'bonded-cross-check', {})
+    assert status == 202
+    settle(coordinator, first)
+
+    same, status = coordinator.analysis_coordinator.queue(JID, 'bonded-cross-check', {})
+    assert status == 200 and same['id'] == first['id']
+
+    fresh, status = coordinator.analysis_coordinator.queue(JID, 'bonded-cross-check', {}, refresh=True)
+    assert status == 202 and fresh['id'] != first['id'], 'a refresh is a new attempt, not the old one'
+    assert re.fullmatch(r'analyses/bonded-cross-check/0002-\d{8}', fresh['directory']), fresh['directory']
+    settle(coordinator, fresh)
+
+    active, status = coordinator.analysis_coordinator.queue(JID, 'bonded-cross-check', {})
+    assert status == 200 and active['id'] == fresh['id'], 'the settled second attempt is the newest identical one'
+    assert [task['directory'] for task in coordinator.lookup(JID)['analyses']] == [first['directory'],
+                                                                                    fresh['directory']]
+
+
+def test_the_queue_route_forwards_the_refresh_flag(dashboard, monkeypatch):
+    """`?refresh=1` is the request's own word, so it never enters the payload a producer reads."""
+    coordinator, _ = seed(dashboard)
+    monkeypatch.setattr(coordinator.analysis_coordinator, 'run', lambda *args: None)
+    first = dashboard.client.post(f'/api/jobs/{JID}/bonded-cross-check', json={}).get_json()
+    settle(coordinator, first)
+
+    plain = dashboard.client.post(f'/api/jobs/{JID}/bonded-cross-check', json={})
+    assert plain.status_code == 200 and plain.get_json()['id'] == first['id']
+
+    again = dashboard.client.post(f'/api/jobs/{JID}/bonded-cross-check?refresh=1', json={})
+    assert again.status_code == 202 and again.get_json()['id'] != first['id']
+    assert 'refresh' not in (again.get_json().get('payload') or {}), 'the flag is not part of the identity payload'

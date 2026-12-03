@@ -10,6 +10,20 @@ state, what is next, what is open, and the measurements and incidents a reader h
 
 ## Current state (2026-11-24)
 
+- **The Compute structure button can recompute (2026-12-03).** The user could not recompute a structure by pressing it:
+  the queue answers an existing attempt when the payload, sources and code version are unchanged, so a second press was
+  a no-op. `queue(..., refresh=True)` is the explicit "compute it again": it steps past a **settled** attempt with the
+  same identity (an active one is still returned, never duplicated) and mints the next attempt number. The route reads
+  it as `POST /api/jobs/<jid>/<kind>?refresh=1`, a query flag that never enters the payload a producer reads, and the
+  PDC analysis panel's structure button always sends it. With a published record the button now says **Recompute
+  structure**, so the affordance matches what it does; the engine's owed-kind Recompute keeps its documented
+  identity-checked behaviour, and the automatic completion path never refreshes.
+  Live on `OG_2ydo_123_libconf_500ns-4` with unchanged thresholds: the click queued `analyses/pdc-structure/0013-20261203`,
+  which completed, and the button then read "Recompute structure" and was enabled.
+  Checks: the recompute integration file **14 passed** (the new two cases pin the coordinator rule and the route's flag);
+  pdc-analysis browser **20 passed** (the compute case now asserts `refresh=1` and the relabel); full fast tier **3308
+  passed / 1 xfailed**; ruff clean; node check clean.
+
 - **Compare runs, slice 5: pinned comparisons (2026-12-03).** A pin is an ordinary analysis attempt on the **host
   run** (the first selected run): the new `pdc-comparison` kind's producer reads the **pinned attempts'** published
   records — other runs' files are staged through the worker's outside-source rule into the host's `sources/` — and

@@ -129,7 +129,10 @@ def queue_analysis(jid, kind):
     validator = features.kind_payload_for(kind)
     if validator is not None:
         payload = validator(coordinator(), jid, payload)
-    task, status = coordinator().analysis_coordinator.queue(jid, kind, payload)
+    # `refresh` is the explicit "compute it again": without it the queue answers the existing attempt when nothing
+    # about the request has changed, which is what keeps a repeated press free. The compute button asks with it.
+    refresh = (request.args.get('refresh') or '').strip().lower() in ('1', 'true', 'yes', 'on')
+    task, status = coordinator().analysis_coordinator.queue(jid, kind, payload, refresh=refresh)
     return jsonify(task), status
 
 
