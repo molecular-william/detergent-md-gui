@@ -313,6 +313,74 @@ def test_a_figure_is_still_published_when_the_run_could_not_measure_that_metric(
         assert (tmp_path / name).stat().st_size > 0, name
 
 
+def test_smoothing_a_noisy_curve_keeps_its_peak_within_two_bins():
+    """A Gaussian at 2.2 nm plus noise: the smoothed maximum sits on the shell, not on a noise spike."""
+    r = np.arange(0.0, 4.0, 0.05)
+    g = 20.0 * np.exp(-0.5 * ((r - 2.2) / 0.30) ** 2) + np.random.default_rng(7).normal(0.0, 1.5, size=r.size)
+
+    smoothed = structure.smooth_curve(r, g)
+    peak_r, peak_g = structure.smoothed_peak(r, g)
+
+    assert smoothed.shape == g.shape
+    assert abs(peak_r - 2.2) <= 0.10, peak_r
+    assert 18.0 <= peak_g <= 22.0, peak_g
+
+
+def test_a_curve_shorter_than_the_smoothing_window_is_returned_unchanged():
+    """Nothing to average over: a handful of bins is not a shape, and the fixture's three bins must survive as they are."""
+    g = [0.0, 1.0, 0.5]
+
+    assert list(structure.smooth_curve([0.0, 0.05, 0.10], g)) == g
+    assert structure.smoothed_peak([0.0, 0.05, 0.10], g) == (0.05, 1.0)
+
+
+def test_the_rdf_peak_distance_is_the_signed_gap_between_the_two_smoothed_peaks():
+    r = np.arange(0.0, 4.0, 0.05)
+    rdf = [
+        {'first': 'protein', 'second': 'head', 'r_nm': list(r),
+         'g': list(12.0 * np.exp(-0.5 * ((r - 2.6) / 0.30) ** 2))},
+        {'first': 'protein', 'second': 'tail', 'r_nm': list(r),
+         'g': list(25.0 * np.exp(-0.5 * ((r - 1.6) / 0.25) ** 2))},
+    ]
+
+    assert structure.rdf_peak_distance(rdf) == pytest.approx(-1.0, abs=0.12)
+    assert structure.rdf_peak_distance(rdf[:1]) is None, 'one row has no gap'
+
+
+def test_the_contact_mean_gap_is_the_absolute_difference_with_its_unit():
+    groups = [
+        {'first': 'protein', 'second': 'head', 'mean': 27.6, 'unit': 'molecules'},
+        {'first': 'protein', 'second': 'tail', 'mean': 30.9, 'unit': 'molecules'},
+        {'first': 'water', 'second': 'head', 'mean': None, 'unit': None},
+        {'first': 'water', 'second': 'tail', 'mean': 458.0, 'unit': 'bead pairs'},
+    ]
+
+    gap, unit = structure.contact_mean_gap(groups, 'protein')
+    assert gap == pytest.approx(3.3) and unit == 'molecules'
+    assert structure.contact_mean_gap(groups, 'water') is None, 'one mean has no gap'
+    assert structure.contact_mean_gap(groups[:1], 'protein') is None
+    legacy = [{'first': 'protein', 'second': 'head', 'mean': 200.0},
+              {'first': 'protein', 'second': 'tail', 'mean': 100.0}]
+    assert structure.contact_mean_gap(legacy, 'protein') == (100.0, None), 'an old record states no unit'
+
+
+def test_the_two_figure_functions_write_their_fixture_and_their_empty_picture(tmp_path):
+    rdf, groups, _shape, _aggregation, thresholds = _figure_data()
+
+    structure.draw_rdf_figure(tmp_path / 'rdf.png', rdf, thresholds, 3)
+    structure.draw_rdf_figure(tmp_path / 'rdf-empty.png', [], thresholds, 3)
+    structure.draw_contact_figure(tmp_path / 'protein.png', groups, 'protein', 'Protein contacts', 3,
+                                  unit='molecules')
+    structure.draw_contact_figure(tmp_path / 'protein-one.png', groups[:1], 'protein', 'Protein contacts', 3,
+                                  unit='molecules')
+    structure.draw_contact_figure(tmp_path / 'water-empty.png', [], 'water', 'Water contacts', 3)
+
+    for name in ('rdf.png', 'rdf-empty.png', 'protein.png', 'protein-one.png', 'water-empty.png'):
+        path = tmp_path / name
+        assert path.stat().st_size > 0, name
+        assert path.read_bytes()[:8] == b'\x89PNG\r\n\x1a\n', name
+
+
 def _fake_gmx(monkeypatch):
     """Record the producer's GROMACS calls and write the XVG a real call would have written."""
     calls = []

@@ -1056,6 +1056,10 @@ def _extract_samples(work, trajectory, structure, whole_indices, rdf_indices):
 
 #: One colour per RDF row, in report order: protein→head, protein→tail.
 RDF_COLOURS = ('#2455b0', '#c98a1f')
+#: The RDF figure's smoothing window, in nm. The record's bins are 0.05 nm, so 0.25 nm is five bins: enough that the
+#: main shell is one distinct hump rather than a run of noise, small enough that the marked peak stays within a bin or
+#: two of the raw maximum. Display only -- the record's reported peaks remain the producer's own raw strongest shell.
+RDF_SMOOTH_NM = 0.25
 #: One colour per contact group within a figure: the head group then the tail group.
 CONTACT_COLOURS = ('#2455b0', '#c98a1f')
 
@@ -1089,45 +1093,139 @@ def _rdf_label(entry):
     return f'{first}→{second}' if entry.get('first') in ('protein', 'receptor') else f'{first}–{second}'
 
 
+def smooth_curve(r_nm, g, window_nm=RDF_SMOOTH_NM):
+    """The g(r) curve smoothed for display, on the same r grid.
+
+    A Savitzky-Golay filter of polynomial order 2 over the odd number of bins nearest `window_nm`. A curve shorter
+    than that window is returned unchanged: there is nothing to average over, and a handful of bins is not a shape.
+    Display only -- the producer's recorded peaks are computed from the raw g, not from this.
+    """
+    r = np.asarray(r_nm, dtype=float)
+    values = np.asarray(g, dtype=float)
+    if values.size < 3 or r.size != values.size:
+        return values
+    spacing = float(np.median(np.diff(r)))
+    if not math.isfinite(spacing) or spacing <= 0:
+        return values
+    window = max(3, int(round(window_nm / spacing)))
+    if window % 2 == 0:
+        window += 1
+    if window > values.size:
+        return values
+    from scipy.signal import savgol_filter
+    return savgol_filter(values, window, 2)
+
+
+def smoothed_peak(r_nm, g):
+    """The (r, g) of the smoothed curve's maximum, first bin on a tie; None for an empty curve."""
+    r = np.asarray(r_nm, dtype=float)
+    smoothed = smooth_curve(r, g)
+    if r.size == 0 or smoothed.size == 0:
+        return None
+    index = int(np.argmax(smoothed))
+    return float(r[index]), float(smoothed[index])
+
+
+def rdf_peak_distance(rdf):
+    """The signed distance from the first row's smoothed peak to the second's, or None without exactly two peaks."""
+    peaks = [smoothed_peak(entry.get('r_nm') or [], entry.get('g') or []) for entry in rdf]
+    if len(peaks) != 2 or any(peak is None for peak in peaks):
+        return None
+    return peaks[1][0] - peaks[0][0]
+
+
+def contact_mean_gap(groups, first):
+    """The absolute gap between the two means of a first selection, with the unit they state.
+
+    None unless both rows of that selection report a mean: one row has no gap to draw. The unit comes from the rows
+    and is None for a record that predates it; a caller with its own unit word (the figure's) uses that instead.
+    """
+    rows = [entry for entry in groups if entry.get('first') == first and entry.get('mean') is not None]
+    if len(rows) != 2:
+        return None
+    unit = next((entry.get('unit') for entry in rows if entry.get('unit')), None)
+    return abs(float(rows[1]['mean']) - float(rows[0]['mean'])), unit
+
+
 def draw_rdf_figure(path, rdf, thresholds, frames, window=None):
-    """The receptor's two g(r) curves on one axis, each row's reported peak marked and named in the legend."""
+    """The receptor's two g(r) curves, smoothed for reading: raw data light, smoothed line, peak marked and named.
+
+    The two smoothed peaks are joined by one bar stating their distance, so the shell separation the eye is asked to
+    compare is written on the picture rather than measured off the axis.
+    """
     figure = _figure((10, 6))
     axis = figure.subplots()
+    peaks = []
     for entry, colour in zip(rdf, RDF_COLOURS):
-        axis.plot(entry['r_nm'], entry['g'], color=colour, linewidth=1.4,
+        axis.plot(entry['r_nm'], entry['g'], color=colour, linewidth=0.8, alpha=0.25)
+        axis.plot(entry['r_nm'], smooth_curve(entry['r_nm'], entry['g']), color=colour, linewidth=1.6,
                   label=_rdf_label(entry))
-        peak_r, peak_g = entry.get('first_peak_nm'), entry.get('first_peak_g')
-        if peak_r is not None and peak_g is not None:
-            axis.plot([peak_r], [peak_g], 'o', color=colour, markersize=4)
-    axis.set(xlabel='r (nm)', ylabel='g(r)', title='Radial distribution · reported peaks marked')
+        peak = smoothed_peak(entry['r_nm'], entry['g'])
+        if peak is not None:
+            peaks.append(peak)
+            axis.plot([peak[0]], [peak[1]], 'o', color=colour, markersize=4)
+            axis.annotate(f"{entry.get('second', '')} {peak[0]:.2f} nm", peak, textcoords='offset points',
+                          xytext=(7, 6), fontsize=7.5, color=colour)
+    axis.set(xlabel='r (nm)', ylabel='g(r)',
+             title=f'Radial distribution · smoothed over {RDF_SMOOTH_NM:g} nm · peaks marked')
     if rdf:
         axis.legend(frameon=False)
     else:
         axis.text(.5, .5, 'not measured for this run', ha='center', va='center', transform=axis.transAxes)
+    gap = rdf_peak_distance(rdf)
+    if gap is not None:
+        first, second = peaks
+        low, high = axis.get_ylim()
+        above = max(first[1], second[1]) + 0.10 * (high - low)
+        axis.annotate('', xy=(second[0], above), xytext=(first[0], above),
+                      arrowprops=dict(arrowstyle='<->', color='#20303f', lw=1.0))
+        axis.text((first[0] + second[0]) / 2.0, above, f'Δr = {abs(gap):.2f} nm',
+                  ha='center', va='bottom', fontsize=8, color='#20303f')
+        axis.set_ylim(low, max(high, above + 0.10 * (high - low)))
     axis.grid(alpha=.18)
     where = (f' · final {window["window_ns"]:g} ns' if window else '')
     _note(figure, f'{frames} sampled frames{where} · bin {thresholds["rdf_bin_nm"]:g} nm · '
-                  f'r_max {thresholds["rdf_rmax_nm"]:g} nm · gmx rdf -norm rdf')
+                  f'r_max {thresholds["rdf_rmax_nm"]:g} nm · gmx rdf -norm rdf · peaks on the smoothed curves')
     figure.savefig(path, dpi=150)
 
 
 def draw_contact_figure(path, groups, first, title, frames, unit='bead pairs'):
-    """One contact figure: the per-frame counts of the two groups whose first selection is `first`."""
+    """One contact figure: the per-frame counts of the two groups whose first selection is `first`.
+
+    Each group's mean is drawn as a dashed line in its colour, and where both groups have a series and a mean their
+    distance is written as one bar between them -- the same two numbers the legend states, read as a gap.
+    """
     figure = _figure((10, 6))
     axis = figure.subplots()
-    plotted = 0
+    drawn = []
     for entry, colour in zip([entry for entry in groups if entry['first'] == first], CONTACT_COLOURS):
         series = entry.get('series')
         if not series:
             continue
-        label = f'{entry["first"]}–{entry["second"]} · mean {entry["mean"]:.1f} ± {entry["sem"]:.1f}'
+        mean, sem = entry.get('mean'), entry.get('sem')
+        label = f'{entry["first"]}–{entry["second"]}'
+        if mean is not None:
+            label += f' · mean {mean:.1f}' + (f' ± {sem:.1f}' if sem is not None else '')
+            axis.axhline(mean, color=colour, linestyle='--', linewidth=1.0)
         axis.plot(series['time_ns'], series['contacts'], color=colour, linewidth=1.0, label=label)
-        plotted += 1
+        drawn.append(entry)
     cutoff = next((entry['cutoff_nm'] for entry in groups if entry['first'] == first), None)
     ylabel = 'detergents in contact' if unit == 'molecules' else f'contacts ({unit})'
-    if plotted:
+    if drawn:
         axis.set(xlabel='time (ns)', ylabel=ylabel, title=f'{title} · cutoff {cutoff:g} nm')
         axis.legend(frameon=False)
+        gap = contact_mean_gap(groups, first)
+        if gap is not None and len(drawn) == 2:
+            distance, stated = gap
+            low, high = axis.get_ylim()
+            x0, x1 = axis.get_xlim()
+            bar_x = x0 + 0.94 * (x1 - x0)
+            means = [entry['mean'] for entry in drawn]
+            axis.annotate('', xy=(bar_x, means[1]), xytext=(bar_x, means[0]),
+                          arrowprops=dict(arrowstyle='<->', color='#20303f', lw=1.0))
+            axis.text(bar_x, max(means) + 0.02 * (high - low), f'Δ = {distance:.1f} {stated or unit}',
+                      ha='right', va='bottom', fontsize=8, color='#20303f')
+            axis.set_ylim(low, max(high, max(means) + 0.08 * (high - low)))
     else:
         axis.text(.5, .5, 'not measured for this run', ha='center', va='center', transform=axis.transAxes)
         axis.set(title=title)
