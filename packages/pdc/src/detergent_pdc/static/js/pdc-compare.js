@@ -21,7 +21,7 @@
 // distributions (clipped to the selection's common r_max) with the papers' tail-minus-head scalar, an energy scatter
 // against a value the reader types, the shape/surface bars, and per-run distribution points. The measured values and
 // the pair choice belong to the comparison, never to a run.
-import { $, $$, api } from '/static/js/shared.js';
+import { $, $$, api, artifactText, post } from '/static/js/shared.js';
 
 //: The run index pages at 100 rows, so the tab keeps asking while the answer says there is more. The cap keeps one
 //: tab from reading an unbounded list.
@@ -36,6 +36,8 @@ const PALETTE_KEYS = ['detergent', 'tab10', 'tab20', 'deep', 'muted', 'bright', 
 const CHART_KINDS = ['contacts', 'rdf', 'energy', 'shape', 'distributions'];
 const HATCH_ID = 'pdc-compare-hatch';
 const COLOUR_FALLBACK = '#8a94a6';
+//: The record a pinned comparison publishes; `readPinned` finds it under the attempt's own output directory.
+const RECORD_NAME = 'pdc-comparison.json';
 
 //: The four contact groups the CSV states, in the order the two panels draw them. `panel` is the unit group the row
 //: belongs to, which is also the one-word unit the export carries.
@@ -103,6 +105,14 @@ export function createPdcCompare() {
   let errorNote = '';
   let fetchToken = 0;
   let timer = null;
+  //: The pinned comparisons of the host run (the first selected run). A pin is an ordinary analysis attempt; the tab
+  //: lists them and Restore re-applies a record's inputs. `pinnedHost` is what makes the list follow the host.
+  let pinned = [];
+  let pinnedHost;
+  let pinnedBusy = false;
+  let pinBusy = false;
+  let pinStatus = '';
+  const pinnedRecords = new Map();
 
   //: The prefs live under the bare `pdc-compare` key (not the shared helper's `ddm.` prefix): the decision and the
   //: overrides are this tab's alone, and the same key is what a reload and the tab's browser test read.
@@ -1018,6 +1028,175 @@ export function createPdcCompare() {
     markKind();
     chart();
     note();
+    updatePin();
+    if (hostId() !== pinnedHost) loadPinned();
+  }
+
+  // ------------------------------------------------------------------------------------------------------------------
+  // Pinned comparisons: one ordinary analysis attempt on the host run, recording the inputs and the numbers behind the
+  // figure. The page keeps drawing; the record keeps what makes the picture reproducible.
+
+  function hostId() {
+    const first = entries().find(entry => entry && selected.has(entry.run));
+    return first ? first.run : ([...selected][0] || null);
+  }
+
+  function updatePin() {
+    const button = $('#pdc-compare-pin');
+    if (!button) return;
+    const missing = entries().filter(entry => selected.has(entry.run) && entry.attempt == null).length;
+    button.disabled = !selected.size || pinBusy || missing > 0;
+    button.title = !selected.size ? 'Select at least one run to pin a comparison'
+      : missing > 0 ? 'A run without a published structure analysis cannot be pinned'
+        : 'Pin the selected runs, their attempts and this view as a recorded comparison';
+  }
+
+  function pinPayload() {
+    const pinnedRuns = entries().filter(entry => selected.has(entry.run) && entry.attempt != null);
+    const ids = new Set(pinnedRuns.map(entry => entry.run));
+    return {
+      runs: pinnedRuns.map(entry => ({run: entry.run, attempt: entry.attempt,
+        ...(entry.energy && entry.energy.attempt ? {energy_attempt: entry.energy.attempt} : {})})),
+      // Only the per-run overrides travel; a palette-derived colour is the palette's, not the comparison's state.
+      colours: Object.fromEntries(Object.entries(colours).filter(([run]) => ids.has(run))),
+      annotations: Object.fromEntries(Object.entries(annotations).filter(([run]) => ids.has(run))),
+      palette, chart: chartKind,
+    };
+  }
+
+  function pinnedStatus() {
+    const host = $('#pdc-compare-pin-status');
+    if (host) host.textContent = pinStatus;
+  }
+
+  async function pin() {
+    if (pinBusy) return;
+    const host = hostId();
+    if (!host) return;
+    pinBusy = true;
+    pinStatus = 'Queuing the pinned comparison…';
+    updatePin();
+    pinnedStatus();
+    try {
+      const task = await post(`/api/jobs/${encodeURIComponent(host)}/pdc-comparison`, pinPayload());
+      pinStatus = task && task.directory ? `Pinned as ${task.directory}.` : 'The comparison is queued.';
+      pinnedRecords.clear();
+      pinnedHost = undefined;
+      await loadPinned();
+    } catch (error) {
+      pinStatus = `The comparison could not be pinned: ${error.message}`;
+    } finally {
+      pinBusy = false;
+      updatePin();
+      pinnedStatus();
+    }
+  }
+
+  async function loadPinned() {
+    if (pinnedBusy) return;
+    pinnedBusy = true;
+    pinnedHost = hostId();
+    try {
+      if (!pinnedHost) { pinned = []; renderPinned(); return; }
+      let tasks = [];
+      try {
+        tasks = await api(`/api/jobs/${encodeURIComponent(pinnedHost)}/analyses?view=summary`);
+      } catch { tasks = []; }
+      pinned = (Array.isArray(tasks) ? tasks : []).filter(task => task && task.kind === 'pdc-comparison');
+      renderPinned();
+    } finally {
+      pinnedBusy = false;
+    }
+  }
+
+  function attemptOf(task) {
+    return String(task?.directory || '').split('/').filter(Boolean).pop() || '—';
+  }
+
+  function renderPinned() {
+    const host = $('#pdc-compare-pinned');
+    if (!host) return;
+    pinnedStatus();
+    if (!pinnedHost) {
+      host.innerHTML = '<li class="pdc-compare-empty">Select a run to see its pinned comparisons.</li>';
+      return;
+    }
+    const done = pinned.filter(task => task.status === 'completed');
+    if (!done.length) {
+      host.innerHTML = `<li class="pdc-compare-empty">No comparison is pinned on ${cell(pinnedHost)} yet. Pin this `
+        + 'one to record its runs, attempts, palette, view and numbers.</li>';
+      return;
+    }
+    // The summary already carries the validated payload, so the row's three facts need no second read; Restore reads
+    // the record itself, so an older attempt is as readable as the newest published one.
+    host.innerHTML = done.slice().reverse().map(task => {
+      const inputs = task.payload && typeof task.payload === 'object' ? task.payload : {};
+      const count = Array.isArray(inputs.runs) ? inputs.runs.length : '—';
+      return `<li><span class="pdc-compare-pinned-id">${cell(attemptOf(task))}</span>`
+        + `<span class="pdc-compare-pinned-meta">${cell(count)} runs · ${cell(inputs.chart || '—')} · `
+        + `${cell(inputs.palette || '—')}</span>`
+        + `<button type="button" class="secondary pdc-compare-restore" data-directory="${cell(task.directory)}">`
+        + 'Restore</button></li>';
+    }).join('');
+  }
+
+  async function readPinned(host, directory) {
+    const key = `${host}|${directory}`;
+    if (pinnedRecords.has(key)) return pinnedRecords.get(key);
+    try {
+      const result = JSON.parse(await artifactText(host, `${directory}/result.json`, {strict: true}));
+      const output = [directory, String(result.output_directory || '').replace(/^\.\/?$/, '')]
+        .filter(Boolean).join('/');
+      pinnedRecords.set(key, JSON.parse(await artifactText(host, `${output}/${RECORD_NAME}`, {strict: true})));
+    } catch {
+      pinnedRecords.set(key, null);
+    }
+    return pinnedRecords.get(key);
+  }
+
+  async function restore(directory) {
+    const host = hostId();
+    if (!host) return;
+    const record = await readPinned(host, directory);
+    if (!record || !record.inputs) {
+      pinStatus = 'That pinned comparison could not be read.';
+      pinnedStatus();
+      return;
+    }
+    const inputs = record.inputs;
+    const wanted = Array.isArray(inputs.runs) ? inputs.runs : [];
+    const available = wanted.filter(row => runs.some(job => job.id === row.run));
+    if (!available.length) {
+      pinStatus = "None of that comparison's runs is in this workspace.";
+      pinnedStatus();
+      return;
+    }
+    selected = new Set(available.map(row => row.run));
+    if (PALETTE_KEYS.includes(inputs.palette)) palette = inputs.palette;
+    if (CHART_KINDS.includes(inputs.chart)) chartKind = inputs.chart;
+    colours = inputs.colours && typeof inputs.colours === 'object' ? { ...inputs.colours } : {};
+    annotations = inputs.annotations && typeof inputs.annotations === 'object' ? { ...inputs.annotations } : {};
+    savePrefs();
+    const picker = $('#pdc-compare-palette');
+    if (picker) picker.value = palette;
+    markKind();
+    rail();
+    count();
+    await fetchCompare({cache: 'no-store'});
+    const moved = entries().filter(entry => {
+      const pinnedRow = wanted.find(row => row.run === entry.run);
+      return pinnedRow && entry.attempt !== pinnedRow.attempt;
+    });
+    const notes = [];
+    if (available.length !== wanted.length) {
+      notes.push(`${wanted.length - available.length} pinned run(s) are not in this workspace`);
+    }
+    if (moved.length) {
+      notes.push(`the page now draws the newest published attempt for ${moved.map(entry => entry.run).join(', ')}`
+        + "; the record keeps the pinned attempt's numbers");
+    }
+    pinStatus = notes.length ? `Restored: ${notes.join('; ')}.` : 'Restored that pinned comparison.';
+    pinnedStatus();
   }
 
   // ------------------------------------------------------------------------------------------------------------------
@@ -1069,6 +1248,11 @@ export function createPdcCompare() {
       note();
     });
     $('#pdc-compare-png')?.addEventListener('click', exportPng);
+    $('#pdc-compare-pin')?.addEventListener('click', pin);
+    $('#pdc-compare-pinned')?.addEventListener('click', event => {
+      const button = event.target.closest('button[data-directory]');
+      if (button) restore(String(button.dataset.directory || ''));
+    });
     $('#pdc-compare-filter')?.addEventListener('input', rail);
     $('#pdc-compare-refresh')?.addEventListener('click', () => {
       errorNote = '';

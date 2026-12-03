@@ -59,13 +59,16 @@ def _validator_payload_keys():
 
 
 def test_the_kinds_with_a_payload_are_the_features_own():
-    """The validation report, the mapping comparison and pdc-structure's thresholds: everything else takes any object.
+    """The validation report, the mapping comparison and the pdc kinds with a body: `pdc-structure`'s thresholds and
+    `pdc-comparison`'s pinned runs. Everything else takes any object.
 
     The mapping comparison reads nothing out of the body -- it derives its payload from the run -- so its entry is
-    the empty set, which is why the assertion is over the names rather than over keys. `pdc-structure` hands the
-    body to the producer's own `validate_payload` (the ranges live there), so its set is empty here too.
+    the empty set, which is why the assertion is over the names rather than over keys. The two pdc kinds hand the
+    body to their producer's own `validate_payload` (the ranges and the pin contract live there), so their sets are
+    empty here too.
     """
-    assert set(_validator_payload_keys()) == {'carbohydrate-validation', 'mapping-consistency', 'pdc-structure'}
+    assert set(_validator_payload_keys()) == {'carbohydrate-validation', 'mapping-consistency', 'pdc-structure',
+                                              'pdc-comparison'}
 
 
 def test_default_for_cg_is_its_fit_checks_and_the_energy_test():

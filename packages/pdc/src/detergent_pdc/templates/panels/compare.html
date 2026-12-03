@@ -13,6 +13,8 @@
         <button id="pdc-compare-refresh" type="button" class="secondary">Refresh</button>
         <button id="pdc-compare-csv" type="button" class="secondary">Export CSV</button>
         <button id="pdc-compare-png" type="button" class="secondary">Export PNG</button>
+        <button id="pdc-compare-pin" type="button" class="secondary" disabled
+                title="Pin the selected runs, their attempts and this view as a recorded comparison">Pin this comparison</button>
       </div>
     </div>
     <div class="pdc-compare-layout">
@@ -57,6 +59,11 @@
             <thead><tr><th scope="col">Run</th><th scope="col">Detergent</th><th scope="col">N<sub>agg</sub></th><th scope="col">Protein</th><th scope="col">Leg</th><th scope="col">Frames</th><th scope="col">Contact</th><th scope="col">Attempt</th></tr></thead>
             <tbody id="pdc-compare-conditions"></tbody>
           </table>
+        </div>
+        <div class="pdc-compare-pinned-wrap">
+          <h4 class="pdc-compare-pinned-title">Pinned comparisons <span class="hint">on the first selected run</span></h4>
+          <p class="pdc-compare-pin-status" id="pdc-compare-pin-status" role="status"></p>
+          <ul class="pdc-compare-pinned" id="pdc-compare-pinned"></ul>
         </div>
       </div>
     </div>

@@ -11,6 +11,7 @@ from . import legacy
 from . import segments as pdc_segments
 from . import topologies as pdc_topologies
 from . import view as pdc_view
+from .analysis.runs import comparison as comparison_analysis
 from .analysis.runs import structure as structure_analysis
 from .conformations import cleanup as conformation_cleanup
 from .execution.adapters import pdc
@@ -147,6 +148,18 @@ def _readiness(data, root):
                                                   'project_root': str(root)})
 
 
+def comparison_measurement(c, jid, body):
+    """The pinned comparison a `pdc-comparison` request may queue, validated by the producer's own contract.
+
+    Same adapter as the structure thresholds: the queue route passes the coordinator and the job id, the producer
+    publishes one callable over the body, and a payload it refuses is the caller's own 400.
+    """
+    try:
+        return comparison_analysis.validate_payload(body or {})
+    except ValueError as error:
+        abort(400, str(error))
+
+
 def structure_measurement(c, jid, body):
     """The thresholds a `pdc-structure` attempt is measured with, validated by the producer's own contract.
 
@@ -185,7 +198,7 @@ FEATURE = features.Feature(
                    'compare': ('js/pdc-compare.js', 'createPdcCompare')},
     # The thresholds `pdc-structure` records are a queue-time contract too: the producer's ranges decide, so a bad
     # value is refused before an attempt exists.
-    kind_payload={'pdc-structure': structure_measurement},
+    kind_payload={'pdc-structure': structure_measurement, 'pdc-comparison': comparison_measurement},
     # The shared panels' pdc behaviour: the protein-detergent New run form (`new-run-pdc.js`), which run-view
     # structures are beads (`run-view-pdc.js`), and the Structure and interactions section
     # (`run-view-pdc-analysis.js`), registered onto the engine panels as they load.

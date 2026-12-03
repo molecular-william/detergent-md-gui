@@ -14,6 +14,8 @@ from playwright.sync_api import expect
 from tests.harness import browser
 
 PANEL = '/protein-detergent/compare'
+PIN_DIRECTORY = 'analyses/pdc-comparison/0002-20261203'
+PINNED_DIRECTORY = 'analyses/pdc-comparison/0001-20261203'
 RUNS = '/protein-detergent/runs'
 FLAGGED = 'run-c4'
 
@@ -111,9 +113,9 @@ def answer(ids, jobs=None):
     return {'runs': rows, 'palettes': PALETTES, 'limits': {'runs': 12}}
 
 
-def open_compare(live_page, *, jobs=None):
+def open_compare(live_page, *, jobs=None, pinned=None, record=None):
     page, errors = live_page
-    state = {'requested': []}
+    state = {'requested': [], 'pinned': list(pinned or []), 'pinned_body': None, 'pinned_record': record}
 
     def compare_route(route):
         query = parse_qs(urlsplit(route.request.url).query)
@@ -121,9 +123,25 @@ def open_compare(live_page, *, jobs=None):
         state['requested'].append(ids)
         route.fulfill(json=answer(ids, jobs))
 
+    def analyses_route(route):
+        route.fulfill(json=list(state['pinned']))
+
+    def pin_route(route):
+        state['pinned_body'] = route.request.post_data_json
+        task = {'kind': 'pdc-comparison', 'status': 'queued', 'directory': PIN_DIRECTORY,
+                'payload': state['pinned_body']}
+        state['pinned'] = [task]
+        route.fulfill(status=201, json=task)
+
     page.route(re.compile(r'/api/jobs(?:\?.*)?$'),
                lambda route: route.fulfill(json={'jobs': list(jobs if jobs is not None else JOBS)}))
     page.route(re.compile(r'/api/pdc/compare(?:\?.*)?$'), compare_route)
+    page.route(re.compile(r'/api/jobs/[^/]+/analyses(?:\?.*)?$'), analyses_route)
+    page.route(re.compile(r'/api/jobs/[^/]+/pdc-comparison$'), pin_route)
+    page.route(re.compile(r'/api/jobs/[^/]+/artifacts/.*/result\.json(?:\?.*)?$'),
+               lambda route: route.fulfill(json={'output_directory': 'output'}))
+    page.route(re.compile(r'/api/jobs/[^/]+/artifacts/.*/pdc-comparison\.json(?:\?.*)?$'),
+               lambda route: route.fulfill(json=state['pinned_record'] or {}))
     browser.open_panel(page, live_page.base_url, PANEL,
                        ready=lambda opened: expect(opened.locator('#pdc-compare-conditions tr')).to_have_count(
                            min(4, len(jobs if jobs is not None else JOBS)), timeout=20000))
@@ -272,6 +290,42 @@ def test_export_png_downloads_the_current_chart(dashboard, live_page):
         page.click('#pdc-compare-png')
 
     assert download.value.suggested_filename == 'pdc-compare-distributions.png'
+    assert errors == [], errors
+
+
+def test_pinning_posts_the_runs_their_attempts_and_the_view(dashboard, live_page):
+    """A pin records exactly what makes the figure reproducible: the selected runs at the attempts the page drew,
+    the palette, the active chart and the typed values -- nothing derived."""
+    page, errors, state = open_compare(live_page)
+
+    page.click('#pdc-compare-pin')
+
+    expect(page.locator('#pdc-compare-pin-status')).to_contain_text('Pinned as')
+    body = state['pinned_body']
+    assert [row['run'] for row in body['runs']] == ['run-c0', 'run-c1', 'run-c2', 'run-c3'], body
+    assert all(row['attempt'] == '0007-20261130' for row in body['runs']), body
+    assert body['palette'] == 'detergent' and body['chart'] == 'contacts', body
+    assert body['colours'] == {} and body['annotations'] == {}, body
+    expect(page.locator('#pdc-compare-pinned li')).to_have_count(1)
+    assert errors == [], errors
+
+
+def test_a_pinned_comparison_restores_its_runs_palette_and_chart(dashboard, live_page):
+    """Restore re-applies the recorded inputs, and says so when a pinned attempt is no longer the newest published
+    one -- the record keeps the pinned numbers, the page draws the newest."""
+    inputs = {'runs': [{'run': 'run-c0', 'attempt': '0001-20260101'},
+                       {'run': 'run-c1', 'attempt': '0001-20260101'}],
+              'palette': 'colorblind', 'chart': 'rdf', 'colours': {}, 'annotations': {}}
+    pinned = [{'kind': 'pdc-comparison', 'status': 'completed', 'directory': PINNED_DIRECTORY, 'payload': inputs}]
+    page, errors, state = open_compare(live_page, pinned=pinned, record={'inputs': inputs})
+
+    page.locator('.pdc-compare-restore').click()
+
+    expect(page.locator('#pdc-compare-palette')).to_have_value('colorblind')
+    expect(page.locator('.pdc-compare-kind[data-chart="rdf"]')).to_have_attribute('aria-selected', 'true')
+    expect(page.locator('#pdc-compare-pin-status')).to_contain_text('Restored')
+    expect(page.locator('#pdc-compare-pin-status')).to_contain_text('newest published attempt')
+    assert page.locator('#pdc-compare-runs input[type=checkbox]:checked').count() == 2
     assert errors == [], errors
 
 

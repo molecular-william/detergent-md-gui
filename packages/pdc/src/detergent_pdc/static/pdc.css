@@ -403,3 +403,17 @@
   border-radius:6px;background:var(--surface);color:var(--ink)}
 .pdc-compare-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(400px,1fr));gap:8px 16px}
 .pdc-compare-grid .pdc-compare-panel{max-width:none}
+
+/* Pinned comparisons: the recorded analyses of the host run. Each row is an attempt; Restore re-applies its inputs. */
+.pdc-compare-pinned-wrap{margin:14px 0 0;padding-top:12px;border-top:1px solid var(--line)}
+.pdc-compare-pinned-title{margin:0 0 4px;font-size:13px}
+.pdc-compare-pinned-title .hint{font-weight:400}
+.pdc-compare-pin-status{font-size:12px;color:var(--muted);margin:0 0 6px;min-height:1em}
+.pdc-compare-pin-status.is-error{color:var(--danger)}
+.pdc-compare-pinned{list-style:none;margin:0;padding:0}
+.pdc-compare-pinned li{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:6px 0;
+  border-top:1px solid var(--line);font-size:12px}
+.pdc-compare-pinned li:first-child{border-top:0}
+.pdc-compare-pinned-id{font-family:ui-monospace,monospace;font-size:11.5px;font-weight:650}
+.pdc-compare-pinned-meta{color:var(--muted)}
+.pdc-compare-pinned .pdc-compare-restore{margin-left:auto;padding:3px 10px;font-size:11.5px}

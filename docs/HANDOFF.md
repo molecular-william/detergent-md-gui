@@ -10,6 +10,24 @@ state, what is next, what is open, and the measurements and incidents a reader h
 
 ## Current state (2026-11-24)
 
+- **Compare runs, slice 5: pinned comparisons (2026-12-03).** A pin is an ordinary analysis attempt on the **host
+  run** (the first selected run): the new `pdc-comparison` kind's producer reads the **pinned attempts'** published
+  records — other runs' files are staged through the worker's outside-source rule into the host's `sources/` — and
+  writes `pdc-comparison.json` with the validated inputs verbatim (runs + attempts + energy attempts, palette, colours,
+  annotations, chart) and the numbers: each row from `web/compare.row` plus its `contact_gap` (protein and water,
+  head/tail means and the gap with its unit), `rdf_peaks` (head/tail peak and tail-minus-head distance, from the raw
+  reported peaks), and the `energy_fit` least squares over the typed measured values. The compare tab's **Pin this
+  comparison** posts `{runs, palette, chart, colours, annotations}` to `POST /api/jobs/<host>/pdc-comparison`; the
+  **Pinned comparisons** list reads the host's summary, shows attempt/runs/chart/palette, and **Restore** re-applies a
+  record's inputs (noting when a pinned attempt is no longer the newest published — the record keeps the pinned
+  numbers). `GET /api/jobs/<host>/pdc-comparison` answers the newest published record.
+  Live on the workspace: a pin from the page landed as `analyses/pdc-comparison/0001-20261203` on
+  `NM_2ydo_155_libconf_500ns_1-5nm_gap_131313_rrf`, pinning four runs with their attempts; the record's gaps and peak
+  distances read cleanly (e.g. OG gap run: head 34.463 / tail 64.188 molecules, RDF tail−head −1.05 nm) and
+  `scientifically_validated` is false. The energy fit is empty until the reader types measured values.
+  Checks: comparison unit **17 passed**; compare browser **13 passed** (the two new cases pin the POST body and the
+  restore); full fast tier **3306 passed / 1 xfailed**; ruff clean; `node --check` and a Jinja parse clean.
+
 - **PDC-analysis figures: smoothed RDF peaks, mean gaps on the contacts (2026-12-03).** The user's two requests. The
   RDF figure now draws the raw g(r) as a faint line, a **Savitzky–Golay smoothed** curve over the 0.05 nm bins
   (`RDF_SMOOTH_NM = 0.25`, display only) as the solid line, marks **the smoothed curve's peak** with its r in the label,

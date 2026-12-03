@@ -6,7 +6,7 @@ run's own production leg through its `source_hook`, so the chosen trajectory is 
 """
 from dashboard.analysis.kinds import Kind
 
-from .analysis.runs import interaction_energy, structure
+from .analysis.runs import comparison, interaction_energy, structure
 
 KINDS = (
     Kind(
@@ -32,4 +32,15 @@ KINDS = (
         "kJ/mol",
         records_gmx_version=True,
         source_hook=interaction_energy.sources),
+    Kind(
+        'pdc-comparison',
+        (),
+        comparison.run,
+        "Comparison \u00b7 pinned runs side by side",
+        "The pinned runs' published records read at the attempts the comparison names: the four contact rows, the "
+        "protein–head and protein–tail radial-distribution peaks and the distance between them, the receptor "
+        "energies, and the least-squares fit against the measured values the reader typed. It records a comparison; "
+        "it establishes no validation.",
+        "molecules, bead pairs, nm, kJ/mol",
+        source_hook=comparison.sources),
 )
