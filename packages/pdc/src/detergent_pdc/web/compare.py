@@ -64,8 +64,12 @@ def newest_assessment(run_dir):
 # One row
 
 
-def row(run_id, label, manifest, assessment, record, attempt):
-    """The contract's row for one run: its own names and thresholds if it has a record, and honest nulls if not."""
+def row(run_id, label, manifest, assessment, record, attempt, energy=None, energy_attempt=None):
+    """The contract's row for one run: its own names, thresholds and recorded summaries, honest nulls if not.
+
+    The two attempts are separate because a run can hold a published structure analysis and an older, or no,
+    interaction-energy one; the page states each rather than implying the same attempt answered both.
+    """
     criterion = _criterion(manifest, assessment)
     protein = str((manifest or {}).get('protein') or '').strip()
     record = record or {}
@@ -80,6 +84,11 @@ def row(run_id, label, manifest, assessment, record, attempt):
         'frames': _frames(record),
         'thresholds': _thresholds(record),
         'contacts': {'groups': _groups(record)},
+        'rdf': _rdf(record),
+        'energy': _energy(energy, energy_attempt),
+        'sasa': _sasa(record),
+        'shape': _shape(record),
+        'aggregation': _aggregation(record),
     }
 
 
@@ -132,6 +141,78 @@ def _groups(record):
     return [{'first': group.get('first'), 'second': group.get('second'), 'unit': group.get('unit'),
              'mean': group.get('mean'), 'sem': group.get('sem')}
             for group in (record.get('contacts') or {}).get('groups') or []]
+
+
+def _rdf(record):
+    """Every published RDF row with its arrays: the page overlays curves across runs, so the arrays travel.
+
+    The labels fall back to the pair's own ids, exactly as the run's analysis does for a record that predates them.
+    """
+    return [{'first': entry.get('first'), 'second': entry.get('second'),
+             'first_label': entry.get('first_label') or entry.get('first'),
+             'second_label': entry.get('second_label') or entry.get('second'),
+             'r_nm': list(entry.get('r_nm') or []), 'g': list(entry.get('g') or [])}
+            for entry in record.get('rdf') or []]
+
+
+def _energy(record, attempt):
+    """The interaction-energy record's pair rows, or None when the run has never published one.
+
+    A run without one is not an error and not a comparability flag: the page plots the runs that have a value and
+    names the rest. The pair fields are copied as the producer writes them, a missing one staying None.
+    """
+    if not record:
+        return None
+    return {'attempt': str(attempt) if attempt else None,
+            'pairs': [{'label': pair.get('label'), 'first': pair.get('first'), 'second': pair.get('second'),
+                       'lj_sr_mean_kj_mol': pair.get('lj_sr_mean_kj_mol'),
+                       'lj_sr_sem_kj_mol': pair.get('lj_sr_sem_kj_mol'),
+                       'coul_sr_mean_kj_mol': pair.get('coul_sr_mean_kj_mol'),
+                       'coul_sr_sem_kj_mol': pair.get('coul_sr_sem_kj_mol'),
+                       'total_mean_kj_mol': pair.get('total_mean_kj_mol'),
+                       'total_sem_kj_mol': pair.get('total_sem_kj_mol')}
+                      for pair in record.get('pairs') or []]}
+
+
+def _summary(block):
+    """A recorded `{mean, sem}` pair, or None when the record states no block."""
+    if not isinstance(block, dict):
+        return None
+    return {'mean': block.get('mean'), 'sem': block.get('sem')}
+
+
+def _sasa(record):
+    """The protein surface's recorded summaries: the record already carries them (block SEM), so nothing is recomputed."""
+    sasa = record.get('sasa')
+    if not isinstance(sasa, dict):
+        return None
+    parts = {key: _summary(sasa.get(key)) for key in ('hydrophilic', 'hydrophobic')}
+    return parts if any(parts.values()) else None
+
+
+def _shape(record):
+    """The shape summaries, with the record's own `asphericity_nm2` key read as the row's `asphericity`."""
+    shape = record.get('shape_nm')
+    if not isinstance(shape, dict):
+        return None
+    result = {'rg': _summary(shape.get('rg')),
+              'asphericity': _summary(shape.get('asphericity_nm2')),
+              'relative_shape_anisotropy': _summary(shape.get('relative_shape_anisotropy'))}
+    # The record names what its radius of gyration is measured over ("every detergent bead in the sample"); the page
+    # states that rather than calling it the micelle's or the protein's. Absent, not null, when the record is silent.
+    if shape.get('subject'):
+        result['subject'] = shape['subject']
+    return result
+
+
+def _aggregation(record):
+    """The aggregated micelle numbers the run recorded, or None when the record has none."""
+    aggregation = record.get('aggregation')
+    if not isinstance(aggregation, dict):
+        return None
+    return {'largest_mean': aggregation.get('largest_mean'),
+            'cluster_count_mean': aggregation.get('cluster_count_mean'),
+            'free_mean': aggregation.get('free_mean')}
 
 
 # ------------------------------------------------------------------------------------------------------------------

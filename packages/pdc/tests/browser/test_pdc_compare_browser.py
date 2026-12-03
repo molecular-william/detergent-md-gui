@@ -61,7 +61,8 @@ PALETTES = {
 }
 
 
-def row(run_id, *, jobs=None, contact=0.6, reasons=None, attempt='0007-20261130'):
+def row(run_id, *, jobs=None, contact=0.6, reasons=None, attempt='0007-20261130', energy=True, micelle=False,
+        rmax=6.3927, energy_total=-1930.0):
     """One assembled run, shaped exactly as the reviewed contract says."""
     run = next(entry for entry in (jobs if jobs is not None else JOBS) if entry['id'] == run_id)
     return {
@@ -71,21 +72,43 @@ def row(run_id, *, jobs=None, contact=0.6, reasons=None, attempt='0007-20261130'
         'leg': {'name': 'CG extension MD', 'stage': '08_extension'},
         'attempt': attempt,
         'frames': 395,
-        'thresholds': {'contact_nm': contact, 'water_cutoff_nm': contact, 'rdf_bin_nm': 0.05, 'rdf_rmax_nm': 6.39},
+        'thresholds': {'contact_nm': contact, 'water_cutoff_nm': contact, 'rdf_bin_nm': 0.05, 'rdf_rmax_nm': rmax},
         'contacts': {'groups': [
             {'first': 'protein', 'second': 'head', 'unit': 'molecules', 'mean': 27.6, 'sem': 2.2},
             {'first': 'protein', 'second': 'tail', 'unit': 'molecules', 'mean': 30.9, 'sem': 2.5},
             {'first': 'water', 'second': 'head', 'unit': 'bead pairs', 'mean': 5219.7, 'sem': 63.0},
             {'first': 'water', 'second': 'tail', 'unit': 'bead pairs', 'mean': 458.0, 'sem': 30.0},
         ]},
+        'rdf': [
+            {'first': 'protein', 'second': 'head', 'first_label': 'receptor COM', 'second_label': 'head COM',
+             'r_nm': [0.05, 0.10, 0.15], 'g': [0.0, 0.4, 1.2]},
+            {'first': 'protein', 'second': 'tail', 'first_label': 'receptor COM', 'second_label': 'tail (TAIL1)',
+             'r_nm': [0.05, 0.10, 0.15], 'g': [0.0, 0.3, 0.9]},
+        ],
+        'energy': None if not energy else {'attempt': '0003-20261126', 'pairs': [
+            {'label': 'Receptor – detergent', 'first': 'protein', 'second': 'detergent',
+             'lj_sr_mean_kj_mol': -1930.0, 'lj_sr_sem_kj_mol': 11.8, 'coul_sr_mean_kj_mol': 0.0,
+             'coul_sr_sem_kj_mol': 0.0, 'total_mean_kj_mol': energy_total, 'total_sem_kj_mol': 11.8}]},
+        'sasa': None if micelle else {'hydrophilic': {'mean': 75.6, 'sem': 0.5},
+                                      'hydrophobic': {'mean': 41.4, 'sem': 1.0}},
+        'shape': {'rg': {'mean': 4.73, 'sem': 0.15}, 'asphericity': {'mean': 16.7, 'sem': 1.3},
+                  'relative_shape_anisotropy': {'mean': 0.27, 'sem': 0.03},
+                  'subject': 'every detergent bead in the sample'},
+        'aggregation': {'largest_mean': 43.0, 'cluster_count_mean': 13.8, 'free_mean': 80.0},
         'comparability': {'ok': not reasons, 'reasons': list(reasons or [])},
     }
 
 
 def answer(ids, jobs=None):
-    return {'runs': [row(run_id, jobs=jobs, contact=0.7, reasons=[
-        'contact cutoff 0.7 nm differs from 0.6 nm']) if run_id == FLAGGED else row(run_id, jobs=jobs)
-        for run_id in ids], 'palettes': PALETTES, 'limits': {'runs': 12}}
+    rows = []
+    for index, run_id in enumerate(ids):
+        if run_id == FLAGGED:
+            rows.append(row(run_id, jobs=jobs, contact=0.7, micelle=True, energy=False,
+                            reasons=['contact cutoff 0.7 nm differs from 0.6 nm']))
+        else:
+            rows.append(row(run_id, jobs=jobs, energy=index != 2, rmax=6.3186 if index == 0 else 6.3927,
+                            energy_total=-1930.0 - 40.0 * index))
+    return {'runs': rows, 'palettes': PALETTES, 'limits': {'runs': 12}}
 
 
 def open_compare(live_page, *, jobs=None):
@@ -190,6 +213,65 @@ def test_the_default_selection_prefers_runs_that_already_hold_a_published_analys
     page, errors, state = open_compare(live_page, jobs=jobs)
 
     assert sorted(state['requested'][-1]) == ['run-old-1', 'run-old-2', 'run-old-3', 'run-old-4'], state['requested']
+    assert errors == [], errors
+
+
+def test_the_radial_distribution_tab_clips_to_the_common_r_max(dashboard, live_page):
+    """Different boxes give different r_max (DDM 6.3186 nm, OG 6.3927 nm); the drawn grid must stop at the common
+    one, so a curve is never compared past the shortest run's limit."""
+    page, errors, state = open_compare(live_page)
+
+    page.click('.pdc-compare-kind[data-chart="rdf"]')
+
+    expect(page.locator('#pdc-compare-chart [data-common-rmax]')).to_have_attribute('data-common-rmax', '6.3186')
+    expect(page.locator('#pdc-compare-rdf-pair option')).to_have_count(2)
+    expect(page.locator('#pdc-compare-note')).to_contain_text('g·nm')
+    assert errors == [], errors
+
+
+def test_the_energy_tab_plots_the_typed_value_and_prints_an_r2(dashboard, live_page):
+    page, errors, state = open_compare(live_page)
+
+    page.click('.pdc-compare-kind[data-chart="energy"]')
+    inputs = page.locator('#pdc-compare-chart input[type=number]')
+    expect(inputs.first).to_be_visible()
+    # The chart re-renders the editor on every change, so each value is typed into the live input and its change
+    # dispatched in one step: a locator held across the re-render would act on a detached node.
+    for index, value in enumerate(('42', '60', '48')):
+        page.evaluate('''([index, value]) => {
+          const input = document.querySelectorAll('#pdc-compare-chart input[data-annotation]')[index];
+          input.value = value;
+          input.dispatchEvent(new Event('change', {bubbles: true}));
+        }''', [index, value])
+
+    expect(page.locator('#pdc-compare-chart')).to_contain_text('R²')
+    expect(page.locator('#pdc-compare-note')).to_contain_text('no energy record')
+    assert errors == [], errors
+
+
+def test_the_shape_tab_draws_three_panels_and_never_draws_a_zero(dashboard, live_page):
+    page, errors, state = open_compare(live_page)
+    page.locator('#pdc-compare-runs input[type=checkbox]').nth(4).check()
+    expect(page.locator('#pdc-compare-conditions tr')).to_have_count(5)
+
+    page.click('.pdc-compare-kind[data-chart="shape"]')
+
+    expect(page.locator('#pdc-compare-chart svg[role="img"]')).to_have_count(3)
+    note = page.locator('#pdc-compare-note').inner_text()
+    assert 'never zero' in note, note
+    sasa_bars = page.locator('#pdc-compare-chart div').nth(2).locator('svg rect')
+    assert sasa_bars.count() < 2 * 5, 'the micelle-only run has no protein surface to bar'
+    assert errors == [], errors
+
+
+def test_export_png_downloads_the_current_chart(dashboard, live_page):
+    page, errors, state = open_compare(live_page)
+    page.click('.pdc-compare-kind[data-chart="distributions"]')
+
+    with page.expect_download() as download:
+        page.click('#pdc-compare-png')
+
+    assert download.value.suggested_filename == 'pdc-compare-distributions.png'
     assert errors == [], errors
 
 

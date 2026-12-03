@@ -29,13 +29,41 @@ def record(contact_nm=0.6, leg='CG assessment MD', unit='molecules', frames=393)
             {'first': 'water', 'second': 'head', 'unit': 'bead pairs', 'mean': 2160.6, 'sem': 30.6,
              'series': {'time_ns': [0.0, 1.0], 'values': [2100.0, 2200.0]}},
         ]},
+        'rdf': [
+            {'first': 'protein', 'second': 'head', 'first_label': 'receptor COM', 'second_label': 'head COM',
+             'r_nm': [0.05, 0.1, 0.15], 'g': [0.0, 0.0, 1.0]},
+            {'first': 'protein', 'second': 'tail', 'r_nm': [0.05, 0.1], 'g': [0.0, 2.0]},
+        ],
+        'sasa': {'hydrophilic': {'mean': 7.7, 'sem': 0.1, 'series': {'time_ns': [], 'values_nm2': []}},
+                 'hydrophobic': {'mean': 238.2, 'sem': 12.0, 'series': {'time_ns': [], 'values_nm2': []}}},
+        'shape_nm': {
+            'rg': {'mean': 2.26, 'sem': 0.04, 'series': {'time_ns': [], 'rg_nm': []}},
+            'asphericity_nm2': {'mean': 0.5, 'sem': 0.01, 'series': {'time_ns': [], 'values': []}},
+            'relative_shape_anisotropy': {'mean': 0.2, 'sem': 0.01, 'series': {'time_ns': [], 'values': []}},
+        },
+        'aggregation': {'largest_mean': 120.0, 'cluster_count_mean': 1.0, 'free_mean': 3.0,
+                        'size_distribution': {'bins': [], 'counts': []}},
     }
+
+
+def energy(attempt='0003-20261029'):
+    """One published interaction-energy record: its first pair complete, its second carrying only the names."""
+    return {'pairs': [
+        {'first': 'protein', 'second': 'detergent', 'label': 'Receptor – detergent',
+         'lj_sr_mean_kj_mol': -1930.09, 'lj_sr_sem_kj_mol': 11.86,
+         'coul_sr_mean_kj_mol': 0.0, 'coul_sr_sem_kj_mol': 0.0,
+         'total_mean_kj_mol': -1930.09, 'total_sem_kj_mol': 11.86, 'frames': 39,
+         'series': {'time_ns': [0.0, 1.0], 'total_kj_mol': [-1900.0, -1960.0]}},
+        {'first': 'protein', 'second': 'water', 'label': 'Receptor – water'},
+    ]}
 
 
 def row(name='run-1', **kwargs):
     published = kwargs.pop('published', True)
+    energy_record = kwargs.pop('energy', energy())
+    energy_attempt = kwargs.pop('energy_attempt', '0003-20261029' if energy_record else None)
     return compare.row(name, f'{name} label', MANIFEST, None, record(**kwargs) if published else None,
-                       '0007-20261030' if published else None)
+                       '0007-20261030' if published else None, energy_record, energy_attempt)
 
 
 # ---------------------------------------------------------------------------------------------------------- the row
@@ -45,7 +73,7 @@ def test_a_row_keeps_the_contract_keys_and_drops_the_contact_series():
     entry = row()
 
     assert set(entry) == {'run', 'label', 'detergent', 'aggregation_number', 'protein', 'leg', 'attempt', 'frames',
-                          'thresholds', 'contacts'}
+                          'thresholds', 'contacts', 'rdf', 'energy', 'sasa', 'shape', 'aggregation'}
     assert entry['run'] == 'run-1' and entry['label'] == 'run-1 label'
     assert entry['detergent'] == 'DDM' and entry['aggregation_number'] == 192
     assert entry['protein'] == '2ydo', 'the manifest names a path; the row states the protein name'
@@ -58,6 +86,18 @@ def test_a_row_keeps_the_contract_keys_and_drops_the_contact_series():
     assert entry['contacts']['groups'][1]['unit'] == 'bead pairs'
 
 
+def test_the_shape_subject_travels_when_the_record_states_it():
+    """The record says what its radius of gyration is measured over; the row states it so the page does not call it
+    the micelle's or the protein's. A silent record carries no key rather than a null."""
+    fixture = record()
+    fixture['shape_nm'] = {**fixture['shape_nm'], 'subject': 'every detergent bead in the sample'}
+
+    entry = compare.row('run-1', 'run-1 label', MANIFEST, None, fixture, '0007-20261030')
+
+    assert entry['shape']['subject'] == 'every detergent bead in the sample'
+    assert 'subject' not in compare.row('run-1', 'run-1 label', MANIFEST, None, record(), '0007-20261030')['shape']
+
+
 def test_a_run_without_a_record_carries_nulls_rather_than_invented_numbers():
     entry = row(published=False)
 
@@ -65,6 +105,8 @@ def test_a_run_without_a_record_carries_nulls_rather_than_invented_numbers():
     assert entry['thresholds'] is None
     assert entry['contacts'] == {'groups': []}
     assert entry['frames'] is None
+    assert entry['rdf'] == [] and entry['sasa'] is None and entry['shape'] is None
+    assert entry['aggregation'] is None, 'no record means every recorded block is null, not an empty object'
 
 
 def test_a_run_whose_manifest_records_no_detergent_still_lists_with_honest_nulls():
@@ -72,6 +114,62 @@ def test_a_run_whose_manifest_records_no_detergent_still_lists_with_honest_nulls
 
     assert entry['detergent'] is None and entry['aggregation_number'] is None
     assert entry['protein'] == ''
+
+
+def test_the_row_carries_the_recorded_curves_summaries_and_energy():
+    entry = row()
+
+    assert entry['rdf'][0] == {'first': 'protein', 'second': 'head', 'first_label': 'receptor COM',
+                               'second_label': 'head COM', 'r_nm': [0.05, 0.1, 0.15], 'g': [0.0, 0.0, 1.0]}
+    assert entry['rdf'][1]['first_label'] == 'protein', 'a record without labels falls back to the pair ids'
+    assert entry['sasa'] == {'hydrophilic': {'mean': 7.7, 'sem': 0.1},
+                             'hydrophobic': {'mean': 238.2, 'sem': 12.0}}
+    assert entry['shape'] == {'rg': {'mean': 2.26, 'sem': 0.04},
+                              'asphericity': {'mean': 0.5, 'sem': 0.01},
+                              'relative_shape_anisotropy': {'mean': 0.2, 'sem': 0.01}}
+    assert entry['aggregation'] == {'largest_mean': 120.0, 'cluster_count_mean': 1.0, 'free_mean': 3.0}
+    assert entry['energy']['attempt'] == '0003-20261029'
+    complete, names_only = entry['energy']['pairs']
+    assert complete['lj_sr_mean_kj_mol'] == -1930.09 and complete['total_sem_kj_mol'] == 11.86
+    assert names_only['label'] == 'Receptor – water' and names_only['lj_sr_mean_kj_mol'] is None
+
+
+def test_a_record_that_states_no_new_blocks_keeps_honest_nulls():
+    """An older attempt carries no rdf, sasa, shape or aggregation: the row states null, not an empty object."""
+    entry = compare.row('run-3', 'run-3', MANIFEST, None, {'leg': {'name': 'CG assessment MD'}}, '0001-20261030',
+                        None, None)
+
+    assert entry['rdf'] == [] and entry['energy'] is None
+    assert entry['sasa'] is None and entry['shape'] is None and entry['aggregation'] is None
+
+
+def test_a_run_with_no_structure_record_keeps_a_published_energy():
+    """The two attempts are independent: an energy rerun can be published for a run whose structure analysis is
+    missing, and the scatter is the only place such a run contributes."""
+    entry = row('run-9', published=False)
+
+    assert entry['attempt'] is None and entry['energy']['attempt'] == '0003-20261029'
+
+
+def test_no_per_frame_series_reaches_the_row():
+    """The series stays in the published record: the row is a summary contract, and a second copy would drift."""
+    def keys(value):
+        if isinstance(value, dict):
+            for key, item in value.items():
+                yield key
+                yield from keys(item)
+        elif isinstance(value, list):
+            for item in value:
+                yield from keys(item)
+
+    assert 'series' not in set(keys(row()))
+
+
+def test_a_run_without_an_energy_record_is_still_comparable():
+    rows = compare.comparability([row('run-1'), row('run-2', energy=None)])
+
+    assert rows[1]['energy'] is None
+    assert rows[1]['comparability'] == {'ok': True, 'reasons': []}
 
 
 # ---------------------------------------------------------------------------------------------------- comparability

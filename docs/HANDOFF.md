@@ -10,6 +10,27 @@ state, what is next, what is open, and the measurements and incidents a reader h
 
 ## Current state (2026-11-24)
 
+- **Compare runs, slices 2–4: the four remaining charts (2026-12-03).** `/api/pdc/compare` now also carries each
+  row's RDF curves (`rdf`, the full arrays), the interaction-energy pairs from its own newest published
+  `pdc-interaction-energy` attempt (`energy.attempt` and the three pairs), and the recorded SASA, shape and aggregation
+  summaries — never a per-frame series. The page grew a chart-kind strip: **Radial distribution** (overlaid curves, a
+  protein→head/tail selector, every curve **clipped to the selection's common `r_max`** — 5.861 nm on the live four runs
+  — plus the papers' tail-minus-head integral over 0–1 nm as a `g·nm` bar strip), **Energy vs measured** (the
+  receptor–detergent pair on x, a typed value per run on y, least-squares line and R²; the typed values live in the
+  comparison's localStorage and never in a run), **Shape and surface** (three panels — radius of gyration, relative
+  shape anisotropy, protein SASA — with SEM whiskers; the note states the record's own subject, "every detergent bead in
+  the sample", rather than calling it the micelle's or the protein's), and **Distributions** (one mean point per run
+  with its SEM cross-hair; the note says the per-frame population is a later slice, nothing invented). **Export PNG**
+  rasterises the current chart at 2× on white; the CSV stays the contacts table. The browser lane also fixed a latent
+  slice-1 defect in the shared `number()`: `Number(null)` is 0, so a contact group with a null mean drew a zero bar —
+  null/'' are absent now.
+  Live on the workspace (dashboard restarted): the RDF tab draws four curves clipped at 5.861 nm with the strip, the
+  shape tab draws the three panels, the energy tab opens on its empty state plus the editor, and the page rendered with
+  **0 console errors**. The compare browser test now pins the clip, the energy R², the shape panels and the PNG
+  download.
+  Checks: compare unit **20 passed**; compare + PDC-analysis browser **31 passed**; full fast tier **3284 passed /
+  1 xfailed**; ruff clean.
+
 - **Compare runs: a fifth protein-detergent tab (2026-12-03).** Built from the user's reviewed decisions: the tab
   (`compare`, glyph ≣) reads each run's **newest published `pdc-structure` attempt** — the same record the PDC analysis
   panel shows — and draws two contacts panels (molecules for protein rows, bead pairs for water rows), a conditions

@@ -12,6 +12,7 @@
         </label>
         <button id="pdc-compare-refresh" type="button" class="secondary">Refresh</button>
         <button id="pdc-compare-csv" type="button" class="secondary">Export CSV</button>
+        <button id="pdc-compare-png" type="button" class="secondary">Export PNG</button>
       </div>
     </div>
     <div class="pdc-compare-layout">
@@ -21,6 +22,13 @@
         <p class="pdc-compare-count" id="pdc-compare-count" role="status"></p>
       </aside>
       <div class="pdc-compare-main">
+        <div class="pdc-compare-kinds" id="pdc-compare-kinds" role="tablist" aria-label="Comparison chart">
+          <button type="button" class="pdc-compare-kind" data-chart="contacts" role="tab" aria-selected="true">Contacts</button>
+          <button type="button" class="pdc-compare-kind" data-chart="rdf" role="tab" aria-selected="false">Radial distribution</button>
+          <button type="button" class="pdc-compare-kind" data-chart="energy" role="tab" aria-selected="false">Energy vs measured</button>
+          <button type="button" class="pdc-compare-kind" data-chart="shape" role="tab" aria-selected="false">Shape and surface</button>
+          <button type="button" class="pdc-compare-kind" data-chart="distributions" role="tab" aria-selected="false">Distributions</button>
+        </div>
         <div class="pdc-compare-colours">
           <label for="pdc-compare-palette">Colours
             <select id="pdc-compare-palette">
@@ -40,7 +48,7 @@
             <div id="pdc-compare-colours" class="pdc-compare-colour-inputs"></div>
           </details>
         </div>
-        <div id="pdc-compare-chart" class="pdc-compare-chart" role="group" aria-label="Contact comparison"></div>
+        <div id="pdc-compare-chart" class="pdc-compare-chart" role="group" aria-label="Comparison chart"></div>
         <p class="pdc-compare-note" id="pdc-compare-note" role="status"></p>
         <div class="pdc-compare-legend" id="pdc-compare-legend"></div>
         <div class="pdc-compare-conditions-wrap table-scroll">

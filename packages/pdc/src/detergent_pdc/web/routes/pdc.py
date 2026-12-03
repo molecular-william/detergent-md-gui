@@ -81,9 +81,9 @@ def compare_runs_api():
 
     The page compares runs; this route is the one place their numbers and their comparability are assembled. It
     reads only published artifacts -- the newest `pdc-structure` attempt of each run, which is the same record the
-    PDC analysis panel shows -- and refuses a selection it cannot draw rather than quietly dropping a run. The
-    record's per-frame series is not sent: the chart needs the mean and the SEM, and the distributions slice will
-    ask for the series explicitly.
+    PDC analysis panel shows, and its newest `pdc-interaction-energy` attempt when one exists -- and refuses a
+    selection it cannot draw rather than quietly dropping a run. The per-frame series is not sent: a chart needs the
+    recorded summaries and the RDF arrays, and a series would be a second contract to keep.
     """
     ids = [part.strip() for part in (request.args.get('runs') or '').split(',') if part.strip()]
     if not 1 <= len(ids) <= compare.MAX_RUNS:
@@ -100,9 +100,11 @@ def compare_runs_api():
         run_dir = c.run_path(job)
         found = newest_published(c, job, 'pdc-structure', 'pdc-structure.json')
         record, attempt = (found[1], found[0].name) if found else (None, None)
+        energy_found = newest_published(c, job, 'pdc-interaction-energy', 'pdc-interaction-energy.json')
+        energy, energy_attempt = (energy_found[1], energy_found[0].name) if energy_found else (None, None)
         rows.append(compare.row(run_id, job.get('label') or run_id,
                                 compare.read_json(run_dir / 'manifest.json') or {},
-                                compare.newest_assessment(run_dir), record, attempt))
+                                compare.newest_assessment(run_dir), record, attempt, energy, energy_attempt))
     return jsonify({'runs': compare.comparability(rows), 'palettes': palettes.book(),
                     'limits': {'runs': compare.MAX_RUNS}})
 

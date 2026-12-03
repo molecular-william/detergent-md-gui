@@ -382,3 +382,24 @@
   border-top:0}
 .pdc-compare-num{text-align:right;font-variant-numeric:tabular-nums}
 .pdc-compare-mono{font-family:ui-monospace,monospace;font-size:11px;overflow-wrap:anywhere}
+
+
+/* Compare runs, slices 2-4: the chart-kind strip, the chart's own controls (the RDF pair and the typed measured
+ * values) and the two-column grid the per-run distribution panels use. Everything else is slice 1's block above. */
+.pdc-compare-kinds{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 12px;padding:0 0 8px;border-bottom:1px solid var(--line)}
+.pdc-compare-kind{font:inherit;font-size:12.5px;padding:5px 12px;border-radius:999px;border:1px solid var(--line);
+  background:var(--surface);color:var(--ink);cursor:pointer}
+.pdc-compare-kind:hover{border-color:var(--accent);color:var(--accent)}
+.pdc-compare-kind[aria-selected="true"]{background:var(--accent);border-color:var(--accent);color:#fff}
+.pdc-compare-pair{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-size:10.5px;letter-spacing:.05em;
+  text-transform:uppercase;color:var(--muted);font-weight:700}
+.pdc-compare-pair select{font:inherit;font-size:12.5px;text-transform:none;letter-spacing:0;padding:5px 8px;
+  border:1px solid var(--line);border-radius:7px;background:var(--surface);color:var(--ink)}
+.pdc-compare-annotations{margin:10px 0 0}
+.pdc-compare-annotations .pdc-compare-panel-title{margin:0 0 6px}
+.pdc-compare-annotations label{display:inline-flex;align-items:center;gap:6px;margin:0 14px 6px 0;font-size:11.5px;
+  color:var(--ink);font-weight:400}
+.pdc-compare-annotations input{width:86px;font:inherit;font-size:12px;padding:4px 6px;border:1px solid var(--line);
+  border-radius:6px;background:var(--surface);color:var(--ink)}
+.pdc-compare-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(400px,1fr));gap:8px 16px}
+.pdc-compare-grid .pdc-compare-panel{max-width:none}
