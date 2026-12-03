@@ -49,6 +49,15 @@
   .rail-summary b { color: var(--ink); }
 
   /* ---- chart card -------------------------------------------------------------------------------------------- */
+  .draft-subtabs { margin: 0 0 14px; }
+  .colour-row { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: flex-end; margin: 0 0 10px; }
+  .colour-row label { display: flex; flex-direction: column; gap: 3px; margin: 0; font-size: 10.5px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+  .colour-row select { font: inherit; font-size: 12.5px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; }
+  .colour-overrides { margin: 0; }
+  .colour-overrides summary { font-size: 12px; }
+  .colour-inputs { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 6px; }
+  .colour-inputs label { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; letter-spacing: 0; text-transform: none; color: var(--ink); }
+  .colour-inputs input[type=color] { width: 26px; height: 22px; padding: 0; border: 1px solid var(--line); border-radius: 5px; background: #fff; }
   .chart-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-bottom: 12px; }
   .chart-tab { background: #fff; color: var(--ink); border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; font-size: 12.5px; cursor: pointer; }
   .chart-tab[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -91,13 +100,21 @@
 </div>
 
 <main class="compare-page">
+  <nav class="subtabs draft-subtabs" role="tablist" aria-label="Panels">
+    <a class="subtab" role="tab" href="#" aria-selected="false">Runs</a>
+    <a class="subtab" role="tab" href="#" aria-selected="false">Run view</a>
+    <a class="subtab" role="tab" href="#" aria-selected="false">New run</a>
+    <a class="subtab" role="tab" href="#" aria-selected="false">PDC analysis</a>
+    <a class="subtab" role="tab" href="#" aria-selected="true">Compare runs</a>
+  </nav>
   <header class="compare-head">
     <div>
       <p class="eyebrow">Protein–detergent · analysis</p>
       <h1>Compare runs</h1>
       <p class="hint">Every chart here is drawn from published analysis records: the contact groups, the radial
-      distribution curves, the protein surface and the receptor interaction energy. A run is read at one attempt, and
-      the table under the figure says which.</p>
+      distribution curves, the protein surface and the receptor interaction energy. A run is read at the <b>same
+      attempt its PDC analysis panel last showed</b> — the newest published one — and the table under the figure prints
+      that attempt's id.</p>
     </div>
     <div class="compare-actions">
       <button type="button" class="secondary">Export PNG</button>
@@ -125,6 +142,25 @@
           <button class="chart-tab" role="tab" data-chart="shape" aria-selected="false">Shape and surface</button>
           <button class="chart-tab" role="tab" data-chart="distributions" aria-selected="false">Distributions</button>
         </div>
+        <div class="colour-row">
+          <label for="palette">Colours
+            <select id="palette">
+              <option value="detergent">Detergent colours (default)</option>
+              <option value="tab10">matplotlib tab10</option>
+              <option value="tab20">matplotlib tab20</option>
+              <option value="deep">seaborn deep</option>
+              <option value="muted">seaborn muted</option>
+              <option value="bright">seaborn bright</option>
+              <option value="colorblind">seaborn colorblind</option>
+              <option value="pastel">seaborn pastel</option>
+              <option value="dark">seaborn dark</option>
+            </select>
+          </label>
+          <details class="colour-overrides">
+            <summary>Per-run colours</summary>
+            <div id="colour-inputs" class="colour-inputs"></div>
+          </details>
+        </div>
         <div class="chart-area" id="chart" role="tabpanel" aria-live="polite"></div>
         <p class="chart-note" id="chart-note"></p>
         <div class="chart-legend" id="chart-legend"></div>
@@ -138,7 +174,7 @@
           <thead>
             <tr>
               <th>Run</th><th>Detergent</th><th class="num">N<sub>agg</sub></th><th>Protein</th><th>Leg</th>
-              <th class="num">Frames</th><th class="num">Contact</th><th>Attempt</th>
+              <th class="num">Frames</th><th class="num">Contact</th><th>Attempt · as the panel shows</th>
             </tr>
           </thead>
           <tbody id="conditions-body"></tbody>
@@ -171,6 +207,33 @@
     papers' 2-D population maps.</li>
   </ol>
 
+  <h3>What “hatch and flag” means</h3>
+  <p>A comparison is only fair between runs measured the same way. When one selected run differs — a different contact
+  cutoff, an older record whose contact rows counted bead pairs instead of molecules, a different production leg, or a
+  missing analysis — that run is <b>flagged</b> and <b>hatched</b>:</p>
+  <ul>
+    <li><b>Flagged</b> means the page says so in words, in three places: the run's rail row (“not comparable”), the
+    conditions table row (the exact fields that differ), and a hover title on its bars (“contact cutoff 0.7 nm while the
+    others use 0.6 nm”). A reader never has to guess why a bar looks odd.</li>
+    <li><b>Hatched</b> means the bar is drawn with diagonal stripes in the run's own colour at reduced opacity, instead
+    of a solid fill. It is still visible — its number can be read — but it is visibly “pencilled in”, and it is left out
+    of any ranking sentence, trend or fit.</li>
+    <li>Why not hide it: a hidden run looks like data that went missing. A hatched bar says “it is here, and here is why
+    it cannot be compared”. And the hatch disappears by itself once the run is recomputed with matching settings.</li>
+  </ul>
+
+  <h3>Colour</h3>
+  <p>The default is the detergent's own colour, so a detergent keeps one colour across figures (the PI's rule). The
+  palette menu offers matplotlib's <code>tab10</code>/<code>tab20</code> and seaborn's <code>deep</code>,
+  <code>muted</code>, <code>bright</code>, <code>colorblind</code>, <code>pastel</code> and <code>dark</code> books —
+  hard-coded hex lists, not a new dependency — and “Per-run colours” overrides any single run. A pinned comparison
+  records the palette and the overrides with the figure, so it can be reproduced.</p>
+
+  <h3>Which attempt</h3>
+  <p>The same one the run's PDC analysis panel last showed: the newest <b>published</b> attempt of the same analysis
+  kind. While a newer attempt is still running, both the panel and this page keep reading the previous published one —
+  they cannot disagree — and the table prints the attempt id so a figure is always traceable.</p>
+
   <h3>Decisions this draft is asking you to make</h3>
   <ul>
     <li><b>Where it lives</b>: a tab inside the protein–detergent workspace (shown), or its own workspace module.</li>
@@ -195,9 +258,25 @@
 /* ============================================================================================================== */
 /* Mock records. DDM and OG carry their real published numbers; the rest are draft values, named as such.        */
 /* ============================================================================================================== */
-const COLOURS = {
+const DETERGENT_COLOURS = {
   DDM: '#2455b0', DM: '#c98a1f', OG: '#2f7d5b', NG: '#7a4fa0', NM: '#b4485f', '—': '#8a94a6',
 };
+/* Palette presets, the same hex lists matplotlib and seaborn publish. Kept as a book rather than a dependency: the
+   page needs colours, not a plotting library, and the same book will be served to the analysis that draws a pinned
+   figure so the two cannot disagree. */
+const PALETTES = {
+  tab10: ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd', '#8c564b', '#e377c2', '#7f7f7f', '#bcbd22', '#17becf'],
+  tab20: ['#1f77b4', '#aec7e8', '#ff7f0e', '#ffbb78', '#2ca02c', '#98df8a', '#d62728', '#ff9896', '#9467bd', '#c5b0d5',
+          '#8c564b', '#c49c94', '#e377c2', '#f7b6d2', '#7f7f7f', '#c7c7c7', '#bcbd22', '#dbdb8d', '#17becf', '#9edae5'],
+  deep: ['#4c72b0', '#dd8452', '#55a868', '#c44e52', '#8172b3', '#937860', '#da8bc3', '#8c8c8c', '#ccb974', '#64b5cd'],
+  muted: ['#4878d0', '#ee854a', '#6acc64', '#d65f5f', '#956cb4', '#8c613c', '#dc7ec0', '#797979', '#d5bb67', '#82c6e2'],
+  bright: ['#023eff', '#ff7c00', '#1ac938', '#e8000b', '#8b2be2', '#9f4800', '#f14cc1', '#a3a3a3', '#ffc400', '#00d7ff'],
+  colorblind: ['#0173b2', '#de8f05', '#029e73', '#d55e00', '#cc78bc', '#ca9161', '#fbafe4', '#949494', '#ece133', '#56b4e9'],
+  pastel: ['#a1c9f4', '#ffb482', '#8de5a1', '#ff9f9b', '#d0bbff', '#debb9b', '#fab0e4', '#cfcfcf', '#fffea3', '#b9f2f0'],
+  dark: ['#001c7f', '#b1400d', '#12711c', '#8c0800', '#591e71', '#592f0d', '#a23582', '#3c3c3c', '#b8850a', '#006374'],
+};
+let palette = 'detergent';
+let colourOverrides = {};
 
 const RUNS = [
   { id: 'DDM_2ydo_192_libconf_500ns-5', detergent: 'DDM', agg: 192, protein: '2ydo', leg: 'assessment',
@@ -226,7 +305,7 @@ const RUNS = [
     rdf: { head: [2.95, 16.0, 1.10], tail: [1.70, 44.0, 0.80] },
     energy: -2205, measured: 55, rg: [2.30, 0.04], anis: [0.59, 0.02], sasa: [22.8, 0.3] },
   { id: 'OG_micelle_123_1conf_500ns-3', detergent: 'OG', agg: 123, protein: '—', leg: 'assessment',
-    attempt: '0005-20261130', frames: 395, contact: 0.7, comparable: false, real: false,
+    attempt: '0005-20261130', frames: 395, contact: 0.7, comparable: false, real: false, flagReason: 'contact cutoff 0.7 nm while the others use 0.6 nm',
     head: [24.0, 1.8], tail: [49.0, 2.6], waterHead: [2280.3, 36.0], waterTail: [402.1, 19.0],
     rdf: { head: [2.50, 22.0, 1.00], tail: [1.60, 50.0, 0.75] },
     energy: null, measured: null, rg: [2.20, 0.06], anis: [0.55, 0.03], sasa: [null, null] },
@@ -239,7 +318,13 @@ let chartKind = 'contacts';
 /* Helpers                                                                                                       */
 /* ============================================================================================================== */
 const esc = text => String(text).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
-const colourOf = run => COLOURS[run.detergent] || COLOURS['—'];
+function colourOf(run) {
+  if (colourOverrides[run.id]) return colourOverrides[run.id];
+  if (palette === 'detergent') return DETERGENT_COLOURS[run.detergent] || DETERGENT_COLOURS['—'];
+  const order = chosen().findIndex(entry => entry.id === run.id);
+  const book = PALETTES[palette];
+  return book[(order < 0 ? 0 : order) % book.length];
+}
 const fmt = (value, digits = 1) => value == null ? '—' : Number(value).toFixed(digits);
 const chosen = () => RUNS.filter(run => selected.has(run.id));
 
@@ -300,7 +385,10 @@ function contactsChart() {
         const semTop = scale(Math.min(value + sem, maxValue));
         parts.push(`<line x1="${x + barWidth / 2}" x2="${x + barWidth / 2}" y1="${semTop}" y2="${scale(Math.max(value - sem, 0))}" stroke="#20303f" stroke-width="1.2"/>`);
         parts.push(`<line x1="${x + barWidth / 2 - 4}" x2="${x + barWidth / 2 + 4}" y1="${semTop}" y2="${semTop}" stroke="#20303f" stroke-width="1.2"/>`);
-        if (!run.comparable) parts.push(`<rect x="${x}" y="${top}" width="${barWidth}" height="${bottom - top}" fill="url(#hatch)" opacity=".9"/>`);
+        if (!run.comparable) {
+          parts.push(`<rect x="${x}" y="${top}" width="${barWidth}" height="${bottom - top}" fill="url(#hatch)" opacity=".9">` +
+            `<title>${esc(run.id)}: not comparable — ${esc(run.flagReason || 'a threshold differs')}</title></rect>`);
+        }
       });
       parts.push(`<text x="${centre}" y="${bottom + 14}" text-anchor="middle" font-size="10" fill="#5a697d">${esc(run.detergent)}</text>`);
       if (!run.comparable) parts.push(`<text x="${centre}" y="${top - 6}" text-anchor="middle" font-size="9.5" fill="#9a6b00">cutoff ${run.contact} nm</text>`);
@@ -602,12 +690,32 @@ function renderRail() {
     `<b>${runs.length}</b> selected · <b>${notComparable}</b> flagged as not comparable`;
 }
 
+function renderColourInputs() {
+  const runs = chosen();
+  document.getElementById('colour-inputs').innerHTML = runs.map(run =>
+    `<label>${esc(run.detergent)} · ${run.agg}<input type="color" value="${colourOf(run)}" data-colour="${esc(run.id)}" aria-label="Colour for ${esc(run.id)}"></label>`).join('');
+}
+
 function render() {
   document.querySelectorAll('.chart-tab').forEach(tab => tab.setAttribute('aria-selected', String(tab.dataset.chart === chartKind)));
   const renderers = { contacts: contactsChart, rdf: rdfChart, energy: energyChart, shape: shapeChart, distributions: distributionsChart };
   renderers[chartKind]();
   conditionsTable();
+  renderColourInputs();
 }
+
+document.getElementById('palette').addEventListener('change', event => {
+  palette = event.target.value;
+  if (palette !== 'detergent') colourOverrides = {};
+  render();
+});
+
+document.addEventListener('input', event => {
+  const input = event.target.closest('input[data-colour]');
+  if (!input) return;
+  colourOverrides[input.dataset.colour] = input.value;
+  render();
+});
 
 document.querySelectorAll('.chart-tab').forEach(tab => tab.addEventListener('click', () => {
   chartKind = tab.dataset.chart;
