@@ -342,7 +342,8 @@ def test_the_panel_renders_in_both_workspaces_and_no_other_label_moved(dashboard
     expect(page.locator('#subtabs .subtab:has-text("Mapping Validation")')).to_have_count(0)
 
     open_panel(page, live_page, workspace='protein-detergent')
-    expect(page.locator('#subtabs .subtab')).to_have_count(4)
+    # Five since the Compare runs tab joined the workspace (2026-12-03): runs, run view, new run, analysis, compare.
+    expect(page.locator('#subtabs .subtab')).to_have_count(5)
     expect(page.locator('#subtabs .subtab[aria-selected=true]')).to_contain_text('Run view')
     assert errors == []
 

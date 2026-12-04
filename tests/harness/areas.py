@@ -111,6 +111,7 @@ AREAS = {
         'integration/test_cg_prepare_contract.py',
         'browser/test_runs_table_browser.py', 'browser/test_run_resume_controls_browser.py',
         'browser/test_runs_adopt_browser.py', 'browser/test_runs_lincs_browser.py',
+        'browser/test_runs_rename_browser.py',
         # The LINCS warning reader and its endpoint: a run diagnostic in the Runs panel's Diagnostics block.
         'unit/test_lincs_*', 'integration/test_run_lincs_api.py',
         'browser/test_run_view_*', 'browser/test_new_run_*',

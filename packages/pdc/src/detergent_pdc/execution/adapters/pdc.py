@@ -52,6 +52,9 @@ DEFAULTS = {'salt_molar': 0.15, 'aggregation_number': 150, 'assessment_ns': 100,
             # dimension: half of it comes off each wall. 0 is the cell's own box. A run prepared before this
             # setting has no key, and the build reads a missing one as 0.0 so it rebuilds its own region.
             'placement_margin_nm': pdc_placement.DEFAULT_PLACEMENT_MARGIN_NM,
+            # The radius of the sphere an empty pre-assembled micelle's head sites are placed on. The placement's own
+            # constant, so the default is stated once: with a protein the measurement decides and this is only a floor.
+            'radius_nm': pdc_placement.DEFAULT_RADIUS_NM,
             # The historical rectangular cell, or one of the validation panel's four single-edge shapes.
             'box_shape': pdc_box.DEFAULT_SHAPE,
             # No `initial_z_nm` entry: a blank starting-box z is "nothing stated" -- the build's insertion box keeps
@@ -179,6 +182,9 @@ SETTING_SPECS = {
     # off each wall). 0 states the cell's own box; a run prepared before the setting has no key and builds 0.0.
     'placement_margin_nm': ('Placement margin (nm)', 0.5, 10.0),
     'initial_z_nm': ('Initial z box (nm)', 1.0, 50.0),
+    # The sphere the empty micelle's head sites sit on. A protein build measures its own shell, where this is a floor;
+    # the count is independent, and the placement's gates refuse an arrangement that cannot fit.
+    'radius_nm': ('Micelle radius (nm)', 1.0, 20.0),
     # A stated starting box in x/y, as a floor rather than a ceiling: a number below the protein's own footprint plus
     # the margin does not shrink the box (`pdc_box.initial_box`). Deliberately no `DEFAULTS` entry, like the per-leg
     # timesteps: a blank field is the derived footprint, never zero, and a missing key was every run before this one.
@@ -1239,11 +1245,9 @@ def prepare(run_dir, *, protein=None, template=None, settings=None, project_root
     # The device must be one this host reports, refused here rather than by mdrun three stages in. A host with no
     # devices is not a refusal (`devices.require`), and the index travels to the stage scripts as MDRUN_FLAGS.
     devices.require(numbers['mdrun_gpu'])
-    from detergent_pdc.execution.adapters.pdc_placement import DEFAULT_RADIUS_NM
     numbers.update({'seed': choices['seed'], 'aggregation_number': choices['aggregation_number'],
                     'salt_molar': choices['salt_molar'], 'backmap': choices['backmap'],
-                    'protein_vsite': choices['protein_vsite'],
-                    'radius_nm': numbers.get('radius_nm') or round(float(DEFAULT_RADIUS_NM), 6)})
+                    'protein_vsite': choices['protein_vsite']})
 
     run_dir = Path(run_dir)
     root = Path(project_root or Path.cwd()).resolve()

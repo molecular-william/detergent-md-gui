@@ -92,6 +92,15 @@
             <input name="aggregation_number" id="new-count" type="number" min="1" max="1000" step="1">
           </span>
         </label>
+        {# The sphere an empty pre-assembled micelle's head sites sit on. Its own value, not the belt's: hidden with a
+           protein and in self-assembly, where the measurement or the random settle decides and the adapter default
+           stands. Hidden, not disabled, but the module omits it from the payload and the derive in those states. #}
+        <label data-micelle-only>Micelle radius <span class="hint">nm</span>
+          <span class="setting-control">
+            <input name="radius_nm" type="number" min="1" max="20" step="0.1">
+            <button type="button" class="secondary pdc-default" data-field="radius_nm">Default</button>
+          </span>
+        </label>
         {# The gap between the measured membrane surface and the detergents' bodies. Belt-only: an empty micelle and
            self-assembly hide every `data-belt-only` label. #}
         <label data-belt-only>Belt–protein gap <span class="hint">nm</span>

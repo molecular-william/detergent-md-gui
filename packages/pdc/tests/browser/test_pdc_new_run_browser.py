@@ -31,6 +31,7 @@ CATALOG = {
                   'source': 'packaged', 'half_thickness_nm': 1.35}],
     'defaults': {'aggregation_number': 150, 'assessment_ns': 100, 'extension_ns': 900, 'salt_molar': 0.15,
                  'box_margin_nm': 2.0, 'contact_nm': 0.6, 'belt_gap_nm': 0.0,
+                 'radius_nm': 3.0,
                  'min_body_gap_nm': 0.3, 'belt_axial_window_nm': 0.75, 'belt_vertical_spread_nm': 4.0,
                  'belt_vertical_spread': 2.0, 'belt_offset_nm': 0.0,
                  'belt_outlier_distance_nm': 0.75,
@@ -357,7 +358,9 @@ def test_the_groups_are_sections_inside_the_run_and_stage_settings(dashboard, li
     # Seven: the run configuration and the starting box were folded in on 2026-11-24, and joined by the five groups
     # the retired Other run options fold used to hold.
     assert groups.count() == 7, 'the option groups are not sections of the fieldset'
-    assert page.locator('#run-form .new-option-group [name]').count() == 37, 'a control was lost with the fold'
+    # 38 since the empty micelle's radius joined the belt grid on 2026-12-04 (was 37); every other control is the one
+    # the fold carried out.
+    assert page.locator('#run-form .new-option-group [name]').count() == 38, 'a control was lost with the fold'
     for index in range(7):
         group = groups.nth(index)
         expect(group.locator(':scope > h4.new-option-title')).to_be_visible()

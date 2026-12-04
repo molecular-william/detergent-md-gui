@@ -159,6 +159,25 @@
       </div>
     </form>
   </dialog>
+  {# Rename a run's identity: the directory, the job row, the URL segment and every record that names it. The old name
+     is retired, so the dialog says so; the input's pattern is a first guard only, and the server's rule is the
+     authority. The current name is filled by `runs.js` when the button opens it. #}
+  <dialog id="rename-run-dialog" class="adopt-dialog rename-dialog" aria-labelledby="rename-run-title">
+    <form id="rename-run-form">
+      <h3 id="rename-run-title">Rename this run</h3>
+      <p class="hint">Current name: <code id="rename-run-current"></code></p>
+      <label for="rename-run-name">New name</label>
+      <input id="rename-run-name" name="name" type="text" maxlength="80" autocomplete="off" required
+             pattern="[A-Za-z0-9](?:[A-Za-z0-9_-]{0,78}[A-Za-z0-9])?">
+      <p class="hint">1–80 letters, digits, “-” or “_”, starting and ending with a letter or digit. The new name
+        replaces the old one everywhere, and the old name is retired — old links stop working.</p>
+      <p id="rename-run-status" class="hint" role="status"></p>
+      <div class="toolbar">
+        <button type="button" class="secondary" id="rename-run-cancel">Cancel</button>
+        <button type="submit" id="rename-run-confirm">Rename</button>
+      </div>
+    </form>
+  </dialog>
 </section>
 {# The Run view panel. One section, rendered in both workspaces and hidden unless this workspace opened it;
    the run types it offers arrive from the registry (`run_view_scope`), so the module never has to work out
@@ -804,7 +823,7 @@
       <td class="run-summary" data-label="Run"><div class="run-identity"><h3 class="job-title"></h3><span class="job-meta hint"></span></div><ol class="workflow-timeline" aria-label="Workflow stage checkpoints"></ol><span class="job-progress" role="progressbar" aria-label="Stage progress" aria-valuemin="0" aria-valuemax="100" hidden><span class="job-progress-fill"></span></span><span class="job-progress-text hint"></span></td>
       <td class="run-status" data-label="Status"><span class="badge job-status"></span><span class="badge execution-note" hidden></span><span class="job-stage"></span><span class="job-eta hint"></span></td>
       <td class="job-molecule" data-label="Molecule"></td><td class="job-method" data-label="Method"></td><td class="job-created" data-label="Created"></td><td class="job-elapsed" data-label="Duration"></td>
-      <td class="run-actions" data-label="Actions"><div class="toolbar"><button class="secondary job-clone" title="Clone with changed settings">Clone</button><button class="secondary job-cancel" hidden>Cancel</button><button class="secondary job-retry" hidden>Retry</button><button class="secondary job-continue" hidden>Resume</button><button class="danger secondary job-delete" hidden>Delete</button></div><div class="resume-control" hidden><label>Restart from stage<select class="resume-stage"></select></label><button class="secondary job-resume" hidden>Restart</button></div></td>
+      <td class="run-actions" data-label="Actions"><div class="toolbar"><button class="secondary job-clone" title="Clone with changed settings">Clone</button><button class="secondary job-rename" title="Rename this run">Rename…</button><button class="secondary job-cancel" hidden>Cancel</button><button class="secondary job-retry" hidden>Retry</button><button class="secondary job-continue" hidden>Resume</button><button class="danger secondary job-delete" hidden>Delete</button></div><div class="resume-control" hidden><label>Restart from stage<select class="resume-stage"></select></label><button class="secondary job-resume" hidden>Restart</button></div></td>
     </tr>
     <tr class="run-detail-row"><td colspan="7">
       <p class="job-error notice" hidden></p>

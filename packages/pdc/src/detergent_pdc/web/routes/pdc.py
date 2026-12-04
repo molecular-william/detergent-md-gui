@@ -750,6 +750,24 @@ def preview_choices(source):
             raise ValueError(f'{name} must be between {low} and {high}')
         return value
 
+    def bounded(name, default):
+        """A stated number validated against the adapter's own advertised bounds.
+
+        A setting a run would refuse must be refused by the preview in the same terms, or a frame could be drawn for
+        a run that cannot be queued.
+        """
+        raw = (source.args.get(name) or '').strip()
+        if not raw:
+            return default
+        try:
+            value = float(raw)
+        except ValueError:
+            raise ValueError(f'{name} must be a number, not {raw!r}') from None
+        low, high = pdc.SETTING_SPECS[name][1], pdc.SETTING_SPECS[name][2]
+        if not math.isfinite(value) or value < low or value > high:
+            raise ValueError(f'{name} must be between {low} and {high}')
+        return value
+
     supplied = {'seed': whole('pdc_seed'),
                 'aggregation_number': whole('aggregation_number', pdc.DEFAULTS['aggregation_number']),
                 'placement_mode': (source.args.get('placement_mode') or '').strip()
@@ -763,6 +781,9 @@ def preview_choices(source):
     choices['initial_z_nm'] = number('initial_z_nm', None)
     choices['initial_x_nm'] = box_side('initial_x_nm')
     choices['initial_y_nm'] = box_side('initial_y_nm')
+    # The sphere the empty micelle is placed on. A protein build measures its own shell, where this is only a floor,
+    # so the preview reads it exactly as the run does: a stated value bounded by the adapter, absent the default.
+    choices['radius_nm'] = bounded('radius_nm', float(pdc.DEFAULTS['radius_nm']))
     choices['belt_gap_nm'] = number('belt_gap_nm', float(pdc.DEFAULTS['belt_gap_nm']))
     # The belt's packing and local-surface settings. Read with the adapter's defaults, like the gap: they are
     # belt-only, so a preview of a sphere carries them and the placement never reads them.
@@ -891,6 +912,7 @@ def pdc_preview_placement():
             aggregation_number=choices['aggregation_number'], placement_mode=choices['placement_mode'],
             seed=choices['seed'], box_margin_nm=choices['box_margin_nm'], initial_z_nm=choices['initial_z_nm'],
             initial_x_nm=choices['initial_x_nm'], initial_y_nm=choices['initial_y_nm'],
+            radius_nm=choices['radius_nm'],
             placement_margin_nm=choices['placement_margin_nm'],
             box_shape=choices['box_shape'],
             belt_gap_nm=choices['belt_gap_nm'],

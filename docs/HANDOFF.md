@@ -10,6 +10,26 @@ state, what is next, what is open, and the measurements and incidents a reader h
 
 ## Current state (2026-11-24)
 
+- **Rename a run, and the empty micelle's radius (2026-12-04).** Two requests landed together; plans in
+  `docs/plans/2026-12-04-run-rename.md` and `docs/plans/2026-12-04-pdc-micelle-radius.md` (draft:
+  `docs/design/drafts/2026-12-04-run-rename-and-micelle-radius.html`). A run's **Rename…** button opens a dialog on
+  its current name; `POST /api/jobs/<jid>/rename` moves `runs/<old>` to `runs/<new>`, rewrites the row and every
+  cross-reference, retires the old name and verifies. The machinery is the migration's, now the one service
+  `execution/rename.py` with `cli/rename_runs.py` as its batch driver, and `Coordinator.rename_job` holds the job
+  lock; `check` refuses before any write (invalid or unchanged name 400; taken/retired name, busy run or analysis, a
+  missing row or an occupied target 409). Per the user's decision the old name is retired with no alias, so an old
+  `?run=` link stops working; a pre-2.0 console log follows its run and an occupied log target is refused before the
+  move. The empty **pre-assembled** micelle's **Micelle radius (nm)** field (user's decision: 1.0–20.0 nm, default
+  3.0; not offered with a protein or in self-assembly, and omitted from the payload and the derive in those states)
+  is now an advertised `radius_nm` setting; the preview route and the queue's box check read it, and `prepare`, the
+  build and the placement already did, so an untouched run is unchanged. Two stale browser expectations from the
+  2026-12-03 Compare slice were reproduced at HEAD 50813c8 and corrected (the protein-detergent workspace has five
+  subtabs). Live on the restarted dashboard: the dialog and the field render; `/api/jobs/<completed>/rename` answers
+  400 for an empty name and 409 for a taken one without writing; `GET /api/pdc/preview/placement?...&radius_nm=5`
+  answers `shell_radius_nm` 5.0 and a 13.8 nm box against 3.0's smaller cell. Checks: fast **3334 passed / 1
+  xfailed**, browser **464 passed**, ruff clean over every changed Python path, `node --check` clean on both
+  modules.
+
 - **The Compute structure button can recompute (2026-12-03).** The user could not recompute a structure by pressing it:
   the queue answers an existing attempt when the payload, sources and code version are unchanged, so a second press was
   a no-op. `queue(..., refresh=True)` is the explicit "compute it again": it steps past a **settled** attempt with the

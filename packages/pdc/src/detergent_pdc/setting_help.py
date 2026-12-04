@@ -58,6 +58,11 @@ _BOX_MARGIN = ('the clearance between a box face and the system (dashboard text,
                "the protein's own footprint plus this margin on each side, and a membrane-stating protein's box is "
                'centred on its membrane with at least this margin to the furthest atom or the belt. 2 nm is the '
                'default, and it is what a blank x or y box is derived from')
+_RADIUS = ('the radius of the sphere the detergent head sites are placed on (dashboard text, not GROMACS), in nm: it '
+           'sizes the empty pre-assembled micelle, and the build measures its cell from the placed sites, so a larger '
+           'radius gives a larger box. The count is independent, and the placement refuses an arrangement that cannot '
+           'fit. 3 nm is the default and the run records the value it used. With a protein the shell is measured from '
+           'the protein and this number is only a floor, so the field is shown only for an empty micelle.')
 _PLACEMENT_MARGIN = ('the detergent cloud is placed inside a box this much smaller than the unit cell, in total, '
                      'in each dimension -- half of it comes off each wall in x, y and z. The cell itself is unchanged: '
                      'only the region the detergents are drawn in shrinks. 0 is the cell\'s own box; 2 nm is the '
@@ -170,6 +175,7 @@ HELP = {
     'salt_molar': _SALT,
     'pdc_seed': _SEED,
     'box_margin_nm': _BOX_MARGIN,
+    'radius_nm': _RADIUS,
     'placement_margin_nm': _PLACEMENT_MARGIN,
     'box_shape': _BOX_SHAPE,
     'initial_x_nm': _INITIAL_XY.format(axis='x'),

@@ -15,6 +15,7 @@ from ... import features
 from ...analysis.runs import layout, structures
 from ...analysis.runs.figures import FIGURE_SUFFIXES, current_figures
 from ...execution import adoption, devices, protocol
+from ...execution import rename as run_rename
 from ...execution.coordination import admission
 from ...models.molecules import aa as aa_molecules
 from .. import views
@@ -374,6 +375,26 @@ def console_api(jid):
 @blueprint.delete('/api/jobs/<jid>')
 def delete_job(jid):
     return jsonify(deleted=coordinator().delete_job(jid))
+
+
+@blueprint.post('/api/jobs/<jid>/rename')
+def rename_job(jid):
+    """Rename one run's identity: its directory, row, URL segment and every record that names it.
+
+    The old name is retired, so a link to it stops resolving; aliases and redirects are deliberately absent. The name
+    is the server's rule (`execution.rename.check`), so an invalid or unchanged name is a 400 and a taken, retired or
+    busy one is a 409. A non-empty `verification` is a **warning**, not a failed request: the rename happened, and the
+    list is what the reader should look at.
+    """
+    c = coordinator()
+    data = json_object(optional=True)
+    try:
+        outcome = c.rename_job(jid, data.get('name'))
+    except run_rename.RenameRefused as exc:
+        abort(400, str(exc))
+    except run_rename.RenameBlocked as exc:
+        abort(409, str(exc))
+    return jsonify(view_of(c, outcome['job']) | {'verification': outcome['verification']})
 
 
 @blueprint.get('/api/jobs/<jid>')

@@ -53,7 +53,7 @@ def _box_warnings(payload):
 
     from .execution import pdc_preview
     from .execution.adapters import pdc as pdc_adapter
-    from .execution.adapters import pdc_placement, pdc_preparation
+    from .execution.adapters import pdc_preparation
 
     # The queue speaks the panel's spelling for the two aliased choices; validate_payload reads the adapter's.
     supplied = dict(payload)
@@ -98,7 +98,7 @@ def _box_warnings(payload):
         initial_z_nm=number('initial_z_nm'), initial_x_nm=number('initial_x_nm'),
         initial_y_nm=number('initial_y_nm'),
         box_shape=(payload.get('box_shape') or defaults['box_shape']),
-        radius_nm=float(pdc_placement.DEFAULT_RADIUS_NM),
+        radius_nm=number('radius_nm', float(defaults['radius_nm'])),
         executable=executable, prepare_protein=choices['prepare_protein'],
         prepare_executable=tools.tool_path(pdc_preparation.TOOL), workspace=state.workspace,
         belt_gap_nm=number('belt_gap_nm', float(defaults['belt_gap_nm'])),

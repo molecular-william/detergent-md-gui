@@ -183,6 +183,9 @@ export function createRuns({ onClone, onDeleted }) {
     cell.replaceChildren(document.createTextNode('No runs match these filters. '), clear,
                          document.createTextNode('. Runs are never deleted by filtering.'));
   }
+  // Which run the rename dialog is open on, and whether its one submit is already in flight: the dialog is one for
+  // the whole table, so the identity comes from the card that opened it and a second Enter cannot send a second move.
+  let renameTarget = null, renaming = false;
   function updateJobs(jobs) {
     showEmpty(jobs);
     const ids = new Set(jobs.map(job => job.id));
@@ -219,6 +222,22 @@ export function createRuns({ onClone, onDeleted }) {
             const source = await api(`/api/jobs/${job.id}`);
             await onClone(source);
           } catch(error) { notice(error.message); }
+        };
+        // A rename moves the run's identity, not its files: the dialog opens on the current name and the server is
+        // the one authority on the rule. The input's pattern only catches the obvious typo before a round trip.
+        $('.job-rename', card).onclick = () => {
+          const current = card.job || job;
+          renameTarget = current.id;
+          const input = $('#rename-run-name');
+          setText($('#rename-run-current'), current.id);
+          input.value = current.id;
+          input.setCustomValidity('');
+          setText($('#rename-run-status'), '');
+          renaming = false;
+          $('#rename-run-confirm').disabled = false;
+          $('#rename-run-confirm').textContent = 'Rename';
+          $('#rename-run-dialog').showModal();
+          input.select();
         };
         // The door from the table to the Run view panel (`D10`): a link, not a search. It names the run in the
         // query string, and the panel reads `?run=` at mount -- the same deep-link contract Complexes already
@@ -505,6 +524,36 @@ export function createRuns({ onClone, onDeleted }) {
     $('#adopt-runs-dialog').showModal();
   };
   $('#adopt-runs-cancel').onclick = () => $('#adopt-runs-dialog').close();
+  $('#rename-run-cancel').onclick = () => $('#rename-run-dialog').close();
+  $('#rename-run-form').onsubmit = async event => {
+    event.preventDefault();
+    if (renaming || !renameTarget) return;
+    const input = $('#rename-run-name'), name = input.value.trim();
+    const status = $('#rename-run-status'), confirm = $('#rename-run-confirm');
+    if (!name) { setText(status, 'Enter a new name.'); return; }
+    renaming = true; confirm.disabled = true; confirm.textContent = 'Renaming…';
+    const oldId = renameTarget;
+    try {
+      const result = await post(`/api/jobs/${encodeURIComponent(oldId)}/rename`, {name});
+      // The Run view may be open on the old identity; a reload must not go back to a retired name.
+      if (location.search && new URLSearchParams(location.search).get('run') === oldId) {
+        const url = new URL(location.href);
+        url.searchParams.set('run', result.id);
+        history.replaceState(null, '', url);
+      }
+      $('#rename-run-dialog').close();
+      const failures = Array.isArray(result.verification) ? result.verification : [];
+      notice(failures.length
+        ? `Renamed to ${result.id}. Warning: ${failures.join('; ')}`
+        : `Renamed to ${result.id}. The old name is retired; old links no longer work.`);
+      jobsEtag = '';
+      await refreshJobs();
+    } catch (error) {
+      setText(status, error.message);
+    } finally {
+      renaming = false; confirm.disabled = false; confirm.textContent = 'Rename';
+    }
+  };
   $('#adopt-runs-form').onsubmit = async event => {
     event.preventDefault();
     const chosen = $$('#adopt-runs-list input[name="adopt-run"]:checked').map(input => input.value);

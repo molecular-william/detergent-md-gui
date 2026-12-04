@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang='en'>
+<head>
+<meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>
+<title>Rename a run · micelle radius · draft for review</title>
+<link rel='stylesheet' href='../../../packages/core/src/dashboard/web/static/dashboard.css'>
+<link rel='stylesheet' href='../../../packages/core/src/dashboard/web/static/workspaces.css'>
+<link rel='stylesheet' href='../../../packages/core/src/dashboard/web/static/new-run.css'>
+<link rel='stylesheet' href='../../../packages/core/src/dashboard/web/static/runs.css'>
+<link rel='stylesheet' href='../../../packages/pdc/src/detergent_pdc/static/pdc.css'>
+<style>
+  body { padding: 14px 24px 40px; }
+  main { max-width: 1240px; margin: 0 auto; }
+  .draft-banner { background: #fffbe6; border: 1px solid #e6d78a; border-radius: 10px; padding: 14px 18px; margin: 0 0 22px; }
+  .draft-banner h2 { margin: 0 0 6px; font-size: 17px; }
+  .draft-banner p { font-size: 13px; line-height: 1.55; margin: 4px 0; }
+  .draft-tag { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--accent); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; margin: 0 0 10px; }
+  h3.draft-h { font-size: 15px; margin: 30px 0 4px; padding-top: 16px; border-top: 1px solid var(--line); }
+  p.draft-lede { font-size: 13px; color: var(--muted); margin: 0 0 14px; max-width: 82ch; line-height: 1.55; }
+  .demo-frame { border: 1px solid var(--line); border-radius: 12px; padding: 14px; background: #fff; overflow: hidden; }
+  .demo-frame > h4 { margin: 0 0 10px; font-size: 12px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+  .demo-run-table { width: 100%; min-width: 0; table-layout: auto; }
+  .demo-run-table th, .demo-run-table td { padding: 10px 12px; }
+  .demo-run-table .run-actions { text-align: right; }
+  .demo-run-table .job-eta { display: block; margin-top: 3px; }
+  dialog.rename-dialog { width: min(520px, 92vw); }
+  dialog.rename-dialog[open] { position: static; margin: 14px 0 0; }
+  dialog.rename-dialog::backdrop { background: #141e2e59; }
+  dialog.rename-dialog kbd, dialog.rename-dialog code { font-size: 12px; }
+  .rename-current { margin: 6px 0 12px; font-size: 13px; }
+  .rename-current code { background: #eef3f9; border-radius: 5px; padding: 2px 6px; }
+  .rename-row { display: grid; gap: 4px; margin: 0 0 8px; }
+  .rename-row label { font-size: 12px; font-weight: 650; }
+  .rename-row input { font: inherit; font-size: 13px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; }
+  .rename-error { margin: 8px 0 0; font-size: 12.5px; color: var(--danger); }
+  .draft-select { font: inherit; font-size: 13px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; width: 100%; }
+  .draft-grid-caption { margin: 14px 0 4px; font-size: 11.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+  .draft-preview-line { margin: 12px 0 0; padding: 9px 12px; border: 1px solid var(--line); border-radius: 9px; background: #f8fafc; font-size: 12.5px; }
+  .draft-preview-line b { font-variant-numeric: tabular-nums; }
+  .notes { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 18px 22px; margin-top: 28px; }
+  .notes h3 { margin: 16px 0 6px; font-size: 13px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+  .notes li, .notes p { font-size: 13px; line-height: 1.55; }
+  .notes table { border-collapse: collapse; }
+  .notes td { padding: 3px 14px 3px 0; font-size: 12.5px; vertical-align: top; }
+  .notes code { font-size: 11.5px; }
+</style>
+</head>
+<body>
+<main>
+<div class='draft-banner'>
+  <span class='draft-tag'>Draft · not wired up</span>
+  <h2>Two controls for review</h2>
+  <p><b>1 · Rename a run.</b> A <b>Rename…</b> button on a run's row opens a dialog. The run keeps its files and
+    analyses but takes a new name, folder and URL; the old name is retired so no later run can take it. The label in
+    the title stays as it is.</p>
+  <p><b>2 · Empty-micelle radius.</b> The New run form's belt grid gains a <b>Micelle radius</b> number, shown only
+    for the pre-assembled micelle with no protein. It is the radius of the sphere the detergents' head sites are placed on; the default
+    3.0 nm is today's fixed value, so every existing run is unchanged.</p>
+  <p>Both use the dashboard's own markup and stylesheets, so they paint with the real classes. Nothing is committed.</p>
+</div>
+
+<h3 class='draft-h'>1 · Runs panel: the Rename control</h3>
+<p class='draft-lede'>The control sits in the row's action toolbar beside Clone. The title and the identity line are
+  unchanged; the identity line (second line under the title) shows the new name after the rename. The run view's
+  <code>?run=</code> link follows the new name; an old bookmark stops working and the dialog says so.</p>
+<div class='demo-frame'>
+  <h4>After the rename</h4>
+  <div class='run-table-scroll'>
+    <table class='run-table demo-run-table'>
+      <thead><tr><th scope='col'>Run / progress</th><th scope='col'>Status</th><th scope='col'>Actions</th></tr></thead>
+      <tbody id='demo-jobs'>
+        <tr class='run-row'>
+          <td class='run-summary' data-label='Run'>
+            <div class='run-identity'><h3 class='job-title'>Glucose AA reference, 200 ns</h3>
+              <span class='job-meta hint'>Glucose-AA-200ns-fixed · GPU 0 · 1.2 GB</span></div>
+            <span class='job-stage'></span>
+          </td>
+          <td class='run-status' data-label='Status'><span class='badge job-status' data-status='completed'>completed</span>
+            <span class='job-eta hint'>Glucose · 2026-11-16 · 3 h 41 min</span></td>
+          <td class='run-actions' data-label='Actions'>
+            <div class='toolbar'>
+              <button class='secondary job-clone' type='button'>Clone</button>
+              <button class='secondary job-rename' type='button' id='demo-rename'>Rename…</button>
+              <button class='danger secondary job-delete' type='button'>Delete</button>
+            </div>
+          </td>
+        </tr>
+        <tr class='run-detail-row'><td colspan='3'>
+          <div class='run-resources'>
+            <a class='button secondary job-view-run' href='#demo-radius'>View run</a>
+            <details class='job-stage-settings'><summary>Stage settings</summary></details>
+            <details class='job-diagnostics'><summary>Diagnostics</summary></details>
+          </div>
+        </td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<h3 class='draft-h'>The dialog</h3>
+<p class='draft-lede'>Prefilled with the current name, the rule stated once, the server's sentence shown if it
+  refuses. The Rename button is the only primary action; Cancel closes.</p>
+<dialog class='adopt-dialog rename-dialog' id='demo-rename-dialog' aria-label='Rename this run' open>
+  <form method='dialog'>
+    <h3>Rename this run</h3>
+    <p class='rename-current'>Current name <code>Glucose-AA-201ns-4fs-20261116</code></p>
+    <div class='rename-row'>
+      <label for='demo-name'>New name</label>
+      <input id='demo-name' name='name' value='Glucose-AA-200ns-fixed' maxlength='80' spellcheck='false' required>
+    </div>
+    <p class='hint'>1–80 letters, digits, <code>-</code> or <code>_</code>, starting and ending with a letter or digit.
+      The run's folder, its row and every record that names it change too. The old name is retired: no other run can
+      take it, and an old <code>?run=</code> link will not find this run.</p>
+    <p class='rename-error' id='demo-rename-error' role='status' hidden></p>
+    <div class='toolbar'>
+      <button type='button' class='secondary' id='demo-rename-cancel'>Cancel</button>
+      <button type='submit'>Rename</button>
+    </div>
+  </form>
+</dialog>
+
+<h3 class='draft-h'>2 · New run: the empty-micelle radius</h3>
+<p class='draft-lede'>The field joins the belt grid and is shown only for <b>Pre-assembled micelle</b> with
+  <b>No protein · empty micelle</b>. With a protein, and in self-assembly, it is hidden — and left out of the run
+  payload and the derive query, so a number the reader cannot see cannot decide a run. The count, the seed and the
+  box line are unchanged. Move the two selects below to see all three states.</p>
+<div class='demo-frame'>
+  <h4>Detergent belt and sampling</h4>
+  <form id='run-form'>
+    <label>Protein
+      <select class='draft-select' id='demo-protein'>
+        <option value='' selected>No protein · empty micelle</option>
+        <option value='4IAR'>4IAR · membrane protein</option>
+      </select>
+    </label>
+    <div class='new-pdc-belt-grid'>
+      <label>Initialisation style
+        <select name='pdc_placement_mode' id='demo-style'><option value='lattice'>Pre-assembled micelle · CHARMM-GUI</option>
+          <option value='self-assembly'>Self-assembly · MemProtMD</option></select>
+      </label>
+      <label><span class='new-pdc-count-label' id='demo-count-label'>Detergents in the micelle</span>
+        <span class='setting-control'><input name='aggregation_number' type='number' min='1' max='1000' step='1' value='150'></span>
+      </label>
+      <label data-micelle-only>Micelle radius <span class='hint'>nm</span>
+        <span class='setting-control'>
+          <input name='radius_nm' type='number' min='1' max='20' step='0.1' value='3.0'>
+          <button type='button' class='secondary pdc-default' data-field='radius_nm'>Default</button>
+        </span>
+      </label>
+      <label data-belt-only>Belt–protein gap <span class='hint'>nm</span>
+        <span class='setting-control'><input name='belt_gap_nm' type='number' min='0' max='5' step='0.1' value='0'>
+          <button type='button' class='secondary pdc-default' data-field='belt_gap_nm'>Default</button></span>
+      </label>
+      <label data-belt-only>Vertical spread <span class='hint'>nm</span>
+        <span class='setting-control'><input name='belt_vertical_spread_nm' type='number' min='1' max='20' step='0.5' value='4'>
+          <button type='button' class='secondary pdc-default' data-field='belt_vertical_spread_nm'>Default</button></span>
+      </label>
+    </div>
+    <p class='draft-preview-line' id='demo-box-line'>The shell is <b>3.00 nm</b> — the radius you set, because an empty
+      micelle has no protein to measure. The cell is measured from the placed detergents.</p>
+  </form>
+</div>
+
+<div class='notes'>
+  <h3>What the implementation changes</h3>
+  <table>
+    <tr><td><b>Rename</b></td><td>New <code>POST /api/jobs/&lt;id&gt;/rename</code>; the existing
+      <code>cli/rename_runs.py</code> machinery moves into a small service, wrapped by <code>Coordinator.rename_job</code>.
+      The route is refused (409) while any run or analysis is queued, running or cancelling, and for a name already
+      live or retired.</td></tr>
+    <tr><td><b>Radius</b></td><td><code>radius_nm</code> becomes an advertised pdc setting: default 3.0 in
+      <code>pdc.DEFAULTS</code>, bounds in <code>pdc.SETTING_SPECS</code>, read by the preview route and by the
+      queue's box check. <code>prepare</code>, <code>pdc_build</code> and the placement already read it, and the
+      Run view's Stage settings already lists it.</td></tr>
+    <tr><td><b>Not changed</b></td><td>The label; the run's files; any analysis; the placement, box and build code; the
+      run view's grouping. The radius is hidden for a protein run and in self-assembly, so neither moves.</td></tr>
+  </table>
+  <h3>Decisions (confirmed 2026-12-04)</h3>
+  <ol>
+    <li>Rename: an old <code>?run=</code> link stops working; the old name is retired and no alias is stored.</li>
+    <li>Radius bounds: 1.0–20.0 nm, default 3.0, step 0.1.</li>
+    <li>Radius visibility: pre-assembled micelle with no protein only; omitted from the payload elsewhere.</li>
+  </ol>
+  <h3>Acceptance, in one line each</h3>
+  <p>Rename: the folder, row, URL and every cross-reference move together; a refusal writes nothing; a crash leaves a
+    recoverable ledger entry. Radius: an untouched run builds exactly as before; 5.0 nm records 5.0 and grows the
+    cell; the queue refuses a stated box too small for it.</p>
+</div>
+</main>
+<script>
+  const dialog = document.getElementById('demo-rename-dialog');
+  document.getElementById('demo-rename').addEventListener('click', () => { if (!dialog.open) dialog.showModal(); });
+  document.getElementById('demo-rename-cancel').addEventListener('click', () => dialog.close());
+  dialog.querySelector('form').addEventListener('submit', event => {
+    event.preventDefault();
+    document.getElementById('demo-rename-error').hidden = false;
+    document.getElementById('demo-rename-error').textContent =
+      'Draft only: the route does not exist yet, so this is where the server’s refusal or success would appear.';
+  });
+
+  const protein = document.getElementById('demo-protein');
+  const style = document.getElementById('demo-style');
+  const countLabel = document.getElementById('demo-count-label');
+  const boxLine = document.getElementById('demo-box-line');
+  function syncVisibility() {
+    const hasProtein = !!protein.value, selfAssembly = style.value === 'self-assembly';
+    const micelleOnly = !hasProtein && !selfAssembly;
+    for (const label of document.querySelectorAll('#run-form [data-micelle-only]')) label.hidden = !micelleOnly;
+    for (const label of document.querySelectorAll('#run-form [data-belt-only]')) label.hidden = !hasProtein || selfAssembly;
+    countLabel.textContent = hasProtein ? 'Detergents in the belt' : 'Detergents in the micelle';
+    const radius = Number(document.querySelector('#run-form input[name=radius_nm]').value) || 3;
+    boxLine.innerHTML = hasProtein
+      ? 'Belt placement: the sphere or belt is measured from the protein, and this radius is only its floor.'
+      : (selfAssembly
+          ? 'Self-assembly: the detergents settle from a random start, so the radius field is not offered and the default 3.0 nm stands.'
+          : `The shell is <b>${radius.toFixed(2)} nm</b> — the radius you set, because an empty micelle has no protein to measure. The cell is measured from the placed detergents.`);
+  }
+  protein.addEventListener('change', syncVisibility);
+  style.addEventListener('change', syncVisibility);
+  document.querySelector('#run-form input[name=radius_nm]').addEventListener('input', syncVisibility);
+  syncVisibility();
+</script>
+</body>
+</html>

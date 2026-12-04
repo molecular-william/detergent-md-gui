@@ -20,6 +20,7 @@ from ...models.mappings import context as mapping_context
 from ...models.molecules import aa as aa_molecules
 from ...web import views
 from .. import devices, protocol, run_inputs, workflow
+from .. import rename as run_rename
 from ..adapters import aa, cg
 from . import admission, resources, temporary
 from .analysis_coordinator import AnalysisCoordinator
@@ -917,6 +918,19 @@ class Coordinator:
         is the next free suffix.
         """
         return run_names.unique(label, self.database().name_taken)
+
+
+    def rename_job(self, jid, new):
+        """Rename one run's identity under the job lock, and return its new row and verification.
+
+        The lock is the whole reason this is here rather than in the route: a rename must not race a create, a
+        delete or a resume. The move itself -- directory, row, cross-references, retirement -- is the one service
+        `execution.rename`, and its refusals are what a caller sees. The outcome carries the verification warnings
+        the service already measured, so the route does not read the run's records a second time.
+        """
+        with self.JOBS_LOCK:
+            self.lookup(jid)
+            return run_rename.rename_one(self.DATA.parent, jid, new)
 
     def admit_jobs(self, records,first,result=None):
         with self.JOBS_LOCK:

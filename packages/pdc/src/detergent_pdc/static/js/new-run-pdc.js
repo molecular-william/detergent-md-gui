@@ -27,6 +27,7 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
   // The adapter's own names, so a field left empty is omitted and the adapter's default stands rather than a 0.
   const NUMBERS = ['aggregation_number', 'pdc_nvt_ps', 'pdc_npt_ps', 'pdc_assessment_ns', 'pdc_extension_ns', 'pdc_seed', 'salt_molar',
                    'box_margin_nm', 'initial_z_nm', 'initial_x_nm', 'initial_y_nm', 'contact_nm', 'selection_threshold_fraction', 'belt_gap_nm',
+                   'radius_nm',
                    'min_body_gap_nm', 'belt_axial_window_nm', 'belt_vertical_spread_nm', 'belt_offset_nm',
                    'belt_outlier_distance_nm',
                    'nstlog', 'nstenergy', 'nstxtcout', 'xtc_precision', 'nstcomm', 'placement_margin_nm',
@@ -83,6 +84,9 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
   const PREASSEMBLED = 'lattice';
   const placementMode = () => field('pdc_placement_mode')?.value || PREASSEMBLED;
   const preassembled = () => placementMode() === PREASSEMBLED;
+  // The micelle radius is the empty pre-assembled micelle's sphere: a protein build measures its own shell (where the
+  // number is only a floor) and self-assembly settles from a random start, so it is shown -- and sent -- only here.
+  const micelleOnly = () => preassembled() && !field('protein').value;
   // Today's date as YYYYMMDD: the seed a build falls back to. It makes a build reproducible and two of a day's
   // builds comparable without anyone choosing a number, and it sits inside the adapter's own range.
   function todaySeed() {
@@ -814,6 +818,11 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
     for (const label of form.querySelectorAll('.new-pdc-belt-grid [data-belt-only]')) {
       label.hidden = !hasProtein || placementMode() === 'self-assembly';
     }
+    // The empty micelle's sphere, shown only where it acts: a protein run measures its own shell and self-assembly
+    // settles its own cloud, and the value must not travel from a hidden control (the module omits it there).
+    for (const label of form.querySelectorAll('.new-pdc-belt-grid [data-micelle-only]')) {
+      label.hidden = !micelleOnly();
+    }
   }
 
   // The count is an input in both modes -- it is the belt's size with a protein and the micelle's without -- and
@@ -1293,6 +1302,8 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
             initial_x: field('initial_x_nm').value || '', initial_y: field('initial_y_nm').value || '',
             boxShape: field('box_shape')?.value || 'rectangular',
             offset: field('belt_offset_nm').value || '',
+            // Sent only from the state it acts in, so a hidden number cannot decide a frame the reader cannot see.
+            radius: micelleOnly() ? (field('radius_nm').value || '') : '',
             prepare: preparing(), shape: shape ? JSON.stringify(shape) : ''};
   }
   // What would be coarse-grained, or drawn from another mapping: a change to one of these is a different question,
@@ -1304,7 +1315,7 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
                                   inputs.initial_z,
                                   inputs.initial_x, inputs.initial_y, inputs.boxShape,
                                   inputs.offset, inputs.gap, inputs.bodyGap, inputs.axialWindow, inputs.verticalSpread,
-                                  inputs.outlierDistance,
+                                  inputs.outlierDistance, inputs.radius,
                                   inputs.template].join('|');
 
   function seconds(value) {
@@ -1442,6 +1453,8 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
     if (inputs.verticalSpread) query.set('belt_vertical_spread_nm', inputs.verticalSpread);
     // The outlier distance is a belt-only setting; the preview sends it so its re-placements are the run's.
     if (inputs.outlierDistance !== '') query.set('belt_outlier_distance_nm', inputs.outlierDistance);
+    // The empty micelle's sphere, from the state it acts in only; a hidden value must not reach the query.
+    if (inputs.radius !== '') query.set('radius_nm', inputs.radius);
     // The shape spec travels as JSON, URL-encoded by `URLSearchParams`: `single` has no spec and sends nothing,
     // exactly as the submit payload does not.
     if (inputs.shape) query.set('conformation_library', inputs.shape);
@@ -1708,8 +1721,10 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
     if (!basis || basis.placement_shape !== 'sphere' || basis.shell_radius_nm == null) return [];
     const clauses = [`the shell is ${nanometres(basis.shell_radius_nm)}`];
     // Which of the two numbers decided the radius, in the placement's own two words (`radius_source`): the protein's
-    // measurement, or the setting used as a floor under it.
+    // measurement, or the setting used as a floor under it. An empty micelle has no floor to be under -- the setting
+    // *is* the shell -- so it says so rather than claiming a protein never reached past it.
     if (basis.radius_source === 'measured') clauses.push('measured from the protein this selection includes');
+    else if (basis.radius_source === 'floor' && !basis.protein) clauses.push('the radius you set');
     else if (basis.radius_source === 'floor') clauses.push('the radius setting, which the protein did not reach past');
     const beads = basis.body_profile?.bead_count;
     if (beads != null) clauses.push(`clearance measured against all ${beads} beads of the detergent`);
@@ -2224,7 +2239,7 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
   field('aggregation_number').addEventListener('input', previewMoved);
   for (const name of ['pdc_seed', 'box_margin_nm', 'initial_z_nm', 'initial_x_nm', 'initial_y_nm', 'belt_gap_nm',
                       'min_body_gap_nm', 'belt_axial_window_nm', 'belt_vertical_spread_nm', 'belt_offset_nm',
-                      'belt_outlier_distance_nm']) field(name)?.addEventListener('input', previewMoved);
+                      'belt_outlier_distance_nm', 'radius_nm']) field(name)?.addEventListener('input', previewMoved);
   // The box's own four inputs also move the estimate of the initial box, which is measured from them.
   for (const name of ['box_margin_nm', 'initial_z_nm', 'initial_x_nm', 'initial_y_nm']) field(name)?.addEventListener('input', scheduleExtent);
   // One Auto for the starting box: it derives the preview and writes the box that preview draws, into the three
@@ -2318,6 +2333,9 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
       const shape = shapeSpec();
       if (shape) payload.conformation_library = shape;
       for (const key of NUMBERS) {
+        // The micelle radius acts only for an empty pre-assembled micelle; a hidden value is not sent, so it cannot
+        // decide a run the form does not show it for.
+        if (key === 'radius_nm' && !micelleOnly()) continue;
         const value = field(key)?.value;
         if (value !== '' && value != null) payload[key] = Number(value);
       }
