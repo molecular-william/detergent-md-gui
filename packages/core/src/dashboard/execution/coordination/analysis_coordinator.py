@@ -125,7 +125,20 @@ class AnalysisCoordinator:
         run_dir = Path(run_dir)
         if run_dir.resolve().parent != Path(self.owner.RUNS).resolve():
             return []
-        threading.Thread(target=self.queue_run_analyses_when_free, args=(run_dir.name,), daemon=True).start()
+
+        def wait_then_queue():
+            # The run's id must survive this thread's wait: a queued rename that drains at the run's release
+            # would move the row out from under it, and the run would silently get none of its own analyses.
+            try:
+                self.queue_run_analyses_when_free(run_dir.name)
+            finally:
+                self.owner.AWAITING_ANALYSES.discard(run_dir.name)
+                # A run type with no automatic analyses would otherwise leave a queued rename waiting for an
+                # unrelated release: this thread just became the last piece of work.
+                self.owner.apply_pending_renames()
+
+        self.owner.AWAITING_ANALYSES.add(run_dir.name)
+        threading.Thread(target=wait_then_queue, daemon=True).start()
         return []
 
     def queue_run_analyses_when_free(self, jid, timeout=30.0):
@@ -384,6 +397,9 @@ class AnalysisCoordinator:
                         worker.lease_file.close()
                     with owner.JOBS_LOCK:
                         owner.ANALYSIS_WORKERS.pop((jid, aid), None)
+                        # The last analysis may have been the only work; a queued rename can apply before the
+                        # run's next owed kind is queued.
+                        owner.apply_pending_renames()
                     # One analysis per run at a time, so the run's next owed kind starts here rather than at queueing
                     # time, where the second ask would be refused.
                     try:

@@ -188,6 +188,14 @@ def test_a_busy_analysis_refuses_without_writing(tmp_path):
     refused(tmp_path, 'aa0000000001', 'renamed', rename.RenameBlocked)
 
 
+def test_precheck_ignores_a_busy_workspace_so_the_coordinator_can_queue_it(tmp_path):
+    make_run(tmp_path, 'aa0000000001', 'DDM AA reference', status='running')
+
+    assert rename.precheck(tmp_path, 'aa0000000001', 'renamed') == {
+        'old': 'aa0000000001', 'new': 'renamed', 'status': 'rename'}
+    assert rename.busy(tmp_path) == ['aa0000000001']
+
+
 def test_an_existing_target_directory_is_refused_without_writing(tmp_path):
     make_run(tmp_path, 'aa0000000001', 'DDM AA reference')
     (tmp_path / 'runs' / 'renamed').mkdir()

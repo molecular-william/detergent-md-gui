@@ -59,3 +59,40 @@ def test_a_refused_rename_keeps_the_dialog_open_with_the_server_sentence(dashboa
     expect(page.locator('#rename-run-confirm')).to_be_enabled()
     expect(page.locator('.job[data-id="old-run"]')).to_be_visible()
     assert errors == [], errors
+
+
+def test_a_rename_queued_on_a_busy_run_shows_on_the_card_and_can_be_cancelled(dashboard, live_page):
+    seed(dashboard, 'old-run', status='running')
+    page, errors = live_page
+    page.goto(f'{live_page.base_url}/detergent-validation/runs')
+
+    card = page.locator('.job[data-id="old-run"]')
+    expect(card).to_be_visible()
+    card.locator('.job-rename').click()
+    page.locator('#rename-run-name').fill('new-run')
+    page.locator('#rename-run-confirm').click()
+
+    expect(page.locator('#rename-run-dialog')).to_be_hidden()
+    expect(page.locator('#notice')).to_contain_text('queued')
+    expect(card.locator('.job-meta')).to_contain_text('rename to new-run queued')
+    expect(page.locator('.job[data-id="new-run"]')).to_have_count(0)
+
+    # Reopen: the queued name is the dialog's state, and cancelling clears only the marker.
+    card.locator('.job-rename').click()
+    expect(page.locator('#rename-run-pending')).to_contain_text('Queued rename to new-run')
+    expect(page.locator('#rename-run-cancel-pending')).to_be_visible()
+    page.locator('#rename-run-cancel-pending').click()
+    expect(page.locator('#rename-run-dialog')).to_be_hidden()
+    expect(page.locator('#notice')).to_contain_text('Queued rename cancelled')
+    expect(card.locator('.job-meta')).not_to_contain_text('queued')
+
+    # Queue again, then let the workspace go idle: the polled card picks up the new identity.
+    card.locator('.job-rename').click()
+    page.locator('#rename-run-name').fill('new-run')
+    page.locator('#rename-run-confirm').click()
+    expect(card.locator('.job-meta')).to_contain_text('rename to new-run queued')
+    dashboard.coordinator.database().update('old-run', status='completed')
+    dashboard.coordinator.apply_pending_renames()
+    expect(page.locator('.job[data-id="new-run"]')).to_be_visible(timeout=15000)
+    expect(page.locator('.job[data-id="old-run"]')).to_have_count(0)
+    assert errors == [], errors

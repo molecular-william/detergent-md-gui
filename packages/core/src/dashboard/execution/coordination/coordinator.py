@@ -113,6 +113,9 @@ class Coordinator:
         self.UPLOADS = selected_paths.uploads
         self.WORKERS = {}
         self.ANALYSIS_WORKERS = {}
+        #: Runs whose automated analyses have been announced but not queued yet (the completion thread waits for
+        #: the run's worker to let go). A rename must not take the id out from under that thread.
+        self.AWAITING_ANALYSES = set()
         self.SERVICES = {}
         self.JOBS_LOCK = threading.RLock()
         self.MANIFEST_CACHE = ManifestCache()
@@ -477,6 +480,8 @@ class Coordinator:
                 try: self.SERVICES[key] = self.lease(self.DATA.with_suffix('.service.lock'))
                 except ValueError: raise RunBusy('Another dashboard process owns this database; use one coordinator process')
                 self.reconcile()
+                # A queued rename survives the restart on its row; if the restart left nothing working, it applies.
+                self.apply_pending_renames()
                 # A held `queue` row survives the restart above; this starts the ones whose device now has room.
                 self.start_queued()
                 temporary.cleanup(self.database().all(), self.RUNS, self.database())
@@ -579,6 +584,9 @@ class Coordinator:
                 if worker.lease_file: worker.lease_file.close()
                 with self.JOBS_LOCK:
                     self.WORKERS.pop(jid, None)
+                    # If this was the last worker, a queued rename may apply now. A held `queue` row still counts
+                    # as work, so such a rename waits until the whole workspace is idle.
+                    self.apply_pending_renames()
                     # The slot this run held is free: a held `queue` row on the same device may start now.
                     self.start_queued()
             rec['status'], rec['error'] = status, error
@@ -921,16 +929,72 @@ class Coordinator:
 
 
     def rename_job(self, jid, new):
-        """Rename one run's identity under the job lock, and return its new row and verification.
+        """Rename one run's identity under the job lock, or queue the rename while the workspace is busy.
 
         The lock is the whole reason this is here rather than in the route: a rename must not race a create, a
-        delete or a resume. The move itself -- directory, row, cross-references, retirement -- is the one service
-        `execution.rename`, and its refusals are what a caller sees. The outcome carries the verification warnings
-        the service already measured, so the route does not read the run's records a second time.
+        delete, a resume or its own queue. The move itself -- directory, row, cross-references, retirement -- is the
+        one service `execution.rename`, and its refusals are what a caller sees. A busy workspace is not refused: the
+        request is `precheck`ed (every permanent refusal still answers now) and stored on the row as
+        `pending_rename`, then applied by `apply_pending_renames` when the last run or analysis lets go. The outcome
+        carries the verification warnings the service already measured, so the route does not read the run's records
+        a second time.
         """
         with self.JOBS_LOCK:
             self.lookup(jid)
-            return run_rename.rename_one(self.DATA.parent, jid, new)
+            run_rename.precheck(self.DATA.parent, jid, new)
+            if self._rename_busy():
+                self.database().update(jid, pending_rename={'name': new, 'requested_at': self.now()})
+                return {'queued': True, 'job': self.database().get(jid)}
+            return {'queued': False, **run_rename.rename_one(self.DATA.parent, jid, new)}
+
+    def _rename_busy(self):
+        """Executing workers and the store's busy statuses.
+
+        A worker that has written its terminal status but is still in its own release path still holds the run's
+        files; `run_rename.busy` reads statuses, so the in-memory worker set is the other half of the same rule.
+        """
+        return bool(self.WORKERS or self.ANALYSIS_WORKERS or self.AWAITING_ANALYSES) or bool(
+            run_rename.busy(self.DATA.parent))
+
+    def cancel_pending_rename(self, jid):
+        """Clear a queued rename. Returns whether one was queued; a second cancel is a no-op."""
+        with self.JOBS_LOCK:
+            job = self.lookup(jid)
+            if not isinstance(job.get('pending_rename'), dict):
+                return False
+            self.database().update(jid, pending_rename=None)
+            return True
+
+    def apply_pending_renames(self):
+        """Apply queued renames once nothing is working.
+
+        Called from the places a worker or analysis lets go, from a delete, and from `ensure_service`: no timer and
+        no extra thread, so a queued rename needs no process to keep it alive. `rename_one` runs its own full check
+        again; a refusal that appeared while the queue waited (the name was taken, the directory vanished) is
+        recorded on the marker instead of thrown at the release path that happened to drain it.
+        """
+        with self.JOBS_LOCK:
+            try:
+                if self._rename_busy():
+                    return
+                store = self.database()
+                queued = [job for job in store.all() if isinstance(job.get('pending_rename'), dict)]
+                for job in sorted(queued, key=lambda row: str(row['pending_rename'].get('requested_at') or '')):
+                    marker, old, name = job['pending_rename'], job['id'], job['pending_rename'].get('name')
+                    if not isinstance(name, str) or not name or marker.get('error'):
+                        continue
+                    if name == old:
+                        store.update(old, pending_rename=None)
+                        continue
+                    try:
+                        run_rename.rename_one(self.DATA.parent, old, name)
+                    except (run_rename.RenameRefused, run_rename.RenameBlocked) as exc:
+                        store.update(old, pending_rename={**marker, 'error': str(exc)})
+                    # On success `rename_one` already dropped the marker from the renamed row.
+            except Exception:
+                # A release path must not fail because a queued rename could not be drained: the marker stays and
+                # the next release, startup or request tries again. The service's own refusals are handled above.
+                pass
 
     def admit_jobs(self, records,first,result=None):
         with self.JOBS_LOCK:
@@ -990,6 +1054,7 @@ class Coordinator:
                 self.database().delete_with_cleanup(jid, cleanup)
             except (OSError, ValueError) as exc:
                 raise RunConflict(f'Run cleanup failed; the run record is retained for retry: {exc}')
+            self.apply_pending_renames()
         return jid
 
 

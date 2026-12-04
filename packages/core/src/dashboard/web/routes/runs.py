@@ -382,9 +382,11 @@ def rename_job(jid):
     """Rename one run's identity: its directory, row, URL segment and every record that names it.
 
     The old name is retired, so a link to it stops resolving; aliases and redirects are deliberately absent. The name
-    is the server's rule (`execution.rename.check`), so an invalid or unchanged name is a 400 and a taken, retired or
-    busy one is a 409. A non-empty `verification` is a **warning**, not a failed request: the rename happened, and the
-    list is what the reader should look at.
+    is the server's rule (`execution.rename.precheck`), so an invalid or unchanged name is a 400 and a taken, retired
+    or occupied one is a 409, before anything is written. A busy workspace is not a refusal: the rename is queued on
+    the row (`pending_rename`) and answers **202**; the coordinator applies it when no run or analysis is working.
+    A non-empty `verification` is a **warning**, not a failed request: the rename happened, and the list is what the
+    reader should look at.
     """
     c = coordinator()
     data = json_object(optional=True)
@@ -394,7 +396,18 @@ def rename_job(jid):
         abort(400, str(exc))
     except run_rename.RenameBlocked as exc:
         abort(409, str(exc))
-    return jsonify(view_of(c, outcome['job']) | {'verification': outcome['verification']})
+    body = view_of(c, outcome['job'])
+    if outcome.get('queued'):
+        return jsonify(body | {'queued': True}), 202
+    return jsonify(body | {'verification': outcome['verification']})
+
+
+@blueprint.delete('/api/jobs/<jid>/rename')
+def cancel_pending_rename(jid):
+    """Cancel a queued rename. A run with none answers `cancelled: false`; the row is the authority."""
+    c = coordinator()
+    cancelled = c.cancel_pending_rename(jid)
+    return jsonify(cancelled=cancelled, job=view_of(c, c.lookup(jid)))
 
 
 @blueprint.get('/api/jobs/<jid>')

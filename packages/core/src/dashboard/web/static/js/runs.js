@@ -186,6 +186,12 @@ export function createRuns({ onClone, onDeleted }) {
   // Which run the rename dialog is open on, and whether its one submit is already in flight: the dialog is one for
   // the whole table, so the identity comes from the card that opened it and a second Enter cannot send a second move.
   let renameTarget = null, renaming = false;
+  // A queued rename lives on the run's row, not in this module: a reload or a poll must draw the same marker.
+  function queuedRename(job) {
+    const pending = job && job.pending_rename;
+    if (!pending || typeof pending !== 'object' || !pending.name || pending.name === job.id) return null;
+    return pending;
+  }
   function updateJobs(jobs) {
     showEmpty(jobs);
     const ids = new Set(jobs.map(job => job.id));
@@ -230,7 +236,14 @@ export function createRuns({ onClone, onDeleted }) {
           renameTarget = current.id;
           const input = $('#rename-run-name');
           setText($('#rename-run-current'), current.id);
-          input.value = current.id;
+          const pending = queuedRename(current);
+          input.value = pending ? pending.name : current.id;
+          const pendingLine = $('#rename-run-pending');
+          pendingLine.hidden = !pending;
+          setText(pendingLine, pending ? (pending.error
+            ? `Queued rename to ${pending.name} could not apply: ${pending.error}`
+            : `Queued rename to ${pending.name}: it applies when no run or analysis is working.`) : '');
+          $('#rename-run-cancel-pending').hidden = !pending;
           input.setCustomValidity('');
           setText($('#rename-run-status'), '');
           renaming = false;
@@ -278,7 +291,9 @@ export function createRuns({ onClone, onDeleted }) {
       // ran. All four are the manifest's, the run directory's or the run's own logs' facts -- from the view
       // (`views.gpu_name`, `views.performance_ns_per_day`, `layout.trajectory_bytes`), never from the form.
       const size = trajectorySize(job.trajectory_bytes);
-      setText($('.job-meta', card), [job.id, job.gpu_name ? `GPU ${job.gpu_name}` : null, size, throughput(job.ns_per_day)].filter(Boolean).join(' · '));
+      const pending = queuedRename(job);
+      const queued = pending ? (pending.error ? `rename to ${pending.name} failed: ${pending.error}` : `rename to ${pending.name} queued`) : null;
+      setText($('.job-meta', card), [job.id, queued, job.gpu_name ? `GPU ${job.gpu_name}` : null, size, throughput(job.ns_per_day)].filter(Boolean).join(' · '));
       setText($('.job-molecule', card), job.molecule_name || job.detergent || '—');
       // The same label the filter box offers, from the same server answer: a card's method and the box that narrows
       // to it cannot spell it two ways. A method recorded after that answer arrived reads as its stored spelling
@@ -525,6 +540,16 @@ export function createRuns({ onClone, onDeleted }) {
   };
   $('#adopt-runs-cancel').onclick = () => $('#adopt-runs-dialog').close();
   $('#rename-run-cancel').onclick = () => $('#rename-run-dialog').close();
+  $('#rename-run-cancel-pending').onclick = async () => {
+    if (!renameTarget) return;
+    try {
+      await api(`/api/jobs/${encodeURIComponent(renameTarget)}/rename`, {method: 'DELETE'});
+      $('#rename-run-dialog').close();
+      notice('Queued rename cancelled.');
+      jobsEtag = '';
+      await refreshJobs();
+    } catch (error) { setText($('#rename-run-status'), error.message); }
+  };
   $('#rename-run-form').onsubmit = async event => {
     event.preventDefault();
     if (renaming || !renameTarget) return;
@@ -535,6 +560,16 @@ export function createRuns({ onClone, onDeleted }) {
     const oldId = renameTarget;
     try {
       const result = await post(`/api/jobs/${encodeURIComponent(oldId)}/rename`, {name});
+      if (result.queued) {
+        // A busy workspace keeps the run where it is; the queue is on its row and applies when work stops. The
+        // page polls, so the card's identity changes here without another action.
+        $('#rename-run-dialog').close();
+        const waiting = (result.pending_rename && result.pending_rename.name) || name;
+        notice(`Rename to ${waiting} queued; it applies when no run or analysis is working.`);
+        jobsEtag = '';
+        await refreshJobs();
+        return;
+      }
       // The Run view may be open on the old identity; a reload must not go back to a retired name.
       if (location.search && new URLSearchParams(location.search).get('run') === oldId) {
         const url = new URL(location.href);

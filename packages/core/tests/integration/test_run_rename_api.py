@@ -78,18 +78,96 @@ def test_a_taken_name_is_a_409_that_writes_nothing(dashboard):
     assert state(dashboard) == before
 
 
-def test_a_busy_run_is_a_409_that_writes_nothing(dashboard):
+def test_a_busy_run_queues_the_rename_and_applies_it_when_the_workspace_stops(dashboard):
     create_run(dashboard)
-    dashboard.coordinator.database().update(RUN, status='running')
-    before = state(dashboard)
+    coordinator = dashboard.coordinator
+    workspace = dashboard.paths.workspace
+    coordinator.database().update(RUN, status='running')
 
     response = dashboard.client.post(f'/api/jobs/{RUN}/rename', json={'name': 'new-run'})
 
-    assert response.status_code == 409, response.data
-    assert b'working' in response.data
-    assert state(dashboard) == before
+    assert response.status_code == 202, response.data
+    answer = response.get_json()
+    assert answer['queued'] is True
+    assert answer['id'] == RUN
+    assert answer['pending_rename']['name'] == 'new-run'
+    assert (workspace / 'runs' / RUN).is_dir()
+    assert not (workspace / 'runs' / 'new-run').exists()
+    assert coordinator.database().get(RUN)['pending_rename']['name'] == 'new-run'
+
+    # The last worker stops; the drain that runs at that moment is what applies the queue.
+    coordinator.database().update(RUN, status='completed')
+    coordinator.apply_pending_renames()
+
+    assert (workspace / 'runs' / 'new-run').is_dir()
+    assert not (workspace / 'runs' / RUN).exists()
+    assert dashboard.client.get('/api/jobs/new-run').status_code == 200
+    assert dashboard.client.get(f'/api/jobs/{RUN}').status_code == 404
+    assert coordinator.database().get('new-run').get('pending_rename') is None
+
+
+def test_a_queued_rename_can_be_cancelled_before_it_applies(dashboard):
+    create_run(dashboard)
+    coordinator = dashboard.coordinator
+    workspace = dashboard.paths.workspace
+    coordinator.database().update(RUN, status='running')
+    dashboard.client.post(f'/api/jobs/{RUN}/rename', json={'name': 'new-run'})
+
+    response = dashboard.client.delete(f'/api/jobs/{RUN}/rename')
+
+    assert response.status_code == 200, response.data
+    assert response.get_json()['cancelled'] is True
+    assert coordinator.database().get(RUN).get('pending_rename') is None
+    coordinator.database().update(RUN, status='completed')
+    coordinator.apply_pending_renames()
+    assert (workspace / 'runs' / RUN).is_dir()
+    assert not (workspace / 'runs' / 'new-run').exists()
+
+
+def test_a_queued_rename_that_loses_its_name_records_the_refusal_and_moves_nothing(dashboard):
+    create_run(dashboard)
+    coordinator = dashboard.coordinator
+    workspace = dashboard.paths.workspace
+    coordinator.database().update(RUN, status='running')
+    dashboard.client.post(f'/api/jobs/{RUN}/rename', json={'name': 'new-run'})
+    create_run(dashboard, run_id='new-run', label='The run that took the name')
+    coordinator.database().update(RUN, status='completed')
+
+    coordinator.apply_pending_renames()
+
+    job = coordinator.database().get(RUN)
+    assert 'already exists or its name is retired' in job['pending_rename']['error']
+    assert (workspace / 'runs' / RUN).is_dir()
+    assert (workspace / 'runs' / 'new-run').is_dir()
+    # A failed queue stays cancellable; it does not retry against the same taken name forever.
+    assert dashboard.client.delete(f'/api/jobs/{RUN}/rename').get_json()['cancelled'] is True
+    assert coordinator.database().get(RUN).get('pending_rename') is None
+
+
+def test_a_permanent_refusal_is_immediate_even_while_the_workspace_is_busy(dashboard):
+    create_run(dashboard)
+    create_run(dashboard, run_id='other-run', label='Another run')
+    coordinator = dashboard.coordinator
+    coordinator.database().update(RUN, status='running')
+
+    invalid = dashboard.client.post(f'/api/jobs/{RUN}/rename', json={'name': 'not a name!'})
+    taken = dashboard.client.post(f'/api/jobs/{RUN}/rename', json={'name': 'other-run'})
+
+    assert invalid.status_code == 400, invalid.data
+    assert taken.status_code == 409, taken.data
+    assert coordinator.database().get(RUN).get('pending_rename') is None
 
 
 def test_an_unknown_run_is_still_a_404(dashboard):
     response = dashboard.client.post('/api/jobs/nowhere/rename', json={'name': 'new-run'})
     assert response.status_code == 404
+
+
+def test_a_run_awaiting_its_automatic_analyses_still_queues_the_rename(dashboard):
+    create_run(dashboard)
+    dashboard.coordinator.AWAITING_ANALYSES.add(RUN)
+
+    response = dashboard.client.post(f'/api/jobs/{RUN}/rename', json={'name': 'new-run'})
+
+    assert response.status_code == 202, response.data
+    assert dashboard.coordinator.database().get(RUN)['pending_rename']['name'] == 'new-run'

@@ -316,6 +316,8 @@ def _rewrite_rows(workspace, old, new):
     def own(job):
         _rewrite_references(job, old, new)
         _rewrite_own_strings(job, old, new)
+        # A renamed run has no queued rename: this move satisfies the marker, or a direct request supersedes it.
+        job.pop('pending_rename', None)
 
     store.rename(old, new, own)
     with store.connection() as database:
@@ -489,17 +491,23 @@ def verify(workspace, entries, olds):
     return failures
 
 
-def check(workspace, old, new):
-    """Refuse this rename before any write, or return the one-entry plan.
+def busy(workspace):
+    """Every working run or analysis the store records: the rename's quiet-workspace rule."""
+    store = Store(_database(workspace))
+    return _busy([{'id': job.get('id'), 'data': job} for job in store.all()])
 
-    A name or target refusal is `RenameRefused` (the caller answered 400); a name taken or retired, a busy run or
-    analysis, a missing job row, a missing or symbolic-link run directory and an occupied target are `RenameBlocked`
-    (409).
+
+def precheck(workspace, old, new):
+    """Refuse this rename for every reason except a busy workspace, or return the one-entry plan.
+
+    A name or target refusal is `RenameRefused` (the caller answered 400); a name taken or retired, a missing job
+    row, a missing or symbolic-link run directory and an occupied target are `RenameBlocked` (409).
 
     The rows are read through the store, not with the migration's immutable dry-run connection: this runs in the
-    live dashboard, where a recent write may still be in the WAL, and a stale read could miss a busy run or a live
-    name. The legacy console log's target is judged here too, before the directory moves, so an occupied `<new>.log`
-    cannot abort a half-done rename.
+    live dashboard, where a recent write may still be in the WAL, and a stale read could miss a live name. The
+    legacy console log's target is judged here too, before the directory moves, so an occupied `<new>.log` cannot
+    abort a half-done rename. `check` adds the busy rule; the queued rename in the coordinator uses this precheck
+    while busy and lets `rename_one` run the whole check when it drains.
     """
     workspace = Path(workspace)
     try:
@@ -510,9 +518,6 @@ def check(workspace, old, new):
         raise RenameRefused('The new name is the same as the current name')
     store = Store(_database(workspace))
     jobs = store.all()
-    working = _busy([{'id': job.get('id'), 'data': job} for job in jobs])
-    if working:
-        raise RenameBlocked('A run or analysis is working: ' + ', '.join(working))
     taken = {job['id'].casefold() for job in jobs} | {name.casefold() for name in store.retired_names()}
     taken.discard(old.casefold())
     if new.casefold() in taken:
@@ -533,6 +538,15 @@ def check(workspace, old, new):
     if (target.exists() or target.is_symlink()) and not same_directory:
         raise RenameBlocked(f'runs/{new} already exists')
     return {'old': old, 'new': new, 'status': 'rename'}
+
+
+def check(workspace, old, new):
+    """Refuse this rename before any write, or return the one-entry plan (the precheck plus the busy rule)."""
+    entry = precheck(workspace, old, new)
+    working = busy(workspace)
+    if working:
+        raise RenameBlocked('A run or analysis is working: ' + ', '.join(working))
+    return entry
 
 
 def rename_one(workspace, old, new):

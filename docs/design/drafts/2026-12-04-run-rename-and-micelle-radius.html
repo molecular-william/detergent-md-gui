@@ -99,7 +99,9 @@
 
 <h3 class='draft-h'>The dialog</h3>
 <p class='draft-lede'>Prefilled with the current name, the rule stated once, the server's sentence shown if it
-  refuses. The Rename button is the only primary action; Cancel closes.</p>
+  refuses. The Rename button is the only primary action; Cancel closes. If a run or analysis is working, the server
+  queues the rename instead of refusing: the dialog then shows <b>Queued rename to X</b> and a <b>Cancel queued
+  rename</b> button, and the row's identity line says <b>rename to X queued</b> until the workspace goes idle.</p>
 <dialog class='adopt-dialog rename-dialog' id='demo-rename-dialog' aria-label='Rename this run' open>
   <form method='dialog'>
     <h3>Rename this run</h3>
@@ -111,6 +113,8 @@
     <p class='hint'>1–80 letters, digits, <code>-</code> or <code>_</code>, starting and ending with a letter or digit.
       The run's folder, its row and every record that names it change too. The old name is retired: no other run can
       take it, and an old <code>?run=</code> link will not find this run.</p>
+    <p class='hint'><b>Busy workspace:</b> “Queued rename to <code>Glucose-AA-200ns-fixed</code>: it applies when no
+      run or analysis is working.” A <b>Cancel queued rename</b> button sits beside Cancel.</p>
     <p class='rename-error' id='demo-rename-error' role='status' hidden></p>
     <div class='toolbar'>
       <button type='button' class='secondary' id='demo-rename-cancel'>Cancel</button>
@@ -166,8 +170,10 @@
   <table>
     <tr><td><b>Rename</b></td><td>New <code>POST /api/jobs/&lt;id&gt;/rename</code>; the existing
       <code>cli/rename_runs.py</code> machinery moves into a small service, wrapped by <code>Coordinator.rename_job</code>.
-      The route is refused (409) while any run or analysis is queued, running or cancelling, and for a name already
-      live or retired.</td></tr>
+      A busy workspace is not a refusal: the request is stored on the row as <code>pending_rename</code> and the
+      route answers <b>202</b>; <code>Coordinator.apply_pending_renames</code> drains it when the last run or analysis
+      lets go, re-checks the name, and records a late refusal on the marker. <code>DELETE /api/jobs/&lt;id&gt;/rename</code>
+      cancels it. A name already live or retired is still a 409 at once.</td></tr>
     <tr><td><b>Radius</b></td><td><code>radius_nm</code> becomes an advertised pdc setting: default 3.0 in
       <code>pdc.DEFAULTS</code>, bounds in <code>pdc.SETTING_SPECS</code>, read by the preview route and by the
       queue's box check. <code>prepare</code>, <code>pdc_build</code> and the placement already read it, and the
@@ -178,12 +184,14 @@
   <h3>Decisions (confirmed 2026-12-04)</h3>
   <ol>
     <li>Rename: an old <code>?run=</code> link stops working; the old name is retired and no alias is stored.</li>
+    <li>Rename while busy is <b>queued</b> (202), not refused; it applies when the workspace is idle and can be
+      cancelled meanwhile.</li>
     <li>Radius bounds: 1.0–20.0 nm, default 3.0, step 0.1.</li>
     <li>Radius visibility: pre-assembled micelle with no protein only; omitted from the payload elsewhere.</li>
   </ol>
   <h3>Acceptance, in one line each</h3>
-  <p>Rename: the folder, row, URL and every cross-reference move together; a refusal writes nothing; a crash leaves a
-    recoverable ledger entry. Radius: an untouched run builds exactly as before; 5.0 nm records 5.0 and grows the
+  <p>Rename: the folder, row, URL and every cross-reference move together; a refusal writes nothing; a busy workspace
+    queues it and the queue drains when idle; a crash leaves a recoverable ledger entry. Radius: an untouched run builds exactly as before; 5.0 nm records 5.0 and grows the
     cell; the queue refuses a stated box too small for it.</p>
 </div>
 </main>

@@ -171,8 +171,10 @@
              pattern="[A-Za-z0-9](?:[A-Za-z0-9_-]{0,78}[A-Za-z0-9])?">
       <p class="hint">1–80 letters, digits, “-” or “_”, starting and ending with a letter or digit. The new name
         replaces the old one everywhere, and the old name is retired — old links stop working.</p>
+      <p id="rename-run-pending" class="hint" role="status" hidden></p>
       <p id="rename-run-status" class="hint" role="status"></p>
       <div class="toolbar">
+        <button type="button" class="secondary" id="rename-run-cancel-pending" hidden>Cancel queued rename</button>
         <button type="button" class="secondary" id="rename-run-cancel">Cancel</button>
         <button type="submit" id="rename-run-confirm">Rename</button>
       </div>

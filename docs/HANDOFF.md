@@ -10,6 +10,22 @@ state, what is next, what is open, and the measurements and incidents a reader h
 
 ## Current state (2026-11-24)
 
+- **Rename a run while the workspace is busy (2026-12-04).** The user's question was why a rename is refused while
+  anything runs or analyses; the answer is the live-writer race in the rename plan (a stage's thread holds the old
+  id, an analysis writes the very records the rename rewrites, and the row rewrite has no revision guard). They asked
+  for a queue instead of a weaker rule. `POST /api/jobs/<jid>/rename` now answers **202** with the request stored on
+  the row as `pending_rename` when a run or analysis is working; a quiet workspace keeps the immediate **200**.
+  `Coordinator.apply_pending_renames` drains the queue under the job lock from `finish_job`, the analysis `finish`,
+  `delete_job` and `ensure_service`, re-runs the full check, and records a refusal (the name was taken while the queue
+  waited) on the marker rather than failing the release path; `DELETE /api/jobs/<jid>/rename` cancels. The Runs card
+  shows "rename to X queued" (or the recorded error), the dialog shows the pending name and a cancel button, and the
+  polled table picks up the new identity after the drain. A direct rename supersedes a queued one (the renamed row
+  drops the marker). Plan `docs/plans/2026-12-04-queued-run-rename.md`; the direct-rename bullet below still holds for
+  every non-busy path, and its "busy 409" is superseded by the 202. Checks: unit + integration **22 passed**, rename
+  browser **4 passed**, fast tier **3339 passed / 1 xfailed**, ruff clean on every changed Python path, `node --check`
+  clean on `runs.js`. Live verification is pending: `LMNG_micelle_96_libconf_500ns_preassem` was executing and a
+  dashboard restart would kill its `mdrun`; restart and check the 202/cancel/apply path when it stops.
+
 - **Rename a run, and the empty micelle's radius (2026-12-04).** Two requests landed together; plans in
   `docs/plans/2026-12-04-run-rename.md` and `docs/plans/2026-12-04-pdc-micelle-radius.md` (draft:
   `docs/design/drafts/2026-12-04-run-rename-and-micelle-radius.html`). A run's **Rename…** button opens a dialog on
