@@ -51,8 +51,8 @@
   <span class='draft-tag'>Draft · not wired up</span>
   <h2>Two controls for review</h2>
   <p><b>1 · Rename a run.</b> A <b>Rename…</b> button on a run's row opens a dialog. The run keeps its files and
-    analyses but takes a new name, folder and URL; the old name is retired so no later run can take it. The label in
-    the title stays as it is.</p>
+    analyses but takes a new name, folder and URL; the old name is retired so no later run can take it. The run's
+    title (its label) becomes the new name too, so the card cannot show a second, stale identity.</p>
   <p><b>2 · Empty-micelle radius.</b> The New run form's belt grid gains a <b>Micelle radius</b> number, shown only
     for the pre-assembled micelle with no protein. It is the radius of the sphere the detergents' head sites are placed on; the default
     3.0 nm is today's fixed value, so every existing run is unchanged.</p>
@@ -111,8 +111,8 @@
       <input id='demo-name' name='name' value='Glucose-AA-200ns-fixed' maxlength='80' spellcheck='false' required>
     </div>
     <p class='hint'>1–80 letters, digits, <code>-</code> or <code>_</code>, starting and ending with a letter or digit.
-      The run's folder, its row and every record that names it change too. The old name is retired: no other run can
-      take it, and an old <code>?run=</code> link will not find this run.</p>
+      The run's folder, its row, its title and every record that names it change too. The old name is retired: no
+      other run can take it, and an old <code>?run=</code> link will not find this run.</p>
     <p class='hint'><b>Busy workspace:</b> “Queued rename to <code>Glucose-AA-200ns-fixed</code>: it applies when no
       run or analysis is working.” A <b>Cancel queued rename</b> button sits beside Cancel.</p>
     <p class='rename-error' id='demo-rename-error' role='status' hidden></p>
@@ -178,7 +178,7 @@
       <code>pdc.DEFAULTS</code>, bounds in <code>pdc.SETTING_SPECS</code>, read by the preview route and by the
       queue's box check. <code>prepare</code>, <code>pdc_build</code> and the placement already read it, and the
       Run view's Stage settings already lists it.</td></tr>
-    <tr><td><b>Not changed</b></td><td>The label; the run's files; any analysis; the placement, box and build code; the
+    <tr><td><b>Not changed</b></td><td>The run's files; any analysis; the placement, box and build code; the
       run view's grouping. The radius is hidden for a protein run and in self-assembly, so neither moves.</td></tr>
   </table>
   <h3>Decisions (confirmed 2026-12-04)</h3>
@@ -188,6 +188,7 @@
       cancelled meanwhile.</li>
     <li>Radius bounds: 1.0–20.0 nm, default 3.0, step 0.1.</li>
     <li>Radius visibility: pre-assembled micelle with no protein only; omitted from the payload elsewhere.</li>
+    <li>Rename also sets the run's label (its title) to the new name (2026-12-07).</li>
   </ol>
   <h3>Acceptance, in one line each</h3>
   <p>Rename: the folder, row, URL and every cross-reference move together; a refusal writes nothing; a busy workspace

@@ -48,6 +48,7 @@ def test_renaming_a_run_answers_with_its_new_identity_and_old_links_stop_working
     assert response.status_code == 200, response.get_json()
     answer = response.get_json()
     assert answer['id'] == 'new-run'
+    assert answer['label'] == 'new-run'
     assert answer['verification'] == []
     assert dashboard.client.get('/api/jobs/new-run').status_code == 200
     assert dashboard.client.get(f'/api/jobs/{RUN}').status_code == 404
@@ -104,6 +105,7 @@ def test_a_busy_run_queues_the_rename_and_applies_it_when_the_workspace_stops(da
     assert dashboard.client.get('/api/jobs/new-run').status_code == 200
     assert dashboard.client.get(f'/api/jobs/{RUN}').status_code == 404
     assert coordinator.database().get('new-run').get('pending_rename') is None
+    assert coordinator.database().get('new-run')['label'] == 'new-run'
 
 
 def test_a_queued_rename_can_be_cancelled_before_it_applies(dashboard):

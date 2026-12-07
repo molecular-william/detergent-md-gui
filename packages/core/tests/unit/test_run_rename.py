@@ -121,12 +121,16 @@ def test_rename_one_moves_the_directory_rewrites_every_reference_and_retires_the
     assert store.get('aa0000000001') is None
     assert 'aa0000000001' in store.retired_names()
     assert json.loads((tmp_path / 'runs' / new / 'manifest.json').read_text())['id'] == new
+    assert outcome['job']['label'] == new
+    assert store.get(new)['label'] == new
+    assert json.loads((tmp_path / 'runs' / new / 'manifest.json').read_text())['label'] == new
 
     consumer_manifest = json.loads((tmp_path / 'runs' / 'aa0000000002' / 'manifest.json').read_text())
     assert consumer_manifest['reference_run_id'] == new
     assert consumer_manifest['shared_reference']['source_run_id'] == new
     assert consumer_manifest['inputs'][-1]['path'] == f'{new}/stages/out.dat'
     consumer_job = store.get('aa0000000002')
+    assert consumer_job['label'] == 'DDM-CG-100ns'
     assert consumer_job['reference_run_id'] == new
     assert consumer_job['shared_reference']['source_run_id'] == new
 

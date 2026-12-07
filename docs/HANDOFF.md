@@ -10,6 +10,16 @@ state, what is next, what is open, and the measurements and incidents a reader h
 
 ## Current state (2026-11-24)
 
+- **A rename renames the run's title too (2026-12-07).** The user asked that renaming a run also rename its label.
+  `_rewrite_rows` now sets the renamed row's `label` to the new name, and `_text_rewritten` sets the label in the
+  renamed run's own manifest (a consumer's label is untouched). The dialog hint and the draft state that the folder,
+  URL and title all follow the name. This supersedes the 2026-12-04 plan's "the label is left alone" decision. The
+  queued-rename path uses the same service, so a queued rename renames the label when it drains. Checks: rename
+  unit + integration + browser **26 passed**; fast tier **3334 passed / 1 xfailed** (re-run after a transient
+  7-failure run while another session was writing the tree); browser tier **465 passed**; ruff clean on the changed
+  paths. Only the rename files are in this commit: the working tree also carries another session's uncommitted work
+  (`micelle/`, the migration CLIs, `lazy-bundle.js`, the pdc palette/analysis edits), which is not staged.
+
 - **Rename a run while the workspace is busy (2026-12-04).** The user's question was why a rename is refused while
   anything runs or analyses; the answer is the live-writer race in the rename plan (a stage's thread holds the old
   id, an analysis writes the very records the rename rewrites, and the row rewrite has no revision guard). They asked

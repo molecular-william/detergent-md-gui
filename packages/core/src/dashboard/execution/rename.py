@@ -205,7 +205,9 @@ def _text_rewritten(text, *, kind, manifest, old, new, own=False):
         changed += _rewrite_own_strings(document, old, new)
     if manifest and document.get('id') == old:
         document['id'] = new
-        changed += 1
+        # The run's own manifest carries the title the Runs list draws; it moves with the identity.
+        document['label'] = new
+        changed += 2
     if not changed:
         return text
     return json.dumps(document, indent=2)
@@ -316,6 +318,9 @@ def _rewrite_rows(workspace, old, new):
     def own(job):
         _rewrite_references(job, old, new)
         _rewrite_own_strings(job, old, new)
+        # The run's title follows its name: the reader renamed the run, and a card still titled with the old
+        # description would be a second identity for one run.
+        job['label'] = new
         # A renamed run has no queued rename: this move satisfies the marker, or a direct request supersedes it.
         job.pop('pending_rename', None)
 

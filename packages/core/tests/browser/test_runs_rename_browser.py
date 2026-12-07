@@ -36,6 +36,7 @@ def test_renaming_a_run_updates_its_card_and_its_run_view_link(dashboard, live_p
 
     renamed = page.locator('.job[data-id="new-run"]')
     expect(renamed).to_be_visible(timeout=15000)
+    expect(renamed.locator('.job-title')).to_have_text('new-run')
     expect(page.locator('.job[data-id="old-run"]')).to_have_count(0)
     expect(page.locator('#rename-run-dialog')).to_be_hidden()
     expect(page.locator('#notice')).to_contain_text('Renamed to new-run')

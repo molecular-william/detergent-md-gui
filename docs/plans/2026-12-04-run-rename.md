@@ -32,9 +32,9 @@ So this is wiring an operation that already exists to a request and a dialog, no
 
 ## Decisions
 
-1. Rename the run's **identity**: id, folder, URL, cross-references. The label is left alone, so after a rename the
-   label and the name may read differently (the label may still say the old molecule or date; that is the reader's
-   business, not the identity's).
+1. Rename the run's **identity**: id, folder, URL, cross-references. The run's title (its `label`) becomes the new
+   name too (user decision, 2026-12-07): the row and the run's own manifest carry it, so a card cannot show a second,
+   stale identity. There is still no separate label editor; the name is the one title.
 2. **Retire** the old name, exactly as the migration does. A later run can never take it, so an old reference can
    never resolve to a different run. Consequence: an old bookmark 404s, and renaming *back* is refused. Name
    aliases/redirects are out of scope; if they are wanted later, a `former_names` list on the row plus one redirect
@@ -145,7 +145,7 @@ The server is the authority on the rule; the input's `pattern` only catches the 
 
 ### Out of scope / known ceilings
 
-- No label edit and no alias/redirect for retired names.
+- No separate label editor (the label follows the name) and no alias/redirect for retired names.
 - The `artifacts` cache rows keyed by the old id are left behind; they are a cache and are refilled on demand. The
   implementation may delete them, but that is a line in the service, not a design question.
 - A retired name is never removed; no reuse of an old name, by design.
