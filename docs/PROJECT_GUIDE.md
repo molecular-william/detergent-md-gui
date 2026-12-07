@@ -692,7 +692,10 @@ conformation, a library built from micelle-only runs, or a stored library. A **s
 detergent's residue is the default when one exists** (2026-11-23) -- the card selects it and the run's label says
 `libconf` -- because the coordinate library is what the workspace already has; a detergent with no stored library
 keeps one rigid conformation, and a reader who moves the mode keeps their choice across a detergent change. *Build
-from runs* stays explicit: building one reads a trajectory, so it is never a default. *Build from runs* lists `GET /api/pdc/conformations/runs` (completed pdc runs newest first, each with its
+from runs* stays explicit: building one reads a trajectory, so it is never a default; a build reads only the
+**final 50% of each micelle-only source's trajectory** (`extract.SOURCE_FRACTION`), the settled half, and records
+each source's `first_frame`/`fraction` and the selection's `source_window`. The window is part of the library key,
+so a build made before this rule is a different key and is not silently reused. *Build from runs* lists `GET /api/pdc/conformations/runs` (completed pdc runs newest first, each with its
 verdict and the refusing sentence, never hidden) and carries a size and a seed; *Stored library* lists
 `GET /api/pdc/conformations/libraries?residue=` and selects one by key and digest. Each stored row also has a
 **Delete** button: the browser confirms, then `DELETE /api/pdc/conformations/libraries/<key>` with

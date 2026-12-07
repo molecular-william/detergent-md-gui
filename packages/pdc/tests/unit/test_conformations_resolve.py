@@ -43,7 +43,7 @@ def test_a_build_spec_builds_when_the_store_is_empty(tmp_path):
     assert library.path == conformations.store_dir(workspace, 'DDM', library.key) / 'library.json'
     assert [entry['key'] for entry in available(workspace)] == [library.key]
     assert library.document['sources'][0]['run_id'] == RUN
-    assert library.document['pool'] == 8
+    assert library.document['pool'] == 4
 
 
 def test_a_second_resolve_is_a_cache_hit(tmp_path, monkeypatch):
@@ -160,7 +160,7 @@ def test_a_pool_smaller_than_the_size_is_refused(tmp_path):
     workspace = workspace_run(tmp_path)
     with pytest.raises(ValueError) as error:
         resolve(workspace, {'runs': [RUN], 'size': 9, 'seed': 0})
-    assert 'pool holds 8 molecules' in str(error.value)
+    assert 'pool holds 4 molecules' in str(error.value)
     assert RUN in str(error.value)
 
 
@@ -170,7 +170,7 @@ def test_the_cli_builds_and_shows(tmp_path, capsys):
     record = json.loads(capsys.readouterr().out)
     assert set(record) == {'key', 'path', 'sha256', 'size', 'pool', 'sources', 'kept', 'broken', 'non_finite',
                            'seconds', 'producer'}
-    assert record['size'] == 3 and record['pool'] == 8 and record['kept'] == 8
+    assert record['size'] == 3 and record['pool'] == 4 and record['kept'] == 4
     assert set(record['producer']) == {'numpy', 'mdanalysis'}
 
     assert main(['show', record['key'], '--workspace', str(workspace)]) == 0

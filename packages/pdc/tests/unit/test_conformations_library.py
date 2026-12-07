@@ -94,14 +94,16 @@ def test_document_schema_and_canonical_order(tmp_path):
     assert document['format'] == FORMAT
     assert document['detergent']['residue'] == 'DDM'
     assert document['detergent']['mapping_sha256']
-    assert document['selection'] == {'size': 3, 'seed': 0, 'method': METHOD, 'descriptors': list(DESCRIPTORS)}
-    assert document['pool'] == 8 and len(document['entries']) == 3
+    assert document['selection'] == {'size': 3, 'seed': 0, 'method': METHOD, 'descriptors': list(DESCRIPTORS),
+                                     'source_window': {'fraction': 0.5}}
+    assert document['pool'] == 4 and len(document['entries']) == 3
     assert [entry['source'] for entry in document['entries']] == sorted(
         (entry['source'] for entry in document['entries']),
         key=lambda source: (source['run'], source['time_ns'], source['resid']))
     assert document['sources'][0]['run_id'] == RUN
-    assert document['sources'][0]['frames'] == 2 and document['sources'][0]['pool'] == 8
+    assert document['sources'][0]['frames'] == 1 and document['sources'][0]['pool'] == 4
     assert document['sources'][0]['stride'] == 1
+    assert document['sources'][0]['first_frame'] == 1 and document['sources'][0]['fraction'] == 0.5
     assert document['sources'][0]['protein'] is False
     assert document['sources'][0]['trajectory'] == '06_assessment/prod/whole.xtc'
     for entry in document['entries']:

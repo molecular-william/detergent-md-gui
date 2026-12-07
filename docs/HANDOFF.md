@@ -10,6 +10,17 @@ state, what is next, what is open, and the measurements and incidents a reader h
 
 ## Current state (2026-12-07)
 
+- **Conformation libraries read the final half (2026-12-07).** `conformations/extract.candidates` now reads only
+  the final 50% of each micelle-only source's trajectory (`SOURCE_FRACTION = 0.5`): it starts at
+  `int(frames * (1 - SOURCE_FRACTION))`, samples at most `MAX_FRAMES` frames from there, and records `first_frame` and
+  `fraction` on each source. The library selection states `source_window: {fraction: 0.5}` and the key block includes
+  it, so a new build gets a new key and a library built from the whole trajectory is not silently reused; an old stored
+  library has no window, keeps its old key and still loads as a pinned reference. A protein-contacted run was already
+  refused by `sources.py`; this is the other half of "micelle-only". Checks: conformation unit **71 passed**;
+  conformation UI/API **36 passed**; pdc fast tier **1058 passed / 1 xfailed**; ruff clean. The running dashboard has
+  the old extractor in memory, so a live build follows the final-half rule only after the next restart (a pdc run is
+  executing).
+
 - **Run view frame defaults and 400-model cap (2026-12-07).** The **Frame options** form opens at **0.1 ns per
   frame from 0 to 20 ns** (a 0–20 ns window at 20 ps is 201 models), and one frame series now holds **400 models**
   (was 240) in both the page's pre-queue estimate and `frame_series.MAX_MODELS`. A blank interval still asks for the

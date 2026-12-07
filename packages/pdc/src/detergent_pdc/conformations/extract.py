@@ -49,25 +49,29 @@ ANGSTROM_PER_NM = 10.0
 #: trajectory produce the same bytes.
 POSITION_DECIMALS = 4
 DESCRIPTOR_DECIMALS = 6
+#: How much of the source trajectory a library is built from: its final half. Only the settled part of a micelle-only
+#: run is a conformation library's business, so the first half is never read; `sources.py` already refuses a run with
+#: a protein, and this is the other half of "micelle-only": the last 50% of that run's frames.
+SOURCE_FRACTION = 0.5
 #: How many frames one build reads. The production trajectory writes a frame every 2 ps -- 50,001 of them for a
 #: 100 ns run, 150 detergent molecules each -- so reading them all would build 7.5 M candidates to choose K = 2000
-#: from, and the per-molecule work is the whole cost. Sampling 200 frames at the trajectory's own stride is ~30,000
-#: candidates, which is what the stratified selection is designed for, and it keeps the whole run's shapes rather
-#: than the first few nanoseconds'.
+#: from, and the per-molecule work is the whole cost. Sampling 200 frames from the final half at the trajectory's own
+#: stride is ~30,000 candidates, which is what the stratified selection is designed for, and it keeps the settled
+#: shapes rather than the first few nanoseconds'.
 #:
-#: The stride -- `max(1, frames // MAX_FRAMES)` -- is recorded with each source, because `frames` alone does not say
-#: which frames the pool came from and the document has to let a reader audit the selection. The library key is
-#: derived from the run ids and trajectory identities only, so changing this number keeps the key: an existing valid
-#: library whose bytes differ is then refused by `library.store` rather than silently replaced under a digest a run
-#: may have pinned.
+#: The stride -- `max(1, (frames - first) // MAX_FRAMES)` -- and the first frame are recorded with each source,
+#: because `frames` alone does not say which frames the pool came from and the document has to let a reader audit
+#: the selection. The library key includes the source window, so a library built before the final-half rule is a
+#: different key and is not silently reused for new builds.
 MAX_FRAMES = 200
 
 
 def candidates(workspace, source):
     """One source run's whole molecules in canonical order, and the counts the build record reports.
 
-    `counts` is `{'kept', 'broken', 'non_finite', 'frames', 'pool', 'stride'}`; `frames` is the number of frames
-    the stride sampled, `stride` is that sampling step, and `pool` is every molecule those frames held, so
+    `counts` is `{'kept', 'broken', 'non_finite', 'frames', 'pool', 'stride', 'first_frame', 'fraction'}`;
+    `frames` is the number of frames the stride sampled from the final `fraction` of the trajectory, `stride` is that
+    sampling step, `first_frame` is the first frame read, and `pool` is every molecule those frames held, so
     `kept + broken + non_finite == pool`. `workspace` is the caller's store root and is not read: a source record
     already holds the resolved paths. The trajectory is opened inside a temporary directory so MDAnalysis' XTC
     offsets cache is created there, not beside the run's immutable stage files.
@@ -76,10 +80,13 @@ def candidates(workspace, source):
     with tempfile.TemporaryDirectory(prefix='conformations-') as directory:
         universe, residues, fragments = _universe(mda, source, Path(directory))
         reference = _reference_lengths(source)
-        stride = max(1, len(universe.trajectory) // MAX_FRAMES)
-        counts = {'kept': 0, 'broken': 0, 'non_finite': 0, 'frames': 0, 'pool': 0, 'stride': stride}
+        total = len(universe.trajectory)
+        first = int(total * (1.0 - SOURCE_FRACTION))
+        stride = max(1, (total - first) // MAX_FRAMES)
+        counts = {'kept': 0, 'broken': 0, 'non_finite': 0, 'frames': 0, 'pool': 0, 'stride': stride,
+                  'first_frame': first, 'fraction': SOURCE_FRACTION}
         entries = []
-        for timestep in universe.trajectory[::stride]:
+        for timestep in universe.trajectory[first::stride]:
             for fragment in fragments:
                 # The detergent atoms are the only ones bonded, so each fragment is exactly one molecule.
                 make_whole(fragment)

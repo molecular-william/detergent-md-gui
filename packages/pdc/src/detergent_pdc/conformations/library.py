@@ -285,11 +285,13 @@ def _build(workspace, spec, records=None):
     # from, and the document has to let a reader audit the selection.
     stated = [{'run_id': record['run_id'], 'detergent': record['detergent'], 'trajectory': record['trajectory'],
                'trajectory_identity': record['trajectory_identity'], 'frames': count['frames'],
-               'stride': count['stride'], 'pool': count['pool'], 'protein': False}
+               'stride': count['stride'], 'first_frame': count['first_frame'], 'fraction': count['fraction'],
+               'pool': count['pool'], 'protein': False}
               for record, count in zip(records, counts)]
     document = {'format': FORMAT, 'detergent': detergent,
                 'selection': {'size': size, 'seed': spec['seed'], 'method': METHOD,
-                              'descriptors': list(DESCRIPTORS)},
+                              'descriptors': list(DESCRIPTORS),
+                              'source_window': {'fraction': extract.SOURCE_FRACTION}},
                 'sources': stated, 'pool': pool, 'entries': entries}
     key = _key_block(detergent, document['selection'],
                      [(entry['run_id'], entry['trajectory_identity']) for entry in stated])
@@ -459,14 +461,21 @@ def _locate(workspace, key):
 
 
 def _key_of(records, size, seed):
-    return _key_block(_detergent_of_record(records[0]), {'size': size, 'seed': seed, 'method': METHOD},
+    return _key_block(_detergent_of_record(records[0]), {'size': size, 'seed': seed, 'method': METHOD,
+                                                         'source_window': {'fraction': extract.SOURCE_FRACTION}},
                       [(record['run_id'], record['trajectory_identity']) for record in records])
 
 
 def _key_block(detergent, selection, pairs):
-    canonical = {'format': FORMAT, 'detergent': detergent,
-                 'selection': {'size': int(selection['size']), 'seed': int(selection['seed']),
-                               'method': str(selection.get('method') or METHOD)},
+    block = {'size': int(selection['size']), 'seed': int(selection['seed']),
+             'method': str(selection.get('method') or METHOD)}
+    # The source window is part of the key when the selection states one. A document written before the final-half
+    # rule has no window and keeps its old key, so a run that pinned it still loads; a new build states the window
+    # and gets a different key, so an old library is never silently reused for the new selection.
+    window = selection.get('source_window')
+    if isinstance(window, dict) and window.get('fraction') is not None:
+        block['source_window'] = {'fraction': float(window['fraction'])}
+    canonical = {'format': FORMAT, 'detergent': detergent, 'selection': block,
                  'sources': sorted([str(run_id), str(identity)] for run_id, identity in pairs)}
     return hashlib.sha256(_compact(canonical)).hexdigest()[:16]
 
@@ -512,6 +521,12 @@ def _check_document(document, path):
     require(selection.get('method') == METHOD, f'its selection method is {selection.get("method")!r}')
     require(list(selection.get('descriptors') or ()) == list(DESCRIPTORS), 'its descriptors are not the four the '
             'format states')
+    window = selection.get('source_window')
+    if window is not None:
+        require(isinstance(window, dict) and isinstance(window.get('fraction'), (int, float))
+                and not isinstance(window.get('fraction'), bool)
+                and 0.0 < float(window['fraction']) <= 1.0,
+                f'its source window is {window!r}')
     stated = document.get('sources')
     require(isinstance(stated, list) and stated, 'it names no sources')
     for entry in stated:

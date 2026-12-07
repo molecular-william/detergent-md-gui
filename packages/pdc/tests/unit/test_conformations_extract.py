@@ -78,7 +78,8 @@ def test_positions_and_descriptors_are_rounded(tmp_path):
 
 def test_a_broken_molecule_is_dropped_and_counted(tmp_path):
     entries, counts = candidates(tmp_path, broken_molecule=1)
-    assert counts == {'kept': 6, 'broken': 2, 'non_finite': 0, 'frames': 2, 'pool': 8, 'stride': 1}
+    assert counts == {'kept': 3, 'broken': 1, 'non_finite': 0, 'frames': 1, 'pool': 4, 'stride': 1,
+                      'first_frame': 1, 'fraction': 0.5}
     assert {entry['source']['resid'] for entry in entries} == {1, 3, 4}
 
 
@@ -86,7 +87,8 @@ def test_a_stretched_bond_is_the_one_dropped(tmp_path):
     """One molecule's own bead is moved 0.3 nm, so its stated bond leaves the band: only that molecule drops."""
     run_tree(tmp_path, 'b920391735dd', molecules=4, frames=1, broken_molecule=1)
     entries, counts = extract.candidates(tmp_path, sources(tmp_path, ['b920391735dd'])[0])
-    assert counts == {'kept': 3, 'broken': 1, 'non_finite': 0, 'frames': 1, 'pool': 4, 'stride': 1}
+    assert counts == {'kept': 3, 'broken': 1, 'non_finite': 0, 'frames': 1, 'pool': 4, 'stride': 1,
+                      'first_frame': 0, 'fraction': 0.5}
     assert {entry['source']['resid'] for entry in entries} == {1, 3, 4}
 
 
@@ -117,9 +119,10 @@ def test_a_non_finite_molecule_is_dropped_and_counted(tmp_path, monkeypatch):
 
     monkeypatch.setattr(extract, '_universe', corrupting)
     entries, counts = extract.candidates(tmp_path, record)
-    assert counts == {'kept': 7, 'broken': 0, 'non_finite': 1, 'frames': 2, 'pool': 8, 'stride': 1}
-    # Frame 0 still holds all four molecules; only residue 3 is gone from the corrupted second frame.
-    assert [entry['source']['resid'] for entry in entries if entry['source']['time_ns'] > 0.0] == [1, 2, 4]
+    assert counts == {'kept': 3, 'broken': 0, 'non_finite': 1, 'frames': 1, 'pool': 4, 'stride': 1,
+                      'first_frame': 1, 'fraction': 0.5}
+    # The final half holds frame 1 only, the corrupted one; only residue 3 is gone from it.
+    assert [entry['source']['resid'] for entry in entries] == [1, 2, 4]
 
 
 class _Corrupting:
@@ -150,30 +153,31 @@ class _Corrupting:
 
 def test_counts_add_up_and_name_the_source(tmp_path):
     entries, counts = candidates(tmp_path)
-    assert counts['frames'] == 2
-    assert counts['pool'] == 8
+    assert counts['frames'] == 1 and counts['first_frame'] == 1 and counts['fraction'] == 0.5
+    assert counts['pool'] == 4
     assert counts['kept'] + counts['broken'] + counts['non_finite'] == counts['pool']
     times = sorted({entry['source']['time_ns'] for entry in entries})
-    assert times == [0.0, 0.1]
+    assert times == [0.1]
     assert counts['stride'] == 1  # a short trajectory is read frame by frame
     assert [entry['source']['run'] for entry in entries] == [0] * len(entries)
-    assert [entry['source']['resid'] for entry in entries] == [1, 2, 3, 4, 1, 2, 3, 4]
+    assert [entry['source']['resid'] for entry in entries] == [1, 2, 3, 4]
 
 
 def test_more_frames_than_the_cap_are_sampled_evenly(tmp_path):
     """The cap is a stride, not a prefix: the pool reaches the last frame, and the step is recorded."""
-    run_tree(tmp_path, 'b920391735dd', molecules=2, frames=401)
+    run_tree(tmp_path, 'b920391735dd', molecules=2, frames=801)
     record = sources(tmp_path, ['b920391735dd'])[0]
     entries, counts = extract.candidates(tmp_path, record)
+    assert counts['first_frame'] == 400, 'the first half is never read'
     assert counts['stride'] == 2
     assert counts['frames'] == extract.MAX_FRAMES + 1
     assert counts['pool'] == counts['frames'] * 2
     assert counts['kept'] == counts['pool']
     times = sorted({entry['source']['time_ns'] for entry in entries})
     assert len(times) == extract.MAX_FRAMES + 1
-    assert times[0] == pytest.approx(0.0)
-    assert times[1] == pytest.approx(0.2), 'frame 1 is skipped, so the step is two written frames'
-    assert times[-1] == pytest.approx(40.0), 'the last written frame, not the 201st from the start'
+    assert times[0] == pytest.approx(40.0), 'the final half starts at frame 400 of 801'
+    assert times[1] == pytest.approx(40.2), 'frame 401 is skipped, so the step is two written frames'
+    assert times[-1] == pytest.approx(80.0), 'the last written frame, not one from the first half'
 
 
 def test_extraction_leaves_the_run_directory_untouched(tmp_path):
