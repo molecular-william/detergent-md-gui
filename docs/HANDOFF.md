@@ -8,7 +8,21 @@ Per-slice history is not repeated here. Every landed slice is its own commit, wi
 message, and this file's earlier revisions are in git (`git log -p -- docs/HANDOFF.md`). What stays here is the
 state, what is next, what is open, and the measurements and incidents a reader has to know.
 
-## Current state (2026-11-24)
+## Current state (2026-12-07)
+
+- **Audit cleanup: the ten cuts (2026-12-07).** The 2026-12-04 whole-repo audit's accepted list is implemented without
+  a behaviour change: dead CSS for retired panels; one `lazy-bundle.js` behind the existing
+  `ensureNgl`/`ensurePlotly` exports; the pdc number/cell/date formatting helpers in `shared.js`; one
+  `pdc.band_half_height` rule for the total/retired-half/multiple spellings (the preview keeps its tolerant reader,
+  because `settings_from` raises where admission must not); six pdc helpers with no production caller deleted with
+  their own test cases; one `files._atomic` writer and `files.atomic_text`, now used by both migration CLIs and the
+  live rename path (the three `_atomic_text` copies are gone); one `cli/_workspace.py` for the helpers the one-shot
+  migrations shared; seven dead re-exports removed (`check_schema`, `require_usable` and `storage_root` stay: tests
+  import them); one run-relative symlink guard in `web/routes/runs.py`; one bounded memo for the three `web/views.py`
+  caches. No dependency changed. This closes the migration-helper and `files.py` atomic-writer items the 2026-11-20
+  dead-code pass left open. Plan: `docs/plans/2026-12-07-audit-cleanup.md`.
+  Checks: fast tier **3334 passed / 1 xfailed**; browser tier **465 passed**; ruff clean over `packages tests
+  conftest.py`; `node --check` clean on every changed module.
 
 - **A rename renames the run's title too (2026-12-07).** The user asked that renaming a run also rename its label.
   `_rewrite_rows` now sets the renamed row's `label` to the new name, and `_text_rewritten` sets the label in the

@@ -43,16 +43,12 @@
 :where([data-theme="dark"]) .timeline-step[data-status=running] .timeline-dot { background:#2aa9b8; box-shadow:0 0 0 4px #12302e }
 :where([data-theme="dark"]) .figure-tabs button { background:var(--surface-3) }
 :where([data-theme="dark"]) .figure-viewport { background:var(--surface) }
-:where([data-theme="dark"]) .inherited-setting input:disabled, :where([data-theme="dark"]) .inherited-setting select:disabled { background:var(--surface-3) }
 :where([data-theme="dark"]) .distance-diagnostic { background:#2c2413; border-color:#6b5726 }
 :where([data-theme="dark"]) .bonded-diagram { background:var(--surface-2); background:var(--surface) }
 :where([data-theme="dark"]) .bonded-interaction-table tr[aria-selected=true] { background:#123020 }
 :where([data-theme="dark"]) .bonded-editor-panel { background:var(--surface-2) }
 :where([data-theme="dark"]) .bonded-plot { background:var(--surface) }
 :where([data-theme="dark"]) .bonded-readonly-parameter { background:var(--surface-3) }
-:where([data-theme="dark"]) .torsion-blocks dt { color:var(--accent-ink) }
-:where([data-theme="dark"]) .torsion-more > summary { color:var(--accent-ink) }
-:where([data-theme="dark"]) .torsion-caveat { border-left:3px solid #6b5726; background:#2c2413 }
 :where([data-theme="dark"]) .bonded-job-meter { background:var(--surface-3) }
 :where([data-theme="dark"]) .bonded-job-steps li { background:var(--surface-2) }
 :where([data-theme="dark"]) .bonded-job-steps li[data-state=done] { background:#123020 }
@@ -76,9 +72,6 @@
 
 :where([data-theme="dark"]) .mapping-editor-diagram { border:1px solid #263b31; background:var(--surface-2) }
 :where([data-theme="dark"]) .mapping-warning { border:1px solid #6b5726; background:#2c2413; color:#e0b45f }
-:where([data-theme="dark"]) .validation-comparison[data-comparison] { background:var(--surface-3) }
-:where([data-theme="dark"]) .validation-claim { background:#2e171b }
-:where([data-theme="dark"]) .validation-surface-frame { background:var(--surface) }
 :where([data-theme="dark"]) .mapping-editor-controls caption { background:var(--surface-2) }
 :where([data-theme="dark"]) #mapping-bead-rows tr.selected { background:#123020 }
 
@@ -109,7 +102,6 @@
 :where([data-theme="dark"]) .linkish { color:var(--accent-ink) }
 :where([data-theme="dark"]) .run-table-scroll { background:var(--surface) }
 :where([data-theme="dark"]) .run-table > thead th { background:var(--surface-2) }
-:where([data-theme="dark"]) .run-summary .job-validate { color:var(--accent-ink) }
 :where([data-theme="dark"]) .run-table .timeline-dot { border:1px solid #263b31; background:var(--surface) }
 :where([data-theme="dark"]) .run-table .timeline-step[data-status=skipped] .timeline-dot { background:var(--surface-3); color:var(--muted) }
 :where([data-theme="dark"]) .run-table .timeline-step[data-status=running] .timeline-dot, :where([data-theme="dark"]) .run-table .timeline-step[data-status=cancelling] .timeline-dot { background:#2aa9b8; box-shadow:0 0 0 3px #12302e }

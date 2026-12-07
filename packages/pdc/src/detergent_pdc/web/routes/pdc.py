@@ -793,14 +793,11 @@ def preview_choices(source):
     choices['belt_vertical_spread'] = number('belt_vertical_spread',
                                              float(pdc.DEFAULTS['belt_vertical_spread']))
     # The belt's vertical spread is stated as the band's **total** height, and the placement reads its half. The
-    # retired half-height and multiple are still accepted: a caller that names one and not the total keeps it, which
-    # is the same rule `pdc._numbers` applies to a run's settings.
-    total = number('belt_vertical_spread_nm', None)
-    half = number('belt_vertical_half_nm', None)
-    if total is not None:
-        half = total / 2.0
-    elif half is None and not (source.args.get('belt_vertical_spread') or '').strip():
-        half = float(pdc.DEFAULTS['belt_vertical_spread_nm']) / 2.0
+    # retired half-height and multiple are still accepted: a caller that names one and not the total keeps it, through
+    # the adapter's one rule, so the picture and the run measure the same band.
+    legacy_multiple = (source.args.get('belt_vertical_spread') or '').strip() or None
+    half = pdc.band_half_height(number('belt_vertical_spread_nm', None),
+                                number('belt_vertical_half_nm', None), legacy_multiple)
     choices['belt_vertical_half_nm'] = half
     choices['belt_offset_nm'] = number('belt_offset_nm', float(pdc.DEFAULTS['belt_offset_nm']))
     # The far-head repair's trigger distance, in nm; 0 turns the repair off. Forwarded to the same placement a run

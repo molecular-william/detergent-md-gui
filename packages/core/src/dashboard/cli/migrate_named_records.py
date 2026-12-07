@@ -32,14 +32,12 @@ from __future__ import annotations
 import argparse
 import copy
 import json
-import os
 import shutil
-import tempfile
-from contextlib import contextmanager
 from pathlib import Path
 
 from dashboard import files, martini3, paths
 from dashboard.analysis.runs import references
+from dashboard.cli._workspace import _busy, _job_rows, _selected
 from dashboard.execution import protocol, run_inputs, run_scripts
 from dashboard.models.molecules import aa as aa_molecules
 from dashboard.store import Store
@@ -48,40 +46,12 @@ BACKUP_DIRECTORY = '.named-migration'
 RECORDS_NAME = 'records.json'
 REFERENCE_BACKUP_DIRECTORY = 'references'
 
-#: A status that means a run or an analysis is working. The database is the record of both.
-BUSY = ('queued', 'running', 'cancelling')
-
 #: The code fields a prepared manifest may carry, each a mapping of stage/module to its code record.
 CODE_FIELDS = ('stage_scripts', 'python_modules')
 
 
 class Refusal(ValueError):
     """One record cannot be rewritten without losing what it says; it is reported and left alone."""
-
-
-@contextmanager
-def _selected(root=None, project_root=None):
-    """Read and write one workspace's store, named or the live one."""
-    base = Path(project_root) if project_root is not None else paths.current().project_root
-    workspace = Path(root) if root is not None else Path(paths.current().workspace)
-    with paths.use(paths.Paths(project_root=base, workspace=workspace)):
-        yield Path(workspace)
-
-
-def _atomic_text(path, text):
-    """Replace a file with exactly these bytes, through a temporary file in its own directory."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, name = tempfile.mkstemp(prefix='.' + path.name, suffix='.tmp', dir=path.parent)
-    try:
-        with os.fdopen(fd, 'w') as stream:
-            stream.write(text)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(name, path)
-    finally:
-        if os.path.exists(name):
-            os.unlink(name)
 
 
 def _read_text(path):
@@ -146,17 +116,6 @@ def _backup_manifest(workspace, entry, records):
         recorded['provenance_text'] = _read_text(run_dir / 'provenance.json')
 
 
-def _job_rows(workspace):
-    """Every job row's stored text and revision, or none when the workspace has no database."""
-    database = Path(workspace) / 'jobs.sqlite3'
-    if not database.is_file():
-        return []
-    store = Store(database)
-    with store.connection() as db:
-        return [{'text': row[0], 'data': json.loads(row[0]), 'revision': row[1]}
-                for row in db.execute('SELECT data, revision FROM jobs ORDER BY rowid')]
-
-
 def _backup_job(workspace, entry, rows, records):
     row = rows.get(entry['run'])
     if row is None:
@@ -166,18 +125,6 @@ def _backup_job(workspace, entry, rows, records):
 
 # ---------------------------------------------------------------------------
 # Planning
-
-
-def _busy(workspace):
-    busy = []
-    for row in _job_rows(workspace):
-        job = row['data']
-        if job.get('status') in BUSY:
-            busy.append(job.get('id'))
-        for task in job.get('analyses') or []:
-            if isinstance(task, dict) and task.get('status') in BUSY:
-                busy.append(f'{job.get("id")}/{task.get("id")}')
-    return [name for name in busy if name]
 
 
 def _artifact_names(record):
@@ -783,10 +730,10 @@ def rollback(root=None, *, project_root=None):
 
         for run, entry in (records.get('manifests') or {}).items():
             run_dir = Path(workspace) / 'runs' / run
-            _atomic_text(run_dir / entry.get('manifest', 'manifest.json'), entry['manifest_text'])
+            files.atomic_text(run_dir / entry.get('manifest', 'manifest.json'), entry['manifest_text'])
             inputs_path = run_dir / entry.get('inputs', 'inputs/inputs.json')
             if entry.get('inputs_text') is not None:
-                _atomic_text(inputs_path, entry['inputs_text'])
+                files.atomic_text(inputs_path, entry['inputs_text'])
             else:
                 # The migration created this record for a run that named no inputs; the original had none.
                 inputs_path.unlink(missing_ok=True)
@@ -794,7 +741,7 @@ def rollback(root=None, *, project_root=None):
                     inputs_path.parent.rmdir()
             provenance = run_dir / 'provenance.json'
             if entry.get('provenance_text') is not None:
-                _atomic_text(provenance, entry['provenance_text'])
+                files.atomic_text(provenance, entry['provenance_text'])
             else:
                 provenance.unlink(missing_ok=True)
             restored['manifests'].append(run)

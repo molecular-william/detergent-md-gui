@@ -42,6 +42,7 @@ from pathlib import Path
 from dashboard import files, paths
 from dashboard.analysis import kinds
 from dashboard.analysis.runs import figures
+from dashboard.cli._workspace import _read
 from dashboard.store import Store
 
 TOOL = 'dashboard.cli.migrate_named_analyses'
@@ -51,15 +52,6 @@ VERSION = 2
 BACKUP = Path('.named-migration') / 'analyses.json'
 #: Analysis statuses whose worker may still be writing the attempt directory.
 ACTIVE = ('queued', 'running', 'cancelling')
-
-
-def _read(path):
-    """The JSON object at `path`, or None when it does not parse as one."""
-    try:
-        record = json.loads(Path(path).read_text())
-    except (OSError, ValueError):
-        return None
-    return record if isinstance(record, dict) else None
 
 
 def _stable(kind):

@@ -8,28 +8,11 @@
 // Four states, drawn differently: nothing computed yet (a 404 from the route), published, a run with no protein
 // (the protein–detergent interface is null, never a zero), and a run whose production leg is the fallback
 // assessment leg. An empty state is not a failure and nothing here is called validated.
-import { api, plural } from '/static/js/shared.js';
+import { api, cell, extensionLeg, fixed, number, plural, shortTime, thousands } from '/static/js/shared.js';
 import { registerRunViewAnalysisSection } from '/static/js/run-view.js';
 
 const KIND = 'pdc-structure';
 const SECTION = 'pdc-structure';
-
-const number = (value) => {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
-};
-const fixed = (value, digits = 2) => {
-  const parsed = number(value);
-  return parsed === null ? '—' : parsed.toFixed(digits);
-};
-const cell = (value) => String(value ?? '').replace(/[&<>]/g, character => (
-  { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[character]));
-const shortTime = (value) => String(value ?? '').replace('T', ' ').slice(0, 16);
-const thousands = (value) => {
-  const parsed = number(value);
-  return parsed === null ? '—' : String(parsed).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-};
-const extensionLeg = (body) => /^(?:08_extension|4_extension)$/.test(String(body?.leg?.stage_directory || ''));
 
 async function load(host, job, isCurrent) {
   try {

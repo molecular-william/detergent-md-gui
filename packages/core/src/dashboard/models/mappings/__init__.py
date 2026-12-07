@@ -1,6 +1,6 @@
 """Public mapping API. Implementation lives in focused sub-modules.
 
-Re-exports the schema and identity helpers (``schema``), graph validation
+Re-exports the identity helpers (``identity``), graph validation
 (``graph``), persistence and listing (``store``), format exports (``exports``),
 reference lookup (``references``), suggestions (``suggestions``), the RDKit
 depiction used by the mapping editor (``depiction``), and the packaged DDM
@@ -9,19 +9,14 @@ default structure. The package boundary is the interface: callers that want a
 single name import this package, and callers that need one concern import the
 sub-module that owns it.
 """
-from ..molecules.packaged import ROOT, SOURCE, bead_types, molecule
-from ..sugars.validation import derive_representation, validate_representation
+from ..molecules.packaged import SOURCE, bead_types, molecule
+from ..sugars.validation import validate_representation
 from .exports import export_files
 from .graph import require_usable, validate
-from .identity import candidate_identity, canonical_sha256, content_identity, legacy_candidate_identity, legacy_content_identity
-from .schema import (
-                       LABELS,
-                       SIZES,
-                       check_schema,
-)
+from .identity import candidate_identity, canonical_sha256, content_identity
+from .schema import check_schema
 from .store import (
                        DuplicateMapping,
-                       candidate_paths,
                        delete_draft,
                        get,
                        list_candidates,
@@ -30,13 +25,11 @@ from .store import (
 )
 
 __all__ = [
-    'SIZES', 'LABELS',
-    'candidate_identity', 'content_identity', 'canonical_sha256', 'legacy_candidate_identity',
-    'legacy_content_identity', 'check_schema',
-    'derive_representation', 'validate_representation',
+    'candidate_identity', 'content_identity', 'canonical_sha256',
+    'validate_representation', 'check_schema',
     'validate', 'require_usable',
-    'storage_root', 'candidate_paths', 'get', 'list_candidates',
+    'storage_root', 'get', 'list_candidates',
     'save_draft', 'DuplicateMapping', 'delete_draft',
     'export_files',
-    'ROOT', 'SOURCE', 'molecule', 'bead_types',
+    'SOURCE', 'molecule', 'bead_types',
 ]

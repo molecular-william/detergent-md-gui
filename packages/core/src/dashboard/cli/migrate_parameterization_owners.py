@@ -14,6 +14,7 @@ import json
 from pathlib import Path
 
 from dashboard import files, paths
+from dashboard.cli._workspace import summary
 from dashboard.models import mappings
 from dashboard.models.bonded import parameterization
 
@@ -66,13 +67,6 @@ def apply(entries):
         files.atomic_json(path, record)
         written.append(entry)
     return written
-
-
-def summary(entries):
-    counts = {}
-    for entry in entries:
-        counts[entry['status']] = counts.get(entry['status'], 0) + 1
-    return counts
 
 
 def main():

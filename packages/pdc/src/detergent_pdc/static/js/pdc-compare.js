@@ -21,7 +21,7 @@
 // distributions (clipped to the selection's common r_max) with the papers' tail-minus-head scalar, an energy scatter
 // against a value the reader types, the shape/surface bars, and per-run distribution points. The measured values and
 // the pair choice belong to the comparison, never to a run.
-import { $, $$, api, artifactText, post } from '/static/js/shared.js';
+import { $, $$, api, artifactText, cell, fixed, number, post } from '/static/js/shared.js';
 
 //: The run index pages at 100 rows, so the tab keeps asking while the answer says there is more. The cap keeps one
 //: tab from reading an unbounded list.
@@ -57,19 +57,6 @@ const PANELS = [
 const WIDTH = 980;
 const HEIGHT = 250;
 const PAD = {left: 56, right: 18, top: 8, bottom: 36};
-
-const number = (value) => {
-  // `Number(null)` is 0 and `Number('')` is 0: a record with no value must stay absent, not become a zero bar.
-  if (value === null || value === undefined || value === '') return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
-};
-const fixed = (value, digits = 2) => {
-  const parsed = number(value);
-  return parsed === null ? '—' : parsed.toFixed(digits);
-};
-const cell = (value) => String(value ?? '').replace(/[&<>"]/g, character => (
-  { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[character]));
 
 //: A round axis step: 1, 2, 2.5, 5 or 10 times a power of ten, rounded up. Four ticks from zero means the top of the
 //: axis is three steps, so the step is a third of the largest bar.

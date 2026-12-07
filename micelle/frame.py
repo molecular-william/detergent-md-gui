@@ -66,20 +66,6 @@ def frame_from_structure(half_thickness_nm, *, axis=DEFAULT_AXIS, source=''):
     return MembraneFrame(round(-half, 6), round(half, 6), unit_axis(axis), str(source))
 
 
-def belt_mask(points, frame):
-    """Which points lie inside the slab, along the frame's axis.
-
-    The axis is projected onto, never indexed: a frame can face any way, and a reader that assumes z would call every
-    atom of a y-facing bilayer outside it.
-    """
-    return [bool(frame.plane_low_nm <= value <= frame.plane_high_nm) for value in _axial(points, frame)]
-
-
-def belt_points(points, frame):
-    """The atoms inside the slab, as they are, so a caller can measure the belt's footprint and not only count it."""
-    return [list(point) for point, inside in zip(points, belt_mask(points, frame)) if inside]
-
-
 def unit_axis(axis):
     """A frame's direction, normalised, so a slab is measured in nanometres whatever vector it was stated with."""
     vector = np.asarray(axis, dtype=float)
@@ -110,11 +96,3 @@ def frame_from_pdb(path):
     if half is None:
         return None
     return frame_from_structure(half, source=f'{Path(path).name} REMARK')
-
-
-def _axial(points, frame):
-    """Each point's coordinate along the frame's axis, measured from the origin the planes are stated against."""
-    array = np.asarray(points, dtype=float)
-    if not len(array):
-        return []
-    return array @ np.asarray(unit_axis(frame.axis), dtype=float)

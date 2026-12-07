@@ -26,11 +26,11 @@ from __future__ import annotations
 
 import argparse
 import copy
-import json
 from pathlib import Path
 
 from dashboard import files, paths, run_names
 from dashboard.analysis.runs import references
+from dashboard.cli._workspace import _read
 
 TOOL = 'dashboard.cli.repair_reference_edition'
 VERSION = 1
@@ -42,15 +42,6 @@ RECORD = Path('stages/07_reference/reference.json')
 #: a missing artifact.
 LAUNCHER_SUFFIXES = ('.sh', '.py')
 NOTE = 'removed at {date}: the artifact is not in the run; a copied launcher is not used by layout 4'
-
-
-def _read(path):
-    """The JSON object at `path`, or None when it does not parse as one."""
-    try:
-        record = json.loads(Path(path).read_text())
-    except (OSError, ValueError):
-        return None
-    return record if isinstance(record, dict) else None
 
 
 def _launcher(name):

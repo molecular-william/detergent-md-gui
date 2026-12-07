@@ -79,14 +79,12 @@ def _box_warnings(payload):
     state = paths.current()
     defaults = pdc_adapter.DEFAULTS
     # The belt band the run will be placed with: the total spread is halved for the placement, and a payload naming a
-    # retired half-height or multiple without the total keeps it -- the same rule `pdc._numbers` applies, so
-    # admission measures the box the run would write.
-    total_spread = number('belt_vertical_spread_nm')
-    half_band = number('belt_vertical_half_nm')
-    if total_spread is not None:
-        half_band = total_spread / 2.0
-    elif half_band is None and payload.get('belt_vertical_spread') in (None, ''):
-        half_band = float(defaults['belt_vertical_spread_nm']) / 2.0
+    # retired half-height or multiple without the total keeps it -- the adapter's one rule, so admission measures the
+    # box the run would write.
+    legacy_multiple = payload.get('belt_vertical_spread')
+    half_band = pdc_adapter.band_half_height(
+        number('belt_vertical_spread_nm'), number('belt_vertical_half_nm'),
+        None if legacy_multiple in (None, '') else legacy_multiple)
     answer = pdc_preview.preview(
         project_root=str(state.project_root), cache_root=state.workspace / pdc_preview.CACHE_DIRECTORY,
         template=template, seed=choices['seed'], protein=payload.get('protein') or None,

@@ -2,21 +2,48 @@
 import hashlib
 import json
 import os
+import shutil
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
 
-def atomic_json(path, value):
+def _atomic(path, write, *, exclusive=False):
+    """Write one file through a temporary dot-file in its own directory, then publish it in one step.
+
+    `write` is called with a binary file object opened on the temporary file and writes its whole contents. The file
+    is fsynced before publishing, and the temporary name is always unlinked: a reader sees the old bytes or the new
+    ones, and a failure leaves no dot-file behind. `exclusive` publishes with `os.link`, so an existing target makes
+    the write a `FileExistsError(path)` instead of a replacement.
+    """
     path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(prefix='.' + path.name, suffix='.tmp', dir=path.parent)
     try:
-        with os.fdopen(fd, 'w') as fp:
-            json.dump(value, fp, indent=2, allow_nan=False)
+        with os.fdopen(fd, 'wb') as fp:
+            write(fp)
             fp.flush(); os.fsync(fp.fileno())
-        os.replace(name, path)
+        if exclusive:
+            try:
+                os.link(name, path)
+            except FileExistsError:
+                raise FileExistsError(path) from None
+        else:
+            os.replace(name, path)
     finally:
         if os.path.exists(name): os.unlink(name)
+
+
+def _write_json(fp, value):
+    fp.write(json.dumps(value, indent=2, allow_nan=False).encode())
+
+
+def atomic_json(path, value):
+    _atomic(path, lambda fp: _write_json(fp, value))
+
+
+def atomic_text(path, text):
+    """Replace a file with exactly this UTF-8 text, through a temporary file in its own directory."""
+    _atomic(path, lambda fp: fp.write(text.encode()))
 
 
 def atomic_copy(source, target):
@@ -25,17 +52,9 @@ def atomic_copy(source, target):
     The temporary name is a dot-file in the target's own directory, so `os.replace` is a rename on one filesystem.
     Used where a published artifact is replaced in place rather than created once under a content hash.
     """
-    source, target = Path(source), Path(target)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fd, name = tempfile.mkstemp(prefix='.' + target.name, suffix='.tmp', dir=target.parent)
-    try:
-        with os.fdopen(fd, 'wb') as out, source.open('rb') as stream:
-            while chunk := stream.read(1024 * 1024):
-                out.write(chunk)
-            out.flush(); os.fsync(out.fileno())
-        os.replace(name, target)
-    finally:
-        if os.path.exists(name): os.unlink(name)
+    source = Path(source)
+    with source.open('rb') as stream:
+        _atomic(target, lambda fp: shutil.copyfileobj(stream, fp))
 
 
 def write_json_exclusive(path, value):
@@ -44,18 +63,7 @@ def write_json_exclusive(path, value):
     Uses os.link so that the create-or-fail test and the publish are the same
     operation. Used by model stores that must never overwrite a prior record.
     """
-    path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)
-    fd, name = tempfile.mkstemp(prefix='.' + path.name, suffix='.tmp', dir=path.parent)
-    try:
-        with os.fdopen(fd, 'w') as fp:
-            json.dump(value, fp, indent=2, allow_nan=False)
-            fp.flush(); os.fsync(fp.fileno())
-        try:
-            os.link(name, path)
-        except FileExistsError:
-            raise FileExistsError(path) from None
-    finally:
-        if os.path.exists(name): os.unlink(name)
+    _atomic(path, lambda fp: _write_json(fp, value), exclusive=True)
 
 
 def now_iso():

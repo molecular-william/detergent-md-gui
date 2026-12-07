@@ -278,9 +278,3 @@ def test_the_book_has_every_palette_the_page_lists_and_long_enough_to_colour_a_f
             continue
         assert len(colours) >= 10, f'{name} must cover at least the ten-colour presets it claims'
         assert all(colour.startswith('#') and len(colour) == 7 for colour in colours), name
-
-
-def test_colour_answers_the_detergent_book_and_falls_back_to_neutral():
-    assert palettes.colour('DDM') == palettes.book()['detergent']['DDM']
-    assert palettes.colour('not-a-detergent') == palettes.OTHER
-    assert palettes.colour('') == palettes.OTHER

@@ -13,7 +13,8 @@
 // The tab draws no verdict, no mild/harsh label and no trend. A v1 record answers "not measured" for the metrics it
 // predates; a run with no protein answers "not defined" for the protein interface; a failed attempt reports its own
 // sentence and leaves the previous published data readable.
-import { $, api, artifactText, artifactUrl, pollMilliseconds } from '/static/js/shared.js';
+import { $, api, artifactText, artifactUrl, cell, extensionLeg, fixed, number, pollMilliseconds, shortTime,
+         thousands } from '/static/js/shared.js';
 
 const KIND = 'pdc-structure';
 const OVERVIEW = 'trajectory-overview';
@@ -50,22 +51,6 @@ const FIGURES = {
   spatial: 'pdc-structure-spatial.png',
 };
 
-const number = (value) => {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
-};
-const fixed = (value, digits = 2) => {
-  const parsed = number(value);
-  return parsed === null ? '—' : parsed.toFixed(digits);
-};
-const thousands = (value) => {
-  const parsed = number(value);
-  return parsed === null ? '—' : String(Math.round(parsed)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-};
-const cell = (value) => String(value ?? '').replace(/[&<>"]/g, character => (
-  { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[character]));
-const shortTime = (value) => String(value ?? '').replace('T', ' ').slice(0, 16);
-const extensionLeg = (body) => /^(?:08_extension|4_extension)$/.test(String(body?.leg?.stage_directory || ''));
 const pairLabel = ([first, second], curve = null) => {
   const firstLabel = curve?.first_label || (first === 'protein' && curve?.reference === 'com' ? 'receptor COM' : first);
   const secondLabel = curve?.second_label || second;

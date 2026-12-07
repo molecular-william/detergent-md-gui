@@ -19,7 +19,6 @@ header,main{max-width:1440px}
 /* Keep absolute screen-reader labels inside horizontally scrollable tables. */
 .table-scroll{position:relative}
 .score-figure .figure-viewport{max-width:820px;max-height:58vh}
-.inherited-setting{opacity:.68}.inherited-setting input:disabled,.inherited-setting select:disabled{background:#edf1f5;color:var(--muted);cursor:not-allowed}
 #delete-reference{margin-top:6px}
 /* Keep the advanced topology editor readable within the assignment column. */
 /* Bond workspace and compact analysis defaults. */
@@ -53,24 +52,6 @@ nav{max-width:100%;overflow-x:auto;white-space:nowrap}nav button{flex:0 0 auto}
 .bonded-model-fields { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 18px; margin-top: 6px }
 .bonded-model-fields > label { margin: 0 }
 .bonded-model .badge, .bonded-result .badge, .bonded-job .badge { white-space: nowrap }
-.bonded-torsion { margin: 14px 0 0; padding: 10px 14px 12px; border: 1px solid var(--line); border-radius: 8px }
-.bonded-torsion legend { padding: 0 6px; font-size: 13px; font-weight: 700 }
-.bonded-torsion p { margin: 4px 0 }
-.bonded-torsion .toolbar { margin: 8px 0 0 }
-/* The fieldset's copy: one visible "what it is for" block, the mechanism behind a native disclosure, and the caveat
- * visible above the save row. The base sheet gives `dt`/`dd` their own colours and a bold `dd`; these two rules
- * state the blocks' own, and the summary replaces the UA marker with the draft's one-line triangle. */
-.torsion-blocks { margin: 6px 0 0 }
-.torsion-blocks dt { margin: 8px 0 1px; padding: 0; color: var(--accent); font-size: 11px; font-weight: 700;
-  letter-spacing: .05em; text-transform: uppercase }
-.torsion-blocks dd { margin: 0; font-size: 12.5px; font-weight: 400; line-height: 1.55 }
-.torsion-more { margin: 8px 0 0; padding-top: 6px; border-top: 1px dashed var(--line) }
-.torsion-more > summary { color: var(--accent); font-size: 12.5px; font-weight: 650 }
-.torsion-more > summary::-webkit-details-marker { display: none }
-.torsion-more > summary::before { content: '▸'; margin-right: 6px; color: var(--muted); font-size: 11px }
-.torsion-more[open] > summary::before { content: '▾' }
-.torsion-caveat { margin: 10px 0 0; padding: 7px 10px; border-left: 3px solid #efdfad; border-radius: 0 8px 8px 0;
-  background: #fff8e7; font-size: 12px; line-height: 1.5 }
 .bonded-help { margin: 14px 0 0 }
 .bonded-help p { margin: 6px 0 }
 .bonded-job-meter { height: 8px; margin: 12px 0 0; border-radius: 999px; background: #e6ecf4; overflow: hidden }
@@ -124,12 +105,9 @@ nav{max-width:100%;overflow-x:auto;white-space:nowrap}nav button{flex:0 0 auto}
 .bonded-workspace #bonded-result { grid-column: span 5 }
 .bonded-workspace #bonded-job { grid-column: span 12 }
 .bonded-workspace:has(.bonded-result[hidden]) .bonded-fit { grid-column: span 12 }
-.bonded-model-body { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(300px, 1fr); gap: 20px; align-items: start }
 .bonded-model-fields { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 12px }
 .bonded-model-fields > * { min-width: 0 }
-.bonded-torsion { margin: 0; height: 100% }
 @media (max-width: 1100px) {
-  .bonded-model-body { grid-template-columns: minmax(0, 1fr) }
   .bonded-workspace .bonded-fit, .bonded-workspace #bonded-result { grid-column: span 12 }
   .bonded-model-fields { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 }

@@ -28,7 +28,7 @@ CONTACT_NM = 0.6
 #: A hair past the stated distance, so a KD-tree returns every pair numpy's own distance would call a contact. The
 #: tree's C distance is computed in its own order and disagrees with `np.linalg.norm` in the last bits: measured, a
 #: point at exactly the cutoff can be dropped by the search and one a few ulps past it can be kept. So the search is
-#: a candidate filter and numpy's distance makes the decision -- the one `_within` has always made.
+#: a candidate filter and numpy's distance makes the decision.
 _SLACK = 1.0 + 1e-12
 
 
@@ -43,20 +43,12 @@ def _points(values) -> np.ndarray:
     return array
 
 
-def _within(one: np.ndarray, other: np.ndarray, distance_nm: float) -> bool:
-    """Whether any point of `one` lies within `distance_nm` of any point of `other`."""
-    if len(one) == 0 or len(other) == 0:
-        return False
-    distances = np.linalg.norm(one[:, None, :] - other[None, :, :], axis=2)
-    return bool(distances.min() <= distance_nm)
-
-
 def _bead_contacts(cloud: np.ndarray, contact_nm: float) -> np.ndarray:
     """The row pairs of `cloud` within `contact_nm` of each other, found with one KD-tree.
 
-    The tree's search is the candidate filter and `np.linalg.norm` decides, so the answer is the pair of point sets
-    `_within` would find; only the search is different. Without the slack the tree would occasionally drop a pair
-    lying exactly on the cutoff and keep one a few ulps beyond it, which would move a micelle membership.
+    The tree's search is the candidate filter and `np.linalg.norm` decides. Without the slack the tree would
+    occasionally drop a pair lying exactly on the cutoff and keep one a few ulps beyond it, which would move a
+    micelle membership.
     """
     pairs = cKDTree(cloud).query_pairs(contact_nm * _SLACK, output_type='ndarray')
     if len(pairs) == 0:
@@ -66,7 +58,7 @@ def _bead_contacts(cloud: np.ndarray, contact_nm: float) -> np.ndarray:
 
 
 def _touching_rows(rows: np.ndarray, protein_points: np.ndarray, reach: float) -> np.ndarray:
-    """Which tail-bead rows lie within `reach` of some protein bead, `<=` exactly as `_within` means it.
+    """Which tail-bead rows lie within `reach` of some protein bead, `<=` exactly as a contact is.
 
     One tree for the protein beads and one query for every row; the distance is decided by numpy, not by the tree,
     for the same last-bits reason as `_bead_contacts`. A row with no protein bead in reach gets `False`.

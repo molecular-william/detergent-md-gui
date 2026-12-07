@@ -986,6 +986,24 @@ def _equilibration_mdps(inputs: Path, settings: dict, skipped: dict, *, has_prot
 _SPEC_BY_NUMBER = {(_ALIASES.get(key) or key): spec for key, spec in SETTING_SPECS.items()}
 
 
+def band_half_height(total, half, legacy_multiple=None):
+    """The belt's half-height, from the three spellings a payload may carry.
+
+    `belt_vertical_spread_nm` is the band's total height (4 nm is +/-2 nm about the mid-plane), `belt_vertical_half_nm`
+    is the retired half-height and `belt_vertical_spread` the oldest multiple of the detergent length. A stated total
+    wins, then a stated half-height; a stated multiple is `None`, which the placement reads as that multiple. A payload
+    that states none of them gets the default total, halved. The one rule for `_numbers`, the preview, admission and
+    the build, so a run, its picture and its cell cannot measure different bands.
+    """
+    if total is not None:
+        return float(total) / 2.0
+    if half is not None:
+        return float(half)
+    if legacy_multiple is not None:
+        return None
+    return float(DEFAULTS['belt_vertical_spread_nm']) / 2.0
+
+
 def settings_from(payload: dict) -> dict:
     """A build's numbers: the adapter's defaults, then whatever the caller supplied under either spelling.
 

@@ -53,6 +53,21 @@ ETA_CACHE = {}
 DETAIL_CACHE = {}
 
 
+def _bounded(store, key, build):
+    """The value cached under `key`, built once; a full store is cleared wholesale.
+
+    Every cache here keys on a file's (path, mtime, size), and every value is a pure function of that file, so
+    clearing costs a re-parse and never a wrong answer.
+    """
+    if key in store:
+        return store[key]
+    value = build()
+    if len(store) >= PERFORMANCE_CACHE_MAX:
+        store.clear()
+    store[key] = value
+    return value
+
+
 def usable_run_id(job) -> bool:
     """Whether a record's id can address a run directory at all.
 
@@ -95,13 +110,8 @@ def performance_ns_per_day(run_dir):
         except OSError:
             continue
         key = (str(path.resolve()), stat.st_mtime_ns, stat.st_size)
-        if key in PERFORMANCE_CACHE:
-            found = PERFORMANCE_CACHE[key]
-        else:
-            found = max((float(match) for match in PERFORMANCE.findall(tail(path))), default=None)
-            if len(PERFORMANCE_CACHE) >= PERFORMANCE_CACHE_MAX:
-                PERFORMANCE_CACHE.clear()
-            PERFORMANCE_CACHE[key] = found
+        found = _bounded(PERFORMANCE_CACHE, key,
+                         lambda: max((float(match) for match in PERFORMANCE.findall(tail(path))), default=None))
         if found is not None and (best is None or found > best):
             best = found
     return best
@@ -303,13 +313,7 @@ def _tail_eta(path) -> dict:
     except OSError:
         return {}
     key = (str(path.resolve()), stat.st_mtime_ns, stat.st_size)
-    if key in ETA_CACHE:
-        return ETA_CACHE[key]
-    found = parse_gromacs_eta(tail(path))
-    if len(ETA_CACHE) >= PERFORMANCE_CACHE_MAX:
-        ETA_CACHE.clear()
-    ETA_CACHE[key] = found
-    return found
+    return _bounded(ETA_CACHE, key, lambda: parse_gromacs_eta(tail(path)))
 
 
 def stage_directory(run_dir, stage_dir):
@@ -411,13 +415,7 @@ def detail_revision(manifest, run_dir) -> str:
     except OSError:
         return _manifest_digest(manifest)
     key = (str(path.resolve()), stat.st_mtime_ns, stat.st_size, manifest.get('run_type'))
-    if key in DETAIL_CACHE:
-        return DETAIL_CACHE[key]
-    digest = _manifest_digest(manifest)
-    if len(DETAIL_CACHE) >= PERFORMANCE_CACHE_MAX:
-        DETAIL_CACHE.clear()
-    DETAIL_CACHE[key] = digest
-    return digest
+    return _bounded(DETAIL_CACHE, key, lambda: _manifest_digest(manifest))
 
 
 def _manifest_digest(manifest) -> str:

@@ -623,14 +623,13 @@ def _belt_half_height(settings):
     """The belt's half-height the placement reads, from the run's own spellings.
 
     `belt_vertical_spread_nm` is the band's total height (4 nm is +/-2 nm), `belt_vertical_half_nm` is the retired
-    half-height and `belt_vertical_spread` the oldest multiple of the detergent length. The total wins when stated,
-    so a new run's number is honoured; an old payload keeps the band it was placed with. `None` means no half-height
-    is stated at all, which the placement reads as the oldest multiple.
+    half-height and `belt_vertical_spread` the oldest multiple of the detergent length. The adapter's one rule picks:
+    the total wins when stated, then the retired half-height, and a stated multiple stays `None`, which the placement
+    reads as that multiple. `prepare` has already filled the default total for a run that states no spelling.
     """
-    total = settings.get('belt_vertical_spread_nm')
-    if total is not None:
-        return float(total) / 2.0
-    return settings.get('belt_vertical_half_nm')
+    return pdc.band_half_height(settings.get('belt_vertical_spread_nm'),
+                                settings.get('belt_vertical_half_nm'),
+                                settings.get('belt_vertical_spread'))
 
 
 def build(stage: Path) -> int:

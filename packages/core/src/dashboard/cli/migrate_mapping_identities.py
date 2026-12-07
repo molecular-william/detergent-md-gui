@@ -28,12 +28,10 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
-import tempfile
-from contextlib import contextmanager
 from pathlib import Path
 
 from dashboard import files, paths, run_names
+from dashboard.cli._workspace import _busy, _job_rows, _selected
 from dashboard.models.bonded import parameterization
 from dashboard.models.mappings import identity
 from dashboard.models.molecules import aa as aa_molecules
@@ -47,41 +45,13 @@ MANIFEST = 'manifest.json'
 #: with `mapping_candidate`, so the shape -- a document carrying `molecule_snapshot` -- is what selects one.
 SNAPSHOTS = ('mapping_snapshot', 'mapping_candidate', 'mapping')
 
-#: A status that means a run or an analysis is working. The database is the record of both.
-BUSY = ('queued', 'running', 'cancelling')
-
 
 class Refusal(ValueError):
     """One record cannot be rewritten without losing what it says; it is reported and left alone."""
 
 
-@contextmanager
-def _selected(root=None, project_root=None):
-    """Read and write one workspace's store, named or the live one."""
-    base = Path(project_root) if project_root is not None else paths.current().project_root
-    workspace = Path(root) if root is not None else Path(paths.current().workspace)
-    with paths.use(paths.Paths(project_root=base, workspace=workspace)):
-        yield Path(workspace)
-
-
 def _read_json(path):
     return json.loads(Path(path).read_text())
-
-
-def _atomic_text(path, text):
-    """Replace a file with exactly these bytes, through a temporary file in its own directory."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, name = tempfile.mkstemp(prefix='.' + path.name, suffix='.tmp', dir=path.parent)
-    try:
-        with os.fdopen(fd, 'w') as stream:
-            stream.write(text)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(name, path)
-    finally:
-        if os.path.exists(name):
-            os.unlink(name)
 
 
 # ---------------------------------------------------------------------------
@@ -102,29 +72,6 @@ def _load_records(workspace):
 
 def _save_records(workspace, records):
     files.atomic_json(_records_path(workspace), records)
-
-
-def _job_rows(workspace):
-    """Every job row's stored text, data and revision, or none when the workspace has no database."""
-    database = Path(workspace) / 'jobs.sqlite3'
-    if not database.is_file():
-        return []
-    store = Store(database)
-    with store.connection() as db:
-        return [{'text': row[0], 'data': json.loads(row[0]), 'revision': row[1]}
-                for row in db.execute('SELECT data, revision FROM jobs ORDER BY rowid')]
-
-
-def _busy(workspace):
-    busy = []
-    for row in _job_rows(workspace):
-        job = row['data']
-        if job.get('status') in BUSY:
-            busy.append(str(job.get('id')))
-        for task in job.get('analyses') or []:
-            if isinstance(task, dict) and task.get('status') in BUSY:
-                busy.append(f'{job.get("id")}/{task.get("id")}')
-    return [name for name in busy if name]
 
 
 # ---------------------------------------------------------------------------
@@ -432,7 +379,7 @@ def plan(root=None, *, project_root=None):
         by_slug = _drafts_by_slug(drafts)
         records = _plan_records(workspace, by_slug)
         jobs, manifests = _plan_stamped(workspace, by_slug, _drafts_by_file(drafts), project)
-        return {'workspace': str(workspace), 'project_root': str(project), 'busy': _busy(workspace),
+        return {'workspace': str(workspace), 'project_root': str(project), 'busy': _busy(workspace, stringify=True),
                 'drafts': drafts, 'records': records, 'jobs': jobs, 'manifests': manifests}
 
 
@@ -574,7 +521,7 @@ def _verify(workspace, entries):
 def rollback(root=None, *, project_root=None):
     """Restore every document and job row the ledger recorded."""
     with _selected(root, project_root) as workspace:
-        busy = _busy(workspace)
+        busy = _busy(workspace, stringify=True)
         if busy:
             raise RuntimeError('a run or analysis is working: ' + ', '.join(busy))
         path = _records_path(workspace)
@@ -583,10 +530,10 @@ def rollback(root=None, *, project_root=None):
         records = _read_json(path)
         restored = {'drafts': [], 'records': [], 'jobs': [], 'manifests': []}
         for name, entry in (records.get('drafts') or {}).items():
-            _atomic_text(Path(workspace) / 'mapping_drafts' / name, entry['text'])
+            files.atomic_text(Path(workspace) / 'mapping_drafts' / name, entry['text'])
             restored['drafts'].append(name)
         for name, entry in (records.get('records') or {}).items():
-            _atomic_text(Path(workspace) / 'parameterizations' / 'records' / f'{name}.json', entry['text'])
+            files.atomic_text(Path(workspace) / 'parameterizations' / 'records' / f'{name}.json', entry['text'])
             restored['records'].append(name)
         database = Path(workspace) / 'jobs.sqlite3'
         if database.is_file():
@@ -597,7 +544,7 @@ def rollback(root=None, *, project_root=None):
                                (entry['text'], entry['revision'], name))
                     restored['jobs'].append(name)
         for name, entry in (records.get('manifests') or {}).items():
-            _atomic_text(Path(workspace) / 'runs' / name / entry.get('path', MANIFEST), entry['text'])
+            files.atomic_text(Path(workspace) / 'runs' / name / entry.get('path', MANIFEST), entry['text'])
             restored['manifests'].append(name)
         records['rolled_back_at'] = files.now_iso()
         _save_records(workspace, records)

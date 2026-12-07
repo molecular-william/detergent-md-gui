@@ -30,7 +30,6 @@ import json
 import os
 import re
 import sqlite3
-import tempfile
 from pathlib import Path
 
 from dashboard import files, paths, run_names
@@ -213,22 +212,6 @@ def _text_rewritten(text, *, kind, manifest, old, new, own=False):
     return json.dumps(document, indent=2)
 
 
-def _atomic_text(path, text):
-    """Replace a file with exactly these bytes, through a temporary file in its own directory."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, name = tempfile.mkstemp(prefix='.' + path.name, suffix='.tmp', dir=path.parent)
-    try:
-        with os.fdopen(descriptor, 'w') as stream:
-            stream.write(text)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(name, path)
-    finally:
-        if os.path.exists(name):
-            os.unlink(name)
-
-
 def _snapshot(owner, relative, kind, manifest, text):
     return {'owner': owner, 'path': Path(relative).as_posix(), 'kind': kind, 'manifest': manifest, 'text': text}
 
@@ -386,7 +369,7 @@ def _apply_one(workspace, entry, ledger):
         text = _text_rewritten(snapshot['text'], kind=snapshot['kind'], manifest=snapshot['manifest'],
                                old=old, new=new, own=snapshot['owner'] == old)
         if text != snapshot['text']:
-            _atomic_text(_target_path(workspace, snapshot, current), text)
+            files.atomic_text(_target_path(workspace, snapshot, current), text)
     Store(_database(workspace)).retire(old)
     _save_ledger(workspace, ledger)
 

@@ -20,6 +20,7 @@ import json
 from pathlib import Path
 
 from dashboard import files, paths
+from dashboard.cli._workspace import summary
 from dashboard.store import Store
 
 #: Where the field can appear. `snapshot_hash` is a record's own body digest; the other is a copy of one.
@@ -141,13 +142,6 @@ def apply(entries, root=None):
             files.atomic_json(path, record)
         written.append(entry)
     return written
-
-
-def summary(entries):
-    counts = {}
-    for entry in entries:
-        counts[entry['status']] = counts.get(entry['status'], 0) + 1
-    return counts
 
 
 def main():

@@ -30,7 +30,6 @@ from dashboard.execution.rename import (
     LEDGER,
     RUNS,
     _apply_one,
-    _atomic_text,
     _busy,
     _database,
     _ledger_path,
@@ -157,7 +156,7 @@ def rollback(root=None):
             raise RuntimeError(f'neither runs/{entry["old"]} nor runs/{entry["new"]} exists')
     for entry in reversed(ledger['runs']):
         for snapshot in entry['files']:
-            _atomic_text(_target_path(workspace, snapshot, {}), snapshot['text'])
+            files.atomic_text(_target_path(workspace, snapshot, {}), snapshot['text'])
             restored['files'] += 1
     store = Store(_database(workspace))
     with store.connection() as database:

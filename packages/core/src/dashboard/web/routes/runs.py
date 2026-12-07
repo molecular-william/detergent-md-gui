@@ -492,19 +492,25 @@ def figures_api(jid):
     return jsonify(artifacts=figures, superseded=superseded)
 
 
+def _symlink_under(run_dir, candidate) -> bool:
+    """Whether `candidate`, or a parent of it inside the run, is a symlink."""
+    run_dir = Path(run_dir).resolve()
+    return any(part.is_symlink() for part in (candidate, *candidate.parents) if part.is_relative_to(run_dir))
+
+
 def structure_target(run_dir, relative: str) -> Path:
     """The file a run-relative path names, or a refusal that says which.
 
     A path is relative to the run directory and to nothing else, so a path that resolves outside it -- through
     `..`, or through a symlink anywhere along the way -- is a 404 rather than a way to read the filesystem. The
-    guard is the artifact route's own (`artifact_file`), written out here rather than shared because the two answer
-    differently: that one serves any file, this one refuses anything that is not a `.gro`.
+    guard is shared with the artifact route (`_symlink_under`); the two answer differently: that one serves any
+    file, this one refuses anything that is not a `.gro`.
     """
     run_dir = Path(run_dir).resolve()
     if not relative:
         abort(400, 'path is required: the run-relative .gro this route serves')
     candidate = run_dir / relative
-    if any(part.is_symlink() for part in (candidate, *candidate.parents) if part.is_relative_to(run_dir)):
+    if _symlink_under(run_dir, candidate):
         abort(404, f'{relative} is not a file in this run')
     path = candidate.resolve()
     if run_dir not in path.parents or not path.is_file():
@@ -630,7 +636,7 @@ def artifact_file(jid, relative):
     c = coordinator()
     run_dir = c.run_path(c.lookup(jid)).resolve()
     candidate = run_dir/relative
-    if any(part.is_symlink() for part in (candidate,*candidate.parents) if part.is_relative_to(run_dir)): abort(404, 'Symlink artifacts are excluded')
+    if _symlink_under(run_dir, candidate): abort(404, 'Symlink artifacts are excluded')
     path = candidate.resolve()
     if run_dir not in path.parents or not path.is_file():
         abort(404, 'Unknown artifact')
@@ -650,7 +656,7 @@ def _relative_inside(root: Path, path: Path) -> Path | None:
         relative = resolved.relative_to(root.resolve())
     except (OSError, ValueError):
         return None
-    if any(part.is_symlink() for part in (resolved, *resolved.parents) if part.is_relative_to(root.resolve())):
+    if _symlink_under(root, resolved):
         return None
     return relative
 

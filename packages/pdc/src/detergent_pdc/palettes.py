@@ -47,8 +47,3 @@ PALETTES = {
 def book():
     """The response's `palettes` object: the detergent book first, then every named preset."""
     return {'detergent': {**DETERGENT_COLOURS, 'other': OTHER}, **PALETTES}
-
-
-def colour(name):
-    """The detergent's colour, or the neutral one for a name the book does not hold."""
-    return DETERGENT_COLOURS.get(str(name or '').strip(), OTHER)

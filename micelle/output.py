@@ -1,4 +1,3 @@
-import json
 from pathlib import Path
 
 
@@ -22,4 +21,3 @@ def write_gro(path, atoms, title='Micelle', box=None):
   v1,v2,v3=b
   values=[v1[0],v2[1],v3[2],v1[1],v1[2],v2[0],v2[2],v3[0],v3[1]]
  lines.append(''.join(f'{float(x):10.5f}' for x in values));path.write_text('\n'.join(lines)+'\n');return path
-def write_manifest(path,data): Path(path).write_text(json.dumps(data,indent=2,default=str))
