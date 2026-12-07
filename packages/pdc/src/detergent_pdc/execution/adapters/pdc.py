@@ -1872,13 +1872,13 @@ def generated_label(molecule, settings=None, *, protein=None) -> str:
     """A run's name from the choices that describe it, so a panel field can be filled rather than guessed.
 
     `[detergent]_micelle_[count]_[conformation]_[time]` for an empty micelle and
-    `[detergent]_[protein stem]_[count]_[conformation]_[time]` with a protein. The settings are read through the
+    `[detergent]_[protein stem]_[count]_[conformation]_[time]` with a protein; a **seed** ends in `_seed` instead of a
+    time, because its length is the seed duration and the extension never runs. The settings are read through the
     adapter's own normalizer, so the panel's spellings (`pdc_assessment_ns`) mean what they mean everywhere else;
     a payload the normalizer cannot accept falls back to the defaults merged with what was supplied, because a label
     is a convenience and must not refuse a build the real settings reader might still accept. The conformation is
     `libconf` whenever the run draws from a library and `1conf` otherwise, and the time is the total CG sampling
-    (assessment plus extension) -- or a seed's own `seed_ns`, or a replica's `replica_ns`, because neither runs the
-    extension that duration would include. The result is capped at 160 characters.
+    (assessment plus extension) or a replica's `replica_ns`. The result is capped at 160 characters.
     """
     supplied = settings if isinstance(settings, dict) else {}
     try:
@@ -1888,15 +1888,15 @@ def generated_label(molecule, settings=None, *, protein=None) -> str:
     detergent = re.sub(r'[\s/]+', '_', str(molecule)).strip('_') or 'detergent'
     count = int(float(numbers.get('aggregation_number', DEFAULTS['aggregation_number'])))
     conformation = 'libconf' if numbers.get('conformation_library') else '1conf'
+    middle = re.sub(r'[\s/]+', '_', Path(str(protein)).stem).strip('_') if protein else 'micelle'
     if numbers.get(PROTOCOL_ROLE) == SEED_ROLE:
-        # A seed is its production leg and nothing else: naming the extension would label it longer than it runs.
-        total_ns = float(numbers.get('seed_ns', SEED_NS_DEFAULT))
-    elif numbers.get(PROTOCOL_ROLE) == REPLICA_ROLE:
+        # A seed is named by what it is, not by its length: the family's starting state is `_seed`.
+        return '_'.join([detergent, middle, str(count), conformation, 'seed'])[:160]
+    if numbers.get(PROTOCOL_ROLE) == REPLICA_ROLE:
         total_ns = float(numbers.get('replica_ns', REPLICA_NS_DEFAULT))
     else:
         total_ns = (float(numbers.get('assessment_ns', DEFAULTS['assessment_ns']))
                     + float(numbers.get('extension_ns', DEFAULTS['extension_ns'])))
-    middle = re.sub(r'[\s/]+', '_', Path(str(protein)).stem).strip('_') if protein else 'micelle'
     return '_'.join([detergent, middle, str(count), conformation, _sampling_text(total_ns)])[:160]
 
 

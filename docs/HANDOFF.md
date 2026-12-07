@@ -10,6 +10,14 @@ state, what is next, what is open, and the measurements and incidents a reader h
 
 ## Current state (2026-12-07)
 
+- **Seed labels name the role (2026-12-07).** A seed run's suggested name is now
+  `[detergent]_[protein|micelle]_[count]_[libconf|1conf]_seed` (e.g. `DDM_2ydo_192_libconf_seed`), not the seed's
+  duration: the length is not what names the family's starting state. Both the panel's suggestion and the server's
+  `generated_label` fallback (used when nobody typed a label) changed; switching back to a single run restores the
+  `[time]` token. Checks: adapter unit **21 passed**; seed/replica and new-run browser **59 passed**. The panel's
+  suggestion is static and live on refresh; the server fallback needs the next dashboard restart, which waits for the
+  active pdc runs.
+
 - **Seed mode fixes the production lengths and steps (2026-12-07).** Selecting **Seed run** in the pdc New run
   panel now disables the assessment and extension durations (`pdc_assessment_ns`, `pdc_extension_ns`), their Default
   buttons and the two derived `.pdc-steps` boxes; the minimisation, NVT and NPT steps stay editable. A note under the

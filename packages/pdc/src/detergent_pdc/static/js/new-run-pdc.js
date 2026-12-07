@@ -172,7 +172,8 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
   // The run label ------------------------------------------------------------------------------------------------
   //
   // A suggestion, not a stored value: the engine's `new-run.js` writes its own tokens until the reader types, and
-  // this panel names what it built instead -- `[detergent]_[micelle|pdb]_[count]_[conformation]_[time]`.
+  // this panel names what it built instead -- `[detergent]_[micelle|pdb]_[count]_[conformation]_[time]`,
+  // and a seed replaces the time with `seed`.
   // `labelEdited` is the one fact that decides both, and it starts true only when a stored label proves the reader
   // once wrote one. An untouched label is never stored, so the next mount suggests from that mount's inputs.
   let labelEdited = saved().label !== undefined;
@@ -205,8 +206,10 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
     const detergentName = String(field('molecule_id').value || '').trim();
     const count = String(field('aggregation_number').value || catalogue?.defaults?.aggregation_number || '').trim();
     if (!detergentName || !count) return '';
+    // A seed is named by what it is, not by its length: the family's starting state ends in `_seed`.
+    const tail = protocolMode() === 'seed' ? 'seed' : labelTime();
     return [detergentName, preparing() ? labelProtein() : 'micelle', count,
-            shapeSpec() ? 'libconf' : '1conf', labelTime()].filter(part => part !== '').join('_');
+            shapeSpec() ? 'libconf' : '1conf', tail].filter(part => part !== '').join('_');
   }
   // Emptied by hand, the label stays empty: the server generates the fallback for a run with no label, and a
   // suggestion written over the reader's empty field would be a value they did not choose.

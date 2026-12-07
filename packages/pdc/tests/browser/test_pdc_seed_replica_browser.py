@@ -145,6 +145,7 @@ def test_a_seed_disables_the_lengths_and_steps_it_sets_for_itself(dashboard, liv
     open_panel(page, live_page.base_url)
 
     choose_mode(page, 'Seed run')
+    expect(page.locator('[name=label]')).to_have_value('DDM_micelle_192_1conf_seed')
     for selector in ('[name=pdc_assessment_ns]', '[name=pdc_extension_ns]',
                      '.pdc-steps[data-stage=assessment]', '.pdc-steps[data-stage=extension]'):
         expect(page.locator(selector).first).to_be_disabled()
@@ -158,6 +159,7 @@ def test_a_seed_disables_the_lengths_and_steps_it_sets_for_itself(dashboard, liv
     expect(page.locator('.new-pdc-seed-fixed')).to_contain_text('extension never runs')
 
     choose_mode(page, 'Single production run')
+    expect(page.locator('[name=label]')).to_have_value('DDM_micelle_192_1conf_1us')
     expect(page.locator('[name=pdc_assessment_ns]')).to_be_enabled()
     expect(page.locator('[name=pdc_extension_ns]')).to_be_enabled()
     expect(page.locator('.pdc-steps[data-stage=assessment]').first).to_be_enabled()

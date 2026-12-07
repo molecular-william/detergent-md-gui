@@ -148,6 +148,12 @@ def test_the_generated_label_names_the_choices_it_was_built_from():
                                        'extension_ns': 900}) == 'DDM_micelle_192_1conf_1.5us'
     assert pdc.generated_label('OG', {'aggregation_number': 80, 'pdc_assessment_ns': 201,
                                       'extension_ns': 1}) == 'OG_micelle_80_1conf_202ns'
+    # A seed names its role instead of a length: the seed's own duration is the production leg, not a label token.
+    assert pdc.generated_label('DDM', {'aggregation_number': 192, 'pdc_protocol': 'seed', 'pdc_seed_ns': 10}) \
+        == 'DDM_micelle_192_1conf_seed'
+    assert pdc.generated_label('DDM', {'aggregation_number': 192, 'pdc_protocol': 'seed',
+                                       'conformation_library': library},
+                               protein='molecules/DDM/4iar.pdb') == 'DDM_4iar_192_libconf_seed'
 
 
 def test_gpu_sharing_is_advertised_and_normalised_as_a_choice():
