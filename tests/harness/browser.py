@@ -181,7 +181,7 @@ def serve_pdc_new_run(page, *, catalogue=None, models=None):
     )
 
 
-def open_pdc_new_run(page, base_url, *, protein=None, chains=False):
+def open_pdc_new_run(page, base_url, *, protein=None, chains=False, open_advanced=True):
     """The protein-detergent *New run* panel, mounted with the lists its own claims need.
 
     Seven files opened this panel with the same four lines and one real difference -- whether they go on to choose a
@@ -191,6 +191,12 @@ def open_pdc_new_run(page, base_url, *, protein=None, chains=False):
     """
     def ready(page):
         page.wait_for_function("() => document.querySelectorAll('#new-detergent option').length > 1", timeout=30000)
+        if open_advanced:
+            summary = page.locator('details.new-pdc-advanced > summary').first
+            if summary.count():
+                summary.click()
+                page.wait_for_function(
+                    "() => document.querySelector('details.new-pdc-advanced')?.open === true", timeout=30000)
         if protein is None:
             return
         page.wait_for_function("() => document.querySelectorAll('#new-protein option').length > 1", timeout=30000)

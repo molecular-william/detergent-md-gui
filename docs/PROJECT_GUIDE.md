@@ -615,12 +615,15 @@ the `mapping` it has selected, so a molecule holding drafts that disagree about 
 model the run will build from; with no mapping named, every saved mapping must agree. The panel's row is *Apolar
 area one detergent covers*. Structural import lands the file in the workspace's `proteins/` with a sidecar.
 
-Its **Stage settings** are one `fieldset.run-settings` with four editors — minimisation, NVT, NPT and one
-**CG production** editor for the assessment and extension legs — and, below them, five sections that used to be a
-folded *Other run options* block: output cadence, neighbour search and cutoffs, salt/seed/box, back-map and
-execution. Every editor starts collapsed, and the facts line in its summary still states what it holds. Every grid is
-three controls across at desktop width, two below 1100 px and one on a phone; **Detergent belt and sampling** is one
-three-column grid holding the placement style, the count and the six belt numbers (gap, minimum body-bead
+Its **Stage settings** are one `fieldset.run-settings` inside the closed **Advanced settings** details, with four
+editors — minimisation, NVT, NPT and one **CG production** editor for the assessment and extension legs — and, below
+them, five sections that used to be a folded *Other run options* block: output cadence, neighbour search and
+cutoffs, salt/seed/box, back-map and execution. Every editor starts collapsed, and the facts line in its summary still
+states what it holds. The panel leads with **What to launch** (single, seed or replicas), groups the detergent,
+protein, placement style and detergent shape under **System**, and puts the run name under the preview in the right
+rail. Every grid is three controls across at desktop width, two below 1100 px and one on a phone; **Detergent belt
+and sampling** is one three-column grid holding the count (the placement style is the System row) and the six belt
+numbers (gap, minimum body-bead
 distance, axial window, vertical spread, vertical offset and the outlier distance), whose labels carry only their
 unit (`nm`) with the explanation in the setting's info button (`setting_help.HELP`). A dynamics
 editor opens with **Duration · Timestep · Steps**: the count carries no `name` (it is derived, never posted) and

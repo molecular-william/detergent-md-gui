@@ -5,61 +5,14 @@
      show a control that applies to someone else's pipeline. #}
   <form id="run-form" class="new-run-layout new-pdc-form">
     <div class="new-run-inputs">
-    <section class="card new-pdc-detergent-card" aria-labelledby="new-detergent-title">
-      <span class="eyebrow">DETERGENT</span><h3 id="new-detergent-title">Choose a detergent</h3>
-      <p class="hint">Detergents only, filtered by the registry in <code>detergents.json</code>: a molecule that registry does not name cannot be chosen here, because the belt is built from the detergent's own beads.</p>
-      <div class="new-pdc-pair new-pdc-detergent-pair">
-        <label>Detergent<select name="molecule_id" id="new-detergent" required aria-describedby="new-detergent-detail"><option value="">Loading detergents…</option></select></label>
-        <label>Detergent template<select name="template" id="new-template" required aria-describedby="new-template-limitation"><option value="">Loading templates…</option></select></label>
-      </div>
-      <p id="new-detergent-detail" class="hint new-pdc-detergent" role="status">Reading the detergent registry…</p>
-      <p id="new-template-limitation" class="hint new-pdc-limitation"></p>
-      <label>Model<select name="mapping_candidate" id="new-mapping"><option value="">Select a saved model</option></select></label>
-    </section>
-    <section class="card new-pdc-protein-card" aria-labelledby="new-protein-title">
-      <span class="eyebrow">MEMBRANE PROTEIN</span><h3 id="new-protein-title">Choose or download a structure</h3>
-      <div class="new-pdc-pair new-pdc-protein-pair">
-        <label>Protein<select name="protein" id="new-protein"><option value="">No protein · empty micelle</option></select></label>
-        {# One row: the OPM id, its button, then a tick per chain the entry declares. The build, the estimate and the
-           back-map all read that selection, so the ticks sit beside the control that brings a structure in. #}
-        <div class="new-pdc-download">
-          <label class="new-pdc-opm" for="new-protein-id">Download from OPM</label>
-          <div class="new-pdc-opm-row">
-            <input name="pdbid" id="new-protein-id" type="text" maxlength="4" placeholder="1qj8" autocomplete="off" spellcheck="false" aria-describedby="new-import-status">
-            <button type="button" class="secondary new-pdc-import-button" id="new-import">Download</button>
-            <div class="new-pdc-subunits" role="group" aria-label="Subunits" hidden>
-              <span class="new-pdc-subunits-label" aria-hidden="true">Subunits</span>
-              <div class="new-pdc-chain-list"></div>
-            </div>
-          </div>
-        </div>
-      </div>
-      {# The chosen protein's own size and the box the build starts from, both measured by the extent route from the
-         structure's coordinates. Class hooks rather than ids, like the lines around them: the single-molecule page
-         renders no pdc panel and `test_dom_ids` requires every id a module names to be there too. Hidden for an
-         empty micelle. #}
-      <p class="hint new-pdc-protein-size" role="status" hidden></p>
-      <p class="hint new-pdc-box-estimate" role="status" hidden></p>
-      <p id="new-import-status" class="hint new-pdc-import-status" role="status"></p>
-      <p id="new-subunits-note" class="hint new-pdc-subunits-note" role="status"></p>
-      {# The plan's step 1, and the control the refusal this panel shows is answered by: a structure whose deposited
-         file is missing side-chain atoms coarse-grains into beads with no position, and the placement refuses the
-         whole build for it. A class hook rather than an id, because the single-molecule page renders no pdc
-         fieldset and `test_dom_ids.py` requires every id a module names to be on both. #}
-      <p class="hint new-pdc-prepare-note" role="status"><strong>Prepare the protein (PDB2PQR): always on.</strong>
-        pdb2pqr rebuilds the residues the deposited file left incomplete and adds the hydrogens its protonation states
-        need, and the prepared structure is what martinize2 reads. Measured on 4iar: 104 heavy atoms across 25 residues in
-        1.5 s. When pdb2pqr is not resolvable the step records <code>skipped</code> and the structure is coarse-grained as
-        deposited, rather than failing the run.</p>
-    </section>
     {# What this launch produces. A seed is today's chain stopped after a short unrestrained production leg; a replica
        family starts from one completed seed and copies its state, so the detergent, protein and build settings above
-       are hidden rather than posted. The mode is the shape card's own segmented radio group (browser keyboard and
+       are hidden rather than posted; the protocol card now sits above them. The mode is the protocol card's own segmented radio group (browser keyboard and
        screen-reader behaviour for free); every hook is a class, because `test_dom_ids.py` renders only `/` and a
        pdc-only id must not appear in a module's selector. The two switches the plan leaves editable (removal and
        back-map) are the fieldset's, not copies: a duplicated name would post twice. #}
     <section class="card new-pdc-protocol" aria-label="Replica protocol">
-      <span class="eyebrow">REPLICA PROTOCOL</span>
+      <span class="eyebrow">1 · WHAT TO LAUNCH</span>
       <h3 class="new-option-title">What should this launch produce?</h3>
       <div class="segmented new-pdc-mode" role="radiogroup" aria-label="Replica protocol">
         <label class="seg"><input type="radio" name="pdc_protocol_mode" value="single" checked><span>Single production run</span></label>
@@ -109,16 +62,101 @@
         <p class="hint new-pdc-family-cost">Choose a seed, a count and a length to size the family.</p>
       </div>
     </section>
+    <p class="new-pdc-step new-pdc-system-step"><b>2</b> System</p>
+    <section class="card new-pdc-detergent-card" aria-labelledby="new-detergent-title">
+      <span class="eyebrow">DETERGENT</span><h3 id="new-detergent-title">Choose a detergent</h3>
+      <p class="hint">Detergents only, filtered by the registry in <code>detergents.json</code>: a molecule that registry does not name cannot be chosen here, because the belt is built from the detergent's own beads.</p>
+      <div class="new-pdc-pair new-pdc-detergent-pair">
+        <label>Detergent<select name="molecule_id" id="new-detergent" required aria-describedby="new-detergent-detail"><option value="">Loading detergents…</option></select></label>
+        <label>Detergent template<select name="template" id="new-template" required aria-describedby="new-template-limitation"><option value="">Loading templates…</option></select></label>
+      </div>
+      <p id="new-detergent-detail" class="hint new-pdc-detergent" role="status">Reading the detergent registry…</p>
+      <p id="new-template-limitation" class="hint new-pdc-limitation"></p>
+      <label>Model<select name="mapping_candidate" id="new-mapping"><option value="">Select a saved model</option></select></label>
+    </section>
+    <section class="card new-pdc-protein-card" aria-labelledby="new-protein-title">
+      <span class="eyebrow">MEMBRANE PROTEIN</span><h3 id="new-protein-title">Choose or download a structure</h3>
+      <div class="new-pdc-pair new-pdc-protein-pair">
+        <label>Protein<select name="protein" id="new-protein"><option value="">No protein · empty micelle</option></select></label>
+        {# One row: the OPM id, its button, then a tick per chain the entry declares. The build, the estimate and the
+           back-map all read that selection, so the ticks sit beside the control that brings a structure in. #}
+        <div class="new-pdc-download">
+          <label class="new-pdc-opm" for="new-protein-id">Download from OPM</label>
+          <div class="new-pdc-opm-row">
+            <input name="pdbid" id="new-protein-id" type="text" maxlength="4" placeholder="1qj8" autocomplete="off" spellcheck="false" aria-describedby="new-import-status">
+            <button type="button" class="secondary new-pdc-import-button" id="new-import">Download</button>
+            <div class="new-pdc-subunits" role="group" aria-label="Subunits" hidden>
+              <span class="new-pdc-subunits-label" aria-hidden="true">Subunits</span>
+              <div class="new-pdc-chain-list"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      {# The chosen protein's own size and the box the build starts from, both measured by the extent route from the
+         structure's coordinates. Class hooks rather than ids, like the lines around them: the single-molecule page
+         renders no pdc panel and `test_dom_ids` requires every id a module names to be there too. Hidden for an
+         empty micelle. #}
+      <p class="hint new-pdc-protein-size" role="status" hidden></p>
+      <p class="hint new-pdc-box-estimate" role="status" hidden></p>
+      <p id="new-import-status" class="hint new-pdc-import-status" role="status"></p>
+      <p id="new-subunits-note" class="hint new-pdc-subunits-note" role="status"></p>
+      {# The plan's step 1, and the control the refusal this panel shows is answered by: a structure whose deposited
+         file is missing side-chain atoms coarse-grains into beads with no position, and the placement refuses the
+         whole build for it. A class hook rather than an id, because the single-molecule page renders no pdc
+         fieldset and `test_dom_ids.py` requires every id a module names to be on both. #}
+      <p class="hint new-pdc-prepare-note" role="status"><strong>Prepare the protein (PDB2PQR): always on.</strong>
+        pdb2pqr rebuilds the residues the deposited file left incomplete and adds the hydrogens its protonation states
+        need, and the prepared structure is what martinize2 reads. Measured on 4iar: 104 heavy atoms across 25 residues in
+        1.5 s. When pdb2pqr is not resolvable the step records <code>skipped</code> and the structure is coarse-grained as
+        deposited, rather than failing the run.</p>
+    </section>
+    <div class="new-pdc-system-row new-pdc-placement">
+      <label>Initialisation style<select name="pdc_placement_mode" id="new-placement"><option value="lattice">Pre-assembled micelle · CHARMM-GUI</option><option value="self-assembly">Self-assembly · MemProtMD</option></select></label>
+    </div>
+    {# The detergent shape: how the build gets the conformations it stamps. `single` is today's build (one rigid
+       template molecule); `build` selects micelle-only runs the server lists; `stored` selects a library already in
+       this workspace. The card owns no science -- both lists, and the spec the adapter validates, are the server's --
+       and it shows only the chosen mode's body, with no prose per option. #}
+    <section class="card new-pdc-shape" aria-labelledby="new-shape-title">
+      <h3 class="sr-only" id="new-shape-title">Detergent shape</h3>
+      <div class="shape-head">
+        <span class="eyebrow">DETERGENT SHAPE <span class="new-tag">new</span></span>
+        <div class="segmented" role="radiogroup" aria-label="Detergent shape source">
+          <label class="seg"><input type="radio" name="shape_source" value="single" checked><span>One conformation</span></label>
+          <label class="seg"><input type="radio" name="shape_source" value="build"><span>Build from runs</span></label>
+          <label class="seg"><input type="radio" name="shape_source" value="stored"><span>Stored library</span></label>
+        </div>
+      </div>
+      <div class="shape-body" data-shape-body="single"></div>
+      <div class="shape-body" data-shape-body="build" hidden>
+        <div class="eligible-runs" role="group" aria-label="Micelle-only runs"></div>
+        <div class="build-foot">
+          <label class="foot-field">Size
+            <input name="conformations_size" type="number" min="1" max="5000" step="1" value="2000">
+          </label>
+          <label class="foot-field">Seed
+            <input name="conformations_seed" type="number" step="1" value="0">
+          </label>
+          <span class="hint shape-summary" role="status"></span>
+        </div>
+      </div>
+      <div class="shape-body" data-shape-body="stored" hidden>
+        <div class="stored-libraries" role="radiogroup" aria-label="Stored libraries"></div>
+        <p class="hint shape-stored-status" role="status"></p>
+      </div>
+    </section>
     {# The five stages, in the layout the validation panel already uses: a native <details> per stage, a facts line in
        the summary so a closed editor still says what it holds, and that stage's own numbers in its body. The
        durations and the minimisation knobs used to live under Other run options and in two pairs beside the belt; a
        stage's numbers belong where the stage is. Every input keeps the name `adapters/pdc.py` advertises.
        `new-pdc-stage-facts` is a class rather than an id because the id contract forbids naming a pdc-only id in a
        selector (test_dom_ids); each carries `data-stage` for the facts writer in new-run-pdc.js. #}
-    <fieldset class="run-settings card new-pdc-stages">
+    <details class="card new-pdc-advanced">
+      <summary><span class="new-pdc-step"><b>3</b> Advanced settings</span><span class="hint">Stages · timesteps · belt · cutoffs · salt, seed and box · back-map · execution</span></summary>
+    <fieldset class="run-settings new-pdc-stages">
       <legend>Run and stage settings</legend>
-      {# A preset bar at the top of the settings it applies: Load fills every named control in this fieldset (the run
-         configuration and the starting box included, the run label excepted), Save
+      {# A preset bar at the top of the settings it applies: Load fills every named control it stores (the run
+         configuration, the starting box and the placement mode included, the run label excepted), Save
          stores them under a name, Set as default is what the form applies on mount, and Delete removes one. The ids
          are the engine's own (the validation page renders the same bar), so the id contract holds; this module reads
          its copy through the `preset-*` classes instead, because the engine's own module writes the ids on the
@@ -143,7 +181,6 @@
          belt-only labels carry `data-belt-only` because the group stays on screen for an empty micelle and in
          self-assembly, where the adapter ignores them -- hidden, not disabled, so the values still post. #}
       <div class="new-pdc-belt-grid">
-        <label>Initialisation style<select name="pdc_placement_mode" id="new-placement"><option value="lattice">Pre-assembled micelle · CHARMM-GUI</option><option value="self-assembly">Self-assembly · MemProtMD</option></select></label>
         <label><span class="new-pdc-count-label" id="new-count-label">Detergents in the belt</span>
           <span class="setting-control">
             <input name="aggregation_number" id="new-count" type="number" min="1" max="1000" step="1">
@@ -235,10 +272,6 @@
       <label class="new-pdc-backmap">Remove out-of-micelle detergents<input name="remove_out_of_micelle" type="checkbox"></label>
       <label class="new-pdc-backmap">Back-map to atomistic (CG2AT2)<input name="backmap" type="checkbox"></label>
       <p class="hint new-pdc-backmap-note" role="status">On: the extended CG state is converted to atomistic with CG2AT2 (<code>-o align</code>). Off: the back-map stage records <code>skipped</code> and the run stops coarse-grained, with no atomistic structure produced.</p>
-      <label>Run label<span class="setting-control">
-        <input name="label" maxlength="160" placeholder="Optional label for this run">
-        <button type="button" class="secondary new-pdc-suggest-label">Suggest</button>
-      </span></label>
       </section>
 
       <section class="new-option-group">
@@ -540,38 +573,7 @@
           run's record so the chosen device can be checked.</p>
       </details>
     </fieldset>
-    {# The detergent shape: how the build gets the conformations it stamps. `single` is today's build (one rigid
-       template molecule); `build` selects micelle-only runs the server lists; `stored` selects a library already in
-       this workspace. The card owns no science -- both lists, and the spec the adapter validates, are the server's --
-       and it shows only the chosen mode's body, with no prose per option. #}
-    <section class="card new-pdc-shape" aria-labelledby="new-shape-title">
-      <h3 class="sr-only" id="new-shape-title">Detergent shape</h3>
-      <div class="shape-head">
-        <span class="eyebrow">DETERGENT SHAPE <span class="new-tag">new</span></span>
-        <div class="segmented" role="radiogroup" aria-label="Detergent shape source">
-          <label class="seg"><input type="radio" name="shape_source" value="single" checked><span>One conformation</span></label>
-          <label class="seg"><input type="radio" name="shape_source" value="build"><span>Build from runs</span></label>
-          <label class="seg"><input type="radio" name="shape_source" value="stored"><span>Stored library</span></label>
-        </div>
-      </div>
-      <div class="shape-body" data-shape-body="single"></div>
-      <div class="shape-body" data-shape-body="build" hidden>
-        <div class="eligible-runs" role="group" aria-label="Micelle-only runs"></div>
-        <div class="build-foot">
-          <label class="foot-field">Size
-            <input name="conformations_size" type="number" min="1" max="5000" step="1" value="2000">
-          </label>
-          <label class="foot-field">Seed
-            <input name="conformations_seed" type="number" step="1" value="0">
-          </label>
-          <span class="hint shape-summary" role="status"></span>
-        </div>
-      </div>
-      <div class="shape-body" data-shape-body="stored" hidden>
-        <div class="stored-libraries" role="radiogroup" aria-label="Stored libraries"></div>
-        <p class="hint shape-stored-status" role="status"></p>
-      </div>
-    </section>
+    </details>
     </div>
     <aside class="new-run-settings">
     {# The system preview: the build's own placement step, derived on demand by `GET /api/pdc/preview/placement`.
@@ -630,6 +632,14 @@
         <dt>Kept</dt><dd class="new-pdc-preview-kept">—</dd>
       </dl>
 
+    </section>
+    <section class="card new-pdc-name">
+      <span class="eyebrow">RUN NAME</span>
+      <label>Run label<span class="setting-control">
+        <input name="label" maxlength="160" placeholder="Optional label for this run">
+        <button type="button" class="secondary new-pdc-suggest-label">Suggest</button>
+      </span></label>
+      <p class="hint">Automatic until you type. A seed ends in <code>_seed</code>.</p>
     </section>
     <section class="card" aria-labelledby="new-workflow-title">
       <span class="eyebrow">WORKFLOW</span><h3 id="new-workflow-title">What this run will do</h3>

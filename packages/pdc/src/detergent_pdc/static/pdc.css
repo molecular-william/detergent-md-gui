@@ -466,3 +466,19 @@
 #run-form .new-pdc-forced b{color:var(--ink)}
 #run-form .new-pdc-velocity-line{font-family:ui-monospace,monospace;font-size:12px}
 @media(max-width:700px){#run-form .new-pdc-protocol .settings-grid{grid-template-columns:1fr}}
+
+/* The compact New run arrangement (2026-12-07): a numbered left column, one collapsed Advanced block, and the run
+   name in the preview rail. The step marks are the same for all three groups. */
+#run-form .new-pdc-step{display:inline-flex;align-items:center;gap:7px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:700;margin:0 0 8px}
+#run-form .new-pdc-step b{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--accent);color:#fff;font-size:11px}
+#run-form .new-pdc-system-step{margin:2px 0 8px}
+#run-form .new-pdc-placement{margin:0 0 16px;padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+#run-form .new-pdc-placement label{margin:0}
+#run-form .new-pdc-placement select{width:100%;max-width:none}
+#run-form .new-pdc-advanced{padding:0;overflow:hidden}
+#run-form .new-pdc-advanced > summary{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;cursor:pointer;list-style:none}
+#run-form .new-pdc-advanced > summary::-webkit-details-marker{display:none}
+#run-form .new-pdc-advanced > summary .new-pdc-step{margin:0}
+#run-form .new-pdc-advanced > summary .hint{flex:1;text-align:right}
+#run-form .new-pdc-advanced[open] > summary{border-bottom:1px solid var(--line)}
+#run-form .new-pdc-advanced > .new-pdc-stages{border:0;margin:0;padding:14px 18px 18px}

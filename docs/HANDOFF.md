@@ -10,6 +10,14 @@ state, what is next, what is open, and the measurements and incidents a reader h
 
 ## Current state (2026-12-07)
 
+- **New run panel: compact arrangement implemented (2026-12-07).** The pdc New run panel now leads with
+  **1 · What to launch**, groups detergent, protein, initialisation style and detergent shape under **2 · System**,
+  and folds the run and stage settings into one closed **3 · Advanced settings** details. The run name moved out of
+  the settings into the right rail under the preview; replicas mode hides System, Advanced and the name because the
+  seed carries them. The preset gathering reads the moved placement mode too. Checks: pdc browser **170 passed**;
+  whole fast tier **3457 passed / 1 xfailed**; the gate's browser tier reported. The layout is static, so it is live
+  on refresh without a restart.
+
 - **New run panel: compact-layout draft (2026-12-07).** `docs/design/drafts/2026-12-07-pdc-new-run-layout.html`
   rearranges the pdc New run panel into three left-column groups (What to launch, System, one collapsed **Advanced
   settings**) with the preview, run name, review and launch buttons in the right rail; the single, seed and replicas

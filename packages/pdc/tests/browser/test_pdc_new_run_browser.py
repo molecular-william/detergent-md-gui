@@ -83,14 +83,14 @@ def control_label(page, name):
     return page.locator('label').filter(has=page.locator(f'[name={name}]')).first
 
 
-def open_panel(page, base_url):
+def open_panel(page, base_url, *, advanced=True):
     # The shape card and the preset bar read routes this lane's server does not serve yet; empty answers keep the
     # form's existing claims independent of those features while still exercising their mount.
     browser.serve_files(page,
                         (re.compile(r'/api/pdc/conformations/runs'), {'runs': []}),
                         (re.compile(r'/api/pdc/conformations/libraries'), {'libraries': []}),
                         (re.compile(r'/api/setting-presets'), {'presets': [], 'default': None}))
-    opened = browser.open_pdc_new_run(page, base_url)
+    opened = browser.open_pdc_new_run(page, base_url, open_advanced=advanced)
     # Mount fills the catalogue defaults, the seed and the device list after the detergent options the helper
     # waits for. A case that reads those controls has to wait for the panel, not for its first fetch.
     page.wait_for_function("() => document.querySelector('#new-run')?.getAttribute('aria-busy') !== 'true'",
@@ -151,8 +151,10 @@ def test_the_panel_asks_for_the_pdc_inputs_and_for_nothing_else(dashboard, live_
     assert page.locator('#run-form fieldset.new-pdc-stages .new-option-group').count() == 7
     fieldset = page.locator('#run-form fieldset.new-pdc-stages')
     for name in ('box_margin_nm', 'initial_z_nm', 'initial_x_nm', 'initial_y_nm',
-                 'aggregation_number', 'pdc_placement_mode', 'remove_out_of_micelle', 'backmap'):
+                 'aggregation_number', 'remove_out_of_micelle', 'backmap'):
         assert fieldset.locator(f'[name={name}]').count() == 1, f'{name} is not in the merged settings card'
+    # The placement mode is a System row now, not one of the settings card's groups.
+    expect(page.locator('.new-pdc-placement [name=pdc_placement_mode]')).to_have_count(1)
     # Matched on the control's own label text, not a page-wide substring: each label now carries the server's
     # explanation in its info tooltip, and those sentences mention the other controls by name.
     for name, start in (('initial_x_nm', 'Initial box x'), ('initial_y_nm', 'Initial box y'),
@@ -183,12 +185,12 @@ def test_the_panel_asks_for_the_pdc_inputs_and_for_nothing_else(dashboard, live_
     assert 'Thermostat and barostat' not in panel_text, 'the shared thermostat group is still offered'
     assert page.locator('[name=snapshot_interval_ns], [name=snapshot_cap]').count() == 0, 'snapshot inputs are retired'
 
-    # The system preview is the top of the right column and the workflow strip is the card under it: the picture the
-    # inputs would build is read first, then what the run will do. (The preview card is the plan's addition; before it
-    # the workflow card was this column's first child, which is what this line used to assert.)
+    # The system preview is the top of the right column, the run name is under it, and the workflow strip follows:
+    # the picture the inputs would build is read first, then the name this run will carry, then what it will do.
     preview = page.locator('.new-run-settings .card').first
     expect(preview).to_contain_text('What these inputs would build')
-    workflow = page.locator('.new-run-settings .card').nth(1)
+    expect(page.locator('.new-run-settings .card').nth(1)).to_contain_text('RUN NAME')
+    workflow = page.locator('.new-run-settings .card').nth(2)
     expect(workflow).to_contain_text('What this run will do')
     expect(workflow.locator('.new-pdc-placed-node text.title')).to_have_text('1 · Build the micelle')
     assert errors == [], errors
@@ -358,9 +360,9 @@ def test_the_groups_are_sections_inside_the_run_and_stage_settings(dashboard, li
     # Seven: the run configuration and the starting box were folded in on 2026-11-24, and joined by the five groups
     # the retired Other run options fold used to hold.
     assert groups.count() == 7, 'the option groups are not sections of the fieldset'
-    # 38 since the empty micelle's radius joined the belt grid on 2026-12-04 (was 37); every other control is the one
-    # the fold carried out.
-    assert page.locator('#run-form .new-option-group [name]').count() == 38, 'a control was lost with the fold'
+    # 36: the empty micelle's radius joined on 2026-12-04 (38), and the placement mode moved to the System row
+    # on 2026-12-07 (37, then 36 in the groups). Every other control is the one the fold carried out.
+    assert page.locator('#run-form .new-option-group [name]').count() == 36, 'a control was lost with the fold'
     for index in range(7):
         group = groups.nth(index)
         expect(group.locator(':scope > h4.new-option-title')).to_be_visible()
@@ -1343,4 +1345,29 @@ def test_a_shaped_cell_hides_the_rectangular_lengths_and_is_a_choice(dashboard, 
     for name in ('initial_x_nm', 'initial_y_nm', 'initial_z_nm'):
         expect(page.locator(f'label:has([name={name}])')).to_be_visible()
     expect(page.locator('.new-pdc-box-shape-note')).to_be_hidden()
+    assert errors == [], errors
+
+
+def test_the_panel_opens_with_the_launch_choice_first_and_the_physics_collapsed(dashboard, live_page):
+    """The compact arrangement: launch, then system, then one closed Advanced block; the name lives in the rail."""
+    page, errors = live_page
+    open_panel(page, live_page.base_url, advanced=False)
+
+    cards = page.locator('.new-run-inputs > .card')
+    expect(cards.nth(0)).to_have_class(re.compile(r'new-pdc-protocol'))
+    expect(cards.nth(1)).to_have_class(re.compile(r'new-pdc-detergent-card'))
+    expect(cards.nth(2)).to_have_class(re.compile(r'new-pdc-protein-card'))
+    expect(cards.nth(3)).to_have_class(re.compile(r'new-pdc-shape'))
+    expect(cards.nth(4)).to_have_class(re.compile(r'new-pdc-advanced'))
+    expect(page.locator('.new-pdc-system-step')).to_be_visible()
+    expect(page.locator('.new-run-settings .new-pdc-name [name=label]')).to_be_visible()
+    expect(page.locator('.new-run-settings .new-pdc-preview')).to_be_visible()
+
+    advanced = page.locator('details.new-pdc-advanced')
+    assert advanced.evaluate('element => element.open') is False
+    expect(advanced.locator(':scope > summary')).to_contain_text('Advanced settings')
+    expect(page.locator('#run-form fieldset.new-pdc-stages')).to_be_hidden()
+
+    advanced.locator(':scope > summary').click()
+    expect(page.locator('#run-form fieldset.new-pdc-stages')).to_be_visible()
     assert errors == [], errors

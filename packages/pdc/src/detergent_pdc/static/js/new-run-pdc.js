@@ -1049,7 +1049,9 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
     for (const block of form.querySelectorAll('[data-protocol-block]')) block.hidden = block.dataset.protocolBlock !== mode;
     // The seed carries what the build cards configure. Hiding them (rather than disabling each control) also takes
     // their `required` fields out of the reader's way; `noValidate` is what keeps them from blocking the submit.
-    for (const card of form.querySelectorAll('.new-pdc-detergent-card, .new-pdc-protein-card, .new-pdc-stages, .new-pdc-shape')) {
+    for (const card of form.querySelectorAll(
+      '.new-pdc-detergent-card, .new-pdc-protein-card, .new-pdc-system-step, .new-pdc-placement, '
+      + '.new-pdc-shape, .new-pdc-advanced, .new-pdc-stages, .new-pdc-name')) {
       card.hidden = replicas;
     }
     const allowed = SUMMARY_ROWS[mode] || SUMMARY_ROWS.single;
@@ -2314,8 +2316,12 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
   // created on this workspace.
   let presets = [], appliedPreset = null, presetsGeneration = 0, applyingPreset = false;
   const PRESET_NOT_A_SETTING = new Set(['label']);
-  const PDC_PRESET_FIELDS = () => [...(pdcNode('fieldset.new-pdc-stages')?.querySelectorAll('[name]') || [])]
-    .filter(control => !PRESET_NOT_A_SETTING.has(control.name));
+  // The settings card holds the stages and the run configuration; the placement mode lives in the System group but
+  // is still a run setting a preset carries, so it is read from its own row too.
+  const PDC_PRESET_FIELDS = () => [
+    ...(pdcNode('fieldset.new-pdc-stages')?.querySelectorAll('[name]') || []),
+    ...(pdcNode('.new-pdc-placement')?.querySelectorAll('[name]') || []),
+  ].filter(control => !PRESET_NOT_A_SETTING.has(control.name));
   function presetSettings() {
     const settings = {};
     for (const control of PDC_PRESET_FIELDS()) {
