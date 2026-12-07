@@ -10,6 +10,15 @@ state, what is next, what is open, and the measurements and incidents a reader h
 
 ## Current state (2026-12-07)
 
+- **Run view frame defaults and 400-model cap (2026-12-07).** The **Frame options** form opens at **0.1 ns per
+  frame from 0 to 20 ns** (a 0–20 ns window at 20 ps is 201 models), and one frame series now holds **400 models**
+  (was 240) in both the page's pre-queue estimate and `frame_series.MAX_MODELS`. A blank interval still asks for the
+  automatic ~120-model cadence over the chosen window, and blank start/end still means the whole file; a legacy
+  attempt recorded with no window/interval is matched by clearing those three fields. The 250 MB size cap is
+  unchanged. Checks: frame-series unit **95 passed**; trajectory browser **29 passed**; whole fast tier **3457
+  passed / 1 xfailed**; whole browser tier **482 passed**; ruff and `node --check` clean. The static defaults are
+  served per request; the server's 400 cap needs the dashboard restart.
+
 - **Compare runs: matplotlib figures, seed ensembles, raw values (2026-12-07).** The Compare runs tab now draws
   every chart with matplotlib on the server: `web/compare_figures.py` renders contacts, RDF, energy, shape and
   distributions as PNG (`POST /api/pdc/compare/figure.png`); the page shows one static image per chart with a

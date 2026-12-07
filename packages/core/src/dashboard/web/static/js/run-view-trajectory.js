@@ -40,7 +40,7 @@ const POLL_MS = 2000;
 
 //: The server's own cap and auto cadence; the panel now has the segment's frame count, first time and step, so it can
 //: compute the same model count the producer will and refuse an impossible request before queueing it.
-const MAX_MODELS = 240;
+const MAX_MODELS = 400;
 const AUTO_MODELS = 120;
 
 //: Where a run's mapping states which beads make up which fragment. Read lazily, when the form is opened: a run with
@@ -157,8 +157,9 @@ export function trajectoryMarkup(side) {
           </div>
         </form>
         <p class="hint">ns per frame is a request: the server converts it with the trajectory's own time step and
-          records the cadence it actually got. A blank interval aims at roughly 120 models, and a blank start and end
-          mean the whole file. PBC, Box centre, Centre, Fit and Group change the view of the frames, never the run:
+          records the cadence it actually got. The form opens at one model every 0.1 ns from 0 to 20 ns; clear a field
+          to use the file's whole range (blank start and end) or the automatic cadence (blank interval, about 120
+          models). PBC, Box centre, Centre, Fit and Group change the view of the frames, never the run:
           mol/whole gather a molecule split across the boundary, res/atom put each residue/each atom back in the box,
           cluster gathers the chosen group's atoms around their centre of mass -- it needs the run's .tpr, so the
           server refuses it with a sentence when the run has none -- and nojump removes jumps over the whole window
@@ -176,14 +177,14 @@ export function trajectoryMarkup(side) {
 }
 
 //: The arguments a segment is built from when nothing has been chosen: beads for a coarse-grained trajectory (its
-//: atoms are beads), everything for an atomistic one, an automatic cadence, no bounds and the file's own view.
+//: atoms are beads), everything for an atomistic one, one model every 0.1 ns from 0 to 20 ns, and the file's own view.
 export function defaultArguments(entry, runType) {
   return {
     trajectory: entry.raw || entry.trajectory,
     structure: entry.structure || null,
-    start_ns: null,
-    end_ns: null,
-    interval_ns: null,
+    start_ns: 0,
+    end_ns: 20,
+    interval_ns: 0.1,
     atoms: isCoarseGrained(entry.raw || entry.trajectory, runType) ? 'beads' : 'all',
     // A segment that offers its raw mdrun output writes molecules across a box face as two pieces, so the series
     // gathers each molecule by default. A segment with no raw file already names a whole one and keeps "as written".

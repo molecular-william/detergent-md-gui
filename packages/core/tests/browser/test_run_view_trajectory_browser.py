@@ -88,9 +88,13 @@ def segments_answer(run_id):
 
 
 def default_arguments(run_id):
-    """The arguments the block must default to for the run's latest system: `beads` for a coarse trajectory, raw."""
-    return {'trajectory': LATEST, 'structure': STRUCTURES[run_id], 'start_ns': None, 'end_ns': None,
-            'interval_ns': None, 'atoms': 'beads', 'pbc': 'none', 'boxcenter': 'tric', 'center': False,
+    """The arguments the block must default to for the run's latest system: `beads` for a coarse trajectory, raw.
+
+    The form opens at one model every 0.1 ns from 0 to 20 ns; a blank field is a deliberate ask for the file's whole
+    range or the automatic cadence.
+    """
+    return {'trajectory': LATEST, 'structure': STRUCTURES[run_id], 'start_ns': 0, 'end_ns': 20,
+            'interval_ns': 0.1, 'atoms': 'beads', 'pbc': 'none', 'boxcenter': 'tric', 'center': False,
             'fit': 'none', 'group': None}
 
 
@@ -490,18 +494,21 @@ def test_a_segment_that_offers_its_raw_trajectory_builds_from_it_and_gathers_mol
 
 
 def test_the_form_counts_the_models_and_refuses_one_over_the_cap(dashboard, live_page):
-    """The window and interval are applied in the count before queueing: 45,001 frames at 20 ps (900 ns) every
-    0.5 ns is 1,801 models, over the 240 cap; 1.5–12 ns every 0.5 ns is 22. The server would refuse the first, so
-    the form does too instead of making a failed attempt."""
+    """The defaults are 0.1 ns per frame from 0 to 20 ns (201 models); the whole 900 ns at 0.5 ns is 1,801 models,
+    over the 400 cap; 1.5–12 ns every 0.5 ns is 22. The server would refuse the first, so the form does too instead
+    of making a failed attempt."""
     page, errors, state = open_run(dashboard, live_page, ENGINE_RUN)
     page.locator('#run-view-build-A').click()
     budget = page.locator('#run-view-form-budget-A')
     submit = page.locator('#run-view-submit-A')
 
-    expect(budget).to_contain_text('120 models')
+    expect(budget).to_contain_text('201 models')
     page.locator('#run-view-form-interval-A').fill('0.5')
+    expect(budget).to_contain_text('41 models')
+    page.locator('#run-view-form-start-A').fill('')
+    page.locator('#run-view-form-end-A').fill('')
     expect(budget).to_contain_text('1801 models')
-    expect(budget).to_contain_text('cap is 240')
+    expect(budget).to_contain_text('cap is 400')
     expect(submit).to_be_disabled()
 
     page.locator('#run-view-form-start-A').fill('1.5')
@@ -557,11 +564,12 @@ def test_a_blank_interval_sends_null_and_asks_the_server_for_auto(dashboard, liv
     expect(series(page)).to_contain_text('3 models')
 
     page.locator('#run-view-build-A').click()
+    page.locator('#run-view-form-interval-A').fill('')
     page.locator('#run-view-form-atoms-A').select_option('ca')
     page.locator('#run-view-submit-A').click()
 
     expect(series(page)).to_contain_text('5 models')
-    assert state['posted'] == [dict(default_arguments(ENGINE_RUN), atoms='ca')], state['posted']
+    assert state['posted'] == [dict(default_arguments(ENGINE_RUN), interval_ns=None, atoms='ca')], state['posted']
     assert errors == [], errors
 
 
@@ -569,13 +577,17 @@ def test_a_legacy_attempt_is_found_played_and_named_as_a_frame_step(dashboard, l
     """An attempt built with `stride`/`assembled`/`fit: protein` stays playable and is never relabelled as a view.
 
     Its view is the one the old keys described -- mol, centred, rotation and translation on the protein -- so the
-    form that finds it holds those options. Only a blank interval matches: the attempt recorded no interval_ns at all.
+    form that finds it holds those options. The form now opens at 0.1 ns per frame from 0 to 20 ns; the legacy
+    attempt recorded no window and no interval, so clearing those three fields is what matches it.
     """
     legacy = series_task(ENGINE_RUN, legacy_arguments(ENGINE_RUN), 'a1')
     page, errors, state = open_run(dashboard, live_page, ENGINE_RUN, tasks=[legacy])
     expect(series(page)).to_contain_text('No frames have been built')
 
     page.locator('#run-view-build-A').click()
+    page.locator('#run-view-form-interval-A').fill('')
+    page.locator('#run-view-form-start-A').fill('')
+    page.locator('#run-view-form-end-A').fill('')
     page.locator('#run-view-form-pbc-A').select_option('mol')
     page.locator('#run-view-form-center-A').check()
     page.locator('#run-view-form-fit-A').select_option('rot+trans')

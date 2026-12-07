@@ -38,7 +38,7 @@ except ImportError:  # a frame series needs a trajectory reader; `run` refuses i
 
 #: The most models one series may hold. A viewer loads the whole file, so this is the cap that keeps a long
 #: trajectory from publishing a file no browser should be handed.
-MAX_MODELS = 240
+MAX_MODELS = 400
 #: The most a series may be estimated to weigh, in bytes: one HETATM line per atom per model, plus the model's
 #: records. Refused before any frame is read.
 MAX_BYTES = 250_000_000

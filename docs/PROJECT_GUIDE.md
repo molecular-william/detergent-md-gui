@@ -420,7 +420,9 @@ build and Recompute frames when they match, and the block says so when the store
 arguments. A series built before this change, in `analyses/frame-series/<signature>/<attempt>/`, is still found by
 matching the form's arguments. The PDB writes its bonds once, in one `CONECT` block after the last `ENDMDL` (`structures.series_pdb`), measured on the vendored
 NGL to bind every model; a series with no resolvable topology says it carries no bonds rather than inventing them. The form
-takes segment, atoms, **ns per frame** (a blank aims at about 120 models), start/end ns, **PBC**
+takes segment, atoms, **ns per frame** (the form opens at 0.1 ns per frame from 0 to 20 ns; a blank interval
+aims at about 120 models over the chosen window, and blank start/end is the whole file; one series holds at most
+400 models), start/end ns, **PBC**
 (`none|mol|res|atom|whole|nojump|cluster`), **Box centre** (`tric|rect|zero`), **Centre**, **Fit**
 (`none|trans|rot+trans`) and the **Group** the centre or fit acts on (`protein|solute|fragment:<letter>`). **Align trajectory** is
 the old snapshots panel's "fit the frames" control: checked, it sends `fit: rot+trans` on `solute` and disables the two picks, so the
