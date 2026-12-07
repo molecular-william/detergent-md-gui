@@ -1,13 +1,13 @@
 # Plan: Compare runs figures from matplotlib, with seed ensembles and raw values
 
-Status: **proposed 2026-12-07; awaiting the choices in *Decisions to confirm*.** The visual sketch is
+Status: **implemented 2026-12-07.** See *Build record* at the end. The visual sketch is
 `docs/design/drafts/2026-12-07-pdc-compare-figures.html` (screenshot beside it; the two example figures are real
 matplotlib output from synthetic numbers). No code yet.
 
 ## What the request changes
 
 1. **Matplotlib, not hand-drawn SVG.** Every Compare runs chart is rendered on the server with matplotlib and served
-   as a PNG (and SVG) with a download link. The page keeps the chart-kind buttons, the RDF pair selector and the
+   as a PNG with a download link. The page keeps the chart-kind buttons, the RDF pair selector and the
    palette choice; each re-requests the figure.
 2. **Seed ensembles.** Runs created from one seed (`seed_run_id`) are one entry. Figures and tables show the
    **mean** of the entry's runs and the **sample standard deviation (SD)** across them, not one line or bar per
@@ -64,8 +64,8 @@ matplotlib output from synthetic numbers). No code yet.
   values; the **SD** is the sample SD (`ddof=1`); `n=1` shows a dash, never 0. The group's label is
   `<detergent> · seed <seed label/id>` (or the run label for a singleton).
 - Curves (RDF): the members' curves are put on a common radius grid (the overlap of their ranges, capped by the
-  record's `rdf_rmax_nm`), averaged, and drawn with a ±1 SD band. Individual members can be faint/optional (question
-  1); the table always shows the group mean ± SD and the member values.
+  record's `rdf_rmax_nm`), averaged, and drawn with a ±1 SD band. Only the ensemble is drawn; no member lines. The table shows the
+  group mean ± SD.
 - Contacts, shape, distributions and the energy bars use the same group mean/SD. The conditions table groups by
   ensemble; the member list is available under each group.
 
@@ -90,12 +90,12 @@ matplotlib output from synthetic numbers). No code yet.
 - Colour = detergent (`palettes.DETERGENT_COLOURS`, unknown → `OTHER`); family distinction by line style/marker/hatch;
   the legend names detergent + seed + n. The palette selector can remain as an override for an unlisted detergent but
   the default is the detergent book.
-- Each figure has **Download PNG** and **Download SVG** (question 4). A "Download all" ZIP is out of scope unless
+- Each figure has **Download PNG** (PNG only; SVG was declined). A "Download all" ZIP is out of scope unless
   asked.
 
 ## Tests
 
-- Unit: the aggregation math (mean/SD, n=1, missing members), each chart kind returns a PNG/SVG with the right magic
+- Unit: the aggregation math (mean/SD, n=1, missing members), each chart kind returns a PNG with the right magic
   and a non-empty legend, the density value keeps four decimals, the colour map is detergent-keyed.
 - Integration: `/api/pdc/compare/figure.png` with fixture runs (content type, 400/404), the compare route's `groups`
   shape.
@@ -103,13 +103,38 @@ matplotlib output from synthetic numbers). No code yet.
   density table shows four decimals; an ensemble table shows mean ± SD; legends name the detergent.
 - No GROMACS; fixture records only. The existing compare browser tests are updated, not weakened.
 
-## Decisions to confirm
+## Confirmed decisions (2026-12-07)
 
-1. **Ensembles:** mean ± SD only, or mean ± SD plus faint individual replica lines (with a “Show replicas” toggle)?
-   The draft shows the band and the toggle.
-2. **Energy:** are the grouped pair-total panel and the protein–detergent LJ/Coulomb panel the right pair, and should
-   the measured-value scatter stay as a third panel? The draft says yes to both.
-3. **Static figures:** the current charts have hover annotations and an on-canvas measured-value editor. Replacing
-   them with static matplotlib figures moves those numbers into the table. Acceptable, or should the chart stay
-   interactive and only the download use matplotlib?
-4. **Downloads:** PNG and SVG per figure, or PNG only?
+1. **Ensembles:** show only the ensemble mean ± SD. No individual replica lines.
+2. **Energy:** keep all three panels — the pair totals, the protein–detergent LJ/Coulomb split, and the measured-value
+   scatter.
+3. **Static figures:** accepted. The typed measured values move into a table; the on-canvas annotation editor and the
+   hover annotations go away.
+4. **Downloads:** PNG only.
+
+
+## Build record (2026-12-07)
+
+- **Backend.** `web/compare.py` adds `seed_run_id`/`family_key` to a row, `groups(rows, seed_labels)` for the selected
+  runs (members are only the selected rows) and `mean_sd()` with the sample SD (`ddof=1`, n=1 → null).
+  `web/compare_figures.py` is the pure matplotlib producer: Agg, BytesIO, PNG only, colours from
+  `palettes.DETERGENT_COLOURS` (unknown → `OTHER`), same-detergent families distinguished by line style/marker/hatch,
+  and a legend naming detergent + group + n. It draws the five chart kinds: contacts (protein/water × head/tail),
+  RDF (the selected pair's group mean with a ±1 SD band on a common grid), energy (pair totals, protein–detergent
+  LJ/Coulomb split, measured scatter + fit), shape (Rg, anisotropy, surface), distributions (per-group Rg vs κ² with
+  SD crosshairs). `GET /api/pdc/compare` returns the `groups`; `POST /api/pdc/compare/figure.png` takes
+  `{runs, chart, rdf_pair, measured}` and returns the PNG (400/404 mapped by the module; an unanalysed run renders the
+  empty-state PNG).
+- **Front end.** The compare template and `pdc-compare.js` show one static `<img>` per chart from the POST, with a
+  **Download PNG** button; chart-kind buttons, the RDF pair selector and the run selection re-request it. The page has
+  an **ensemble summary** table (mean ± SD of the selected members' Rg, aggregation, the four contact groups and the
+  three pair totals), a **raw four-decimal** tail−head density table (group, value ± SD, n; no bars), a
+  measured-values table feeding the energy scatter, and a detergent legend. The palette selector, per-run colour
+  inputs, the on-canvas annotation editor and the canvas rasterisation are gone. The pinned comparison keeps its
+  existing validator by expanding the ensemble measured values to each member and collapsing them back on restore.
+- **Tests.** 34 new unit/integration tests (grouping, every chart, the route), 7 new browser tests; the existing
+  compare browser tests updated. Targeted compare + structural suite 99 passed; pdc browser 168; whole fast tier
+  **3457 passed / 1 xfailed**; whole browser tier **482 passed**; ruff and `node --check` clean.
+- **Ceilings.** The summary's contact/energy columns use the recorded group means; the density table has no member
+  column; a selected seed row is its own group of one because it carries no `seed_run_id`; the measured scatter is one
+  point per selected group; the pinned `pdc-comparison` record still pins per-run annotations.

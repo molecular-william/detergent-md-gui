@@ -10,6 +10,24 @@ state, what is next, what is open, and the measurements and incidents a reader h
 
 ## Current state (2026-12-07)
 
+- **Compare runs: matplotlib figures, seed ensembles, raw values (2026-12-07).** The Compare runs tab now draws
+  every chart with matplotlib on the server: `web/compare_figures.py` renders contacts, RDF, energy, shape and
+  distributions as PNG (`POST /api/pdc/compare/figure.png`); the page shows one static image per chart with a
+  **Download PNG** button, and the chart-kind/RDF-pair/selection controls re-request it. Runs sharing a `seed_run_id`
+  are one ensemble: `GET /api/pdc/compare` returns `groups`, and the summary table, density table and figures use the
+  mean ± SD of the selected members (sample SD, n=1 → dash), with only the ensemble drawn. Colours come from
+  `palettes.DETERGENT_COLOURS` (the PI's one-colour-per-detergent rule), same-detergent ensembles differ by
+  line/marker/hatch, and every legend names the detergent. The `Tail minus head density within 1 nm · g·nm` value is
+  printed raw with four decimals (no more `0.00` from `.toFixed(2)`) and the 1 nm is stated as the integration limit.
+  The energy figure has the three pair totals, the protein–detergent LJ/Coulomb split and the measured-value scatter;
+  the measured values live in a table feeding the figure. The palette selector, per-run colour overrides and the
+  on-canvas annotation editor are gone; the pinned comparison keeps its payload valid by expanding the ensemble
+  values to each member run. Checks: targeted compare + structural 99 passed; pdc browser 168; whole fast tier
+  **3457 passed / 1 xfailed**; whole browser tier **482 passed**; ruff and `node --check` clean. The live dashboard
+  was **not restarted** (a pdc run and two queued runs); the new figure route needs that restart, so the page's
+  figures wait for it. Ceilings: a selected seed row is its own group of one; the density table has no member column;
+  the pinned record still pins per-run annotations.
+
 - **Seed runs and replicas: built (2026-12-07).** The plan `docs/plans/2026-12-07-seed-and-replica-runs.md` is
   implemented as one slice; its *Build record* lists the files and ceilings. A **seed** is an ordinary pdc run whose
   `06_assessment` production leg is the seed duration (default **10 ns**, `pdc_seed_ns`), stopped after that leg:

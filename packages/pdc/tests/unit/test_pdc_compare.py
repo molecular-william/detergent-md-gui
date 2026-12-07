@@ -72,9 +72,11 @@ def row(name='run-1', **kwargs):
 def test_a_row_keeps_the_contract_keys_and_drops_the_contact_series():
     entry = row()
 
-    assert set(entry) == {'run', 'label', 'detergent', 'aggregation_number', 'protein', 'leg', 'attempt', 'frames',
-                          'thresholds', 'contacts', 'rdf', 'energy', 'sasa', 'shape', 'aggregation'}
+    assert set(entry) == {'run', 'label', 'seed_run_id', 'family_key', 'detergent', 'aggregation_number', 'protein',
+                          'leg', 'attempt', 'frames', 'thresholds', 'contacts', 'rdf', 'energy', 'sasa', 'shape',
+                          'aggregation'}
     assert entry['run'] == 'run-1' and entry['label'] == 'run-1 label'
+    assert entry['seed_run_id'] is None and entry['family_key'] == 'run:run-1', 'a run with no seed is an entry of one'
     assert entry['detergent'] == 'DDM' and entry['aggregation_number'] == 192
     assert entry['protein'] == '2ydo', 'the manifest names a path; the row states the protein name'
     assert entry['leg'] == {'name': 'CG assessment MD', 'stage': '06_assessment'}

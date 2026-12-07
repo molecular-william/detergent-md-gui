@@ -41,7 +41,7 @@
 <div class='draft-banner'>
   <span class='draft-tag'>Draft · not wired up</span>
   <h2>Compare runs: matplotlib figures, ensembles and raw values</h2>
-  <p>The Compare runs figures are drawn with <b>matplotlib</b> on the server and served as <b>PNG</b> (and SVG), so
+  <p>The Compare runs figures are drawn with <b>matplotlib</b> on the server and served as <b>PNG</b>, so
     every figure has a real legend, axis and a <b>Download</b> link. Runs started from the same seed form an
     <b>ensemble</b>: the figure and the table show the ensemble's <b>mean ± SD</b> (standard deviation) instead of
     one line per replica. One detergent keeps one colour everywhere, and every legend names it.</p>
@@ -112,7 +112,7 @@
           <figcaption>Each line is one seed ensemble; the shaded band is ±1 SD across its replicas. The legend names
             the detergent and the seed, so two DDM ensembles share a blue but differ by line style.</figcaption>
         </figure>
-        <div class='draft-downloads'><a href='pdc-compare-examples/rdf.png' download>Download PNG</a><a href='#'>Download SVG</a></div>
+        <div class='draft-downloads'><a href='pdc-compare-examples/rdf.png' download>Download PNG</a></div>
         <h4 style='margin-top:16px'>Tail minus head density within 1 nm · g·nm</h4>
         <table class='draft-ensemble'>
           <thead><tr><th>Ensemble</th><th>Raw value</th><th>Members</th></tr></thead>
@@ -136,7 +136,7 @@
             Lennard-Jones and reaction-field Coulomb. These are the recorded means; the record's caveat that the terms
             are not a decomposition of the total potential travels with the figure.</figcaption>
         </figure>
-        <div class='draft-downloads'><a href='pdc-compare-examples/energy.png' download>Download PNG</a><a href='#'>Download SVG</a></div>
+        <div class='draft-downloads'><a href='pdc-compare-examples/energy.png' download>Download PNG</a></div>
         <p class='draft-note'>The measured-value scatter (a typed number against the protein–detergent total) stays as
           its own panel, because that is the calibration question, not the ranking question.</p>
       </div>
@@ -148,7 +148,7 @@
   <h3>What changes in the page</h3>
   <ul>
     <li>Every Compare runs chart kind (contacts, radial distribution, energy, shape, distributions) becomes a
-      server-rendered matplotlib figure, PNG plus SVG, each with a download link. The pair selector and the palette
+      server-rendered matplotlib figure, PNG, with a download link. The pair selector and the palette
       selector re-request the figure; the typed measured values stay in the table rather than on the canvas.</li>
     <li>The compare route adds the seed grouping: runs with the same <code>seed_run_id</code> form one entry, and the
       figures/table use the mean and sample SD across that entry's runs. A single run is an entry of one.</li>
@@ -157,16 +157,13 @@
     <li>The density value is printed with four decimals (mean ± SD for an ensemble); the bar strip's
       length-as-value display is replaced by this table.</li>
   </ul>
-  <h3>Open choices for you</h3>
+  <h3>Confirmed choices (2026-12-07)</h3>
   <ol>
-    <li><b>Ensembles:</b> show only the ensemble mean ± SD, or keep the individual replica lines faint/optional
-      underneath? (Draft: mean ± SD band plus a “Show replicas” toggle.)</li>
-    <li><b>Energy:</b> is the grouped pair-total plot plus the LJ/Coulomb split the right pair of panels, and should
-      the measured-value scatter stay as a third panel? (Draft: yes to both.)</li>
-    <li><b>Static figures:</b> the current SVG charts lose their hover annotations; the typed values and the
-      annotation editor move into the table. Is that acceptable, or should the figures remain interactive and only the
-      download be matplotlib? (Draft: static figures, table keeps the numbers.)</li>
-    <li><b>Downloads:</b> PNG and SVG per figure, or PNG only? (Draft: both.)</li>
+    <li><b>Ensembles:</b> only the ensemble mean ± SD; no individual replica lines.</li>
+    <li><b>Energy:</b> all three panels — pair totals, the protein–detergent LJ/Coulomb split, and the measured-value
+      scatter.</li>
+    <li><b>Static figures:</b> accepted; the typed values live in a table.</li>
+    <li><b>Downloads:</b> PNG only.</li>
   </ol>
 </div>
 </main>

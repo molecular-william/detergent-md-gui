@@ -12,7 +12,7 @@ from dashboard.web.routes.common import coordinator, json_object
 from detergent_pdc import palettes
 from detergent_pdc.execution import rebuild_whole
 from detergent_pdc.execution.adapters import pdc, pdc_box, pdc_import
-from detergent_pdc.web import compare
+from detergent_pdc.web import compare, compare_figures
 from flask import Blueprint, Response, abort, current_app, jsonify, request
 
 blueprint = Blueprint('pdc', __name__)
@@ -84,12 +84,29 @@ def compare_runs_api():
     PDC analysis panel shows, and its newest `pdc-interaction-energy` attempt when one exists -- and refuses a
     selection it cannot draw rather than quietly dropping a run. The per-frame series is not sent: a chart needs the
     recorded summaries and the RDF arrays, and a series would be a second contract to keep.
+
+    Each row also states the seed it was started from, and `groups` folds the selected replicas of one seed into one
+    ensemble: mean ± SD is computed from those rows, and the figure route draws the same grouping.
     """
     ids = [part.strip() for part in (request.args.get('runs') or '').split(',') if part.strip()]
+    rows, groups = _compare_rows(ids)
+    return jsonify({'runs': rows, 'groups': groups, 'palettes': palettes.book(),
+                    'limits': {'runs': compare.MAX_RUNS}})
+
+
+def _compare_rows(ids):
+    """The compare route's rows and ensembles for a selection, flagged for comparability.
+
+    One builder for the page and the figure route, so the two cannot group a family differently. `labels` is the
+    coordinator's own name for each seed, looked up where the seed job still exists; a deleted seed falls back to its
+    id in the group label.
+    """
     if not 1 <= len(ids) <= compare.MAX_RUNS:
-        raise ValueError('runs must name 1–12 protein-detergent run ids')
+        raise ValueError(f'runs must name 1–{compare.MAX_RUNS} protein-detergent run ids')
+    if len(set(ids)) != len(ids):
+        raise ValueError('a run is selected twice')
     c = coordinator()
-    rows = []
+    rows, labels = [], {}
     for run_id in ids:
         try:
             job = c.lookup(run_id)
@@ -102,11 +119,54 @@ def compare_runs_api():
         record, attempt = (found[1], found[0].name) if found else (None, None)
         energy_found = newest_published(c, job, 'pdc-interaction-energy', 'pdc-interaction-energy.json')
         energy, energy_attempt = (energy_found[1], energy_found[0].name) if energy_found else (None, None)
+        seed_run_id = job.get('seed_run_id') or (job.get('settings') or {}).get('seed_run_id')
+        if seed_run_id and seed_run_id not in labels:
+            try:
+                labels[seed_run_id] = str(c.lookup(seed_run_id).get('label') or seed_run_id)
+            except (errors.RunNotFound, KeyError, OSError):
+                labels[seed_run_id] = str(seed_run_id)
         rows.append(compare.row(run_id, job.get('label') or run_id,
                                 compare.read_json(run_dir / 'manifest.json') or {},
-                                compare.newest_assessment(run_dir), record, attempt, energy, energy_attempt))
-    return jsonify({'runs': compare.comparability(rows), 'palettes': palettes.book(),
-                    'limits': {'runs': compare.MAX_RUNS}})
+                                compare.newest_assessment(run_dir), record, attempt, energy, energy_attempt,
+                                seed_run_id=seed_run_id))
+    compare.comparability(rows)
+    return rows, compare.groups(rows, labels)
+
+
+@blueprint.post('/api/pdc/compare/figure.png')
+def compare_figure_api():
+    """One chart of the selected ensembles as a PNG, rendered per request and never stored.
+
+    The body names the runs, the chart and (for the radial distribution) the pair; `measured` carries the typed values
+    the energy scatter places a point for, keyed by the ensemble key `groups` answers. It is a POST because the typed
+    values and a dozen run ids are a body, not a query string, and the figure itself is not cacheable: the same URL
+    renders a different picture as soon as a run publishes a newer attempt.
+    """
+    payload = json_object()
+    runs = payload.get('runs')
+    if not isinstance(runs, list) or not 1 <= len(runs) <= compare.MAX_RUNS:
+        raise ValueError(f'runs must name 1–{compare.MAX_RUNS} protein-detergent run ids')
+    ids = []
+    for run in runs:
+        if not isinstance(run, str) or not run.strip():
+            raise ValueError(f'a run id must be a non-empty string, not {run!r}')
+        ids.append(run.strip())
+    chart = payload.get('chart')
+    if chart not in compare_figures.CHART_KINDS:
+        raise ValueError(f'chart must be one of {", ".join(compare_figures.CHART_KINDS)}, not {chart!r}')
+    rdf_pair = payload.get('rdf_pair')
+    if rdf_pair is not None and (not isinstance(rdf_pair, str) or '|' not in rdf_pair):
+        raise ValueError(f'rdf_pair must look like protein|head, not {rdf_pair!r}')
+    measured = payload.get('measured')
+    if measured is not None:
+        if not isinstance(measured, dict):
+            raise ValueError(f'measured must be an object of ensemble key to number, not {measured!r}')
+        for key, value in measured.items():
+            if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
+                raise ValueError(f'the measured value for {key!r} must be a number or null, not {value!r}')
+    rows, groups = _compare_rows(ids)
+    png = compare_figures.render(chart, rows, groups, rdf_pair=rdf_pair, measured=measured)
+    return Response(png, mimetype='image/png', headers={'Cache-Control': 'no-store'})
 
 
 @blueprint.get('/api/jobs/<job_id>/pdc-interaction-energy')

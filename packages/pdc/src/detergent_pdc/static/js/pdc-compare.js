@@ -7,20 +7,15 @@
 // A run is read at the same attempt its PDC analysis panel last showed: the newest published `pdc-structure` attempt.
 // While a newer attempt is running both panels keep reading the previous published one, so they cannot disagree.
 //
-// The two panels are separate on purpose. The protein rows count **molecules in contact** (one representative point per
-// detergent); the water rows count **bead pairs**. Drawing them on one axis would manufacture a ranking out of two
-// different units. A run the route flags as not comparable is drawn hatched in its own colour, stays readable, and is
-// left out of the caption's ranking sentence.
+// Runs created from one seed are one **ensemble**. The rail still lists runs, so the reader selects members, but the
+// summary and every figure show one row/line per ensemble: the mean of its members and their sample standard
+// deviation (SD). A run with no seed is an ensemble of one and shows a dash for its SD, never zero.
 //
-// Colours: the route carries the palette book (the detergent book plus the matplotlib/seaborn presets), so the screen
-// and any future figure producer read one source. A per-run override wins over the palette. The choice, the chart
-// kind, the radial-distribution pair, the typed measured values and the overrides survive a reload in `localStorage`
-// under `pdc-compare`.
-//
-// Five chart kinds read the same rows and never re-query the route: the two contacts panels, an overlay of the radial
-// distributions (clipped to the selection's common r_max) with the papers' tail-minus-head scalar, an energy scatter
-// against a value the reader types, the shape/surface bars, and per-run distribution points. The measured values and
-// the pair choice belong to the comparison, never to a run.
+// The figures are static: the server renders them with matplotlib and `POST /api/pdc/compare/figure.png` answers the
+// PNG. Each chart kind, the RDF pair and the selection re-request it; Download PNG fetches the same POST again.
+// Colours are one per detergent from the answer's palette book (unknown -> the neutral `other` colour); the legend is
+// by ensemble, and the server owns each figure's own legend. The chart kind, the RDF pair and the typed measured
+// values survive a reload in `localStorage` under `pdc-compare`.
 import { $, $$, api, artifactText, cell, fixed, number, post } from '/static/js/shared.js';
 
 //: The run index pages at 100 rows, so the tab keeps asking while the answer says there is more. The cap keeps one
@@ -32,55 +27,28 @@ const MAX_RUNS = 500;
 const DEBOUNCE_MS = 150;
 
 const PREFS_KEY = 'pdc-compare';
-const PALETTE_KEYS = ['detergent', 'tab10', 'tab20', 'deep', 'muted', 'bright', 'colorblind', 'pastel', 'dark'];
 const CHART_KINDS = ['contacts', 'rdf', 'energy', 'shape', 'distributions'];
-const HATCH_ID = 'pdc-compare-hatch';
 const COLOUR_FALLBACK = '#8a94a6';
 //: The record a pinned comparison publishes; `readPinned` finds it under the attempt's own output directory.
 const RECORD_NAME = 'pdc-comparison.json';
+//: The metric's integration limit, in nm. Stated in the caption, never applied as a display threshold.
+const DENSITY_LIMIT_NM = 1;
 
-//: The four contact groups the CSV states, in the order the two panels draw them. `panel` is the unit group the row
+const KIND_LABELS = {contacts: 'Contacts', rdf: 'Radial distribution', energy: 'Energy and measured values',
+                     shape: 'Shape and surface', distributions: 'Distributions'};
+
+//: The four contact groups the CSV states, in the tuple order the export uses. `panel` is the unit group the row
 //: belongs to, which is also the one-word unit the export carries.
 const CONTACT_ROWS = [
   ['protein', 'head', 'molecules'],
   ['protein', 'tail', 'molecules'],
-  ['water', 'head', 'bead_pairs'],
-  ['water', 'tail', 'bead_pairs'],
+  ['water', 'head', 'bead pairs'],
+  ['water', 'tail', 'bead pairs'],
 ];
-
-//: The two stacked panels: each carries its own axes, its own title and its own unit.
-const PANELS = [
-  {title: 'Protein contacts · molecules in contact', rows: [['protein', 'head'], ['protein', 'tail']]},
-  {title: 'Water contacts · bead pairs', rows: [['water', 'head'], ['water', 'tail']]},
-];
-
-const WIDTH = 980;
-const HEIGHT = 250;
-const PAD = {left: 56, right: 18, top: 8, bottom: 36};
-
-//: A round axis step: 1, 2, 2.5, 5 or 10 times a power of ten, rounded up. Four ticks from zero means the top of the
-//: axis is three steps, so the step is a third of the largest bar.
-function niceStep(value) {
-  if (!(value > 0) || !Number.isFinite(value)) return 1;
-  const power = 10 ** Math.floor(Math.log10(value));
-  const fraction = value / power;
-  const nice = fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 2.5 ? 2.5 : fraction <= 5 ? 5 : 10;
-  return nice * power;
-}
-
-const formatTick = (value) => String(Number(value.toFixed(3)));
 
 function csvCell(value) {
   const text = String(value ?? '');
   return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-}
-
-//: The diagonal hatch the flagged bars carry, defined once per render. It has no background of its own, so the run's
-//: colour shows through underneath it.
-function hatchDefs() {
-  return `<svg class="pdc-compare-hatch-defs" width="0" height="0" aria-hidden="true" focusable="false">`
-    + `<defs><pattern id="${HATCH_ID}" patternUnits="userSpaceOnUse" width="6" height="6" patternTransform="rotate(45)">`
-    + '<line x1="0" y1="0" x2="0" y2="6" stroke="#20303f" stroke-width="1.4" opacity=".55"/></pattern></defs></svg>';
 }
 
 export function createPdcCompare() {
@@ -92,6 +60,12 @@ export function createPdcCompare() {
   let errorNote = '';
   let fetchToken = 0;
   let timer = null;
+  //: The figure is a static PNG from a POST. `figureUrl` is the current blob, `figureBusy` the request in flight (the
+  //: page stays usable and the previous figure stays on screen), `figureError` the sentence the note shows on failure.
+  let figureUrl = null;
+  let figureBusy = false;
+  let figureError = '';
+  let figureToken = 0;
   //: The pinned comparisons of the host run (the first selected run). A pin is an ordinary analysis attempt; the tab
   //: lists them and Restore re-applies a record's inputs. `pinnedHost` is what makes the list follow the host.
   let pinned = [];
@@ -101,54 +75,176 @@ export function createPdcCompare() {
   let pinStatus = '';
   const pinnedRecords = new Map();
 
-  //: The prefs live under the bare `pdc-compare` key (not the shared helper's `ddm.` prefix): the decision and the
-  //: overrides are this tab's alone, and the same key is what a reload and the tab's browser test read.
+  //: The prefs live under the bare `pdc-compare` key (not the shared helper's `ddm.` prefix): the view state is this
+  //: tab's alone, and the same key is what a reload and the tab's browser test read.
   function loadPrefs() {
     try { return JSON.parse(localStorage.getItem(PREFS_KEY)) || {}; } catch { return {}; }
   }
   const stored = loadPrefs();
-  let palette = PALETTE_KEYS.includes(stored?.palette) ? stored.palette : 'detergent';
-  let colours = stored?.colours && typeof stored.colours === 'object' ? { ...stored.colours } : {};
   let chartKind = CHART_KINDS.includes(stored?.chart) ? stored.chart : 'contacts';
   //: The radial-distribution pair the reader chose, spelled `first|second`; '' means the default (protein→head when a
   //: selected record carries it, otherwise the first pair any of them does).
   let rdfPair = typeof stored?.rdfPair === 'string' ? stored.rdfPair : '';
-  //: The measured value the reader typed per run for the energy scatter. It belongs to the comparison, never to a run,
-  //: and it is only ever read to place a point.
-  let annotations = stored?.annotations && typeof stored.annotations === 'object'
-    ? { ...stored.annotations } : {};
+  //: The measured value the reader typed per **ensemble** for the energy figure. It belongs to the comparison, never
+  //: to a run, and it is only ever sent to the figure route.
+  let measured = stored?.measured && typeof stored.measured === 'object' ? { ...stored.measured } : {};
 
   function savePrefs() {
     try {
-      localStorage.setItem(PREFS_KEY, JSON.stringify({palette, colours, chart: chartKind, rdfPair, annotations}));
+      localStorage.setItem(PREFS_KEY, JSON.stringify({chart: chartKind, rdfPair, measured}));
     } catch {}
   }
 
   const entries = () => (Array.isArray(answer?.runs) ? answer.runs : []);
   const entryFor = (id) => entries().find(entry => entry && entry.run === id) || null;
   const jobFor = (id) => runs.find(job => job.id === id) || null;
-  const group = (entry, first, second) => {
+  const contactOf = (entry, first, second) => {
     const groups = Array.isArray(entry?.contacts?.groups) ? entry.contacts.groups : [];
     return groups.find(candidate => candidate && candidate.first === first && candidate.second === second) || null;
   };
   const flagged = (entry) => entry?.comparability?.ok === false;
   const reasonsOf = (entry) => (Array.isArray(entry?.comparability?.reasons) ? entry.comparability.reasons : []);
 
-  //: The colour of one run: a per-run override wins, then the route's palette book. `detergent` mode addresses the
-  //: detergent's own colour (the PI's rule: one detergent, one colour); a preset addresses the run's position in the
-  //: selection, so the same run keeps its colour while the selection is unchanged.
-  function colourOf(entry) {
-    const id = entry?.run;
-    if (id && colours[id]) return colours[id];
-    if (!answer?.palettes) return COLOUR_FALLBACK;
-    if (palette === 'detergent') {
-      const book = answer.palettes.detergent || {};
-      return book[entry?.detergent] ?? book.other ?? COLOUR_FALLBACK;
+  // ------------------------------------------------------------------------------------------------------------------
+  // Ensembles and their numbers
+
+  //: The answer's ensembles when the route states them; otherwise one ensemble per seed (or per run), so a page opening
+  //: against an older route still draws rather than breaking.
+  function groupsOf() {
+    if (Array.isArray(answer?.groups) && answer.groups.length) return answer.groups;
+    const groups = new Map();
+    for (const entry of entries()) {
+      if (!entry?.run) continue;
+      const seed = entry.seed_run_id || null;
+      const key = String(entry.family_key || (seed ? `seed:${seed}` : `run:${entry.run}`));
+      if (!groups.has(key)) {
+        groups.set(key, {key, seed_run_id: seed, detergent: entry.detergent,
+          label: seed ? `${entry.detergent || '—'} · seed ${seed}` : (entry.label || entry.run),
+          member_ids: [], n: 0});
+      }
+      groups.get(key).member_ids.push(entry.run);
     }
-    const list = Array.isArray(answer.palettes[palette]) ? answer.palettes[palette]
-      : (Array.isArray(answer.palettes.tab10) ? answer.palettes.tab10 : []);
-    const index = Math.max(0, entries().indexOf(entry));
-    return list.length ? list[index % list.length] : COLOUR_FALLBACK;
+    for (const ensemble of groups.values()) ensemble.n = ensemble.member_ids.length;
+    return [...groups.values()];
+  }
+
+  function groupOf(entry) {
+    const hit = groupsOf().find(ensemble => (ensemble.member_ids || []).includes(entry?.run));
+    if (hit) return hit;
+    const seed = entry?.seed_run_id || null;
+    return {key: entry?.family_key || (seed ? `seed:${seed}` : `run:${entry?.run}`), seed_run_id: seed,
+            detergent: entry?.detergent, label: entry?.label || entry?.run,
+            member_ids: entry?.run ? [entry.run] : [], n: entry?.run ? 1 : 0};
+  }
+
+  function groupLabel(ensemble) {
+    if (ensemble?.label) return String(ensemble.label);
+    const detergent = ensemble?.detergent || '—';
+    if (ensemble?.seed_run_id) return `${detergent} · seed ${ensemble.seed_run_id}`;
+    const member = entryFor((ensemble?.member_ids || [])[0]);
+    return member?.label || member?.run || String(ensemble?.key || '—');
+  }
+
+  const memberEntries = (ensemble) => (Array.isArray(ensemble?.member_ids) ? ensemble.member_ids : [])
+    .map(entryFor).filter(Boolean);
+
+  //: The ensemble's colour comes from the detergent book alone. An unknown detergent (or no detergent) is the book's
+  //: neutral `other`, never a colour invented per run.
+  function colourOf(detergent) {
+    const book = answer?.palettes?.detergent;
+    if (!book || typeof book !== 'object') return COLOUR_FALLBACK;
+    return book[detergent] ?? book.other ?? COLOUR_FALLBACK;
+  }
+
+  //: Mean and sample SD across the values actually present. `sd` is null for one value so the page prints a dash, never
+  //: a zero; `n` is the number that contributed, which a missing record lowers.
+  function statsOf(values) {
+    const clean = values.map(number).filter(value => value !== null);
+    if (!clean.length) return null;
+    const mean = clean.reduce((sum, value) => sum + value, 0) / clean.length;
+    const sd = clean.length > 1
+      ? Math.sqrt(clean.reduce((sum, value) => sum + (value - mean) ** 2, 0) / (clean.length - 1))
+      : null;
+    return {mean, sd, n: clean.length};
+  }
+
+  function statOf(ensemble, pick) {
+    return statsOf(memberEntries(ensemble).map(pick));
+  }
+
+  function statText(stat, digits) {
+    if (!stat) return '—';
+    return `${fixed(stat.mean, digits)} ± ${stat.sd === null ? '—' : fixed(stat.sd, digits)}`;
+  }
+
+  // ---- the radial distributions ----------------------------------------------------------------------------------
+
+  function rdfPairs(drawn) {
+    const pairs = new Map();
+    for (const entry of drawn) {
+      for (const curve of (Array.isArray(entry.rdf) ? entry.rdf : [])) {
+        if (!curve || curve.first == null || curve.second == null) continue;
+        const key = `${curve.first}|${curve.second}`;
+        if (!pairs.has(key)) {
+          pairs.set(key, {key,
+            label: `${curve.first_label || curve.first} → ${curve.second_label || curve.second}`});
+        }
+      }
+    }
+    return [...pairs.values()];
+  }
+
+  function rdfCurve(entry, key) {
+    const [first, second] = key.split('|');
+    const curves = Array.isArray(entry?.rdf) ? entry.rdf : [];
+    return curves.find(curve => curve && String(curve.first) === first
+      && String(curve.second) === second) || null;
+  }
+
+  function activePair() {
+    const pairs = rdfPairs(entries());
+    return pairs.find(option => option.key === rdfPair)
+      || pairs.find(option => option.key === 'protein|head') || pairs[0] || null;
+  }
+
+  //: Trapezoid integral of g(r) dr from 0 to `limit` nm. A curve that starts after zero integrates only its own span;
+  //: one that ends before `limit` stops there, and the last partial bin is cut linearly.
+  function curveArea(curve, limit) {
+    const radii = Array.isArray(curve?.r_nm) ? curve.r_nm : [];
+    const values = Array.isArray(curve?.g) ? curve.g : [];
+    let area = 0;
+    for (let index = 1; index < Math.min(radii.length, values.length); index += 1) {
+      const r0 = number(radii[index - 1]);
+      const r1 = number(radii[index]);
+      const g0 = number(values[index - 1]);
+      const g1 = number(values[index]);
+      if (r0 === null || r1 === null || g0 === null || g1 === null) continue;
+      if (r0 >= limit) break;
+      const end = Math.min(r1, limit);
+      const share = r1 > r0 ? (end - r0) / (r1 - r0) : 0;
+      area += ((g0 + (g1 - g0) * share) + g0) / 2 * (end - r0);
+    }
+    return area;
+  }
+
+  //: The papers' single comparable number: tail minus head density inside 1 nm. A member missing either curve gives no
+  //: value and is skipped, never drawn as zero.
+  function rdfDensity(entry) {
+    const head = rdfCurve(entry, 'protein|head');
+    const tail = rdfCurve(entry, 'protein|tail');
+    if (!head || !tail) return null;
+    return curveArea(tail, DENSITY_LIMIT_NM) - curveArea(head, DENSITY_LIMIT_NM);
+  }
+
+  function rdfAreas(ensembles) {
+    const rows = [];
+    const skipped = [];
+    for (const ensemble of ensembles) {
+      const stat = statsOf(memberEntries(ensemble).map(rdfDensity));
+      if (!stat) { skipped.push(ensemble); continue; }
+      rows.push({ensemble, stat});
+    }
+    return {rows, skipped};
   }
 
   // ------------------------------------------------------------------------------------------------------------------
@@ -174,21 +270,25 @@ export function createPdcCompare() {
   function rowHtml(job) {
     const entry = entryFor(job.id);
     const checked = selected.has(job.id) ? ' checked' : '';
-    const colour = colourOf(entry || {run: job.id, detergent: job.detergent});
+    const detergent = entry?.detergent || job.detergent;
     let meta = '';
     if (entry) {
+      const seed = entry.seed_run_id || job.seed_run_id;
       const second = entry.attempt == null
         ? 'no published structure analysis'
         : `${cell(entry.frames ?? '—')} frames · attempt ${cell(entry.attempt)}`;
-      meta = `${cell(entry.detergent || job.detergent || '—')} · N ${cell(entry.aggregation_number ?? '—')}`
-        + ` · ${cell(entry.protein || '—')}<br>${second}`;
+      meta = `${cell(detergent || '—')} · N ${cell(entry.aggregation_number ?? '—')}`
+        + ` · ${cell(entry.protein || '—')}${seed ? ` · seed ${cell(seed)}` : ''}<br>${second}`;
+    } else {
+      const seed = job.seed_run_id;
+      meta = `${cell(detergent || '—')}${seed ? ` · seed ${cell(seed)}` : ''}`;
     }
     const flag = flagged(entry)
       ? `<span class="pdc-compare-flag" title="${cell(reasonsOf(entry).join('; '))}">not comparable</span>`
       : '';
     return `<li><label class="pdc-compare-run">`
       + `<input type="checkbox" data-run="${cell(job.id)}"${checked}>`
-      + `<span class="pdc-compare-swatch" data-swatch="${cell(job.id)}" style="background:${cell(colour)}"></span>`
+      + `<span class="pdc-compare-swatch" data-swatch="${cell(job.id)}" style="background:${cell(colourOf(detergent))}"></span>`
       + `<span class="pdc-compare-run-body"><span class="pdc-compare-run-name">${cell(job.label || job.id)}</span>`
       + (meta ? `<span class="pdc-compare-run-meta">${meta}</span>` : '')
       + flag + '</span></label></li>';
@@ -200,8 +300,9 @@ export function createPdcCompare() {
     const all = entries();
     const flaggedCount = all.filter(flagged).length;
     const missing = all.filter(entry => entry.attempt == null).length;
-    host.textContent = `${selected.size} selected · ${flaggedCount} flagged · `
-      + `${missing} without a published structure analysis`;
+    const ensembles = groupsOf().length;
+    host.textContent = `${ensembles} ensemble${ensembles === 1 ? '' : 's'} · ${selected.size} selected · `
+      + `${flaggedCount} flagged · ${missing} without a published structure analysis`;
   }
 
   function conditions() {
@@ -232,30 +333,59 @@ export function createPdcCompare() {
     }).join('');
   }
 
+  //: The headline table: one row per ensemble, the mean ± SD across its members. `n` is the ensemble's size; a member
+  //: that records no value for a metric leaves that cell a dash, not a zero.
+  function summary() {
+    const body = $('#pdc-compare-summary');
+    if (!body) return;
+    const ensembles = groupsOf();
+    if (!ensembles.length) {
+      body.innerHTML = '<tr><td colspan="12" class="pdc-compare-empty">No run selected.</td></tr>';
+      return;
+    }
+    body.innerHTML = ensembles.map(ensemble => {
+      const flaggedMembers = memberEntries(ensemble).filter(flagged);
+      const flag = flaggedMembers.length
+        ? `<br><span class="pdc-compare-flag" title="${cell(flaggedMembers.flatMap(reasonsOf).join('; '))}">`
+          + 'not comparable</span>'
+        : '';
+      const rg = statOf(ensemble, entry => entry.shape?.rg?.mean);
+      const aggregation = statOf(ensemble, entry => entry.aggregation_number);
+      const head = statOf(ensemble, entry => contactOf(entry, 'protein', 'head')?.mean);
+      const tail = statOf(ensemble, entry => contactOf(entry, 'protein', 'tail')?.mean);
+      const waterHead = statOf(ensemble, entry => contactOf(entry, 'water', 'head')?.mean);
+      const waterTail = statOf(ensemble, entry => contactOf(entry, 'water', 'tail')?.mean);
+      const density = statsOf(memberEntries(ensemble).map(rdfDensity));
+      const water = statOf(ensemble, entry => energyPair(entry, 'protein', 'water')?.total_mean_kj_mol);
+      const detergent = statOf(ensemble, entry => energyPair(entry, 'protein', 'detergent')?.total_mean_kj_mol);
+      const protein = statOf(ensemble, entry => energyPair(entry, 'protein', 'protein')?.total_mean_kj_mol);
+      return `<tr><td><i class="pdc-compare-legend-dot" style="background:${cell(colourOf(ensemble.detergent))}">`
+        + `</i>${cell(groupLabel(ensemble))}${flag}</td>`
+        + `<td class="pdc-compare-num">${cell(ensemble.n ?? memberEntries(ensemble).length)}</td>`
+        + `<td class="pdc-compare-num">${cell(statText(rg, 2))}</td>`
+        + `<td class="pdc-compare-num">${cell(statText(aggregation, 1))}</td>`
+        + `<td class="pdc-compare-num">${cell(statText(head, 1))}</td>`
+        + `<td class="pdc-compare-num">${cell(statText(tail, 1))}</td>`
+        + `<td class="pdc-compare-num">${cell(statText(waterHead, 1))}</td>`
+        + `<td class="pdc-compare-num">${cell(statText(waterTail, 1))}</td>`
+        + `<td class="pdc-compare-num">${cell(statText(density, 4))}</td>`
+        + `<td class="pdc-compare-num">${cell(statText(water, 0))}</td>`
+        + `<td class="pdc-compare-num">${cell(statText(detergent, 0))}</td>`
+        + `<td class="pdc-compare-num">${cell(statText(protein, 0))}</td></tr>`;
+    }).join('');
+  }
+
+  function energyPair(entry, first, second) {
+    const pairs = Array.isArray(entry?.energy?.pairs) ? entry.energy.pairs : [];
+    return pairs.find(pair => pair && pair.first === first && pair.second === second) || null;
+  }
+
   function legend() {
     const host = $('#pdc-compare-legend');
     if (!host) return;
-    host.innerHTML = entries().map(entry =>
-      `<span><i style="background:${cell(colourOf(entry))}"></i>${cell(entry.label || entry.run)}`
-      + `${flagged(entry) ? ' · not comparable' : ''}</span>`).join('');
-  }
-
-  function colourInputs() {
-    const host = $('#pdc-compare-colours');
-    if (!host) return;
-    host.innerHTML = entries().map(entry =>
-      `<label>${cell(entry.detergent || entry.run)} · ${cell(entry.aggregation_number ?? '—')}`
-      + `<input type="color" value="${cell(colourOf(entry))}" data-colour="${cell(entry.run)}"`
-      + ` aria-label="Colour for ${cell(entry.label || entry.run)}"></label>`).join('');
-  }
-
-  //: Refresh the rail swatches after an override without replacing the checkboxes (which would drop focus).
-  function swatches() {
-    $$('#pdc-compare-runs .pdc-compare-swatch').forEach(swatch => {
-      const entry = entryFor(swatch.dataset.swatch);
-      const job = jobFor(swatch.dataset.swatch);
-      swatch.style.background = colourOf(entry || {run: swatch.dataset.swatch, detergent: job?.detergent});
-    });
+    host.innerHTML = groupsOf().map(ensemble =>
+      `<span><i style="background:${cell(colourOf(ensemble.detergent))}"></i>${cell(groupLabel(ensemble))}</span>`)
+      .join('');
   }
 
   //: The caption per chart kind: what is drawn, in what unit, and what the figure cannot draw. The flagged runs are
@@ -268,66 +398,66 @@ export function createPdcCompare() {
   }
 
   function contactsNote() {
-    return "Each bar is the mean over the run's own sampled frames; whiskers are the standard error of the mean. "
+    return "Each bar is the mean across the ensemble's runs; whiskers are the sample SD across them. "
       + 'The two panels are separate because the protein rows count molecules and the water rows count bead pairs.';
   }
 
-  function rdfNote(drawn) {
-    const {skipped} = rdfAreas(drawn);
-    const limits = drawn.map(entry => number(entry.thresholds?.rdf_rmax_nm))
-      .filter(value => value !== null && value > 0);
+  function rdfNote() {
+    const {skipped} = rdfAreas(groupsOf());
+    const limits = entries().filter(entry => entry.attempt != null)
+      .map(entry => number(entry.thresholds?.rdf_rmax_nm)).filter(value => value !== null && value > 0);
     const common = limits.length ? Math.min(...limits) : null;
-    const base = 'Each curve is the run\'s own radial distribution, clipped at the selection\'s common r_max'
-      + `${common === null ? '' : ` of ${fixed(common, 2)} nm`} — the smallest limit any selected record states, because`
-      + ' a minimum-image distance beyond it is not unique. The strip is the integral of g(r) dr from 0 to 1 nm of the'
-      + ' protein→tail curve minus the protein→head curve, in g·nm.';
-    const names = skipped.map(entry => entry.label || entry.run);
-    return names.length ? `${base} Not in the strip: ${names.join('; ')} (a run needs both curves).` : base;
+    const base = "Each line is the ensemble's mean radial distribution with a ±1 SD band across its runs, clipped at"
+      + ` the selection's common r_max${common === null ? '' : ` of ${fixed(common, 2)} nm`} — the smallest limit any`
+      + ' selected record states, because a minimum-image distance beyond it is not unique. The table gives the raw'
+      + " integral of g(r) dr from 0 to 1 nm of the protein→tail curve minus the protein→head curve, in g·nm; 1 nm is"
+      + " the integral's upper limit, not a display threshold.";
+    const names = skipped.map(groupLabel);
+    return names.length ? `${base} Not in the table: ${names.join('; ')} (an ensemble needs both curves).` : base;
   }
 
   function energyNote() {
-    const {noEnergy, noValue} = energyRows(entries().filter(entry => entry.attempt != null));
-    const base = 'One point per run: the receptor–detergent interaction energy on x, the measured value you typed on y.'
-      + ' The dashed line is a least-squares fit over the plotted points and R² is printed on it. The measured values'
-      + ' are stored with the comparison and never with a run.';
-    const missing = [];
-    if (noEnergy.length) missing.push(`no energy record: ${noEnergy.map(entry => entry.label || entry.run).join('; ')}`);
-    if (noValue.length) missing.push(`no measured value typed: ${noValue.map(entry => entry.label || entry.run).join('; ')}`);
-    return missing.length ? `${base} Not plotted: ${missing.join('; ')}.` : base;
+    return 'Three panels: the three measured pair totals as grouped bars per ensemble, the protein–detergent pair split'
+      + ' into short-range Lennard-Jones and reaction-field Coulomb, and the measured value you type against the'
+      + ' protein–detergent total with its least-squares fit. The terms are the recorded means and are not a'
+      + ' decomposition of the total potential. The measured values belong to the comparison, never to a run.';
   }
 
   function shapeNote() {
     const subject = (entries().find(entry => entry.shape && entry.shape.subject) || {}).shape?.subject;
-    return 'One bar per run: radius of gyration, relative shape anisotropy and the protein surface area, with the'
-      + ' standard error where the record gives one.'
+    return 'One bar per ensemble: radius of gyration, relative shape anisotropy and the protein surface area, with the'
+      + ' SD across the ensemble where more than one run records a value.'
       + (subject ? ` The radius of gyration is the record's own subject: ${subject}.` : '')
       + ' A run that records no value is blank in that panel, never zero — a micelle-only run has no protein surface.';
   }
 
   function distributionsNote() {
     const subject = (entries().find(entry => entry.shape && entry.shape.subject) || {}).shape?.subject;
-    return 'One point per run at its mean radius of gyration and relative shape anisotropy, with its standard errors'
-      + " as the cross-hair." + (subject ? ` The radius of gyration is the record's own subject: ${subject}.` : '')
-      + " The per-frame population — the papers' 2-D maps — needs the per-frame series, which the"
-      + ' distributions slice will ask the route for; nothing here invents a cloud.';
+    return 'One point per ensemble at its mean radius of gyration and relative shape anisotropy, with the SD across its'
+      + ' runs as the cross-hair.' + (subject ? ` The radius of gyration is the record's own subject: ${subject}.` : '')
+      + ' The per-frame population needs the per-frame series, which the distributions slice asks the route for;'
+      + ' nothing here invents a cloud.';
   }
 
   function note() {
     const host = $('#pdc-compare-note');
     if (!host) return;
-    host.classList.toggle('is-error', Boolean(errorNote));
+    host.classList.toggle('is-error', Boolean(errorNote || figureError));
     if (errorNote) {
       host.textContent = errorNote;
+      return;
+    }
+    if (figureError) {
+      host.textContent = figureError;
       return;
     }
     if (!selected.size) {
       host.textContent = 'Select at least one completed run to compare.';
       return;
     }
-    const drawn = entries().filter(entry => entry.attempt != null);
     const texts = {
       contacts: contactsNote,
-      rdf: () => rdfNote(drawn),
+      rdf: rdfNote,
       energy: energyNote,
       shape: shapeNote,
       distributions: distributionsNote,
@@ -336,77 +466,183 @@ export function createPdcCompare() {
   }
 
   // ------------------------------------------------------------------------------------------------------------------
-  // Export PNG: the whole chart area (every panel of the current kind) at twice its on-screen size, on white.
+  // The static figure: one POST, one PNG, and the download of the same POST
 
-  //: An SVG rasterised as an image needs its own width and height, and CSS custom properties do not resolve in a
-  //: standalone SVG document: `var(--line)` is spelled out as the light theme's line colour here.
-  function svgImage(svg) {
-    return new Promise(resolve => {
-      const clone = svg.cloneNode(true);
-      const viewBox = (clone.getAttribute('viewBox') || '').split(/[\s,]+/).map(Number);
-      clone.setAttribute('width', String(Number.isFinite(viewBox[2]) ? viewBox[2] : WIDTH));
-      clone.setAttribute('height', String(Number.isFinite(viewBox[3]) ? viewBox[3] : HEIGHT));
-      clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-      const text = clone.outerHTML
-        .replace(/var\(--line\)/g, '#dae2eb')
-        .replace(/var\(--muted\)/g, '#5a697d');
-      const url = URL.createObjectURL(new Blob([text], {type: 'image/svg+xml'}));
-      const image = new Image();
-      image.onload = () => { URL.revokeObjectURL(url); resolve(image); };
-      image.onerror = () => { URL.revokeObjectURL(url); resolve(null); };
-      image.src = url;
-    });
+  //: The runs the figure can read: only those with a published structure analysis. A run without one is still in the
+  //: page's tables (as a dash) but the route would 404 the whole figure for it.
+  function drawableIds() {
+    const withRecord = new Set(entries().filter(entry => entry.attempt != null).map(entry => entry.run));
+    return [...selected].filter(id => withRecord.has(id));
   }
 
-  async function exportPng() {
+  function figurePayload() {
+    const payload = {runs: drawableIds(), chart: chartKind};
+    const pair = activePair();
+    if (chartKind === 'rdf' && pair) payload.rdf_pair = pair.key;
+    if (chartKind === 'energy') {
+      const typed = {};
+      for (const ensemble of groupsOf()) {
+        const value = number(measured[String(ensemble.key)]);
+        if (value !== null) typed[String(ensemble.key)] = value;
+      }
+      payload.measured = typed;
+    }
+    return payload;
+  }
+
+  async function figureBlob() {
+    const response = await fetch('/api/pdc/compare/figure.png', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(figurePayload()),
+    });
+    if (!response.ok) {
+      let message = `Request failed (${response.status})`;
+      try {
+        const data = await response.json();
+        if (data?.error) message = data.error;
+      } catch {}
+      throw new Error(message);
+    }
+    return response.blob();
+  }
+
+  function setFigureStatus(text) {
+    const host = $('#pdc-compare-figure-status');
+    if (host) host.textContent = text;
+  }
+
+  function setFigureBusy(value) {
+    figureBusy = value;
     const host = $('#pdc-compare-chart');
-    if (!host) return;
-    const svgs = [...host.querySelectorAll('svg[role="img"]')];
-    if (!svgs.length) return;
-    const scale = 2;
-    const area = host.getBoundingClientRect();
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(area.width * scale));
-    canvas.height = Math.max(1, Math.round(area.height * scale));
-    const context = canvas.getContext('2d');
-    context.fillStyle = '#ffffff';
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.scale(scale, scale);
-    //: The panel titles are HTML above each SVG, so the raster draws them itself instead of losing them.
-    for (const title of host.querySelectorAll('.pdc-compare-panel-title')) {
-      const rect = title.getBoundingClientRect();
-      context.fillStyle = '#5a697d';
-      context.font = '650 11px system-ui, sans-serif';
-      context.fillText(title.textContent.trim(), rect.left - area.left, rect.top - area.top + 9);
+    if (host) host.setAttribute('aria-busy', String(value));
+  }
+
+  function updateDownload() {
+    const button = $('#pdc-compare-png');
+    if (!button) return;
+    button.textContent = 'Download PNG';
+    button.disabled = figureBusy || !selected.size || !drawableIds().length;
+    button.title = button.disabled
+      ? 'Select a run with a published structure analysis first'
+      : `Download the ${KIND_LABELS[chartKind] || 'current'} figure as a PNG`;
+  }
+
+  function figureAlt() {
+    return `${KIND_LABELS[chartKind] || 'Comparison'} figure for ${groupsOf().length} ensemble(s)`;
+  }
+
+  function paintFigure() {
+    const host = $('#pdc-compare-chart');
+    const image = host?.querySelector('.pdc-compare-image');
+    if (!image) { renderChart(); return; }
+    image.src = figureUrl;
+    image.alt = figureAlt();
+    image.hidden = false;
+    const placeholder = host.querySelector('.pdc-compare-figure-placeholder');
+    if (placeholder) placeholder.hidden = true;
+  }
+
+  async function requestFigure() {
+    const ids = drawableIds();
+    if (!ids.length || (chartKind === 'rdf' && !activePair())) {
+      figureError = '';
+      setFigureStatus('');
+      updateDownload();
+      return;
     }
-    for (const svg of svgs) {
-      const image = await svgImage(svg);
-      if (!image) continue;
-      const rect = svg.getBoundingClientRect();
-      context.drawImage(image, rect.left - area.left, rect.top - area.top, rect.width, rect.height);
+    figureToken += 1;
+    const mine = figureToken;
+    setFigureBusy(true);
+    setFigureStatus('Rendering the figure…');
+    updateDownload();
+    try {
+      const blob = await figureBlob();
+      if (mine !== figureToken) return;
+      if (!blob || !blob.size) throw new Error('the route answered an empty image');
+      if (figureUrl) URL.revokeObjectURL(figureUrl);
+      figureUrl = URL.createObjectURL(blob);
+      figureError = '';
+      paintFigure();
+      setFigureStatus('');
+    } catch (error) {
+      if (mine !== figureToken) return;
+      figureError = `The figure could not be rendered: ${error.message}.`;
+      setFigureStatus('');
+    } finally {
+      if (mine === figureToken) {
+        setFigureBusy(false);
+        updateDownload();
+        note();
+      }
     }
-    const name = `pdc-compare-${chartKind}.png`;
-    canvas.toBlob(blob => {
-      if (!blob) return;
+  }
+
+  //: Downloading asks the route again, so the file is the same figure the page is showing for the current view.
+  async function downloadFigure() {
+    try {
+      const blob = await figureBlob();
       const link = document.createElement('a');
       link.href = URL.createObjectURL(blob);
-      link.download = name;
+      link.download = `pdc-compare-${chartKind}.png`;
       link.click();
       setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-    }, 'image/png');
+    } catch (error) {
+      figureError = `The figure could not be downloaded: ${error.message}.`;
+      note();
+    }
   }
 
   // ------------------------------------------------------------------------------------------------------------------
-  // The chart
+  // The chart scaffold
 
-  //: One renderer per chart kind: the same rows, the same colours, a different question asked of them.
-  const RENDERERS = {
-    contacts: drawn => PANELS.map(panel => panelHtml(panel, drawn)).join(''),
-    rdf: rdfChart,
-    energy: energyChart,
-    shape: shapeChart,
-    distributions: distributionsChart,
-  };
+  function pairControl() {
+    const pairs = rdfPairs(entries());
+    if (!pairs.length) return '';
+    const active = activePair();
+    return '<label class="pdc-compare-pair">Curve<select id="pdc-compare-rdf-pair" data-rdf-pair="1">'
+      + pairs.map(option => `<option value="${cell(option.key)}"${option.key === active?.key ? ' selected' : ''}>`
+        + `${cell(option.label)}</option>`).join('')
+      + '</select></label>';
+  }
+
+  //: The density table replaces the old length-as-value bar strip: the raw integral difference, four decimals, with
+  //: the ensemble and the number of members that contributed.
+  function densityHtml() {
+    const {rows, skipped} = rdfAreas(groupsOf());
+    const title = 'Tail minus head density within 1 nm · g·nm';
+    if (!rows.length) {
+      return `<div class="pdc-compare-density"><p class="pdc-compare-panel-title">${cell(title)}</p>`
+        + '<p class="pdc-compare-empty">An ensemble needs both the protein→head and the protein→tail curve in at '
+        + 'least one of its runs to give this number.</p></div>';
+    }
+    return `<div class="pdc-compare-density"><p class="pdc-compare-panel-title">${cell(title)}</p>`
+      + '<div class="table-scroll"><table class="pdc-compare-density-table">'
+      + '<thead><tr><th scope="col">Ensemble</th><th scope="col">Raw value</th><th scope="col">n</th></tr></thead>'
+      + '<tbody>' + rows.map(row => '<tr>'
+        + `<td><i class="pdc-compare-legend-dot" style="background:${cell(colourOf(row.ensemble.detergent))}"></i>`
+        + `${cell(groupLabel(row.ensemble))}</td>`
+        + `<td class="pdc-compare-num">${cell(statText(row.stat, 4))}</td>`
+        + `<td class="pdc-compare-num">${cell(row.stat.n)}</td>`
+        + '</tr>').join('') + '</tbody></table></div>'
+      + `<p class="pdc-compare-density-note">The 1 nm is the integral's upper limit, not a display threshold. A member`
+      + ` without both curves is skipped, and n states how many contributed.`
+      + (skipped.length ? ` No number: ${skipped.map(ensemble => cell(groupLabel(ensemble))).join('; ')}.` : '')
+      + '</p></div>';
+  }
+
+  //: The typed values are a table below the figure, never an editor on the canvas: the static figure cannot be edited,
+  //: and each input feeds the `measured` map of the next figure POST.
+  function measuredHtml() {
+    const ensembles = groupsOf();
+    if (!ensembles.length) return '';
+    return '<div class="pdc-compare-measured"><p class="pdc-compare-panel-title">Measured value per ensemble · stored '
+      + 'with the comparison, never with the run</p>'
+      + ensembles.map(ensemble => `<label>${cell(groupLabel(ensemble))}`
+        + `<input type="number" step="any" data-measure="${cell(ensemble.key)}"`
+        + ` value="${cell(measured[String(ensemble.key)] ?? '')}"`
+        + ` aria-label="Measured value for ${cell(groupLabel(ensemble))}"></label>`).join('')
+      + '</div>';
+  }
 
   //: The strip states the persisted choice on load as well as after a click.
   function markKind() {
@@ -415,504 +651,38 @@ export function createPdcCompare() {
     });
   }
 
-  function chart() {
+  function renderChart() {
     const host = $('#pdc-compare-chart');
     if (!host) return;
-    host.setAttribute('aria-label', `${KIND_LABELS[chartKind] || 'Comparison'} chart`);
+    host.setAttribute('aria-label', figureAlt());
     if (!selected.size) {
       host.innerHTML = '<p class="pds-empty">Select at least one completed run to compare.</p>';
       return;
     }
-    const all = entries();
-    if (!all.length) {
+    if (!entries().length) {
       host.innerHTML = '<p class="pds-empty">The selected runs have no comparison data yet.</p>';
       return;
     }
-    const drawn = all.filter(entry => entry.attempt != null);
-    if (!drawn.length) {
+    if (!drawableIds().length) {
       host.innerHTML = '<p class="pds-empty">No selected run has a published structure analysis, so there is nothing '
         + 'to draw yet. The PDC analysis tab computes one for a run.</p>';
       return;
     }
-    host.innerHTML = hatchDefs() + (RENDERERS[chartKind] || RENDERERS.contacts)(drawn);
-  }
-
-  function panelHtml(panel, drawn) {
-    const values = [];
-    for (const entry of drawn) {
-      for (const [first, second] of panel.rows) {
-        const mean = number(group(entry, first, second)?.mean);
-        if (mean !== null) values.push(mean);
-      }
+    if (chartKind === 'rdf' && !rdfPairs(entries()).length) {
+      host.innerHTML = '<p class="pds-empty">No selected run publishes a radial distribution, so there is no pair to '
+        + 'plot.</p>';
+      return;
     }
-    const maximum = Math.max(0, ...values);
-    const step = niceStep(maximum / 3);
-    const top = step * 3;
-    const left = PAD.left;
-    const right = WIDTH - PAD.right;
-    const topY = PAD.top;
-    const bottom = HEIGHT - PAD.bottom;
-    const scale = (value) => bottom - (Math.min(Math.max(value, 0), top) / top) * (bottom - topY);
     const parts = [];
-    parts.push(`<rect x="${left}" y="${topY}" width="${right - left}" height="${bottom - topY}" fill="#fff" stroke="var(--line)"/>`);
-    for (const tick of [0, step, step * 2, step * 3]) {
-      const y = scale(tick);
-      parts.push(`<text x="${left - 6}" y="${y + 4}" text-anchor="end" font-size="10" fill="#7c8899">${formatTick(tick)}</text>`);
-      if (tick > 0) parts.push(`<line x1="${left}" x2="${right}" y1="${y}" y2="${y}" stroke="#e8edf3"/>`);
-    }
-    const slot = (right - left) / drawn.length;
-    const barWidth = Math.min(30, slot / 3.4);
-    drawn.forEach((entry, index) => {
-      const centre = left + slot * (index + 0.5);
-      panel.rows.forEach(([first, second], rowIndex) => {
-        const data = group(entry, first, second);
-        const mean = number(data?.mean);
-        if (mean === null) return;
-        const x = centre - barWidth - 3 + rowIndex * (barWidth + 6);
-        const y = scale(mean);
-        const height = Math.max(0, bottom - y);
-        const title = `${entry.label || entry.run}`
-          + (flagged(entry) ? ` — not comparable: ${reasonsOf(entry).join('; ')}` : '');
-        parts.push(`<rect x="${x}" y="${y}" width="${barWidth}" height="${height}" fill="${cell(colourOf(entry))}"`
-          + `${flagged(entry) ? ' opacity=".4"' : ''} rx="2"><title>${cell(title)}</title></rect>`);
-        if (flagged(entry)) {
-          parts.push(`<rect x="${x}" y="${y}" width="${barWidth}" height="${height}"`
-            + ` fill="url(#${HATCH_ID})" opacity=".95"><title>${cell(title)}</title></rect>`);
-        }
-        const sem = number(data?.sem);
-        if (sem !== null && sem > 0) {
-          const high = scale(mean + sem);
-          const low = scale(mean - sem);
-          const mid = x + barWidth / 2;
-          parts.push(`<line x1="${mid}" x2="${mid}" y1="${high}" y2="${low}" stroke="#20303f" stroke-width="1.2"/>`);
-          parts.push(`<line x1="${mid - 4}" x2="${mid + 4}" y1="${high}" y2="${high}" stroke="#20303f" stroke-width="1.2"/>`);
-          parts.push(`<line x1="${mid - 4}" x2="${mid + 4}" y1="${low}" y2="${low}" stroke="#20303f" stroke-width="1.2"/>`);
-        }
-      });
-      parts.push(`<text x="${centre}" y="${bottom + 16}" text-anchor="middle" font-size="10" fill="#5a697d">${cell(entry.detergent || '')}</text>`);
-    });
-    return `<div class="pdc-compare-panel"><p class="pdc-compare-panel-title">${cell(panel.title)}</p>`
-      + `<svg viewBox="0 0 ${WIDTH} ${HEIGHT}" role="img" aria-label="${cell(panel.title)}">${parts.join('')}</svg></div>`;
-  }
-
-
-  // ------------------------------------------------------------------------------------------------------------------
-  // Chart kinds 2-4: the radial distributions, the energy scatter, the shape bars and the distributions grid. All four
-  // read the same rows slice 1 reads; switching kind changes no route call and no record.
-
-  const KIND_LABELS = {contacts: 'Contacts', rdf: 'Radial distribution', energy: 'Energy vs measured',
-                       shape: 'Shape and surface', distributions: 'Distributions'};
-
-  //: A frame every chart shares: a white axes rect, y gridlines with their labels, x tick labels and the two axis
-  //: labels. `xMin`/`yMin` let the scatter and the distribution points use a range that does not start at zero.
-  function axes({width = WIDTH, height = HEIGHT, xMin = 0, xMax = 1, yMin = 0, yMax = 1,
-                 xTicks = [], yTicks = [], xLabel = '', yLabel = ''}) {
-    const left = PAD.left;
-    const right = width - PAD.right;
-    const top = PAD.top;
-    const bottom = height - PAD.bottom;
-    const sx = value => left + (xMax > xMin ? ((value - xMin) / (xMax - xMin)) * (right - left) : 0);
-    const sy = value => bottom - (yMax > yMin ? ((value - yMin) / (yMax - yMin)) * (bottom - top) : 0);
-    const parts = [`<rect x="${left}" y="${top}" width="${right - left}" height="${bottom - top}" fill="#fff" stroke="var(--line)"/>`];
-    for (const tick of yTicks) {
-      const y = sy(tick);
-      parts.push(`<text x="${left - 6}" y="${y + 4}" text-anchor="end" font-size="10" fill="#7c8899">${cell(formatTick(tick))}</text>`);
-      if (tick !== 0) parts.push(`<line x1="${left}" x2="${right}" y1="${y}" y2="${y}" stroke="#e8edf3"/>`);
-    }
-    for (const tick of xTicks) {
-      const x = sx(tick);
-      parts.push(`<text x="${x}" y="${bottom + 15}" text-anchor="middle" font-size="10" fill="#7c8899">${cell(formatTick(tick))}</text>`);
-    }
-    if (xLabel) {
-      parts.push(`<text x="${(left + right) / 2}" y="${height - 4}" text-anchor="middle" font-size="10.5" fill="#5a697d">${cell(xLabel)}</text>`);
-    }
-    if (yLabel) parts.push(`<text x="10" y="${top + 10}" font-size="10.5" fill="#5a697d">${cell(yLabel)}</text>`);
-    return {parts, sx, sy, left, right, top, bottom, width, height};
-  }
-
-  //: `count + 1` evenly spaced tick values across a range, rounded so the label and the position agree.
-  function evenTicks(minimum, maximum, count = 4) {
-    const step = maximum > minimum ? (maximum - minimum) / count : 1;
-    return Array.from({length: count + 1}, (_, index) => Number(formatTick(minimum + step * index)));
-  }
-
-  //: The zero-based y axis every bar chart uses: a round step and a top three steps above zero.
-  function barTop(maximum) {
-    const step = niceStep((maximum || 0) / 3);
-    return {step, top: step * 3, ticks: [0, step, step * 2, step * 3]};
-  }
-
-  function panel(title, frame, parts) {
-    return `<div class="pdc-compare-panel"><p class="pdc-compare-panel-title">${cell(title)}</p>`
-      + `<svg viewBox="0 0 ${frame.width} ${frame.height}" role="img" aria-label="${cell(title)}">${parts.join('')}</svg></div>`;
-  }
-
-  //: The hover text every mark carries: the run's label, and the reason when the route flagged it.
-  function titleOf(entry) {
-    return `${entry.label || entry.run}${flagged(entry) ? ` — not comparable: ${reasonsOf(entry).join('; ')}` : ''}`;
-  }
-
-  // ---- the radial distribution ----------------------------------------------------------------------------------
-
-  function rdfPairs(drawn) {
-    const pairs = new Map();
-    for (const entry of drawn) {
-      for (const curve of (Array.isArray(entry.rdf) ? entry.rdf : [])) {
-        if (!curve || curve.first == null || curve.second == null) continue;
-        const key = `${curve.first}|${curve.second}`;
-        if (!pairs.has(key)) {
-          pairs.set(key, {key,
-            label: `${curve.first_label || curve.first} → ${curve.second_label || curve.second}`});
-        }
-      }
-    }
-    return [...pairs.values()];
-  }
-
-  function rdfCurve(entry, key) {
-    const [first, second] = key.split('|');
-    const curves = Array.isArray(entry?.rdf) ? entry.rdf : [];
-    return curves.find(curve => curve && String(curve.first) === first
-      && String(curve.second) === second) || null;
-  }
-
-  //: Trapezoid integral of g(r) dr from 0 to `limit` nm. A curve that starts after zero integrates only its own span;
-  //: one that ends before `limit` stops there, and the last partial bin is cut linearly.
-  function curveArea(curve, limit) {
-    const radii = Array.isArray(curve?.r_nm) ? curve.r_nm : [];
-    const values = Array.isArray(curve?.g) ? curve.g : [];
-    let area = 0;
-    for (let index = 1; index < Math.min(radii.length, values.length); index += 1) {
-      const r0 = number(radii[index - 1]);
-      const r1 = number(radii[index]);
-      const g0 = number(values[index - 1]);
-      const g1 = number(values[index]);
-      if (r0 === null || r1 === null || g0 === null || g1 === null) continue;
-      if (r0 >= limit) break;
-      const end = Math.min(r1, limit);
-      const share = r1 > r0 ? (end - r0) / (r1 - r0) : 0;
-      area += ((g0 + (g1 - g0) * share) + g0) / 2 * (end - r0);
-    }
-    return area;
-  }
-
-  //: The papers' single comparable number: tail minus head density inside 1 nm. A run missing either curve is skipped
-  //: and named in the caption, never drawn as zero.
-  function rdfAreas(drawn) {
-    const rows = [];
-    const skipped = [];
-    for (const entry of drawn) {
-      const head = rdfCurve(entry, 'protein|head');
-      const tail = rdfCurve(entry, 'protein|tail');
-      if (!head || !tail) { skipped.push(entry); continue; }
-      rows.push({entry, value: curveArea(tail, 1) - curveArea(head, 1)});
-    }
-    return {rows, skipped};
-  }
-
-  function rdfChart(drawn) {
-    const pairs = rdfPairs(drawn);
-    if (!pairs.length) {
-      return '<p class="pds-empty">No selected run publishes a radial distribution, so there is no pair to overlay.</p>';
-    }
-    const pair = pairs.find(option => option.key === rdfPair)
-      || pairs.find(option => option.key === 'protein|head') || pairs[0];
-    const curves = drawn.map(entry => ({entry, curve: rdfCurve(entry, pair.key)})).filter(row => row.curve);
-    if (!curves.length) {
-      return `<p class="pds-empty">No selected run publishes ${cell(pair.label)}.</p>`;
-    }
-    //: Every curve is clipped to the selection's own limit: the smallest r_max any selected record states, because a
-    //: minimum-image distance beyond it is not unique. When no record states one, the longest radius a curve holds.
-    const limits = drawn.map(entry => number(entry.thresholds?.rdf_rmax_nm))
-      .filter(value => value !== null && value > 0);
-    const radii = curves.flatMap(row => (row.curve.r_nm || []).map(value => number(value)))
-      .filter(value => value !== null);
-    const commonRmax = limits.length ? Math.min(...limits)
-      : (radii.length ? Math.max(...radii) : 1);
-    let gMax = 0;
-    for (const row of curves) {
-      const count = Math.min(row.curve.r_nm.length, row.curve.g.length);
-      for (let index = 0; index < count; index += 1) {
-        const radius = number(row.curve.r_nm[index]);
-        const value = number(row.curve.g[index]);
-        if (radius !== null && value !== null && radius <= commonRmax && value > gMax) gMax = value;
-      }
-    }
-    const top = barTop(gMax || 1);
-    const frame = axes({width: WIDTH, height: 330, xMax: commonRmax, yMax: top.top,
-      xTicks: evenTicks(0, commonRmax, 5), yTicks: top.ticks, xLabel: 'r (nm)', yLabel: 'g(r)'});
-    const parts = frame.parts;
-    for (const row of curves) {
-      const points = [];
-      const count = Math.min(row.curve.r_nm.length, row.curve.g.length);
-      for (let index = 0; index < count; index += 1) {
-        const radius = number(row.curve.r_nm[index]);
-        const value = number(row.curve.g[index]);
-        if (radius === null || value === null || radius > commonRmax) continue;
-        points.push(`${frame.sx(radius).toFixed(1)},${frame.sy(value).toFixed(1)}`);
-      }
-      if (points.length < 2) continue;
-      parts.push(`<polyline points="${points.join(' ')}" fill="none" stroke="${cell(colourOf(row.entry))}"`
-        + ` stroke-width="2"${flagged(row.entry) ? ' stroke-dasharray="5 4" opacity=".5"' : ''}>`
-        + `<title>${cell(titleOf(row.entry))}</title></polyline>`);
-    }
-    const {rows} = rdfAreas(drawn);
-    return `<label class="pdc-compare-pair">Curve<select id="pdc-compare-rdf-pair" data-rdf-pair="1">`
-      + pairs.map(option => `<option value="${cell(option.key)}"${option.key === pair.key ? ' selected' : ''}>`
-        + `${cell(option.label)}</option>`).join('')
-      + '</select></label>'
-      + `<div data-common-rmax="${commonRmax}">`
-      + panel(`Radial distribution · ${pair.label} · clipped at ${formatTick(commonRmax)} nm`, frame, parts)
-      + '</div>' + areaStrip(rows);
-  }
-
-  function areaStrip(rows) {
-    const title = 'Tail minus head density within 1 nm · g·nm';
-    if (!rows.length) {
-      return `<div class="pdc-compare-panel"><p class="pdc-compare-panel-title">${cell(title)}</p>`
-        + '<p class="pdc-compare-empty">A run needs both the protein→head and the protein→tail curve to give this '
-        + 'number.</p></div>';
-    }
-    const rowHeight = 26;
-    const span = Math.max(1, ...rows.map(row => Math.abs(row.value)));
-    const barMax = 560;
-    const parts = [];
-    rows.forEach((row, index) => {
-      const y = index * rowHeight;
-      const length = Math.abs(row.value) / span * barMax;
-      const colour = cell(colourOf(row.entry));
-      const label = `${row.entry.detergent || ''} · N ${row.entry.aggregation_number ?? '—'}`;
-      parts.push(`<text x="0" y="${y + 15}" font-size="10.5" fill="#5a697d">${cell(label)}</text>`);
-      parts.push(`<rect x="250" y="${y + 5}" width="${length}" height="11" rx="2" fill="${colour}"`
-        + `${flagged(row.entry) ? ' opacity=".4"' : ''}><title>${cell(titleOf(row.entry))}</title></rect>`);
-      if (flagged(row.entry)) {
-        parts.push(`<rect x="250" y="${y + 5}" width="${length}" height="11" rx="2" fill="url(#${HATCH_ID})">`
-          + `<title>${cell(titleOf(row.entry))}</title></rect>`);
-      }
-      parts.push(`<text x="${250 + length + 8}" y="${y + 15}" font-size="10.5" fill="#5a697d">${row.value.toFixed(2)}</text>`);
-    });
-    return `<div class="pdc-compare-panel"><p class="pdc-compare-panel-title">${cell(title)}</p>`
-      + `<svg viewBox="0 0 ${WIDTH} ${rows.length * rowHeight}" role="img" aria-label="${cell(title)}">${parts.join('')}</svg></div>`;
-  }
-
-  // ---- the energy scatter --------------------------------------------------------------------------------------
-
-  function energyPair(entry) {
-    const pairs = Array.isArray(entry?.energy?.pairs) ? entry.energy.pairs : [];
-    return pairs.find(pair => pair && pair.first === 'protein' && pair.second === 'detergent') || null;
-  }
-
-  //: What the scatter can and cannot plot, shared by the chart and the caption.
-  function energyRows(drawn) {
-    const points = [];
-    const noEnergy = [];
-    const noValue = [];
-    const editable = [];
-    for (const entry of drawn) {
-      const pair = energyPair(entry);
-      if (pair) editable.push(entry);
-      const x = number(pair?.total_mean_kj_mol);
-      if (x === null) { noEnergy.push(entry); continue; }
-      const y = number(annotations[entry.run]);
-      if (y === null) { noValue.push(entry); continue; }
-      points.push({entry, x, y});
-    }
-    return {points, noEnergy, noValue, editable};
-  }
-
-  //: Least squares over the plotted points. `r2` is null when the measured values do not vary, where an R² would be a
-  //: division by zero dressed up as a number.
-  function fitOf(points) {
-    if (points.length < 2) return null;
-    const meanX = points.reduce((sum, point) => sum + point.x, 0) / points.length;
-    const meanY = points.reduce((sum, point) => sum + point.y, 0) / points.length;
-    let sxy = 0;
-    let sxx = 0;
-    let syy = 0;
-    for (const point of points) {
-      sxy += (point.x - meanX) * (point.y - meanY);
-      sxx += (point.x - meanX) ** 2;
-      syy += (point.y - meanY) ** 2;
-    }
-    if (!sxx) return null;
-    return {slope: sxy / sxx, intercept: meanY - (sxy / sxx) * meanX, r2: syy ? (sxy * sxy) / (sxx * syy) : null};
-  }
-
-  function energyChart(drawn) {
-    const {points, editable} = energyRows(drawn);
-    const editor = annotationEditor(editable);
-    if (!points.length) {
-      return '<p class="pds-empty">Type a measured value for at least one selected run that has a receptor–detergent '
-        + 'energy; the points and the fit appear here.</p>' + editor;
-    }
-    const energies = points.map(point => point.x);
-    const measures = points.map(point => point.y);
-    const padX = Math.max((Math.max(...energies) - Math.min(...energies)) * 0.12, 80);
-    const padY = Math.max((Math.max(...measures) - Math.min(...measures)) * 0.2, 1);
-    const xMin = Math.min(...energies) - padX;
-    const xMax = Math.max(...energies) + padX;
-    const yMin = Math.min(...measures) - padY;
-    const yMax = Math.max(...measures) + padY;
-    const frame = axes({width: WIDTH, height: 360, xMin, xMax, yMin, yMax,
-      xTicks: evenTicks(xMin, xMax, 4), yTicks: evenTicks(yMin, yMax, 4),
-      xLabel: 'Receptor – detergent interaction energy (kJ/mol)', yLabel: 'Measured value (you type it)'});
-    const parts = frame.parts;
-    parts.push(`<clipPath id="pdc-compare-energy-clip"><rect x="${frame.left}" y="${frame.top}"`
-      + ` width="${frame.right - frame.left}" height="${frame.bottom - frame.top}"/></clipPath>`);
-    const fit = fitOf(points);
-    if (fit) {
-      parts.push(`<line x1="${frame.sx(xMin)}" y1="${frame.sy(fit.intercept + fit.slope * xMin)}"`
-        + ` x2="${frame.sx(xMax)}" y2="${frame.sy(fit.intercept + fit.slope * xMax)}"`
-        + ' stroke="#20303f" stroke-width="1.4" stroke-dasharray="6 4" clip-path="url(#pdc-compare-energy-clip)"/>');
-      const fitText = fit.r2 === null
-        ? 'R² not defined (the measured values are equal)' : `R² = ${fit.r2.toFixed(4)}`;
-      parts.push(`<text x="${frame.right - 10}" y="${frame.top + 16}" text-anchor="end" font-size="11"`
-        + ` fill="#20303f">${cell(fitText)}</text>`);
-    } else {
-      parts.push(`<text x="${frame.right - 10}" y="${frame.top + 16}" text-anchor="end" font-size="11"`
-        + ' fill="#5a697d">two typed values give the fit</text>');
-    }
-    for (const point of points) {
-      const colour = cell(colourOf(point.entry));
-      const title = `${titleOf(point.entry)}: ${fixed(point.x, 0)} kJ/mol, ${fixed(point.y, 2)} measured`;
-      parts.push(`<circle cx="${frame.sx(point.x).toFixed(1)}" cy="${frame.sy(point.y).toFixed(1)}" r="6"`
-        + ` fill="${colour}"${flagged(point.entry) ? ' fill-opacity=".35" stroke-dasharray="2 2"' : ''}`
-        + ` stroke="${colour}" stroke-width="1.5"><title>${cell(title)}</title></circle>`);
-      parts.push(`<text x="${frame.sx(point.x).toFixed(1)}" y="${(frame.sy(point.y) - 10).toFixed(1)}"`
-        + ` text-anchor="middle" font-size="10" fill="#5a697d">${cell(point.entry.detergent || '')}</text>`);
-    }
-    return panel('Energy vs a measured value', frame, parts) + editor;
-  }
-
-  function annotationEditor(editable) {
-    if (!editable.length) return '';
-    return '<div class="pdc-compare-annotations"><p class="pdc-compare-panel-title">'
-      + 'Measured value per run · stored with the comparison, never with the run</p>'
-      + editable.map(entry => {
-        const value = annotations[entry.run];
-        return `<label>${cell(entry.detergent || '')} · ${cell(entry.aggregation_number ?? '—')}`
-          + `<input type="number" step="any" data-annotation="${cell(entry.run)}" value="${cell(value ?? '')}"`
-          + ` aria-label="Measured value for ${cell(entry.label || entry.run)}"></label>`;
-      }).join('') + '</div>';
-  }
-
-  // ---- the shape bars and the distributions --------------------------------------------------------------------
-
-  function sasaTotal(entry) {
-    const sasa = entry?.sasa;
-    if (!sasa || typeof sasa !== 'object') return null;
-    const hydrophilic = number(sasa.hydrophilic?.mean);
-    const hydrophobic = number(sasa.hydrophobic?.mean);
-    if (hydrophilic === null || hydrophobic === null) return null;
-    const semHydrophilic = number(sasa.hydrophilic?.sem);
-    const semHydrophobic = number(sasa.hydrophobic?.sem);
-    //: The two parts are separate means; their SEMs combine in quadrature, and a missing SEM leaves the total's SEM
-    //: unknown rather than zero.
-    return {mean: hydrophilic + hydrophobic,
-      sem: semHydrophilic !== null && semHydrophobic !== null
-        ? Math.hypot(semHydrophilic, semHydrophobic) : null};
-  }
-
-  function shapeChart(drawn) {
-    const metrics = [
-      {title: 'Radius of gyration · nm', get: entry => entry.shape?.rg || null},
-      {title: 'Relative shape anisotropy · dimensionless', get: entry => entry.shape?.relative_shape_anisotropy || null},
-      {title: 'Protein SASA · nm² (hydrophilic + hydrophobic)', get: sasaTotal},
-    ];
-    return metrics.map(metric => valuePanel(metric.title, drawn, metric.get)).join('');
-  }
-
-  function valuePanel(title, drawn, get) {
-    const values = drawn.map(entry => number(get(entry)?.mean)).filter(value => value !== null);
-    if (!values.length) {
-      return `<div class="pdc-compare-panel"><p class="pdc-compare-panel-title">${cell(title)}</p>`
-        + '<p class="pdc-compare-empty">No selected run records this.</p></div>';
-    }
-    const {top, ticks} = barTop(Math.max(...values));
-    const frame = axes({width: WIDTH, height: 170, yMax: top, yTicks: ticks});
-    const parts = frame.parts;
-    const slot = (frame.right - frame.left) / drawn.length;
-    const barWidth = Math.min(42, slot / 3.2);
-    drawn.forEach((entry, index) => {
-      const centre = frame.left + slot * (index + 0.5);
-      parts.push(`<text x="${centre}" y="${frame.bottom + 15}" text-anchor="middle" font-size="10"`
-        + ` fill="#5a697d">${cell(entry.detergent || '')}</text>`);
-      const data = get(entry);
-      const mean = number(data?.mean);
-      if (mean === null) return;   // a run with no value is blank in that panel, never a zero bar
-      const x = centre - barWidth / 2;
-      const y = frame.sy(mean);
-      parts.push(`<rect x="${x}" y="${y}" width="${barWidth}" height="${Math.max(0, frame.bottom - y)}"`
-        + ` fill="${cell(colourOf(entry))}"${flagged(entry) ? ' opacity=".4"' : ''} rx="2">`
-        + `<title>${cell(titleOf(entry))}</title></rect>`);
-      if (flagged(entry)) {
-        parts.push(`<rect x="${x}" y="${y}" width="${barWidth}" height="${Math.max(0, frame.bottom - y)}"`
-          + ` fill="url(#${HATCH_ID})"><title>${cell(titleOf(entry))}</title></rect>`);
-      }
-      const sem = number(data?.sem);
-      if (sem !== null && sem > 0) {
-        const high = frame.sy(mean + sem);
-        const low = frame.sy(mean - sem);
-        const mid = x + barWidth / 2;
-        parts.push(`<line x1="${mid}" x2="${mid}" y1="${high}" y2="${low}" stroke="#20303f" stroke-width="1.2"/>`);
-        parts.push(`<line x1="${mid - 4}" x2="${mid + 4}" y1="${high}" y2="${high}" stroke="#20303f" stroke-width="1.2"/>`);
-        parts.push(`<line x1="${mid - 4}" x2="${mid + 4}" y1="${low}" y2="${low}" stroke="#20303f" stroke-width="1.2"/>`);
-      }
-    });
-    return panel(title, frame, parts);
-  }
-
-  function distributionsChart(drawn) {
-    const rows = drawn.map(entry => {
-      const rg = entry.shape?.rg;
-      const anis = entry.shape?.relative_shape_anisotropy;
-      return {entry, x: number(rg?.mean), y: number(anis?.mean), xSem: number(rg?.sem), ySem: number(anis?.sem)};
-    });
-    const plotted = rows.filter(row => row.x !== null && row.y !== null);
-    if (!plotted.length) {
-      return '<p class="pds-empty">No selected run records both a radius of gyration and a relative shape '
-        + 'anisotropy.</p>';
-    }
-    const xs = plotted.flatMap(row => [row.x - (row.xSem ?? 0) * 2, row.x + (row.xSem ?? 0) * 2]);
-    const ys = plotted.flatMap(row => [row.y - (row.ySem ?? 0) * 2, row.y + (row.ySem ?? 0) * 2]);
-    const xPad = Math.max((Math.max(...xs) - Math.min(...xs)) * 0.1, 0.02);
-    const yPad = Math.max((Math.max(...ys) - Math.min(...ys)) * 0.1, 0.01);
-    const ranges = {xMin: Math.min(...xs) - xPad, xMax: Math.max(...xs) + xPad,
-                    yMin: Math.min(...ys) - yPad, yMax: Math.max(...ys) + yPad};
-    return '<div class="pdc-compare-grid">' + rows.map(row => distributionPanel(row, ranges)).join('') + '</div>';
-  }
-
-  function distributionPanel(row, ranges) {
-    const width = 460;
-    const height = 200;
-    const title = row.entry.label || row.entry.run;
-    if (row.x === null || row.y === null) {
-      return `<div class="pdc-compare-panel"><p class="pdc-compare-panel-title">${cell(title)}</p>`
-        + '<p class="pdc-compare-empty">No radius of gyration and shape anisotropy recorded.</p></div>';
-    }
-    const frame = axes({width, height, xMin: ranges.xMin, xMax: ranges.xMax, yMin: ranges.yMin, yMax: ranges.yMax,
-      xTicks: evenTicks(ranges.xMin, ranges.xMax, 3), yTicks: evenTicks(ranges.yMin, ranges.yMax, 3),
-      xLabel: 'rg (nm) →', yLabel: 'κ² →'});
-    const parts = frame.parts;
-    const colour = cell(colourOf(row.entry));
-    const xLow = row.xSem === null ? row.x : row.x - row.xSem;
-    const xHigh = row.xSem === null ? row.x : row.x + row.xSem;
-    const yLow = row.ySem === null ? row.y : row.y - row.ySem;
-    const yHigh = row.ySem === null ? row.y : row.y + row.ySem;
-    parts.push(`<line x1="${frame.sx(xLow).toFixed(1)}" x2="${frame.sx(xHigh).toFixed(1)}"`
-      + ` y1="${frame.sy(row.y).toFixed(1)}" y2="${frame.sy(row.y).toFixed(1)}" stroke="${colour}"`
-      + ' stroke-width="1.2" opacity=".8"/>');
-    parts.push(`<line x1="${frame.sx(row.x).toFixed(1)}" x2="${frame.sx(row.x).toFixed(1)}"`
-      + ` y1="${frame.sy(yLow).toFixed(1)}" y2="${frame.sy(yHigh).toFixed(1)}" stroke="${colour}"`
-      + ' stroke-width="1.2" opacity=".8"/>');
-    const titleText = `${title}: rg ${fixed(row.x, 3)} ± ${fixed(row.xSem, 3)} nm, `
-      + `κ² ${fixed(row.y, 3)} ± ${fixed(row.ySem, 3)}`;
-    parts.push(`<circle cx="${frame.sx(row.x).toFixed(1)}" cy="${frame.sy(row.y).toFixed(1)}" r="5"`
-      + ` fill="${colour}"${flagged(row.entry) ? ' fill-opacity=".35" stroke-dasharray="2 2"' : ''}`
-      + ` stroke="${colour}" stroke-width="1.3"><title>${cell(titleText)}</title></circle>`);
-    return `<div class="pdc-compare-panel"><p class="pdc-compare-panel-title">${cell(title)}</p>`
-      + `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${cell(title)} distributions">`
-      + `${parts.join('')}</svg></div>`;
+    if (chartKind === 'rdf') parts.push(pairControl());
+    parts.push('<figure class="pdc-compare-figure-card">'
+      + `<img id="pdc-compare-image" class="pdc-compare-image" alt="${cell(figureAlt())}"`
+      + `${figureUrl ? ` src="${cell(figureUrl)}"` : ' hidden'}>`
+      + `<p class="pdc-compare-figure-placeholder"${figureUrl ? ' hidden' : ''}>`
+      + 'The server is rendering this figure…</p></figure>');
+    if (chartKind === 'rdf') parts.push(densityHtml());
+    if (chartKind === 'energy') parts.push(measuredHtml());
+    host.innerHTML = parts.join('');
   }
 
   // ------------------------------------------------------------------------------------------------------------------
@@ -921,17 +691,18 @@ export function createPdcCompare() {
   function exportCsv() {
     const all = entries();
     if (!all.length) return;
-    const rows = [['run', 'detergent', 'aggregation_number', 'attempt', 'panel', 'row', 'mean', 'sem', 'comparable', 'reasons']];
+    const rows = [['run', 'seed_run_id', 'detergent', 'aggregation_number', 'attempt', 'panel', 'row', 'mean', 'sem',
+                   'comparable', 'reasons']];
     for (const entry of all) {
       //: A run with no published analysis is not comparable to anything: the export says so instead of leaving an
       //: empty row with a "yes" beside it.
-      const measured = entry.attempt != null;
-      const reasons = reasonsOf(entry).join('; ') || (measured ? '' : 'no published structure analysis');
-      const comparable = flagged(entry) || !measured ? 'no' : 'yes';
+      const analysed = entry.attempt != null;
+      const reasons = reasonsOf(entry).join('; ') || (analysed ? '' : 'no published structure analysis');
+      const comparable = flagged(entry) || !analysed ? 'no' : 'yes';
       for (const [first, second, panel] of CONTACT_ROWS) {
-        const data = group(entry, first, second);
-        rows.push([entry.run, entry.detergent ?? '', entry.aggregation_number ?? '', entry.attempt ?? '',
-                   panel, second, data?.mean ?? '', data?.sem ?? '', comparable, reasons]);
+        const data = contactOf(entry, first, second);
+        rows.push([entry.run, entry.seed_run_id ?? '', entry.detergent ?? '', entry.aggregation_number ?? '',
+                   entry.attempt ?? '', panel, second, data?.mean ?? '', data?.sem ?? '', comparable, reasons]);
       }
     }
     const text = rows.map(row => row.map(csvCell).join(',')).join('\n') + '\n';
@@ -984,6 +755,7 @@ export function createPdcCompare() {
     if (!ids.length) {
       answer = null;
       errorNote = '';
+      figureError = '';
       render();
       return;
     }
@@ -996,6 +768,7 @@ export function createPdcCompare() {
       if (mine !== fetchToken) return;
       answer = data;
       errorNote = '';
+      figureError = '';
       render();
     } catch (error) {
       if (mine !== fetchToken) return;
@@ -1010,11 +783,13 @@ export function createPdcCompare() {
     rail();
     count();
     conditions();
+    summary();
     legend();
-    colourInputs();
     markKind();
-    chart();
+    renderChart();
     note();
+    updateDownload();
+    requestFigure();
     updatePin();
     if (hostId() !== pinnedHost) loadPinned();
   }
@@ -1038,16 +813,23 @@ export function createPdcCompare() {
         : 'Pin the selected runs, their attempts and this view as a recorded comparison';
   }
 
+  //: The pinned record still keeps a measured value per run (the analysis it queues reads them that way), while the
+  //: page types one per ensemble: every member of an ensemble is pinned with its ensemble's value.
   function pinPayload() {
     const pinnedRuns = entries().filter(entry => selected.has(entry.run) && entry.attempt != null);
-    const ids = new Set(pinnedRuns.map(entry => entry.run));
+    const annotations = {};
+    for (const entry of pinnedRuns) {
+      const value = number(measured[String(groupOf(entry).key)]);
+      if (value !== null) annotations[entry.run] = value;
+    }
     return {
       runs: pinnedRuns.map(entry => ({run: entry.run, attempt: entry.attempt,
         ...(entry.energy && entry.energy.attempt ? {energy_attempt: entry.energy.attempt} : {})})),
-      // Only the per-run overrides travel; a palette-derived colour is the palette's, not the comparison's state.
-      colours: Object.fromEntries(Object.entries(colours).filter(([run]) => ids.has(run))),
-      annotations: Object.fromEntries(Object.entries(annotations).filter(([run]) => ids.has(run))),
-      palette, chart: chartKind,
+      // The figure colour is the detergent book's now, so no per-run override travels.
+      colours: {},
+      annotations,
+      palette: 'detergent',
+      chart: chartKind,
     };
   }
 
@@ -1111,17 +893,16 @@ export function createPdcCompare() {
     const done = pinned.filter(task => task.status === 'completed');
     if (!done.length) {
       host.innerHTML = `<li class="pdc-compare-empty">No comparison is pinned on ${cell(pinnedHost)} yet. Pin this `
-        + 'one to record its runs, attempts, palette, view and numbers.</li>';
+        + 'one to record its runs, attempts, chart and numbers.</li>';
       return;
     }
-    // The summary already carries the validated payload, so the row's three facts need no second read; Restore reads
-    // the record itself, so an older attempt is as readable as the newest published one.
+    // The summary already carries the validated payload, so the row's facts need no second read; Restore reads the
+    // record itself, so an older attempt is as readable as the newest published one.
     host.innerHTML = done.slice().reverse().map(task => {
       const inputs = task.payload && typeof task.payload === 'object' ? task.payload : {};
       const count = Array.isArray(inputs.runs) ? inputs.runs.length : '—';
       return `<li><span class="pdc-compare-pinned-id">${cell(attemptOf(task))}</span>`
-        + `<span class="pdc-compare-pinned-meta">${cell(count)} runs · ${cell(inputs.chart || '—')} · `
-        + `${cell(inputs.palette || '—')}</span>`
+        + `<span class="pdc-compare-pinned-meta">${cell(count)} runs · ${cell(inputs.chart || '—')}</span>`
         + `<button type="button" class="secondary pdc-compare-restore" data-directory="${cell(task.directory)}">`
         + 'Restore</button></li>';
     }).join('');
@@ -1159,17 +940,23 @@ export function createPdcCompare() {
       return;
     }
     selected = new Set(available.map(row => row.run));
-    if (PALETTE_KEYS.includes(inputs.palette)) palette = inputs.palette;
     if (CHART_KINDS.includes(inputs.chart)) chartKind = inputs.chart;
-    colours = inputs.colours && typeof inputs.colours === 'object' ? { ...inputs.colours } : {};
-    annotations = inputs.annotations && typeof inputs.annotations === 'object' ? { ...inputs.annotations } : {};
+    // The pinned record keeps a value per run; the page types one per ensemble, so a member's value restores its
+    // ensemble's field once the answer has named the ensembles.
+    measured = {};
     savePrefs();
-    const picker = $('#pdc-compare-palette');
-    if (picker) picker.value = palette;
     markKind();
     rail();
     count();
     await fetchCompare({cache: 'no-store'});
+    for (const entry of entries()) {
+      const value = number(inputs.annotations?.[entry.run]);
+      if (value === null) continue;
+      const key = String(groupOf(entry).key);
+      if (measured[key] === undefined) measured[key] = value;
+    }
+    savePrefs();
+    render();
     const moved = entries().filter(entry => {
       const pinnedRow = wanted.find(row => row.run === entry.run);
       return pinnedRow && entry.attempt !== pinnedRow.attempt;
@@ -1192,49 +979,39 @@ export function createPdcCompare() {
   function wire() {
     if (wired) return;
     wired = true;
-    const palettePicker = $('#pdc-compare-palette');
-    if (palettePicker) {
-      palettePicker.value = palette;
-      palettePicker.addEventListener('change', event => {
-        palette = PALETTE_KEYS.includes(event.target.value) ? event.target.value : 'detergent';
-        savePrefs();
-        colourInputs();
-        swatches();
-        chart();
-        legend();
-      });
-    }
     $$('#pdc-compare-kinds .pdc-compare-kind').forEach(button => {
       button.addEventListener('click', () => {
         if (!CHART_KINDS.includes(button.dataset.chart)) return;
         chartKind = button.dataset.chart;
         savePrefs();
         markKind();
-        chart();
+        renderChart();
+        updateDownload();
+        requestFigure();
         note();
       });
     });
-    //: The chart itself owns two controls: the radial-distribution pair and the typed measured values. Both are view
-    //: state, so they are saved with the palette and re-drawn without asking the route again.
+    //: The chart's own controls are the RDF pair and the typed measured values. Both are view state, and both
+    //: re-request the static figure instead of drawing anything in the page.
     $('#pdc-compare-chart')?.addEventListener('change', event => {
       const pair = event.target.closest('select[data-rdf-pair]');
       if (pair) {
         rdfPair = pair.value;
         savePrefs();
-        chart();
+        requestFigure();
         note();
         return;
       }
-      const input = event.target.closest('input[data-annotation]');
+      const input = event.target.closest('input[data-measure]');
       if (!input) return;
       const value = input.value.trim() === '' ? null : number(input.value);
-      if (value === null) delete annotations[input.dataset.annotation];
-      else annotations[input.dataset.annotation] = value;
+      if (value === null) delete measured[input.dataset.measure];
+      else measured[input.dataset.measure] = value;
       savePrefs();
-      chart();
+      requestFigure();
       note();
     });
-    $('#pdc-compare-png')?.addEventListener('click', exportPng);
+    $('#pdc-compare-png')?.addEventListener('click', downloadFigure);
     $('#pdc-compare-pin')?.addEventListener('click', pin);
     $('#pdc-compare-pinned')?.addEventListener('click', event => {
       const button = event.target.closest('button[data-directory]');
@@ -1253,15 +1030,6 @@ export function createPdcCompare() {
       else selected.delete(input.dataset.run);
       count();
       scheduleFetch();
-    });
-    $('#pdc-compare-colours')?.addEventListener('input', event => {
-      const input = event.target.closest('input[data-colour]');
-      if (!input) return;
-      colours[input.dataset.colour] = input.value;
-      savePrefs();
-      chart();
-      legend();
-      swatches();
     });
   }
 

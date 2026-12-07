@@ -1,0 +1,205 @@
+"""The Compare runs figure route and the ensemble fields the compare route answers.
+
+The producer's schema and maths are pinned by the unit tests; this file pins the seam the page reads. An attempt is
+written the way `analysis.worker` leaves one behind -- an immutable attempt under `analyses/<kind>/<NNNN-YYYYMMDD>/`
+whose `result.json` names the content-addressed output directory -- so no analysis runs here and no trajectory exists.
+"""
+from __future__ import annotations
+
+import json
+
+import pytest
+from detergent_pdc.web import compare
+
+PNG_MAGIC = b'\x89PNG\r\n\x1a\n'
+
+
+def structure(offset=0.0):
+    return {
+        'leg': {'name': 'CG assessment MD', 'stage_directory': '06_assessment'},
+        'sampling': {'frames_sampled': 393},
+        'thresholds': {'contact_nm': 0.6, 'water_cutoff_nm': 0.6, 'rdf_bin_nm': 0.05, 'rdf_rmax_nm': 2.0},
+        'contacts': {'groups': [
+            {'first': 'protein', 'second': 'head', 'unit': 'molecules', 'mean': 27.6 + offset, 'sem': 1.0},
+            {'first': 'protein', 'second': 'tail', 'unit': 'molecules', 'mean': 30.9 + offset, 'sem': 1.1},
+            {'first': 'water', 'second': 'head', 'unit': 'bead pairs', 'mean': 2160.6, 'sem': 20.0},
+            {'first': 'water', 'second': 'tail', 'unit': 'bead pairs', 'mean': 458.0, 'sem': 10.0},
+        ]},
+        'rdf': [
+            {'first': 'protein', 'second': 'head', 'first_label': 'receptor COM', 'second_label': 'head COM',
+             'r_nm': [0.0, 0.5, 1.0, 1.5, 2.0], 'g': [0.0, 1.0 + offset, 2.0, 2.2, 2.1]},
+        ],
+        'sasa': {'hydrophilic': {'mean': 75.7, 'sem': 0.5}, 'hydrophobic': {'mean': 41.4, 'sem': 1.0}},
+        'shape_nm': {'rg': {'mean': 4.73, 'sem': 0.15},
+                     'relative_shape_anisotropy': {'mean': 0.27, 'sem': 0.03}},
+        'aggregation': {'largest_mean': 43.0, 'cluster_count_mean': 13.8, 'free_mean': 80.0},
+    }
+
+
+def energy(total=-300.0):
+    return {'pairs': [
+        {'first': 'protein', 'second': 'detergent', 'label': 'Receptor – detergent',
+         'lj_sr_mean_kj_mol': total - 100.0, 'lj_sr_sem_kj_mol': 2.0,
+         'coul_sr_mean_kj_mol': 100.0, 'coul_sr_sem_kj_mol': 1.0,
+         'total_mean_kj_mol': total, 'total_sem_kj_mol': 2.0},
+        {'first': 'protein', 'second': 'water', 'label': 'Receptor – water',
+         'lj_sr_mean_kj_mol': 10.0, 'coul_sr_mean_kj_mol': 5.0, 'total_mean_kj_mol': 15.0},
+        {'first': 'protein', 'second': 'protein', 'label': 'Receptor only',
+         'lj_sr_mean_kj_mol': -50.0, 'coul_sr_mean_kj_mol': -25.0, 'total_mean_kj_mol': -75.0},
+    ]}
+
+
+def job(dashboard, job_id, label, detergent='DDM', seed=None):
+    """A completed pdc run, its manifest, and (optionally) the replica's link to its seed."""
+    row = {'id': job_id, 'label': label, 'run_type': 'pdc', 'status': 'completed', 'stage': 'complete',
+           'detergent': detergent, 'created': '2026-12-01T00:00:00+00:00'}
+    if seed:
+        row['seed_run_id'] = seed
+    dashboard.coordinator.database().insert(row)
+    run_dir = dashboard.coordinator.RUNS / job_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / 'manifest.json').write_text(json.dumps({
+        'protein': 'workspace/dashboard/proteins/2ydo.pdb',
+        'settings': {'detergent_model': {'residue': detergent}, 'aggregation_number': 192,
+                     'contact_nm': 0.6, 'tail_beads': ['TAIL1', 'TAIL2']}}))
+
+
+def publish(dashboard, job_id, kind, artifact, record, attempt='0001-20261201'):
+    """One published attempt beside the run, exactly the layout the analysis worker leaves."""
+    directory = dashboard.coordinator.RUNS / job_id / 'analyses' / kind / attempt
+    output = directory / 'output/abc123'
+    output.mkdir(parents=True)
+    (directory / 'result.json').write_text(json.dumps({'output_directory': 'output/abc123'}))
+    (output / artifact).write_text(json.dumps(record))
+
+
+def seed(dashboard):
+    """A seed, its two replicas and one ordinary run: the compare route's ensembles in miniature."""
+    job(dashboard, 'seed-1', '20261201')
+    job(dashboard, 'r1', 'DDM seed 20261201 r1', seed='seed-1')
+    job(dashboard, 'r2', 'DDM seed 20261201 r2', seed='seed-1')
+    job(dashboard, 'og', 'OG run', detergent='OG')
+    for job_id, offset in (('r1', 0.0), ('r2', 2.0), ('og', 1.0)):
+        publish(dashboard, job_id, 'pdc-structure', 'pdc-structure.json', structure(offset))
+    publish(dashboard, 'r1', 'pdc-interaction-energy', 'pdc-interaction-energy.json', energy(-300.0))
+
+
+# -------------------------------------------------------------------------------------------------- the compare route
+
+
+def test_the_compare_route_states_the_seed_and_family_of_every_row(dashboard):
+    seed(dashboard)
+
+    body = dashboard.client.get('/api/pdc/compare?runs=r1,r2,og').get_json()
+
+    rows = {entry['run']: entry for entry in body['runs']}
+    assert rows['r1']['seed_run_id'] == 'seed-1' and rows['r1']['family_key'] == 'seed:seed-1'
+    assert rows['r2']['family_key'] == 'seed:seed-1'
+    assert rows['og']['seed_run_id'] is None and rows['og']['family_key'] == 'run:og'
+
+
+def test_the_compare_route_folds_a_seed_into_one_ensemble(dashboard):
+    seed(dashboard)
+
+    body = dashboard.client.get('/api/pdc/compare?runs=r1,r2,og').get_json()
+
+    assert body['groups'] == [
+        {'key': 'seed:seed-1', 'seed_run_id': 'seed-1', 'detergent': 'DDM',
+         'label': 'DDM · seed 20261201', 'member_ids': ['r1', 'r2'], 'n': 2},
+        {'key': 'run:og', 'seed_run_id': None, 'detergent': 'OG', 'label': 'OG run',
+         'member_ids': ['og'], 'n': 1},
+    ]
+    assert body['limits'] == {'runs': compare.MAX_RUNS}
+
+
+@pytest.mark.parametrize('runs', ['missing', 'r1,r2,missing'])
+def test_a_selection_the_route_cannot_read_answers_400_with_its_sentence(dashboard, runs):
+    seed(dashboard)
+
+    response = dashboard.client.get(f'/api/pdc/compare?runs={runs}')
+
+    assert response.status_code == 400
+    assert 'unknown run' in response.get_json()['error']
+
+
+# --------------------------------------------------------------------------------------------- the figure route
+
+
+def test_the_figure_route_answers_a_png_and_never_caches_it(dashboard):
+    seed(dashboard)
+
+    response = dashboard.client.post('/api/pdc/compare/figure.png',
+                                     json={'runs': ['r1', 'r2', 'og'], 'chart': 'contacts'})
+
+    assert response.status_code == 200
+    assert response.headers['Content-Type'] == 'image/png'
+    assert response.headers['Cache-Control'] == 'no-store'
+    assert response.data.startswith(PNG_MAGIC)
+    assert len(response.data) > 4000
+
+
+def test_the_energy_figure_places_a_point_for_the_typed_ensemble_value(dashboard):
+    seed(dashboard)
+
+    response = dashboard.client.post('/api/pdc/compare/figure.png',
+                                     json={'runs': ['r1', 'r2', 'og'], 'chart': 'energy',
+                                           'measured': {'seed:seed-1': 40.0, 'run:og': 55.0}})
+
+    assert response.status_code == 200
+    assert response.data.startswith(PNG_MAGIC)
+
+
+def test_the_radial_figure_honours_the_requested_pair(dashboard):
+    seed(dashboard)
+
+    response = dashboard.client.post('/api/pdc/compare/figure.png',
+                                     json={'runs': ['r1', 'r2', 'og'], 'chart': 'rdf',
+                                           'rdf_pair': 'protein|head'})
+
+    assert response.status_code == 200
+    assert response.data.startswith(PNG_MAGIC)
+
+
+def test_the_radial_figure_refuses_a_pair_no_selected_run_publishes(dashboard):
+    seed(dashboard)
+
+    response = dashboard.client.post('/api/pdc/compare/figure.png',
+                                     json={'runs': ['r1'], 'chart': 'rdf', 'rdf_pair': 'protein|tail'})
+
+    assert response.status_code == 400
+    assert 'protein|tail' in response.get_json()['error']
+
+
+def test_a_selected_run_with_no_published_record_still_renders_the_empty_state(dashboard):
+    job(dashboard, 'bare', 'bare run')
+
+    response = dashboard.client.post('/api/pdc/compare/figure.png',
+                                     json={'runs': ['bare'], 'chart': 'contacts'})
+
+    assert response.status_code == 200
+    assert response.data.startswith(PNG_MAGIC)
+
+
+@pytest.mark.parametrize('body, sentence', [
+    ({'runs': ['r1'], 'chart': 'bar-chart'}, 'chart must be one of'),
+    ({'runs': [], 'chart': 'contacts'}, 'runs must name'),
+    ({'runs': ['r1'] * (compare.MAX_RUNS + 1), 'chart': 'contacts'}, 'runs must name'),
+    ({'runs': ['missing'], 'chart': 'contacts'}, 'unknown run'),
+    ({'runs': ['r1', 'r1'], 'chart': 'contacts'}, 'a run is selected twice'),
+    ({'runs': ['r1'], 'chart': 'contacts', 'measured': 'high'}, 'measured must be an object'),
+    ({'runs': ['r1'], 'chart': 'energy', 'measured': {'run:r1': 'high'}}, 'must be a number or null'),
+    ({'runs': ['r1'], 'chart': 'rdf', 'rdf_pair': 'head'}, 'rdf_pair must look like'),
+])
+def test_a_bad_figure_body_answers_400_with_the_sentence(dashboard, body, sentence):
+    seed(dashboard)
+
+    response = dashboard.client.post('/api/pdc/compare/figure.png', json=body)
+
+    assert response.status_code == 400
+    assert sentence in response.get_json()['error']
+
+
+def test_only_the_png_route_is_registered(dashboard):
+    rules = {rule.rule for rule in dashboard.app.url_map.iter_rules()}
+    assert '/api/pdc/compare/figure.png' in rules
+    assert dashboard.client.post('/api/pdc/compare/figure.svg', json={}).status_code == 404

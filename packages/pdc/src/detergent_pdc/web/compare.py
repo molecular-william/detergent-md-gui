@@ -14,6 +14,7 @@ Two kinds of mismatch matter, and both are stated in words rather than dropped:
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 from detergent_pdc.analysis.runs import structure
@@ -64,18 +65,25 @@ def newest_assessment(run_dir):
 # One row
 
 
-def row(run_id, label, manifest, assessment, record, attempt, energy=None, energy_attempt=None):
+def row(run_id, label, manifest, assessment, record, attempt, energy=None, energy_attempt=None,
+        seed_run_id=None):
     """The contract's row for one run: its own names, thresholds and recorded summaries, honest nulls if not.
 
     The two attempts are separate because a run can hold a published structure analysis and an older, or no,
     interaction-energy one; the page states each rather than implying the same attempt answered both.
+
+    `seed_run_id` is the seed a replica was started from (absent on an ordinary run or on the seed itself). The
+    `family_key` it implies is the ensemble's identity: `seed:<id>` for a family, `run:<id>` for one run alone.
     """
     criterion = _criterion(manifest, assessment)
     protein = str((manifest or {}).get('protein') or '').strip()
     record = record or {}
+    seed = str(seed_run_id) if seed_run_id else None
     return {
         'run': str(run_id),
         'label': str(label or run_id),
+        'seed_run_id': seed,
+        'family_key': f'seed:{seed}' if seed else f'run:{run_id}',
         'detergent': criterion['detergent_residue'],
         'aggregation_number': criterion['aggregation_number'],
         'protein': Path(protein).stem if protein else '',
@@ -213,6 +221,72 @@ def _aggregation(record):
     return {'largest_mean': aggregation.get('largest_mean'),
             'cluster_count_mean': aggregation.get('cluster_count_mean'),
             'free_mean': aggregation.get('free_mean')}
+
+
+# ------------------------------------------------------------------------------------------------------------------
+# Ensembles
+
+
+def groups(rows, seed_labels=None):
+    """The selected rows as seed families, in the order their first member was selected.
+
+    A replica names its seed (`seed_run_id`), so every selected replica of that seed is one entry. A run with no
+    seed is an entry of one. Only the selected runs are members: an unselected replica of a listed seed is not
+    pulled into the comparison behind the reader's back.
+
+    The label names the detergent and the seed. `seed_labels` is the route's own name for a seed id (the seed job's
+    label); failing that, a selected member that is the seed names it, and failing that the seed id stands in.
+    """
+    order, members = [], {}
+    for row in rows:
+        key = row.get('family_key')
+        if not key:
+            seed = row.get('seed_run_id')
+            key = f'seed:{seed}' if seed else f'run:{row.get("run")}'
+        if key not in members:
+            members[key] = []
+            order.append(key)
+        members[key].append(row)
+    labels = seed_labels or {}
+    result = []
+    for key in order:
+        family = members[key]
+        seed_run_id = next((str(row['seed_run_id']) for row in family if row.get('seed_run_id')), None)
+        detergent = next((row['detergent'] for row in family if row.get('detergent')), None)
+        result.append({'key': key, 'seed_run_id': seed_run_id, 'detergent': detergent,
+                       'label': _group_label(family, seed_run_id, detergent, labels),
+                       'member_ids': [str(row.get('run')) for row in family], 'n': len(family)})
+    return result
+
+
+def _group_label(family, seed_run_id, detergent, labels):
+    """`<detergent> · seed <seed label or id>` for a family; the run's own label for an entry of one."""
+    if not seed_run_id:
+        first = family[0]
+        return str(first.get('label') or first.get('run'))
+    seed_label = (str(labels.get(seed_run_id)) if labels.get(seed_run_id)
+                  else next((str(row.get('label')) for row in family
+                             if str(row.get('run')) == seed_run_id and row.get('label')), seed_run_id))
+    return f'{detergent} · seed {seed_label}' if detergent else f'seed {seed_label}'
+
+
+def mean_sd(values):
+    """A group's mean and **sample** standard deviation (`ddof=1`): one value has no SD, so it is `None`, not 0.
+
+    Non-finite numbers and non-numbers are not measurements and are skipped; an empty list has no mean at all.
+    """
+    numbers = []
+    for value in values or []:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        value = float(value)
+        if math.isfinite(value):
+            numbers.append(value)
+    if not numbers:
+        return {'mean': None, 'sd': None, 'n': 0}
+    mean = sum(numbers) / len(numbers)
+    sd = math.sqrt(sum((value - mean) ** 2 for value in numbers) / (len(numbers) - 1)) if len(numbers) > 1 else None
+    return {'mean': mean, 'sd': sd, 'n': len(numbers)}
 
 
 # ------------------------------------------------------------------------------------------------------------------

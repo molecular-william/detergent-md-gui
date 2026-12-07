@@ -12,14 +12,15 @@
         </label>
         <button id="pdc-compare-refresh" type="button" class="secondary">Refresh</button>
         <button id="pdc-compare-csv" type="button" class="secondary">Export CSV</button>
-        <button id="pdc-compare-png" type="button" class="secondary">Export PNG</button>
         <button id="pdc-compare-pin" type="button" class="secondary" disabled
                 title="Pin the selected runs, their attempts and this view as a recorded comparison">Pin this comparison</button>
       </div>
     </div>
     <div class="pdc-compare-layout">
       <aside class="pdc-compare-rail" aria-label="Runs to compare">
-        <p class="hint">Each run is read at the same attempt its PDC analysis panel last showed — the newest published one.</p>
+        <p class="hint">Each row is one run. Runs created from one seed form one ensemble in the summary and every
+          figure, shown as the mean ± SD across its runs. A run is read at the same attempt its PDC analysis panel last
+          showed — the newest published one.</p>
         <ul class="pdc-compare-runs" id="pdc-compare-runs"></ul>
         <p class="pdc-compare-count" id="pdc-compare-count" role="status"></p>
       </aside>
@@ -31,26 +32,31 @@
           <button type="button" class="pdc-compare-kind" data-chart="shape" role="tab" aria-selected="false">Shape and surface</button>
           <button type="button" class="pdc-compare-kind" data-chart="distributions" role="tab" aria-selected="false">Distributions</button>
         </div>
-        <div class="pdc-compare-colours">
-          <label for="pdc-compare-palette">Colours
-            <select id="pdc-compare-palette">
-              <option value="detergent">Detergent colours (default)</option>
-              <option value="tab10">matplotlib tab10</option>
-              <option value="tab20">matplotlib tab20</option>
-              <option value="deep">seaborn deep</option>
-              <option value="muted">seaborn muted</option>
-              <option value="bright">seaborn bright</option>
-              <option value="colorblind">seaborn colorblind</option>
-              <option value="pastel">seaborn pastel</option>
-              <option value="dark">seaborn dark</option>
-            </select>
-          </label>
-          <details class="pdc-compare-overrides">
-            <summary>Per-run colours</summary>
-            <div id="pdc-compare-colours" class="pdc-compare-colour-inputs"></div>
-          </details>
+        <div class="pdc-compare-summary-wrap table-scroll">
+          <table class="pdc-compare-summary">
+            <caption>Ensemble summary · mean ± SD across each ensemble's runs</caption>
+            <thead><tr>
+              <th scope="col">Ensemble</th>
+              <th scope="col">n</th>
+              <th scope="col">R<sub>g</sub> (nm)</th>
+              <th scope="col">Aggregation</th>
+              <th scope="col">Protein→head <span class="unit">molecules</span></th>
+              <th scope="col">Protein→tail <span class="unit">molecules</span></th>
+              <th scope="col">Water→head <span class="unit">bead pairs</span></th>
+              <th scope="col">Water→tail <span class="unit">bead pairs</span></th>
+              <th scope="col">Tail − head <span class="unit">g·nm, 0–1 nm</span></th>
+              <th scope="col">Protein–water <span class="unit">kJ/mol</span></th>
+              <th scope="col">Protein–detergent <span class="unit">kJ/mol</span></th>
+              <th scope="col">Protein–protein <span class="unit">kJ/mol</span></th>
+            </tr></thead>
+            <tbody id="pdc-compare-summary"></tbody>
+          </table>
         </div>
         <div id="pdc-compare-chart" class="pdc-compare-chart" role="group" aria-label="Comparison chart"></div>
+        <p class="pdc-compare-figure-status" id="pdc-compare-figure-status" role="status"></p>
+        <div class="pdc-compare-figure-actions">
+          <button id="pdc-compare-png" type="button" class="secondary" disabled>Download PNG</button>
+        </div>
         <p class="pdc-compare-note" id="pdc-compare-note" role="status"></p>
         <div class="pdc-compare-legend" id="pdc-compare-legend"></div>
         <div class="pdc-compare-conditions-wrap table-scroll">
