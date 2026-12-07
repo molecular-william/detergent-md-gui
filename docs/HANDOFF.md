@@ -23,9 +23,10 @@ state, what is next, what is open, and the measurements and incidents a reader h
   the measured values live in a table feeding the figure. The palette selector, per-run colour overrides and the
   on-canvas annotation editor are gone; the pinned comparison keeps its payload valid by expanding the ensemble
   values to each member run. Checks: targeted compare + structural 99 passed; pdc browser 168; whole fast tier
-  **3457 passed / 1 xfailed**; whole browser tier **482 passed**; ruff and `node --check` clean. The live dashboard
-  was **not restarted** (a pdc run and two queued runs); the new figure route needs that restart, so the page's
-  figures wait for it. Ceilings: a selected seed row is its own group of one; the density table has no member column;
+  **3457 passed / 1 xfailed**; whole browser tier **482 passed**; ruff and `node --check` clean. The dashboard was
+  **restarted on 2026-12-07 14:52 HKT** after the running and queued pdc runs finished: `/api/pdc/seeds` answers 200,
+  the Compare RDF figure renders at 1200×624 and the energy figure at 1200×888 from real records, the density table
+  shows raw four-decimal values, and the New run seed mode is on screen. Ceilings: a selected seed row is its own group of one; the density table has no member column;
   the pinned record still pins per-run annotations.
 
 - **Seed runs and replicas: built (2026-12-07).** The plan `docs/plans/2026-12-07-seed-and-replica-runs.md` is
@@ -49,9 +50,8 @@ state, what is next, what is open, and the measurements and incidents a reader h
   the 192-DDM box, so five 300 ns replicas are ≈ 39 GB plus the 10 ns seed's ≈ 0.26 GB, queued one leg at a time.
   Checks: whole fast tier **3423 passed / 1 xfailed**; pdc integration 120 passed / 1 xfailed; pdc browser subset
   46 passed; whole browser tier **472 passed** with one unrelated browser test failing under xdist and passing alone
-  in each of two runs (estimate stale-answer, then bonded revert); ruff, `node --check` and `bash -n` clean. **The
-  live dashboard was not restarted**: the workspace had a running pdc run and two queued runs, so a restart waits
-  for them. Ceilings: clone/retry of a replica keeps its index and velocity seed (retry is the intended path; a
+  in each of two runs (estimate stale-answer, then bonded revert); ruff, `node --check` and `bash -n` clean. **The dashboard was restarted on 2026-12-07 14:52 HKT** (see the Compare runs entry); the seed and replica
+  routes are live. Ceilings: clone/retry of a replica keeps its index and velocity seed (retry is the intended path; a
   clone would duplicate a family member); two family requests on one seed merge into one convergence; seed length and
   replica count/length are outside named presets. Draft:
   `docs/design/drafts/2026-12-07-seed-and-replica-runs.html`.
