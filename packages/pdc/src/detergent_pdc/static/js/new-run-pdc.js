@@ -1051,6 +1051,28 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
     }
     const allowed = SUMMARY_ROWS[mode] || SUMMARY_ROWS.single;
     for (const row of form.querySelectorAll('[data-summary-row]')) row.hidden = !allowed.has(row.dataset.summaryRow);
+    // A seed's production length is the seed duration and its extension never runs: the two durations and their
+    // derived step counts are fixed, so editing them cannot promise a different run. The equilibration legs keep
+    // their own durations, timesteps and steps.
+    const seedRun = mode === 'seed';
+    for (const name of ['pdc_assessment_ns', 'pdc_extension_ns']) {
+      const input = field(name);
+      if (input) {
+        input.disabled = seedRun;
+        if (seedRun) input.title = 'A seed run sets this from the seed duration; the extension is skipped.';
+        else input.removeAttribute('title');
+      }
+      const button = form.querySelector(`.pdc-default[data-field="${name}"]`);
+      if (button) button.disabled = seedRun;
+    }
+    for (const stage of ['assessment', 'extension']) {
+      for (const input of form.querySelectorAll(`.pdc-steps[data-stage="${stage}"]`)) {
+        input.disabled = seedRun;
+        if (seedRun) input.title = 'Derived from the seed duration and the production timestep.';
+        else input.removeAttribute('title');
+      }
+    }
+    for (const note of form.querySelectorAll('.new-pdc-seed-fixed')) note.hidden = !seedRun;
 
     const seedNs = protocolNumber('pdc_seed_ns', 10);
     const count = protocolNumber('pdc_replica_count', 5);

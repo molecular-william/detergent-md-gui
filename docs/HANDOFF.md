@@ -10,6 +10,15 @@ state, what is next, what is open, and the measurements and incidents a reader h
 
 ## Current state (2026-12-07)
 
+- **Seed mode fixes the production lengths and steps (2026-12-07).** Selecting **Seed run** in the pdc New run
+  panel now disables the assessment and extension durations (`pdc_assessment_ns`, `pdc_extension_ns`), their Default
+  buttons and the two derived `.pdc-steps` boxes; the minimisation, NVT and NPT steps stay editable. A note under the
+  production editor says the seed duration sets the production and the extension never runs. The backend already
+  skipped the extension and final assessment for a seed (`pdc.prepare`'s `skipped_stages`) and forced
+  `assessment_ns = seed_ns`; this is the panel matching it. Checks: seed/replica browser **5 passed**; the live page
+  was checked (all four boxes disabled, the NVT step enabled, the note visible). The static files are served per
+  request, so this change needed no restart.
+
 - **Conformation libraries read the final half (2026-12-07).** `conformations/extract.candidates` now reads only
   the final 50% of each micelle-only source's trajectory (`SOURCE_FRACTION = 0.5`): it starts at
   `int(frames * (1 - SOURCE_FRACTION))`, samples at most `MAX_FRAMES` frames from there, and records `first_frame` and

@@ -138,6 +138,33 @@ def test_seed_mode_states_the_duration_and_posts_the_role_and_the_length(dashboa
     assert errors == [], errors
 
 
+def test_a_seed_disables_the_lengths_and_steps_it_sets_for_itself(dashboard, live_page):
+    """The seed's production length is the seed duration and its extension never runs; the boxes that would say
+    otherwise are disabled, while the equilibration legs keep their own steps."""
+    page, errors = live_page
+    open_panel(page, live_page.base_url)
+
+    choose_mode(page, 'Seed run')
+    for selector in ('[name=pdc_assessment_ns]', '[name=pdc_extension_ns]',
+                     '.pdc-steps[data-stage=assessment]', '.pdc-steps[data-stage=extension]'):
+        expect(page.locator(selector).first).to_be_disabled()
+    # The equilibration legs are the seed's own build, so their step boxes stay editable.
+    expect(page.locator('[name=pdc_minimisation_steps]')).to_be_enabled()
+    expect(page.locator('.pdc-steps[data-stage=nvt]').first).to_be_enabled()
+    expect(page.locator('.pdc-default[data-field=pdc_assessment_ns]')).to_be_disabled()
+
+    page.locator('details.stage-editor[data-stage=production] summary').click()
+    expect(page.locator('.new-pdc-seed-fixed')).to_be_visible()
+    expect(page.locator('.new-pdc-seed-fixed')).to_contain_text('extension never runs')
+
+    choose_mode(page, 'Single production run')
+    expect(page.locator('[name=pdc_assessment_ns]')).to_be_enabled()
+    expect(page.locator('[name=pdc_extension_ns]')).to_be_enabled()
+    expect(page.locator('.pdc-steps[data-stage=assessment]').first).to_be_enabled()
+    expect(page.locator('.pdc-steps[data-stage=extension]').first).to_be_enabled()
+    assert errors == [], errors
+
+
 def test_replicas_mode_asks_for_seed_count_and_length_and_posts_only_those(dashboard, live_page):
     page, errors = live_page
     posted, root_posted = [], []
