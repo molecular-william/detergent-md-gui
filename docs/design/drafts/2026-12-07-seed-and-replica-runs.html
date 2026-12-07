@@ -61,13 +61,13 @@
       independent production runs started from that seed with <b>different initial velocities</b>; then a
       <b>convergence</b> analysis of the ensemble. This page is the New run panel sketch and where the family lands.
       Nothing here is committed code.</p>
-    <p>Defaults in the sketch: seed <b>5 ns</b>, <b>5</b> replicas of <b>100 ns</b> each, fresh velocities per replica,
-      convergence analysis on. The open science decisions are listed at the bottom.</p>
+    <p>Defaults in the sketch: seed <b>10 ns</b>, <b>5</b> replicas of <b>300 ns</b> each, fresh velocities per replica,
+      convergence analysis on. The confirmed decisions are listed at the bottom.</p>
   </div>
 
   <h3 class='draft-h'>1 · New run: the Replica protocol card</h3>
   <p class='draft-lede'>The card sits with the run settings, after the detergent and protein cards. The mode decides
-    which fields apply: a single production run is today's form; a seed run stops after 5 ns and keeps the state the
+    which fields apply: a single production run is today's form; a seed run stops after 10 ns and keeps the state the
     replicas start from; replicas inherit the seed's detergent, protein, box and physics, so those cards collapse to
     a seed summary.</p>
 
@@ -106,23 +106,29 @@
       <div class='mode-block' data-block='seed' hidden>
         <div class='settings-grid pdc-time-row'>
           <label>Seed duration <span class='hint'>ns · unrestrained, production physics</span><span class='setting-control'>
-            <input id='seed-ns' type='number' value='5' min='1' max='100' step='1'></span></label>
+            <input id='seed-ns' type='number' value='10' min='1' max='100' step='1'></span></label>
           <label>Timestep <span class='hint'>fs · the production profile's 20 fs</span><span class='setting-control'>
             <input type='number' value='20' readonly></span></label>
         </div>
         <div class='forced'>
-          <b>Stops after the seed.</b> Extension, out-of-micelle removal and back-map are off for this run; the
-          seed keeps its final <code>run.gro</code>, <code>system.top</code> and checkpoint for the replicas. No
-          automatic analyses: a seed is a starting state, not a measurement.
+          <b>Stops after the seed.</b> Extension is off for this run; the seed keeps its final
+          <code>run.gro</code>, <code>system.top</code> and checkpoint for the replicas. No automatic analyses:
+          a seed is a starting state, not a measurement.
         </div>
+        <label class='new-pdc-backmap' style='display:block;margin-top:8px'>Remove out-of-micelle detergents
+          <input type='checkbox'></label>
+        <label class='new-pdc-backmap' style='display:block'>Back-map to atomistic (CG2AT2)
+          <input type='checkbox'></label>
+        <p class='hint'>Both are <b>off by default</b> and stay editable. A seed with removal on records the decision
+          but still publishes its full system, so a replica family should normally leave both off.</p>
         <div class='seed-flow' aria-label='Workflow for a seed run'>
           <span class='chip'>Minimisation</span><span class='arrow'>→</span>
           <span class='chip'>NVT</span><span class='arrow'>→</span>
           <span class='chip'>NPT</span><span class='arrow'>→</span>
-          <span class='chip hot'>Seed 5 ns</span><span class='arrow'>→</span>
+          <span class='chip hot'>Seed 10 ns</span><span class='arrow'>→</span>
           <span class='chip'>stop · state published</span>
         </div>
-        <p class='cost-line'>Estimated: <b>0.13 GB</b> trajectory, one GPU leg of about 5 ns. The seed is listed as a
+        <p class='cost-line'>Estimated: <b>0.26 GB</b> trajectory, one GPU leg of about 10 ns. The seed is listed as a
           normal run with a <b>Seed</b> badge; its Run view offers <b>Start replicas…</b>.</p>
       </div>
 
@@ -132,20 +138,20 @@
         <div class='settings-grid'>
           <label>Seed <span class='hint'>a completed seed run in this workspace</span><span class='setting-control'>
             <select id='seed-pick'>
-              <option>DDM_2ydo_192_seed_5ns · 5 ns (2026-12-07)</option>
-              <option>DDM_2ydo_144_seed_5ns · 5 ns (2026-12-06)</option>
+              <option>DDM_2ydo_192_seed_10ns · 10 ns (2026-12-07)</option>
+              <option>DDM_2ydo_144_seed_10ns · 10 ns (2026-12-06)</option>
             </select></span></label>
           <label>Replicas <span class='hint'>independent runs</span><span class='setting-control'>
             <input type='number' value='5' min='2' max='20' step='1'></span></label>
           <label>Length each <span class='hint'>ns · production from the seed</span><span class='setting-control'>
-            <input type='number' value='100' min='1' max='10000' step='1'></span></label>
+            <input type='number' value='300' min='1' max='10000' step='1'></span></label>
         </div>
         <div class='seed-flow' aria-label='Workflow for the replica family'>
-          <span class='chip done'>Seed 5 ns · done</span><span class='arrow'>→</span>
-          <span class='chip hot'>R1 100 ns</span><span class='arrow'>→</span>
-          <span class='chip hot'>R2 100 ns</span><span class='arrow'>→</span>
+          <span class='chip done'>Seed 10 ns · done</span><span class='arrow'>→</span>
+          <span class='chip hot'>R1 300 ns</span><span class='arrow'>→</span>
+          <span class='chip hot'>R2 300 ns</span><span class='arrow'>→</span>
           <span class='chip'>…</span><span class='arrow'>→</span>
-          <span class='chip hot'>R5 100 ns</span><span class='arrow'>→</span>
+          <span class='chip hot'>R5 300 ns</span><span class='arrow'>→</span>
           <span class='chip'>Convergence</span>
         </div>
         <div class='forced'>
@@ -159,7 +165,7 @@
         <p class='hint'>When the last replica completes, a <b>Convergence</b> record is queued on the seed. It reads the
           replicas' published structure records — no trajectory is re-read — and reports per-replica traces, the
           ensemble mean ± SEM, and the last-window values. It states no pass/fail until a tolerance is set.</p>
-        <p class='cost-line'>Estimated: <b>505 ns</b> of sampling (5 + 5 × 100), <b>≈ 13 GB</b> of trajectories,
+        <p class='cost-line'>Estimated: <b>1510 ns</b> of sampling (10 + 5 × 300), <b>≈ 39 GB</b> of trajectories,
           <b>5 GPU legs queued one at a time</b>. Admission checks the workspace's storage quota before the family is
           created.</p>
       </div>
@@ -177,18 +183,18 @@
         <dt>Analyses</dt><dd>Structure, interaction energy</dd>
       </dl>
       <dl class='review-grid' data-review='seed' hidden>
-        <dt>Protocol</dt><dd><b>Seed run</b> · 5 ns unrestrained</dd>
-        <dt>Stops after</dt><dd>Seed stage · no removal, extension or back-map</dd>
-        <dt>Estimated output</dt><dd>≈ 0.13 GB trajectory</dd>
+        <dt>Protocol</dt><dd><b>Seed run</b> · 10 ns unrestrained</dd>
+        <dt>Stops after</dt><dd>Seed stage · extension off · removal/back-map off by default</dd>
+        <dt>Estimated output</dt><dd>≈ 0.26 GB trajectory</dd>
         <dt>Analyses</dt><dd>None automatic; the family's convergence reads the replicas</dd>
         <dt>Next step</dt><dd>Start replicas from the seed's Run view</dd>
       </dl>
       <dl class='review-grid' data-review='replicas' hidden>
-        <dt>Protocol</dt><dd><b>Replicas from a seed</b> · 5 × 100 ns</dd>
-        <dt>Seed</dt><dd><code>DDM_2ydo_192_seed_5ns</code> · 5 ns · completed</dd>
+        <dt>Protocol</dt><dd><b>Replicas from a seed</b> · 5 × 300 ns</dd>
+        <dt>Seed</dt><dd><code>DDM_2ydo_192_seed_10ns</code> · 10 ns · completed</dd>
         <dt>Starting velocities</dt><dd>Fresh per replica · seeds 101–105</dd>
-        <dt>Sampling</dt><dd>505 ns family total (5 + 5 × 100)</dd>
-        <dt>Estimated output</dt><dd>≈ 13 GB · five 100 ns trajectories</dd>
+        <dt>Sampling</dt><dd>1510 ns family total (10 + 5 × 300)</dd>
+        <dt>Estimated output</dt><dd>≈ 39 GB · five 300 ns trajectories</dd>
         <dt>Analyses</dt><dd>Structure + interaction energy per replica; convergence on the seed</dd>
         <dt>Queue</dt><dd>Five GPU legs, one at a time</dd>
       </dl>
@@ -205,16 +211,16 @@
     <section class='card'>
       <span class='eyebrow'>REPLICAS</span>
       <h3 class='new-option-title'>This seed has five replicas</h3>
-      <p class='hint'>Seed <code>DDM_2ydo_192_seed_5ns</code> · 5 ns · 192 DDM · 21 004 water beads. The replicas
+      <p class='hint'>Seed <code>DDM_2ydo_192_seed_10ns</code> · 10 ns · 192 DDM · 21 004 water beads. The replicas
         share its coordinates and topology; only their initial velocities differ.</p>
       <table class='family-table'>
         <thead><tr><th>Run</th><th>Status</th><th>Length</th><th>Velocity seed</th><th>Structure</th></tr></thead>
         <tbody>
-          <tr><td class='mono'>DDM_2ydo_192_seed_5ns_r1</td><td><span class='badge' data-status='completed'>completed</span></td><td>100 ns</td><td>101</td><td>published</td></tr>
-          <tr><td class='mono'>DDM_2ydo_192_seed_5ns_r2</td><td><span class='badge' data-status='completed'>completed</span></td><td>100 ns</td><td>102</td><td>published</td></tr>
-          <tr><td class='mono'>DDM_2ydo_192_seed_5ns_r3</td><td><span class='badge' data-status='running'>running</span></td><td>100 ns</td><td>103</td><td>pending</td></tr>
-          <tr><td class='mono'>DDM_2ydo_192_seed_5ns_r4</td><td><span class='badge' data-status='queued'>queued</span></td><td>100 ns</td><td>104</td><td>pending</td></tr>
-          <tr><td class='mono'>DDM_2ydo_192_seed_5ns_r5</td><td><span class='badge' data-status='queued'>queued</span></td><td>100 ns</td><td>105</td><td>pending</td></tr>
+          <tr><td class='mono'>DDM_2ydo_192_seed_10ns_r1</td><td><span class='badge' data-status='completed'>completed</span></td><td>300 ns</td><td>101</td><td>published</td></tr>
+          <tr><td class='mono'>DDM_2ydo_192_seed_10ns_r2</td><td><span class='badge' data-status='completed'>completed</span></td><td>300 ns</td><td>102</td><td>published</td></tr>
+          <tr><td class='mono'>DDM_2ydo_192_seed_10ns_r3</td><td><span class='badge' data-status='running'>running</span></td><td>300 ns</td><td>103</td><td>pending</td></tr>
+          <tr><td class='mono'>DDM_2ydo_192_seed_10ns_r4</td><td><span class='badge' data-status='queued'>queued</span></td><td>300 ns</td><td>104</td><td>pending</td></tr>
+          <tr><td class='mono'>DDM_2ydo_192_seed_10ns_r5</td><td><span class='badge' data-status='queued'>queued</span></td><td>300 ns</td><td>105</td><td>pending</td></tr>
         </tbody>
       </table>
       <div class='toolbar' style='margin-top:10px'>
@@ -240,7 +246,7 @@
           <path d='M40,96 C90,90 120,108 170,100 C220,92 260,114 310,106 C345,100 380,108 400,104' fill='none' stroke='#2b6f7a' stroke-width='1.4'/>
           <!-- mean -->
           <path d='M40,97 C90,89 120,108 170,100 C220,92 260,114 310,106 C345,100 380,108 400,104' fill='none' stroke='#1f3b73' stroke-width='2'/>
-          <text x='40' y='206'>0</text><text x='210' y='206'>50</text><text x='390' y='206'>100 ns</text>
+          <text x='40' y='206'>0</text><text x='210' y='206'>150</text><text x='390' y='206'>300 ns</text>
           <text x='8' y='20'>Rg</text>
           <text x='8' y='34'>(nm)</text>
           <text x='44' y='20' fill='#b23a48'>R1</text><text x='70' y='20' fill='#c47a1d'>R2</text>
@@ -274,7 +280,7 @@
       <tr><td><b>Run model</b></td><td>Rows gain a <code>protocol_role</code> (single, seed, replica). A replica carries
         <code>seed_run_id</code>, <code>replica_index</code>, <code>replica_count</code>, <code>replica_ns</code> and
         the recorded velocity seed <code>replica_seed</code>. A seed carries <code>seed_ns</code>.</td></tr>
-      <tr><td><b>Seed</b></td><td>Reuses the chain: 01–06 with the 5 ns production leg, 07–10 skipped by the existing
+      <tr><td><b>Seed</b></td><td>Reuses the chain: 01–06 with the seed-duration production leg (default 10 ns), 07–10 skipped by the existing
         settings (removal off, back-map off). The seed stage is shown as <b>Seed (unrestrained)</b>; its directory stays
         <code>06_assessment</code>, so the existing readers do not move.</td></tr>
       <tr><td><b>Replica</b></td><td>A new one-stage plan: <b>Replica production</b> copies the seed's final
@@ -293,16 +299,16 @@
       <tr><td><b>Not changed</b></td><td>The single-run form and chain; the existing production physics; the Runs table's
         one-row-per-run layout; the back-map and extension paths.</td></tr>
     </table>
-    <h3>Open decisions</h3>
+    <h3>Confirmed decisions (2026-12-07)</h3>
     <ol>
-      <li>Seed 5 ns at the 20 fs production timestep, from the NPT state — confirm.</li>
-      <li>Five replicas, 100 ns each — confirm.</li>
-      <li>Fresh velocities only, no re-minimisation or ramp — confirm; the existing 100 ps ramp is the fallback if
-        LINCS failures appear.</li>
-      <li>No out-of-micelle removal for the seed or the replicas — confirm.</li>
-      <li>Convergence reports the observables and the SEM; a pass/fail needs a tolerance and a window from you.</li>
-      <li>Replicas are production-only (no extension or back-map) — confirm.</li>
-      <li>Two-step flow (seed, then replicas) before a one-click seed + replicas — confirm.</li>
+      <li>Seed <b>10 ns</b> at the 20 fs production timestep, from the NPT state — and editable.</li>
+      <li>Five replicas, <b>300 ns</b> each — both numbers editable.</li>
+      <li>Fresh velocities only, no re-minimisation or ramp; the existing 100 ps ramp is the fallback if LINCS
+        failures appear.</li>
+      <li>Out-of-micelle removal and back-map <b>off by default</b>, both editable.</li>
+      <li>Convergence reports all structure observables and the SEM; <b>no pass/fail</b>.</li>
+      <li>Replicas are production-only (no extension or back-map).</li>
+      <li>Two-step flow first (seed, then replicas); one-click seed + replicas later.</li>
     </ol>
   </div>
 </main>

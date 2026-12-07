@@ -11,16 +11,15 @@ state, what is next, what is open, and the measurements and incidents a reader h
 ## Current state (2026-12-07)
 
 - **Seed runs and replicas: plan and draft (2026-12-07).** Not built. The plan
-  `docs/plans/2026-12-07-seed-and-replica-runs.md` adds a **seed** role (5 ns unrestrained from the NPT state, stopping
+  `docs/plans/2026-12-07-seed-and-replica-runs.md` adds a **seed** role (10 ns unrestrained from the NPT state, stopping
   after the `06_assessment` production leg, with removal/extension/back-map off) and **replica** runs that start from
   a completed seed's final coordinates and topology with fresh, recorded per-replica velocities, plus a
-  `pdc-convergence` analysis over the replicas' published structure records. The draft
+  `pdc-convergence` analysis over the replicas' published structure records. Defaults confirmed 2026-12-07: seed **10 ns**, **5 × 300 ns**, fresh velocities, removal/back-map off by default,
+  no pass/fail, production-only replicas, two-step flow. The draft
   `docs/design/drafts/2026-12-07-seed-and-replica-runs.html` (screenshots `.png` for the replicas and seed modes)
-  shows the New run **Replica protocol** card, the family on the seed's Run view and the convergence sketch. Science
-  decisions are open: seed 5 ns, 5 × 100 ns, fresh velocities only (no re-minimisation/ramp), no out-of-micelle
-  removal/extension/back-map for the family, and whether convergence gets a pass/fail tolerance. Cost context measured
-  from the workspace: 100 ns of pdc production trajectory is 2.57 GB on a 192-DDM box, so five replicas are ≈ 13 GB
-  and five GPU legs queue one at a time. This slice made no code change.
+  shows the New run **Replica protocol** card, the family on the seed's Run view and the convergence sketch. Cost
+  context measured from the workspace: 100 ns of pdc production trajectory is 2.57 GB on a 192-DDM box, so five 300 ns
+  replicas are ≈ 39 GB and five GPU legs queue one at a time. This slice made no code change.
 
 - **Audit cleanup: the ten cuts (2026-12-07).** The 2026-12-04 whole-repo audit's accepted list is implemented without
   a behaviour change: dead CSS for retired panels; one `lazy-bundle.js` behind the existing
