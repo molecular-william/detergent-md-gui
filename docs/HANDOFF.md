@@ -10,16 +10,33 @@ state, what is next, what is open, and the measurements and incidents a reader h
 
 ## Current state (2026-12-07)
 
-- **Seed runs and replicas: plan and draft (2026-12-07).** Not built. The plan
-  `docs/plans/2026-12-07-seed-and-replica-runs.md` adds a **seed** role (10 ns unrestrained from the NPT state, stopping
-  after the `06_assessment` production leg, with removal/extension/back-map off) and **replica** runs that start from
-  a completed seed's final coordinates and topology with fresh, recorded per-replica velocities, plus a
-  `pdc-convergence` analysis over the replicas' published structure records. Defaults confirmed 2026-12-07: seed **10 ns**, **5 × 300 ns**, fresh velocities, removal/back-map off by default,
-  no pass/fail, production-only replicas, two-step flow. The draft
-  `docs/design/drafts/2026-12-07-seed-and-replica-runs.html` (screenshots `.png` for the replicas and seed modes)
-  shows the New run **Replica protocol** card, the family on the seed's Run view and the convergence sketch. Cost
-  context measured from the workspace: 100 ns of pdc production trajectory is 2.57 GB on a 192-DDM box, so five 300 ns
-  replicas are ≈ 39 GB and five GPU legs queue one at a time. This slice made no code change.
+- **Seed runs and replicas: built (2026-12-07).** The plan `docs/plans/2026-12-07-seed-and-replica-runs.md` is
+  implemented as one slice; its *Build record* lists the files and ceilings. A **seed** is an ordinary pdc run whose
+  `06_assessment` production leg is the seed duration (default **10 ns**, `pdc_seed_ns`), stopped after that leg:
+  `prepare` forces `assessment_ns = seed_ns`, `skipped_stages` always adds *CG extension MD* and *Final assessment*,
+  and the pdc run type has no automatic analyses, so a seed queues none. **Replicas** (**5 × 300 ns** defaults,
+  `pdc_replica_count`/`pdc_replica_ns`) are created from a completed seed by `POST /api/pdc/replicas`
+  (`Coordinator.create_replicas`) and run one GPU leg at a time; each copies the seed's final `run.gro`,
+  `system.top`, the `02_system/cg/` tree, the detergent itp/JSON model and the seed's `protein`/`template`, writes
+  `replica.mdp` from the new reviewed `pdc-replica-v1` profile (`gen-vel=yes`, 300 K, the replica's own recorded
+  `gen-seed`/`ld-seed`) and produces one stage, `06_replica/Replica production`. Rows carry `protocol_role`,
+  `seed_run_id`, `replica_index`, `replica_count`, `replica_seed`, `replica_ns`; deleting a seed with replicas is
+  refused and a seed rename carries the links. The New run panel has the **Replica protocol** card (Single / Seed /
+  Replicas modes, seed selector, cost and review rows) and the seed's Run view has the replica family table plus a
+  **Compute convergence** button. Every replica auto-queues `pdc-structure`; when the last replica's structure attempt
+  completes, `AnalysisCoordinator.queue_family_when_settled` queues `pdc-convergence` on the seed (a new kind whose
+  producer reads the replicas' published structure records, reports per-replica traces, the ensemble mean ± SEM, the
+  last-window means and RDF peaks plus a PNG, and declares **no** convergence). Only `pdc-structure` auto-runs on a
+  replica; `pdc-interaction-energy` stays manual. Measured cost: 100 ns of pdc production trajectory is 2.57 GB on
+  the 192-DDM box, so five 300 ns replicas are ≈ 39 GB plus the 10 ns seed's ≈ 0.26 GB, queued one leg at a time.
+  Checks: whole fast tier **3423 passed / 1 xfailed**; pdc integration 120 passed / 1 xfailed; pdc browser subset
+  46 passed; whole browser tier **472 passed** with one unrelated browser test failing under xdist and passing alone
+  in each of two runs (estimate stale-answer, then bonded revert); ruff, `node --check` and `bash -n` clean. **The
+  live dashboard was not restarted**: the workspace had a running pdc run and two queued runs, so a restart waits
+  for them. Ceilings: clone/retry of a replica keeps its index and velocity seed (retry is the intended path; a
+  clone would duplicate a family member); two family requests on one seed merge into one convergence; seed length and
+  replica count/length are outside named presets. Draft:
+  `docs/design/drafts/2026-12-07-seed-and-replica-runs.html`.
 
 - **Audit cleanup: the ten cuts (2026-12-07).** The 2026-12-04 whole-repo audit's accepted list is implemented without
   a behaviour change: dead CSS for retired panels; one `lazy-bundle.js` behind the existing

@@ -69,6 +69,12 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
     : {load: async () => {}, refresh: () => {}};
   let catalogue = null, detergents = [], chosen = new Map();
   let mounted = false, mounting = null, generation = 0;
+  //: The completed seed runs a replica family starts from, the last read's refusal, and the request that asked so a
+  //: slow earlier answer is dropped rather than put on screen under a newer question.
+  let seedList = [], seedsError = '', seedsRequest = 0;
+  //: The plan's measured trajectory volume: 100 ns of `06_assessment` on a 192-DDM box is 2.57 GB, so the panel sizes
+  //: a seed, a replica and a family from that one measurement rather than guessing separately.
+  const GB_PER_NS = 2.57 / 100;
   //: The last readiness answer, and whether a POST is out: both launch buttons are held by these two facts.
   let readyState = false, submitting = false;
   // The coverage estimate is the server's answer. `estimateState` is the last one rendered; `estimateRequest`
@@ -92,6 +98,37 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
   function todaySeed() {
     const now = new Date();
     return Number(`${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`);
+  }
+
+  // What this launch produces: one run (today's form), a seed run, or a family of replicas from one completed seed.
+  // The mode is a radio group, so the browser's own keyboard and screen-reader behaviour applies; the blocks and the
+  // card list are class hooks, because `test_dom_ids` renders only `/` and this panel never appears there.
+  const protocolMode = () => field('pdc_protocol_mode')?.value || 'single';
+  const replicasMode = () => protocolMode() === 'replicas';
+  // A number a mode's own control holds, with the plan's default for a blank or malformed box: the cost line must
+  // still read as a number while the reader is typing, and the gate is what refuses a value outside the range.
+  function protocolNumber(name, fallback) {
+    const raw = String(field(name)?.value ?? '').trim();
+    const value = raw === '' ? NaN : Number(raw);
+    return Number.isFinite(value) ? value : fallback;
+  }
+  // The trajectory volume of `ns` of production at the measured rate, to two significant figures: 10 ns reads 0.26,
+  // 300 ns reads 7.7 and a 5 x 300 ns family reads 39, which is the plan's own statement of the cost.
+  const gigabytes = ns => Number((ns * GB_PER_NS).toPrecision(2));
+  const seedPick = () => pdcNode('.new-pdc-seed-pick');
+  const chosenSeed = () => seedList.find(seed => seed.id === seedPick()?.value) || null;
+  function seedLabel(seed) {
+    const label = String(seed.label || seed.id);
+    const day = String(seed.completed_at || '').slice(0, 10);
+    return `${label} · ${Number(seed.seed_ns) || 10} ns${day ? ` · ${day}` : ''}`;
+  }
+  function seedSystem(seed) {
+    const stem = value => String(value || '').split('/').pop().replace(/\.[^.]+$/, '');
+    const parts = [];
+    if (seed.molecule_id) parts.push(`detergent ${seed.molecule_id}`);
+    if (seed.protein) parts.push(`protein ${stem(seed.protein)}`);
+    if (seed.template) parts.push(`template ${stem(seed.template)}`);
+    return parts.join(' · ');
   }
 
   const detergent = () => chosen.get(field('molecule_id').value) || null;
@@ -189,7 +226,13 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
   });
 
   function store() {
-    const values = Object.fromEntries([...form.elements].filter(el => el.name).map(el => [el.name, el.value]));
+    // The protocol is a radio group, and `[...form.elements]` yields each radio separately: taking every named
+    // control's value would keep the last radio's (`replicas`) whatever was chosen, so a reload would open the form
+    // in a mode nobody selected. The group is read through its one checked value instead.
+    const values = Object.fromEntries([...form.elements]
+      .filter(el => el.name && el.name !== 'pdc_protocol_mode')
+      .map(el => [el.name, el.value]));
+    values.pdc_protocol_mode = protocolMode();
     // A suggestion is not the reader's value: an untouched label is left out of the store, so a later mount
     // suggests from that mount's inputs rather than restoring a name nobody wrote.
     if (!labelEdited) delete values.label;
@@ -621,6 +664,8 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
     return {label, sub, key, cls};
   }
   function workflowStages() {
+    const mode = protocolMode();
+    if (mode === 'replicas') return replicaWorkflowStages();
     const hasProtein = !!field('protein').value;
     const pre = preassembled();
     const count = field('aggregation_number').value || '—';
@@ -629,6 +674,7 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
     const assessmentNs = Number(field('pdc_assessment_ns').value);
     const extensionNs = Number(field('pdc_extension_ns').value);
     const total = Number.isFinite(assessmentNs) && Number.isFinite(extensionNs) ? `${assessmentNs + extensionNs} ns` : '—';
+    const seedNs = protocolNumber('pdc_seed_ns', 10);
     const stages = [];
     if (hasProtein) {
       stages.push(flowNode('Prepare', 'PDB2PQR · skipped if unavailable', 'prepare'));
@@ -640,7 +686,12 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
                              : `${count} detergents · random start`,
                          'build', 'new-pdc-placed-node'));
     stages.push(flowNode('Equilibrate', 'minimise · NVT · NPT', 'equilibrate'));
-    if (removeOutside()) {
+    if (mode === 'seed') {
+      // A seed is the same chain stopped after one unrestrained production leg: 07-10 are recorded, not run, and
+      // there is no extension to continue and no back-map to draw.
+      stages.push(flowNode('Seed', `${seedNs} ns · unrestrained production`, 'seed', 'new-pdc-placed-node'));
+      stages.push(flowNode('Stop', 'state published for replicas', 'stop'));
+    } else if (removeOutside()) {
       stages.push(flowNode('Sample', `CG assessment MD · ${assessment} ns`, 'sample'));
       stages.push(flowNode('Judge', 'micelle assessment · removal', 'judge'));
       stages.push(flowNode('Extend', `checkpoint · ${extension} ns`, 'extend'));
@@ -648,8 +699,29 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
     } else {
       stages.push(flowNode('CG MD', `${total} · one leg, no removal`, 'sample'));
     }
-    if (hasProtein && backmapping()) stages.push(flowNode('Back-map', 'CG2AT2 · atoms, then neutralise', 'back-map', 'new-pdc-backmap-node'));
-    stages.push(flowNode('Result', hasProtein && backmapping() ? 'atomistic complex + records' : 'CG system + records', 'result'));
+    if (mode !== 'seed' && hasProtein && backmapping()) {
+      stages.push(flowNode('Back-map', 'CG2AT2 · atoms, then neutralise', 'back-map', 'new-pdc-backmap-node'));
+    }
+    if (mode !== 'seed') {
+      stages.push(flowNode('Result', hasProtein && backmapping() ? 'atomistic complex + records' : 'CG system + records', 'result'));
+    }
+    return stages.map((stage, index) => ({...stage, label: `${index + 1} · ${stage.label}`}));
+  }
+  // A replica family's diagram is the family, not the build the seed already did: one completed seed, then the
+  // replicas it starts with fresh velocities, then the convergence record. At most three replicas are drawn and the
+  // rest fold into one node, so a 20-replica request still fits the diagram the other modes use.
+  function replicaWorkflowStages() {
+    const count = Math.max(1, Math.trunc(protocolNumber('pdc_replica_count', 5)));
+    const ns = protocolNumber('pdc_replica_ns', 300);
+    const seed = chosenSeed();
+    const seedNs = seed ? (Number(seed.seed_ns) || 10) : protocolNumber('pdc_seed_ns', 10);
+    const stages = [flowNode('Seed', `${seedNs} ns · completed`, 'seed', 'new-pdc-placed-node')];
+    const shown = Math.min(count, 3);
+    for (let index = 1; index <= shown; index++) {
+      stages.push(flowNode(`Replica ${index}`, `${ns} ns · fresh velocities`, `replica-${index}`));
+    }
+    if (count > shown) stages.push(flowNode('…', `${count - shown} more replicas`, 'replicas-more'));
+    stages.push(flowNode('Convergence', 'ensemble record · report only', 'convergence'));
     return stages.map((stage, index) => ({...stage, label: `${index + 1} · ${stage.label}`}));
   }
   function renderWorkflowDiagram() {
@@ -710,7 +782,19 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
     if (title) title.textContent = `The stages this run will take: ${words}`;
     if (desc) desc.textContent = `Active stages: ${words}.`;
     if (svg) svg.setAttribute('aria-label', title?.textContent || 'The stages this run will take');
+    const mode = protocolMode();
     const skipped = [];
+    if (mode === 'replicas') {
+      say('.new-pdc-flow-skipped', 'Skipped — stages 01–05 and 07–10: each replica starts from the seed\'s own '
+        + 'coordinates and topology, draws fresh velocities and runs production only. Automatic analyses run per '
+        + 'replica; the convergence record is published on the seed.');
+      return;
+    }
+    if (mode === 'seed') {
+      say('.new-pdc-flow-skipped', 'Skipped — extension, removal and back-map: a seed stops after its unrestrained '
+        + 'production leg · automatic analyses: a seed is a starting state, not a measurement.');
+      return;
+    }
     if (!field('protein').value) skipped.push('protein preparation and coarse-graining: empty micelle');
     if (!removeOutside()) skipped.push('micelle assessment, removal, extension and final assessment: removal is off');
     if (!field('protein').value || !backmapping()) skipped.push('back-map: no atomistic structure is produced');
@@ -829,6 +913,7 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
   // what changes with the protein choice is what is worth reading beside it. The estimate is the server's to size
   // and the experimental number is the registry's own; neither is computed here.
   function syncSummary() {
+    const mode = protocolMode();
     const item = detergent(), hasProtein = !!field('protein').value;
     const count = field('aggregation_number').value || '—';
     const mapping = field('mapping_candidate');
@@ -846,10 +931,27 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
     const extensionNs = Number(field('pdc_extension_ns').value);
     const totalNs = Number.isFinite(assessmentNs) && Number.isFinite(extensionNs)
       ? assessmentNs + extensionNs : null;
-    setText(summary('sampling'), removeOutside()
-      ? `${field('pdc_assessment_ns').value || '—'} ns assessment · `
-        + `${field('pdc_extension_ns').value || '—'} ns extension`
-      : `${totalNs == null ? '—' : `${totalNs} ns`} CG MD · one leg, no removal pipeline`);
+    // Three launch modes are three different samplings: today's assessment+extension, the seed's one unrestrained leg,
+    // and a family's replicas on top of the seed's own sampling. The review states the one this launch would produce.
+    const seedNs = protocolNumber('pdc_seed_ns', 10);
+    const familyCount = protocolNumber('pdc_replica_count', 5);
+    const familyNs = protocolNumber('pdc_replica_ns', 300);
+    const seedChosen = chosenSeed();
+    const familySeedNs = seedChosen ? (Number(seedChosen.seed_ns) || 10) : seedNs;
+    if (mode === 'replicas') {
+      setText(summary('sampling'), `${familySeedNs + familyCount * familyNs} ns family total `
+        + `(${familySeedNs} + ${familyCount} × ${familyNs})`);
+    } else if (mode === 'seed') {
+      setText(summary('sampling'), `${seedNs} ns seed · one unrestrained production leg`);
+    } else {
+      setText(summary('sampling'), removeOutside()
+        ? `${field('pdc_assessment_ns').value || '—'} ns assessment · `
+          + `${field('pdc_extension_ns').value || '—'} ns extension`
+        : `${totalNs == null ? '—' : `${totalNs} ns`} CG MD · one leg, no removal pipeline`);
+    }
+    setText(summary('output'), mode === 'replicas'
+      ? `${gigabytes(familyCount * familyNs)} GB · ${familyCount} trajectories`
+      : (mode === 'seed' || totalNs != null ? `${gigabytes(mode === 'seed' ? seedNs : totalNs)} GB trajectory` : '—'));
     syncStageFacts();
     const belt = pdcNode('.new-pdc-belt-block'), empty = pdcNode('.new-pdc-empty-block');
     if (belt) belt.hidden = !hasProtein;
@@ -857,9 +959,7 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
     say('.new-pdc-count-label', hasProtein ? 'Detergents in the belt' : 'Detergents in the micelle');
     say('.new-pdc-config-title', hasProtein ? 'Detergent belt and sampling' : 'Micelle and sampling');
     say('.new-pdc-estimate-label', hasProtein ? 'Estimate' : 'Experiments');
-    say('.new-pdc-workflow-note', hasProtein
-      ? "With a protein, steps 3 and 5 use the protein's hydrophobic surface."
-      : "Empty micelle: step 3 is the micelle on its own, and step 5's protein clause does not apply.");
+    say('.new-pdc-workflow-note', workflowSentence(mode, hasProtein));
 
     // The choice has to mean something on the screen, so the strip and the review both say which style is in force.
     const pre = preassembled();
@@ -905,7 +1005,123 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
     syncBeltGap();
     updateSuggestedLabel();
     syncPreviewControls();
+    syncProtocol();
     renderWorkflowDiagram();
+  }
+
+  // --- The replica protocol -------------------------------------------------------------------------------------
+  //
+  // The card's mode decides which fields apply: a single run is today's form, a seed run is the same build stopped
+  // after its unrestrained production leg, and a replica family starts from one completed seed and posts none of the
+  // build fields -- the seed carries them. `syncProtocol` is the one renderer for that choice: the open block, the
+  // build cards the mode uses, the review rows that apply, and each mode's cost line. The gate for a family is local
+  // (it needs the seed list, which the server's build-readiness question does not know about) and is what the review
+  // status and the launch buttons hold on.
+  const SUMMARY_ROWS = {
+    single: new Set(['protocol', 'build', 'sampling', 'output']),
+    seed: new Set(['protocol', 'build', 'seed-duration', 'sampling', 'output']),
+    replicas: new Set(['protocol', 'family-seed', 'family-count', 'family-length', 'sampling', 'output']),
+  };
+  function workflowSentence(mode, hasProtein) {
+    if (mode === 'replicas') {
+      return "Each replica starts from the seed's own coordinates and topology with fresh velocities; nothing is "
+        + 'rebuilt or re-equilibrated.';
+    }
+    if (mode === 'seed') return 'A seed stops after its unrestrained production leg; that state is what its replicas copy.';
+    return hasProtein
+      ? "With a protein, steps 3 and 5 use the protein's hydrophobic surface."
+      : "Empty micelle: step 3 is the micelle on its own, and step 5's protein clause does not apply.";
+  }
+  function setProtocolMode(mode, {persist = true} = {}) {
+    for (const radio of form.querySelectorAll('input[name="pdc_protocol_mode"]')) radio.checked = radio.value === mode;
+    // A replica family posts only the seed, the count and the length, so the build controls' native `required`
+    // validation must not run: a hidden empty detergent field would otherwise block the submit with no visible
+    // control to fill in. The build modes keep the browser's own validation.
+    form.noValidate = mode === 'replicas';
+    if (persist) store();
+  }
+  function syncProtocol() {
+    const mode = protocolMode();
+    const replicas = mode === 'replicas';
+    for (const block of form.querySelectorAll('[data-protocol-block]')) block.hidden = block.dataset.protocolBlock !== mode;
+    // The seed carries what the build cards configure. Hiding them (rather than disabling each control) also takes
+    // their `required` fields out of the reader's way; `noValidate` is what keeps them from blocking the submit.
+    for (const card of form.querySelectorAll('.new-pdc-detergent-card, .new-pdc-protein-card, .new-pdc-stages, .new-pdc-shape')) {
+      card.hidden = replicas;
+    }
+    const allowed = SUMMARY_ROWS[mode] || SUMMARY_ROWS.single;
+    for (const row of form.querySelectorAll('[data-summary-row]')) row.hidden = !allowed.has(row.dataset.summaryRow);
+
+    const seedNs = protocolNumber('pdc_seed_ns', 10);
+    const count = protocolNumber('pdc_replica_count', 5);
+    const ns = protocolNumber('pdc_replica_ns', 300);
+    const seed = chosenSeed();
+    const familySeedNs = seed ? (Number(seed.seed_ns) || 10) : seedNs;
+    setText(summary('protocol'), mode === 'seed' ? `Seed run · ${seedNs} ns unrestrained`
+      : (replicas ? `Replicas from a seed · ${count} × ${ns} ns` : 'Single production run'));
+    setText(summary('seed-duration'), `${seedNs} ns · stops after the seed · extension off`);
+    setText(summary('family-seed'), seed
+      ? `${seed.label || seed.id} · ${seedSystem(seed) || 'system not recorded'}` : 'Choose a completed seed run');
+    setText(summary('family-count'), `${count} independent runs`);
+    setText(summary('family-length'), `${ns} ns each`);
+    say('.new-pdc-seed-toggles', `Removal is ${removeOutside() ? 'on' : 'off'} and back-map is ${backmapping() ? 'on' : 'off'}`
+      + ' · both are off by default and stay editable in Run and stage settings below.');
+    say('.new-pdc-seed-cost', `Estimated: ${gigabytes(seedNs)} GB trajectory · one GPU leg of about ${seedNs} ns.`);
+    if (count > 0 && ns > 0) {
+      const total = familySeedNs + count * ns;
+      say('.new-pdc-family-cost', `Estimated: ${total} ns of sampling (${familySeedNs} + ${count} × ${ns}) · `
+        + `≈ ${gigabytes(total)} GB of trajectories · ${count} GPU legs queued one at a time. Admission checks the `
+        + "workspace's storage quota before the family is created.");
+    } else {
+      say('.new-pdc-family-cost', 'Choose a count and a length to size the family.');
+    }
+    syncSeedChoice();
+  }
+  function syncSeedChoice() {
+    const seed = chosenSeed();
+    say('.new-pdc-seed-system', seed
+      ? `${seed.label || seed.id} · ${seedSystem(seed) || 'system not recorded'} · ${seed.replica_count || 0} replica(s) so far`
+      : (seedsError ? `The seed list could not be read: ${seedsError}`
+        : 'No completed seed runs yet: create a seed run first, then come back for the family.'));
+  }
+  function renderSeeds() {
+    const pick = seedPick();
+    if (!pick) return;
+    const previous = pick.value;
+    pick.replaceChildren();
+    if (!seedList.length) {
+      pick.append(new Option(seedsError ? 'Seed runs could not be read' : 'No completed seed runs yet', ''));
+    } else {
+      for (const seed of seedList) pick.append(new Option(seedLabel(seed), seed.id));
+      if (seedList.some(seed => seed.id === previous)) pick.value = previous;
+    }
+    syncSeedChoice();
+  }
+  async function loadSeeds() {
+    const mine = ++seedsRequest;
+    try {
+      const body = await api('/api/pdc/seeds');
+      if (mine !== seedsRequest) return;
+      seedList = Array.isArray(body.seeds) ? body.seeds : [];
+      seedsError = '';
+    } catch (error) {
+      if (mine !== seedsRequest) return;
+      seedList = [];
+      seedsError = error.message;
+    }
+    renderSeeds();
+  }
+  // A replica family is not a build: the seed supplies every input, so the server's build-readiness question does not
+  // apply. The local gate is the whole check, and it is what the review status and the launch buttons hold on.
+  function replicaGate() {
+    if (seedsError) return `The seed list could not be read: ${seedsError}`;
+    if (!seedList.length) return 'Create a seed run first: a replica family starts from one completed seed.';
+    if (!chosenSeed()) return 'Choose the completed seed the replicas start from.';
+    const count = protocolNumber('pdc_replica_count', NaN);
+    if (!Number.isInteger(count) || count < 2 || count > 20) return 'Replicas must be a whole number from 2 to 20.';
+    const ns = protocolNumber('pdc_replica_ns', NaN);
+    if (!Number.isInteger(ns) || ns < 1 || ns > 10000) return 'Length each must be a whole number of ns from 1 to 10000.';
+    return '';
   }
 
   // The coverage estimate the plan asks for, rendered from the route's answer rather than computed here: the
@@ -1132,6 +1348,10 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
       if (shapeLibrariesError) return shapeLibrariesError;
       if (!shapeSpec()) return 'Choose a stored library, or build one from runs.';
     }
+    if (protocolMode() === 'seed') {
+      const ns = protocolNumber('pdc_seed_ns', NaN);
+      if (!Number.isInteger(ns) || ns < 1 || ns > 100) return 'Seed duration must be a whole number of ns from 1 to 100.';
+    }
     return '';
   }
 
@@ -1141,7 +1361,9 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
     const ready = readyState === true;
     $('#start-run').disabled = !ready || submitting;
     const share = $('#start-run-share');
-    if (share) share.disabled = !ready || submitting || !gpuDevice.hasActiveRun?.();
+    // A family is queued one replica at a time by the coordinator, so there is no device to share beside a running
+    // job: the second launch button belongs to a build, not to this request.
+    if (share) share.disabled = replicasMode() || !ready || submitting || !gpuDevice.hasActiveRun?.();
   }
 
   async function checkReadiness() {
@@ -1152,6 +1374,19 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
     readyState = false;
     syncStartButtons();
     syncSummary();
+    if (replicasMode()) {
+      // The seed carries every build input, so the server's readiness question is not asked: the local gate is the
+      // whole check, and it is the one that knows whether this workspace has a completed seed to start from.
+      const blocker = replicaGate();
+      setText($('#review-status'), blocker ? 'Action required' : 'Inputs ready');
+      $('#review-status').dataset.ready = String(!blocker);
+      setText($('#launch-blocker'), blocker);
+      setText($('#readiness'), blocker
+        || 'The seed carries the detergent, protein, box and physics; the request names the seed, the count and the length.');
+      readyState = !blocker;
+      syncStartButtons();
+      return;
+    }
     const blocker = gate();
     if (blocker) {
       setText($('#review-status'), 'Action required'); $('#review-status').dataset.ready = 'false';
@@ -2015,6 +2250,33 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
   field('backmap')?.addEventListener('change', () => { store(); syncSummary(); checkReadiness(); });
   field('remove_out_of_micelle')?.addEventListener('change', () => { store(); syncSummary(); checkReadiness(); });
   field('protein_vsite')?.addEventListener('change', () => { store(); syncSummary(); });
+  // The launch mode: choosing one moves the review, the workflow and (for a family) the seed list, and it is stored
+  // with the form so a reload opens on the same protocol.
+  for (const radio of form.querySelectorAll('input[name="pdc_protocol_mode"]')) {
+    radio.addEventListener('change', () => {
+      if (!radio.checked) return;
+      setProtocolMode(radio.value);
+      if (radio.value === 'replicas') loadSeeds();
+      syncSummary();
+      checkReadiness();
+    });
+  }
+  // The mode's own numbers: the seed duration sizes the seed's cost line, and the count and length size the
+  // family's. None of them is a build setting, so the adapter's `NUMBERS` loop does not reach them.
+  for (const name of ['pdc_seed_ns', 'pdc_replica_count', 'pdc_replica_ns']) {
+    const input = field(name);
+    if (!input) continue;
+    input.addEventListener('input', () => { store(); syncSummary(); });
+    input.addEventListener('change', () => { store(); syncSummary(); checkReadiness(); });
+  }
+  // Re-reading the list on a change keeps a family started in another tab visible without a reload. The choice is
+  // kept when the same seed is still there; `renderSeeds` restores it by id.
+  seedPick()?.addEventListener('change', async () => {
+    syncSeedChoice();
+    await loadSeeds();
+    syncSummary();
+    checkReadiness();
+  });
   // Named run-and-stage-setting presets ------------------------------------------------------------------------
   //
   // The store is the workspace's (`/api/setting-presets`, run type `pdc`), the same one the validation panel uses.
@@ -2296,10 +2558,28 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
 
   form.addEventListener('submit', async event => {
     event.preventDefault();
+    const mode = protocolMode();
     const sharing = event.submitter?.id === 'start-run-share' ? 'share' : 'queue';
     submitting = true;
     syncStartButtons();
     try {
+      if (mode === 'replicas') {
+        // A family is one request with three fields. The hidden build fields are the seed's and must not travel from
+        // this form: a stale detergent in the DOM would otherwise read as the reader's choice for the replicas.
+        const blocker = replicaGate();
+        if (blocker) { notice(blocker); return; }
+        const seed = chosenSeed();
+        const body = {seed: seed.id, count: Number(field('pdc_replica_count').value),
+                      ns: Number(field('pdc_replica_ns').value)};
+        const created = await api('/api/pdc/replicas', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                                       body: JSON.stringify(body), timeoutMs: 120000});
+        notice(`Queued ${created.replicas?.length ?? body.count} replica runs from ${seed.label || seed.id}.`);
+        // The family changes the seed's replica count, so the list is read again for the next request.
+        await loadSeeds();
+        syncSummary();
+        if (refreshJobs) await refreshJobs();
+        return;
+      }
       if (gate()) return;
       const payload = {run_type: 'pdc', molecule_id: field('molecule_id').value,
                        template: templatePath(), protein: field('protein').value || null,
@@ -2348,6 +2628,12 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
       payload.gpu_sharing = sharing;
       // The cell shape is a choice, stated always: a shaped run must not be readable as a rectangular one.
       payload.box_shape = field('box_shape')?.value || 'rectangular';
+      // A seed states its role and its own duration; a single run states neither (the adapter's absent role is the
+      // single run), so the two launch modes cannot be read as one another.
+      if (mode === 'seed') {
+        payload.pdc_protocol = 'seed';
+        payload.pdc_seed_ns = protocolNumber('pdc_seed_ns', 10);
+      }
       // Admission asks the preview's own box question before the job exists, and that can coarse-grain a protein it
       // has not cached yet: a queue POST therefore gets a longer deadline than the shared 10 s default.
       await api('/', {method: 'POST', headers: {'Content-Type': 'application/json'},
@@ -2407,6 +2693,10 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
       // another. Cleared by hand it stays empty and the gate names it.
       const seedInput = field('pdc_seed');
       if (seedInput && seedInput.value === '') seedInput.value = String(todaySeed());
+      // The launch mode is stored with the form, and the seed list is read on mount: a family may be chosen again
+      // after a reload, and the selector's options are the workspace's answer, never a list this module keeps.
+      setProtocolMode(remembered.pdc_protocol_mode || 'single', {persist: false});
+      await loadSeeds();
       syncChains();
       scheduleExtent();
       await loadMappings();

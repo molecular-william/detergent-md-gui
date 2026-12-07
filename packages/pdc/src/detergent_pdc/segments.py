@@ -23,6 +23,9 @@ STAGES = (
     ('NPT equilibration', 'npt', 'system.gro', ('system.xtc',), None),
     ('CG assessment MD', 'assessment', 'prod/run.gro',
      ('prod/whole.xtc', 'prod/run.xtc'), 'PBC made whole where the stage wrote one'),
+    # A replica has this leg and no equilibration before it: its system came from the seed.
+    ('Replica production', 'replica', 'prod/run.gro',
+     ('prod/whole.xtc', 'prod/run.xtc'), 'the replica\'s own production leg'),
     ('Micelle assessment', 'micelle_assessment', 'kept.gro', None,
      'the system the assessment would keep; no trajectory of its own'),
     ('CG extension MD', 'extension', 'prod/run.gro',

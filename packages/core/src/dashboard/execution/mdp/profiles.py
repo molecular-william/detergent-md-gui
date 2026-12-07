@@ -505,6 +505,20 @@ PDC_PRODUCTION_PROFILES = (
     Profile(settings=dict(_PDC_PRODUCTION_SETTINGS), comments=_PDC_PRODUCTION_COMMENTS,
             source='the pdc assessment profile, continued (gen-vel = no, continuation)',
             version='pdc-extension-v1', variable=('dt',)),
+    # A replica's file: the production physics, starting a new trajectory from the seed's coordinates with
+    # freshly drawn velocities. `continuation = no` because this is not a continuation of the seed's run, and
+    # `gen-seed`/`ld-seed` are left to the adapter, which writes the replica's own recorded seed into both.
+    Profile(settings={**_PDC_PRODUCTION_SETTINGS, 'gen-vel': 'yes', 'gen-temp': 300, 'gen-seed': None,
+                      'ld-seed': None, 'continuation': 'no'},
+            comments={**_PDC_PRODUCTION_COMMENTS,
+                      'nsteps': "the replica's own duration (replica_ns) in steps at this dt",
+                      'gen-vel': 'yes: every replica draws its own starting velocities at the seed coordinates',
+                      'gen-temp': '300 K: the velocity draw target the protocol fixes',
+                      'gen-seed': "the run's own recorded replica seed (replica_seed)",
+                      'ld-seed': 'the same number as gen-seed, so the stochastic term is reproducible too',
+                      'continuation': 'no: a replica starts a new trajectory from the seed coordinates'},
+            source='the pdc production physics, started from a seed with freshly drawn velocities (replica protocol)',
+            version='pdc-replica-v1', variable=('dt',)),
 )
 
 # The removal path rebuilds the system from kept coordinates, so `pdc.prepare` writes these two files from these

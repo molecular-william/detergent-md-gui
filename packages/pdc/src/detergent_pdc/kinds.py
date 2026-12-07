@@ -6,7 +6,7 @@ run's own production leg through its `source_hook`, so the chosen trajectory is 
 """
 from dashboard.analysis.kinds import Kind
 
-from .analysis.runs import comparison, interaction_energy, structure
+from .analysis.runs import comparison, convergence, interaction_energy, structure
 
 KINDS = (
     Kind(
@@ -43,4 +43,15 @@ KINDS = (
         "it establishes no validation.",
         "molecules, bead pairs, nm, kJ/mol",
         source_hook=comparison.sources),
+    Kind(
+        'pdc-convergence',
+        (),
+        convergence.run,
+        "Convergence \u00b7 a seed's replicas and their ensemble spread",
+        "Each completed replica's published structure series and last-window means, with the ensemble mean and "
+        "standard error of the mean across replicas at every time bin. It compares a seed's replicas from the "
+        "records they published and reports the numbers; it applies no tolerance and does not declare convergence, "
+        "so scientifically_validated is false.",
+        "nm, nm\u00b2, molecules, bead pairs, and g(r); a spread across replicas, never a pass mark",
+        source_hook=convergence.sources),
 )

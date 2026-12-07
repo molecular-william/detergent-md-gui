@@ -1,7 +1,8 @@
 # Plan: seed runs and replica simulations for protein-detergent
 
-Status: **decisions confirmed 2026-12-07; ready for implementation.** No code yet. The panel sketch is
-`docs/design/drafts/2026-12-07-seed-and-replica-runs.html`.
+Status: **implemented 2026-12-07.** The seed role, replica runs, the New run protocol card, the seed's Run view
+family panel and the `pdc-convergence` analysis are built and tested; see *Build record* at the end. The panel sketch
+is `docs/design/drafts/2026-12-07-seed-and-replica-runs.html`.
 
 ## The protocol this adds
 
@@ -119,3 +120,62 @@ A new **Replica protocol** card sits beside the existing run settings:
 5. Convergence reports all `pdc-structure` observables and the ensemble SEM. **No pass/fail.**
 6. Replicas are **production-only** (no extension or back-map).
 7. **Two-step flow first** (seed, then start replicas); one-click seed + replicas is a later convenience.
+
+
+## Build record (2026-12-07)
+
+Landed as one slice; the gate commit that carries this file is the slice's commit (see the 2026-12-07 HANDOFF
+entry).
+
+- **Settings.** The adapter advertises `pdc_seed_ns`, `pdc_protocol`, `pdc_replica_ns` and `pdc_replica_count`;
+  the builder names are `seed_ns`, `protocol_role`, `seed_run_id`, `replica_index`, `replica_count`,
+  `replica_seed` and `replica_ns`. A replica writes `replica.mdp` from the new reviewed `pdc-replica-v1` profile
+  (production physics, `gen-vel=yes`, 300 K, the replica's recorded `gen-seed`/`ld-seed`, `continuation=no`).
+- **Seed.** `prepare` forces `assessment_ns = seed_ns` (10 ns default) and `skipped_stages` always skips *CG
+  extension MD* and *Final assessment*: a seed stops after its production leg. The ten-stage plan stays, the seed
+  state is `06_assessment/prod/run.gro` + `system.top`, and the pdc run type has no automatic analyses, so a seed
+  queues none.
+- **Replica.** `stages()`/`_plan()` return only `Replica production` (`stages/06_replica`, `pdc_replica.sh`).
+  `prepare` copies the seed's `06_assessment/prod/run.gro`, `system.top`, the `02_system/cg/` topology tree, the
+  detergent `.itp` and the seed's `detergent_CG.json`, records each source and sha256 in
+  `inputs/replica_start.json`, writes `replica.mdp` with `nsteps = replica_ns / dt`, and records the family fields
+  top-level and in settings. The replica's manifest inherits the seed's `protein`, `template`, `detergent_model`
+  and `tail_beads` so its structure analysis reads the same protein system, not an empty micelle.
+- **Engine.** `Coordinator.create_replicas(seed, count, ns, automatic_analyses=..., family_analyses=...)` builds
+  the rows (labels, distinct velocity seeds, role fields), queues one GPU leg at a time and records the seed's
+  family analysis. `create_job` copies the role fields onto the row; `automatic_analyses` merges a row's own list
+  with its run type's defaults; deleting a seed with replicas is refused; renaming a seed rewrites the replicas'
+  `seed_run_id`.
+- **Analyses.** Each replica row carries `automatic_analyses=['pdc-structure']`; when the last replica's structure
+  attempt completes, `AnalysisCoordinator.queue_family_when_settled` queues the seed's `family_analyses`
+  (`pdc-convergence`) with `{}`. The convergence reads the replicas' published structure records (no trajectories),
+  reports per-replica traces, the ensemble mean ± SEM over 100 bins, the last-window means, the RDF peak values,
+  a PNG and the method/caveats, and declares no convergence. The seed's Run view shows the replica table, a
+  **Compute convergence** button (manual retry/recompute) and the published summary/figure.
+- **Layout.** `06_replica` is a known pdc stage directory and segment, so the structure analysis and the Run view
+  find a replica's own production leg.
+
+### Verification (2026-12-07)
+
+- Adapter: 25 new unit tests plus 2 Lead tests for the inherited seed record; whole pdc unit suite 903 passed.
+- Engine: 17 tests in `test_run_replicas.py` (family rows/queue/seeds, retention, rename links, the family
+  trigger); core fast tier 2096 passed.
+- Routes/UI: 23 seed/replica API tests, 12 family API tests, 4 family browser tests, 4 seed/replica browser tests;
+  pdc integration 120 passed / 1 xfailed; pdc browser subset 46 passed.
+- Convergence: 10 unit tests; kind registration tests 19 passed.
+- Whole fast tier 3423 passed / 1 xfailed; whole browser tier reported in the HANDOFF entry; ruff clean,
+  `node --check` clean, `bash -n` clean.
+
+### Deviations and ceilings
+
+- Only `pdc-structure` is auto-queued on a replica. `pdc-interaction-energy` stays a manual analysis: it is not an
+  input to the convergence and is a rerun over the same frames. Add it to the replica's `automatic_analyses` list
+  when its cost is wanted.
+- The convergence is queued after the last replica's **structure analysis** completes, not merely after its stages
+  stop; a missing record stops the trigger and the Run view's button names the gap.
+- Seed length and replica count/length live outside the named preset editor (like the protocol modes); presets
+  capture the build settings only.
+- A cloned replica keeps its index and velocity seed, so a clone is another member of the same family with the
+  same velocity seed; retry is the intended path. Upgrade: refuse cloning a replica or reindex it.
+- Two family requests on one seed merge in the family panel and the convergence (both are replicas of the same
+  seed); the seeds list shows the existing count so the form can say it.

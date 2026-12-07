@@ -1,9 +1,9 @@
 """Rename one run: its directory, its row and every record that names it.
 
 A run's name is its identity: the directory `runs/<name>`, the job row primary key and its JSON id, and every
-cross-reference a prepared record keeps (`run_id`, `source_run_id`, `reference_run_id`, and an inputs entry whose
-root is `runs`). This module is the one implementation of the move; `cli/rename_runs.py` is its batch driver and
-`Coordinator.rename_job` is the web's.
+cross-reference a prepared record keeps (`run_id`, `source_run_id`, `reference_run_id`, `seed_run_id`, and an inputs
+entry whose root is `runs`). This module is the one implementation of the move; `cli/rename_runs.py` is its batch
+driver and `Coordinator.rename_job` is the web's.
 
 What a rename rewrites:
 
@@ -47,7 +47,7 @@ PROVENANCE = 'provenance.json'
 REFERENCE = 'stages/07_reference/reference.json'
 ANALYSIS_FILES = ('request.json', 'manifest.json', 'result.json', 'progress.json')
 PARAMETERIZATION_DIRECTORIES = ('parameterizations/records', 'parameterizations/jobs')
-KEYS = ('run_id', 'source_run_id', 'reference_run_id')
+KEYS = ('run_id', 'source_run_id', 'reference_run_id', 'seed_run_id')
 BUSY = ('queued', 'running', 'cancelling')
 LAYOUT_VERSION = 2
 

@@ -99,6 +99,25 @@ def preset_record(value):
     return {'id': preset_id.strip()[:64], 'name': caption}
 
 
+#: The settings names a protocol family records top-level on the run row: the role and the links to the run it came
+#: from. A row with none of them is a single run. They are the settings builder's spelling, not a run type's panel
+#: vocabulary, so the engine can copy them without naming any feature.
+ROLE_FIELDS = ('protocol_role', 'seed_run_id', 'replica_index', 'replica_count', 'replica_seed', 'replica_ns')
+
+
+def _bounded_number(value, label, low, high):
+    """A replica count or length the request states, or InvalidRequest naming the bound it left."""
+    if isinstance(value, bool):
+        raise InvalidRequest(f'{label} must be a number between {low} and {high}')
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise InvalidRequest(f'{label} must be a number between {low} and {high}') from None
+    if not low <= number <= high:
+        raise InvalidRequest(f'{label} must be between {low} and {high}')
+    return int(number) if number.is_integer() else number
+
+
 class Coordinator:
     """One application's jobs, worker ownership, admission and recovery."""
 
@@ -180,9 +199,11 @@ class Coordinator:
                 raise RunBusy('Active analyses must finish before the run can be resumed')
             if self.externally_busy(job):
                 raise RunBusy('An external worker still holds this run')
-            if any(other.get('reference_run_id') == jid
-                   for other in self.database().all() if other.get('id') != jid):
+            others = [other for other in self.database().all() if other.get('id') != jid]
+            if any(other.get('reference_run_id') == jid for other in others):
                 raise DependencyRetained('The run has retained consumers; resume the consumers or clone this run')
+            if any(other.get('seed_run_id') == jid for other in others):
+                raise DependencyRetained('The run is a seed for replica runs; finish or delete them before resuming it')
             # A resumed run always queues for its GPU and never shares it, whatever the run was launched with: a
             # resume is a rerun, and the person asking for it is not asking to co-run with a new one. Forcing the
             # choice before admission is what makes it win over a recorded `share`.
@@ -872,6 +893,13 @@ class Coordinator:
             # so a retry, a clone and the run's own reader name the same model.
             job['molecule_id'] = molecule_id
         job.update(layout_version=2)
+        # A run created as part of a protocol family carries its role and the family links on the row, so the Runs
+        # list, the run view and the retention rules read them without opening any run type's settings dialect. The
+        # names are the settings builder's: a run type with no family never sets them, and a single run stays a row
+        # with no role at all. Whether a role is legal is that run type's business, not the engine's.
+        role = settings.get('protocol_role') if isinstance(settings, dict) else None
+        if role:
+            job.update({key: settings[key] for key in ROLE_FIELDS if key in settings})
         # The stage plan and the workflow version belong to the run's own type. Stamping every job that reaches here
         # as a CG run is why a protein-detergent job was answered by the CG adapter's readiness check -- which knows
         # only the methods it fits -- and refused as "not connected to an executable workflow".
@@ -879,8 +907,11 @@ class Coordinator:
             job.update(workflow_version=f"cg-{parameterization.get('kind', 'revision')}-v1",
                        stage_plan=[stage.name for stage in adapter.stages({'parameterization': parameterization})])
         else:
+            # A run type's role can decide its plan (a replica runs one production stage), so the normalised
+            # settings are what the plan is asked for; a run type that ignores metadata keeps its plan unchanged.
             job.update(workflow_version=f"{job['run_type']}-v1",
-                       stage_plan=[stage.name for stage in protocol.adapter_for(job['run_type']).stages({})])
+                       stage_plan=[stage.name for stage in protocol.adapter_for(job['run_type']).stages(
+                           {'settings': settings})])
         if shared:
             # A CG run reuses a published AA reference; it never creates one, so there is no waiting job and no AA
             # parent to admit. The reference was resolved and verified above, so the job pins the edition it consumed
@@ -900,6 +931,77 @@ class Coordinator:
             if not held:
                 self._start_run(job['id'], worker)
         return job
+
+
+    def create_replicas(self, seed_jid, count, ns, *, automatic_analyses=(), family_analyses=()):
+        """Create `count` production-only replicas from one completed seed run.
+
+        A seed run is a checkpoint, not a measurement: the replicas copy its start files in their own `prepare` and
+        differ only in the fresh velocities each records (`replica_seed`). The rows are built here and queued one at a
+        time: the first starts if its device has room, every other row is stored held (`gpu_queue`) and `start_queued`
+        starts it when the previous one releases the device. Nothing is re-validated as a build -- the replica's own
+        prepare owns the files -- and the seed row is read, never written. The family shares the seed's settings
+        except the role and the links; `gpu_sharing` is `queue` so a family never stampedes one GPU.
+        """
+        count = _bounded_number(count, 'Replica count', 2, 20)
+        if not isinstance(count, int):
+            raise InvalidRequest('Replica count must be a whole number between 2 and 20')
+        ns = _bounded_number(ns, 'Replica length (ns)', 1, 10000)
+        with self.JOBS_LOCK:
+            seed = self.lookup(seed_jid)
+            if seed.get('protocol_role') != 'seed':
+                raise RunConflict('Only a seed run can start replicas')
+            if seed.get('status') != 'completed':
+                raise SourceUnavailable('The seed run must be completed before its replicas can start')
+            if not self.run_path(seed).is_dir():
+                raise SourceUnavailable('The seed run directory is missing; its start files cannot be copied')
+            run_type = protocol.run_type_of(seed)
+            adapter = protocol.adapter_for(run_type)
+            base = dict(seed.get('settings') or {})
+            try:
+                # The family's velocity seeds are consecutive from the seed's own: a seed that named none starts at
+                # 101, which is what the panel shows, and each replica's value is distinct and recorded.
+                velocity = int(base.get('seed') or 100)
+            except (TypeError, ValueError):
+                velocity = 100
+            label = str(seed.get('label') or seed_jid)
+            rows = []
+            for index in range(1, count + 1):
+                settings = {**base, 'protocol_role': 'replica', 'seed_run_id': seed_jid, 'replica_index': index,
+                            'replica_count': count, 'replica_seed': velocity + index, 'replica_ns': ns,
+                            'gpu_sharing': 'queue'}
+                row_label = f'{label} r{index}'
+                # The suffix has to survive the name's own cap, or every replica of a long-labelled seed would ask
+                # for one name (the store does not hold the siblings yet while the family is being built).
+                name_label = f'{label[:run_names.MAX - 4]} r{index}'
+                row = {'id': self._claim_name(name_label), 'label': str(row_label)[:160],
+                       'detergent': seed.get('detergent'), 'method': seed.get('method'),
+                       'status': 'queued', 'stage': 'queued', 'created': self.now(),
+                       'profile': seed.get('profile', 'standard'), 'settings': settings, 'run_type': run_type,
+                       'workflow_version': seed.get('workflow_version') or f'{run_type}-v1',
+                       'layout_version': seed.get('layout_version', 2),
+                       'stage_plan': [stage.name for stage in adapter.stages({'settings': settings})],
+                       'scientifically_validated': False, 'temporary_validation': False, 'reference_eligible': False,
+                       'automatic_analyses': list(automatic_analyses),
+                       **{key: settings[key] for key in ROLE_FIELDS}}
+                for key in ('molecule_id', 'molecule_snapshot', 'protein', 'template', 'mapping_candidate',
+                            'mapping_snapshot', 'composition_id', 'composition_snapshot_sha256', 'reference_run_id'):
+                    if seed.get(key) is not None:
+                        row[key] = seed[key]
+                rows.append(row)
+            first = rows[0]
+            self.admit_device(first)
+            held = self._hold_for_gpu(first)
+            for row in rows[1:]:
+                row['gpu_queue'] = {'device': self.device_of(row), 'requested_at': self.now()}
+            self.database().insert_many(rows)
+            if family_analyses:
+                # The seed names the analyses its completed family owes; the analysis coordinator reads this list
+                # when the last replica's own analyses settle, so the engine never spells a pdc kind.
+                self.database().update(seed_jid, family_analyses=list(family_analyses))
+            if not held:
+                self._start_run(first['id'])
+        return rows
 
 
     def aa_job_record(self, molecule_id,label,settings,snapshot=None,profile='standard'):
@@ -1027,7 +1129,14 @@ class Coordinator:
         """
         job = self.lookup(jid)
         run_type = job.get('run_type')
-        return list(kinds.default_for(run_type)) if run_type else []
+        wanted = list(kinds.default_for(run_type)) if run_type else []
+        # A row may name analyses its own kind does not default to: a replica owes the structure record the
+        # convergence analysis over its family reads. The list is the feature's; this only merges it, so a pdc
+        # run created by the form (no list) still owes nothing automatically.
+        for name in job.get('automatic_analyses') or []:
+            if name not in wanted:
+                wanted.append(name)
+        return wanted
 
 
 
@@ -1040,6 +1149,14 @@ class Coordinator:
                 raise RunConflict('Only completed, failed, or cancelled runs can be deleted')
             if jid in self.WORKERS or any(key[0] == jid for key in list(self.ANALYSIS_WORKERS)):
                 raise RunBusy('This run still has an active worker')
+            # A replica's start files are its own copies, so the seed's directory is not what the family reads; the
+            # family panel and the provenance link are. Deleting the seed would leave rows naming a run that no
+            # longer exists, so the replicas go first -- the same retained-consumer rule as a pinned AA source.
+            replicas = sorted(other['id'] for other in self.database().all()
+                              if other.get('id') != jid and other.get('seed_run_id') == jid)
+            if replicas:
+                raise DependencyRetained('This seed still has replica runs; delete the replicas first: '
+                                         + ', '.join(replicas[:5]) + (', ...' if len(replicas) > 5 else ''))
             # Keep the record visible if filesystem cleanup fails, so deletion can be retried.
             run_dir = self.run_path(job)
             log = self.log_path(job)

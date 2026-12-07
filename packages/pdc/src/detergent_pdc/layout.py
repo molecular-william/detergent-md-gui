@@ -11,6 +11,8 @@ STAGE_DIRECTORIES = {
     'nvt': ('04_nvt', '3_nvt'),
     'npt': ('05_npt', '4_npt'),
     'assessment': ('06_assessment', '2_assessment'),
+    # A replica's only simulation stage: its own production leg, started from the seed's state.
+    'replica': ('06_replica',),
     'micelle_assessment': ('07_micelle_assessment', '3_assessment'),
     'extension': ('08_extension', '4_extension'),
     'final_assessment': ('09_final_assessment', '5_assessment'),
@@ -32,6 +34,10 @@ ROLES = {
     'pdc_assessment_trajectory': ('06_assessment/prod/whole.xtc', '2_assessment/prod/whole.xtc'),
     'pdc_assessment_raw_trajectory': ('06_assessment/prod/run.xtc', '2_assessment/prod/run.xtc'),
     'pdc_assessment_structure': ('06_assessment/prod/run.gro', '2_assessment/prod/run.gro'),
+    # A replica writes one production leg of its own; it has no equilibration or extension legs.
+    'pdc_replica_trajectory': ('06_replica/prod/whole.xtc',),
+    'pdc_replica_raw_trajectory': ('06_replica/prod/run.xtc',),
+    'pdc_replica_structure': ('06_replica/prod/run.gro',),
 }
 
 ASSESSMENT_DIRECTORIES = ('09_final_assessment', '5_assessment')
@@ -41,6 +47,7 @@ REVIEW_SOURCES = (
     ('pdc_raw_trajectory', 'pdc_structure'),
     ('pdc_assessment_trajectory', 'pdc_assessment_structure'),
     ('pdc_assessment_raw_trajectory', 'pdc_assessment_structure'),
+    ('pdc_replica_raw_trajectory', 'pdc_replica_structure'),
 )
 
 

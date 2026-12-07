@@ -275,6 +275,30 @@
 .whole-trajectory .actions{margin-left:auto;display:flex;align-items:center;gap:8px}
 .whole-trajectory .whole-error{margin:0;padding:0 11px 8px;color:var(--danger);font-size:12px}
 
+/* The Run view's replica-family card: a seed's family table and its convergence record. It shares the whole-trajectory
+   card's compact details shape so the two cards under the trajectory player read as one stack, and otherwise reuses
+   the house pieces: `card`, `badge`, the site's own `table` and `hint`, and `pds-heading`/`pds-meta` from the
+   Structure section. Only the card's own spacing and the figure frame are new. */
+.run-view-extension-cards .pdc-family{margin-top:8px}
+.pdc-family>summary{display:flex;gap:10px;align-items:baseline;cursor:pointer;padding:7px 11px;
+  font-weight:600;font-size:13px;color:var(--accent);list-style:none}
+.pdc-family>summary::-webkit-details-marker{display:none}
+.pdc-family>summary::before{content:"▸";color:var(--muted);font-weight:400}
+.pdc-family[open]>summary::before{content:"▾"}
+.pdc-family .summary-meta{margin-left:auto;color:var(--muted);font-size:11.5px;font-weight:400;
+  font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pdc-family .inside{padding:4px 11px 10px;border-top:1px solid var(--line)}
+.pdc-family .pdc-family-role{margin:6px 0 8px;max-width:90ch}
+.pdc-family table{margin:8px 0}
+.pdc-family .pdc-family-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px}
+.pdc-family .pdc-family-actions button{padding:4px 10px;font-size:12px;line-height:1.25;margin:0}
+.pdc-family .pdc-family-figure{margin:10px 0 6px}
+.pdc-family .pdc-family-figure img{display:block;max-width:100%;height:auto;border:1px solid var(--line);
+  border-radius:9px;background:var(--surface);padding:4px}
+.pdc-family .pdc-family-figure figcaption{font-size:11.5px;color:var(--muted);margin-top:4px}
+.pdc-family .pdc-family-caveat{max-width:90ch}
+.pdc-family .pdc-family-error{margin:6px 0 0;color:var(--danger)}
+
 /* The Run view's Structure and interactions section (the `pdc-structure` kind's one subsection). One report, so the
    markup carries the report's own words: the status line names the attempt and the leg, every figure carries its
    unit, and the method/sampling/cutoffs and the report's caveats sit beside the numbers they qualify. */
@@ -417,3 +441,17 @@
 .pdc-compare-pinned-id{font-family:ui-monospace,monospace;font-size:11.5px;font-weight:650}
 .pdc-compare-pinned-meta{color:var(--muted)}
 .pdc-compare-pinned .pdc-compare-restore{margin-left:auto;padding:3px 10px;font-size:11.5px}
+
+/* --- The replica protocol card ----------------------------------------------------------------------------------
+   One mode, one body. The card reuses the house pieces around it: `card` and `eyebrow` (the sheet), `new-option-title`
+   (the form), `segmented`/`seg` (the shape card's radio group), `settings-grid` (the form) and `hint`/`badge` (the
+   sheet). What is its own is the mode block's hidden rule and the two statements the plan quotes in a box: the forced
+   consequence and the family's cost. The grid is three columns, like the shape card's mode row, so the seed duration
+   does not sit alone in a quarter-width cell. */
+#run-form .new-pdc-protocol .settings-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+#run-form .new-pdc-mode{margin:8px 0 12px}
+#run-form .new-pdc-forced{margin:10px 0 0;padding:10px 12px;border:1px dashed var(--line);border-radius:8px;
+  font-size:12.5px;line-height:1.55;color:var(--muted)}
+#run-form .new-pdc-forced b{color:var(--ink)}
+#run-form .new-pdc-velocity-line{font-family:ui-monospace,monospace;font-size:12px}
+@media(max-width:700px){#run-form .new-pdc-protocol .settings-grid{grid-template-columns:1fr}}

@@ -54,6 +54,8 @@ CODE_VERSIONS: dict[str, dict] = {
     'pdc_system': {'path': 'dashboard/execution/scripts/pdc_system.sh', 'version': 2},
     'pdc_leg': {'path': 'dashboard/execution/scripts/pdc_leg.sh', 'version': 2},
     'pdc_assessment': {'path': 'dashboard/execution/scripts/pdc_assessment.sh', 'version': 1},
+    # A replica's whole plan: copy the seed's start files, draw fresh velocities and run the production leg.
+    'pdc_replica': {'path': 'dashboard/execution/scripts/pdc_replica.sh', 'version': 1},
     'pdc_assess': {'path': 'dashboard/execution/scripts/pdc_assess.sh', 'version': 1},
     'pdc_extension': {'path': 'dashboard/execution/scripts/pdc_extension.sh', 'version': 1},
     'pdc_backmap': {'path': 'dashboard/execution/scripts/pdc_backmap.sh', 'version': 1},

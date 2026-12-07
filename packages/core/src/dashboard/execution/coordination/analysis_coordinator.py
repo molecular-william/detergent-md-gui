@@ -104,6 +104,23 @@ from .attempt import attempt as managed_attempt
 from .errors import CapacityFull, InvalidRequest, RunBusy, RunNotFound
 
 
+def family_ready(rows, seed_id):
+    """The replicas of `seed_id` once the family owes nothing outstanding, or `None`.
+
+    A family is ready when every replica row is completed and every kind its own `automatic_analyses` named has a
+    `completed` attempt. A failed or skipped replica analysis ends the family: a convergence over missing records has
+    nothing to read, and the Run view says which record is missing rather than the trigger queueing a refusal.
+    """
+    replicas = [row for row in rows if row.get('seed_run_id') == seed_id]
+    if not replicas or any(row.get('status') != 'completed' for row in replicas):
+        return None
+    for row in replicas:
+        settled = {task.get('kind'): task.get('status') for task in row.get('analyses') or []}
+        if any(settled.get(name) != 'completed' for name in row.get('automatic_analyses') or []):
+            return None
+    return replicas
+
+
 class AnalysisCoordinator:
     def __init__(self, owner):
         self.owner = owner
@@ -264,6 +281,36 @@ class AnalysisCoordinator:
             worker.cancel.set()
         return task
 
+    def queue_family_when_settled(self, jid):
+        """Queue a seed's family analyses once every replica's own analyses have settled.
+
+        A replica is created with `automatic_analyses` (the structure record a convergence reads) and its seed with
+        `family_analyses`. This runs after each analysis of a replica settles: when the last replica's owed kinds are
+        all `completed`, the seed's family kinds are queued with an empty payload. A failed or skipped replica analysis
+        stops the family (there is nothing to read), and a family kind already queued or published is reused by
+        `queue`, so re-running a replica's structure does not mint a second convergence record.
+        """
+        owner = self.owner
+        seed_id = None
+        with owner.JOBS_LOCK:
+            job = owner.lookup(jid)
+            seed_id = job.get('seed_run_id')
+            if not seed_id:
+                return
+            seed = owner.lookup(seed_id)
+            wanted = list(seed.get('family_analyses') or [])
+            if not wanted:
+                return
+            if family_ready(owner.database().all(), seed_id) is None:
+                return
+        for name in wanted:
+            try:
+                self.queue(seed_id, name, {}, automatic=True)
+            except Exception:
+                # A family kind whose sources are not yet readable is offered again by the Run view's own button;
+                # a trigger that retried here would spin against the same missing record.
+                pass
+
     def queue(self, jid, kind, payload, *, automatic=False, refresh=False):
         owner = self.owner
         if not kinds.known(kind):
@@ -404,6 +451,10 @@ class AnalysisCoordinator:
                     # time, where the second ask would be refused.
                     try:
                         self.chain(jid, aid)
+                    except Exception:
+                        pass
+                    try:
+                        self.queue_family_when_settled(jid)
                     except Exception:
                         pass
 

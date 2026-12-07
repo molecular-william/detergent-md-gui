@@ -5,7 +5,7 @@
      show a control that applies to someone else's pipeline. #}
   <form id="run-form" class="new-run-layout new-pdc-form">
     <div class="new-run-inputs">
-    <section class="card" aria-labelledby="new-detergent-title">
+    <section class="card new-pdc-detergent-card" aria-labelledby="new-detergent-title">
       <span class="eyebrow">DETERGENT</span><h3 id="new-detergent-title">Choose a detergent</h3>
       <p class="hint">Detergents only, filtered by the registry in <code>detergents.json</code>: a molecule that registry does not name cannot be chosen here, because the belt is built from the detergent's own beads.</p>
       <div class="new-pdc-pair new-pdc-detergent-pair">
@@ -16,7 +16,7 @@
       <p id="new-template-limitation" class="hint new-pdc-limitation"></p>
       <label>Model<select name="mapping_candidate" id="new-mapping"><option value="">Select a saved model</option></select></label>
     </section>
-    <section class="card" aria-labelledby="new-protein-title">
+    <section class="card new-pdc-protein-card" aria-labelledby="new-protein-title">
       <span class="eyebrow">MEMBRANE PROTEIN</span><h3 id="new-protein-title">Choose or download a structure</h3>
       <div class="new-pdc-pair new-pdc-protein-pair">
         <label>Protein<select name="protein" id="new-protein"><option value="">No protein · empty micelle</option></select></label>
@@ -51,6 +51,63 @@
         need, and the prepared structure is what martinize2 reads. Measured on 4iar: 104 heavy atoms across 25 residues in
         1.5 s. When pdb2pqr is not resolvable the step records <code>skipped</code> and the structure is coarse-grained as
         deposited, rather than failing the run.</p>
+    </section>
+    {# What this launch produces. A seed is today's chain stopped after a short unrestrained production leg; a replica
+       family starts from one completed seed and copies its state, so the detergent, protein and build settings above
+       are hidden rather than posted. The mode is the shape card's own segmented radio group (browser keyboard and
+       screen-reader behaviour for free); every hook is a class, because `test_dom_ids.py` renders only `/` and a
+       pdc-only id must not appear in a module's selector. The two switches the plan leaves editable (removal and
+       back-map) are the fieldset's, not copies: a duplicated name would post twice. #}
+    <section class="card new-pdc-protocol" aria-label="Replica protocol">
+      <span class="eyebrow">REPLICA PROTOCOL</span>
+      <h3 class="new-option-title">What should this launch produce?</h3>
+      <div class="segmented new-pdc-mode" role="radiogroup" aria-label="Replica protocol">
+        <label class="seg"><input type="radio" name="pdc_protocol_mode" value="single" checked><span>Single production run</span></label>
+        <label class="seg"><input type="radio" name="pdc_protocol_mode" value="seed"><span>Seed run</span></label>
+        <label class="seg"><input type="radio" name="pdc_protocol_mode" value="replicas"><span>Replicas from a seed</span></label>
+      </div>
+      <div class="new-pdc-protocol-block" data-protocol-block="single">
+        <p class="hint">One run, as today: the restrained equilibration, then production and the extension. No family,
+          no convergence analysis.</p>
+      </div>
+      <div class="new-pdc-protocol-block" data-protocol-block="seed" hidden>
+        <div class="settings-grid">
+          <label>Seed duration <span class="hint">ns · unrestrained, production physics</span>
+            <span class="setting-control"><input name="pdc_seed_ns" type="number" value="10" min="1" max="100" step="1"></span>
+          </label>
+        </div>
+        <div class="new-pdc-forced">
+          <b>Stops after the seed.</b> Extension is off for this run; the seed keeps its final <code>run.gro</code>,
+          <code>system.top</code> and checkpoint for the replicas. No automatic analyses: a seed is a starting state,
+          not a measurement, and the family's convergence reads the replicas.
+        </div>
+        <p class="hint new-pdc-seed-toggles">Removal and back-map are off by default and stay editable in Run and stage settings below.</p>
+        <p class="hint new-pdc-seed-cost">Estimated: 0.26 GB trajectory · one GPU leg of about 10 ns.</p>
+      </div>
+      <div class="new-pdc-protocol-block" data-protocol-block="replicas" hidden>
+        <p class="hint">The detergent, protein, box and physics come from the seed; only the seed, the count and the
+          length are chosen here.</p>
+        <div class="settings-grid">
+          <label>Seed <span class="hint">a completed seed run in this workspace</span>
+            <span class="setting-control"><select class="new-pdc-seed-pick"><option value="">Loading seed runs…</option></select></span>
+          </label>
+          <label>Replicas <span class="hint">independent runs</span>
+            <span class="setting-control"><input name="pdc_replica_count" type="number" value="5" min="2" max="20" step="1"></span>
+          </label>
+          <label>Length each <span class="hint">ns · production from the seed</span>
+            <span class="setting-control"><input name="pdc_replica_ns" type="number" value="300" min="1" max="10000" step="1"></span>
+          </label>
+        </div>
+        <p class="hint new-pdc-seed-system" role="status"></p>
+        <div class="new-pdc-forced">
+          <b>Starting velocities are drawn fresh for each replica.</b>
+          <span class="new-pdc-velocity-line">Each run records its own velocity seed in its manifest, so the replicas share the seed's coordinates and topology only.</span>
+        </div>
+        <label class="new-pdc-backmap">Analyse convergence across the replicas<input type="checkbox" class="new-pdc-convergence" checked></label>
+        <p class="hint">The convergence record is published on the seed and reports only, with no pass/fail. The
+          analysis itself is a later slice: this choice records the intent and is not sent with the request.</p>
+        <p class="hint new-pdc-family-cost">Choose a seed, a count and a length to size the family.</p>
+      </div>
     </section>
     {# The five stages, in the layout the validation panel already uses: a native <details> per stage, a facts line in
        the summary so a closed editor still says what it holds, and that stage's own numbers in its body. The
@@ -598,19 +655,25 @@
     <section class="card run-review" aria-labelledby="new-checks-title">
     <div class="review-heading"><h3 id="new-checks-title">Review before launch</h3><span id="review-status" class="review-status" role="status">Checking readiness…</span></div>
     <dl id="new-input-summary" class="review-grid">
-      <dt>Detergent</dt><dd data-new-summary="detergent">—</dd>
-      <dt>Mapping</dt><dd data-new-summary="mapping">—</dd>
-      <dt>Protein</dt><dd data-new-summary="protein">none · empty micelle</dd>
-      <dt class="new-pdc-subunits-label">Subunits</dt><dd data-new-summary="subunits">—</dd>
-      <dt>Protein preparation</dt><dd data-new-summary="prepare">—</dd>
-      <dt>Initialisation</dt><dd data-new-summary="placement">—</dd>
-      <dt>Detergents</dt><dd data-new-summary="count">—</dd>
-      <dt class="new-pdc-estimate-label">Estimate</dt><dd data-new-summary="estimate">—</dd>
-      <dt>Sampling</dt><dd data-new-summary="sampling">—</dd>
-      <dt>Seed</dt><dd data-new-summary="seed">—</dd>
-      <dt>Removal</dt><dd data-new-summary="removal">—</dd>
-      <dt>Back-map</dt><dd data-new-summary="backmap">CG2AT2 to atomistic</dd>
-      <dt>Protein virtual sites</dt><dd data-new-summary="vsite">—</dd>
+      <dt data-summary-row="protocol">Protocol</dt><dd data-new-summary="protocol" data-summary-row="protocol">Single production run</dd>
+      <dt data-summary-row="build">Detergent</dt><dd data-new-summary="detergent" data-summary-row="build">—</dd>
+      <dt data-summary-row="build">Mapping</dt><dd data-new-summary="mapping" data-summary-row="build">—</dd>
+      <dt data-summary-row="build">Protein</dt><dd data-new-summary="protein" data-summary-row="build">none · empty micelle</dd>
+      <dt class="new-pdc-subunits-label" data-summary-row="build">Subunits</dt><dd data-new-summary="subunits" data-summary-row="build">—</dd>
+      <dt data-summary-row="build">Protein preparation</dt><dd data-new-summary="prepare" data-summary-row="build">—</dd>
+      <dt data-summary-row="build">Initialisation</dt><dd data-new-summary="placement" data-summary-row="build">—</dd>
+      <dt data-summary-row="build">Detergents</dt><dd data-new-summary="count" data-summary-row="build">—</dd>
+      <dt class="new-pdc-estimate-label" data-summary-row="build">Estimate</dt><dd data-new-summary="estimate" data-summary-row="build">—</dd>
+      <dt data-summary-row="seed-duration">Seed duration</dt><dd data-new-summary="seed-duration" data-summary-row="seed-duration">—</dd>
+      <dt data-summary-row="family-seed">Seed run</dt><dd data-new-summary="family-seed" data-summary-row="family-seed">—</dd>
+      <dt data-summary-row="family-count">Replicas</dt><dd data-new-summary="family-count" data-summary-row="family-count">—</dd>
+      <dt data-summary-row="family-length">Length each</dt><dd data-new-summary="family-length" data-summary-row="family-length">—</dd>
+      <dt data-summary-row="sampling">Sampling</dt><dd data-new-summary="sampling" data-summary-row="sampling">—</dd>
+      <dt data-summary-row="output">Estimated output</dt><dd data-new-summary="output" data-summary-row="output">—</dd>
+      <dt data-summary-row="build">Seed</dt><dd data-new-summary="seed" data-summary-row="build">—</dd>
+      <dt data-summary-row="build">Removal</dt><dd data-new-summary="removal" data-summary-row="build">—</dd>
+      <dt data-summary-row="build">Back-map</dt><dd data-new-summary="backmap" data-summary-row="build">CG2AT2 to atomistic</dd>
+      <dt data-summary-row="build">Protein virtual sites</dt><dd data-new-summary="vsite" data-summary-row="build">—</dd>
     </dl>
     <p class="hint review-note">Execution success does not establish scientific validation.</p>
     <p id="launch-blocker" class="hint" role="status"></p>

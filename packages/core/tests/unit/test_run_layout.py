@@ -183,7 +183,7 @@ def test_the_pdc_stage_table_names_the_adapters_own_directories():
     """The layout table is the only copy of the stage->directory rule; the adapter must not drift from it."""
     from detergent_pdc.execution.adapters import pdc
 
-    adapter = {Path(stage.relative).parent.name for stage in pdc.STAGES}
+    adapter = {Path(stage.relative).parent.name for stage in (*pdc.STAGES, pdc.REPLICA_STAGE)}
     assert adapter <= set(pdc_layout.STAGE_DIRECTORIES and {name: stage for stage, names in pdc_layout.STAGE_DIRECTORIES.items() for name in names}), 'the adapter writes a stage directory the readers do not know'
     assert len(adapter) == len(pdc_layout.STAGE_DIRECTORIES), 'one numbered directory per pdc stage'
 
