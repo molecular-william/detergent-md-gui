@@ -10,6 +10,11 @@ state, what is next, what is open, and the measurements and incidents a reader h
 
 ## Current state (2026-12-07)
 
+- **New run panel: compact-layout draft (2026-12-07).** `docs/design/drafts/2026-12-07-pdc-new-run-layout.html`
+  rearranges the pdc New run panel into three left-column groups (What to launch, System, one collapsed **Advanced
+  settings**) with the preview, run name, review and launch buttons in the right rail; the single, seed and replicas
+  screenshots sit beside it. The mode pills are live in the draft. No code changed; the layout awaits a decision.
+
 - **Seed labels name the role (2026-12-07).** A seed run's suggested name is now
   `[detergent]_[protein|micelle]_[count]_[libconf|1conf]_seed` (e.g. `DDM_2ydo_192_libconf_seed`), not the seed's
   duration: the length is not what names the family's starting state. Both the panel's suggestion and the server's

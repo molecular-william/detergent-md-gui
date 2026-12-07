@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang='en'>
+<head>
+<meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>
+<title>New run · protein-detergent · a cleaner arrangement · draft</title>
+<link rel='stylesheet' href='../../../packages/core/src/dashboard/web/static/dashboard.css'>
+<link rel='stylesheet' href='../../../packages/core/src/dashboard/web/static/workspaces.css'>
+<link rel='stylesheet' href='../../../packages/core/src/dashboard/web/static/new-run.css'>
+<link rel='stylesheet' href='../../../packages/core/src/dashboard/web/static/runs.css'>
+<link rel='stylesheet' href='../../../packages/pdc/src/detergent_pdc/static/pdc.css'>
+<style>
+  body { padding: 14px 24px 40px; }
+  main { max-width: 1400px; margin: 0 auto; }
+  .draft-banner { background: #fffbe6; border: 1px solid #e6d78a; border-radius: 10px; padding: 14px 18px; margin: 0 0 18px; }
+  .draft-banner h2 { margin: 0 0 6px; font-size: 17px; }
+  .draft-banner p { font-size: 13px; line-height: 1.55; margin: 4px 0; }
+  .draft-tag { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--accent); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; margin: 0 0 10px; }
+  .draft-head { display: flex; align-items: end; justify-content: space-between; gap: 16px; margin: 0 0 12px; }
+  .draft-head h1 { margin: 2px 0 0; font-size: 26px; }
+  .draft-step { display: inline-flex; align-items: center; gap: 8px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 700; margin: 0 0 8px; }
+  .draft-step b { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 11px; }
+  .draft-mode { margin: 8px 0 12px; }
+  .draft-mode-fields { display: grid; gap: 10px; margin: 4px 0 0; }
+  #run-form .draft-mode-fields .settings-grid { margin: 0; grid-template-columns: minmax(0, 280px); }
+  #run-form .draft-mode-fields input, #run-form .draft-mode-fields select, #run-form .draft-system select, #run-form .draft-name-row input { width: 100%; }
+  .draft-note { font-size: 12px; color: var(--muted); line-height: 1.55; margin: 8px 0 0; }
+  #run-form .draft-system .settings-grid { margin: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #run-form .draft-system .setting-control select, #run-form .draft-mode-fields .setting-control select { max-width: none; }
+  #run-form .draft-mode-fields[data-mode='replicas'] .settings-grid { grid-template-columns: 1.4fr .6fr .8fr; }
+  .draft-shape-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--line); }
+  .draft-shape-row .segmented { margin: 0; }
+  .new-pdc-advanced { margin: 0 0 16px; }
+  .new-pdc-advanced > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px; }
+  .new-pdc-advanced > summary::-webkit-details-marker { display: none; }
+  .new-pdc-advanced > summary .draft-advanced-title { font-size: 15px; font-weight: 700; }
+  .new-pdc-advanced > summary .hint { flex: 1; text-align: right; }
+  .new-pdc-advanced[open] > summary { border-bottom: 1px solid var(--line); }
+  .draft-advanced-body { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 18px; padding: 14px 18px 18px; }
+  .draft-advanced-body .draft-advanced-row { font-size: 12.5px; color: var(--muted); padding: 6px 0; border-top: 1px solid var(--line); }
+  .draft-advanced-body .draft-advanced-row:first-child, .draft-advanced-body .draft-advanced-row:nth-child(2) { border-top: 0; }
+  .draft-advanced-body b { display: block; color: var(--ink); font-size: 13px; }
+  .new-run-settings { position: sticky; top: 12px; }
+  #run-form .new-pdc-preview-viewer.draft-viewer { position: relative; overflow: hidden; height: auto; min-height: 0; }
+  .draft-viewer svg { display: block; width: 100%; height: auto; }
+  .draft-viewer .draft-viewer-tag { position: absolute; left: 10px; top: 10px; font-size: 10.5px; letter-spacing: .05em; text-transform: uppercase; color: #d8e3f1; background: #142236b8; border-radius: 5px; padding: 3px 7px; }
+  .draft-name-row { display: flex; gap: 8px; align-items: end; }
+  .draft-name-row label { flex: 1; min-width: 0; margin: 0; }
+  .draft-name-row input { margin-top: 5px; width: 100%; }
+  .draft-name-row button { margin: 0 0 1px; }
+  .draft-review { margin: 0 0 10px; }
+  .draft-review .review-grid { margin: 8px 0 10px; }
+  .draft-review .review-grid dt, .draft-review .review-grid dd { font-size: 12.5px; }
+  .draft-status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 650; color: #286644; }
+  .draft-status i { width: 7px; height: 7px; border-radius: 50%; background: #2f7d5b; display: inline-block; }
+  .draft-review .run-actions { margin-top: 10px; }
+  .draft-collapse { margin: 0 0 10px; }
+  .draft-collapse > summary { padding: 12px 16px; font-size: 13px; font-weight: 650; cursor: pointer; }
+  .draft-collapse p { padding: 0 16px 12px; margin: 0; font-size: 12px; color: var(--muted); }
+  .draft-notes { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 18px 22px; margin-top: 22px; }
+  .draft-notes h3 { margin: 14px 0 6px; font-size: 13px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+  .draft-notes li, .draft-notes p { font-size: 13px; line-height: 1.55; }
+  .draft-notes code { font-size: 11.5px; }
+  @media (max-width: 1000px) { .new-run-settings { position: static; } }
+</style>
+</head>
+<body>
+<main>
+<div class='draft-banner'>
+  <span class='draft-tag'>Draft · not wired up</span>
+  <h2>New run · a cleaner arrangement</h2>
+  <p>The panel already has two columns. The change is the order of the left column and one collapsed block:</p>
+  <p><b>1 · What to launch</b> leads with the mode, and only that mode's fields show. <b>2 · System</b> keeps the
+    detergent, protein, conformation and initialisation together — the shape card moves up from the bottom.
+    <b>3 · Advanced settings</b> is one closed <code>&lt;details&gt;</code> holding the stages, timesteps, belt,
+    cutoffs, salt/seed/box, back-map and execution. The right rail keeps the preview, run name, review and launch
+    buttons in view; the workflow and provenance sit below them, collapsed.</p>
+  <p>The mode pills are live in this draft: try Single, Seed and Replicas. The name suggestion and the review rows
+    follow the mode, as the real panel's would.</p>
+</div>
+
+<header class='draft-head'>
+  <div><span class='eyebrow'>PROTEIN-DETERGENT</span><h1>New run</h1></div>
+  <span class='hint'>Set up a protein with its detergent, and read the result.</span>
+</header>
+
+<form id='run-form' class='new-run-layout new-pdc-form'>
+  <div class='new-run-inputs'>
+
+    <section class='card'>
+      <p class='draft-step'><b>1</b> What to launch</p>
+      <div class='segmented new-pdc-mode draft-mode' role='radiogroup' aria-label='What to launch'>
+        <label class='seg'><input type='radio' name='draft_mode' value='single' checked><span>Single production run</span></label>
+        <label class='seg'><input type='radio' name='draft_mode' value='seed'><span>Seed run</span></label>
+        <label class='seg'><input type='radio' name='draft_mode' value='replicas'><span>Replicas from a seed</span></label>
+      </div>
+      <div class='draft-mode-fields' data-mode='single'>
+        <p class='draft-note'>One run: the restrained equilibration, then production and the extension. The production
+          lengths live in Advanced settings.</p>
+      </div>
+      <div class='draft-mode-fields' data-mode='seed' hidden>
+        <div class='settings-grid'>
+          <label>Seed duration <span class='hint'>ns · unrestrained, production physics</span>
+            <span class='setting-control'><input type='number' value='10' min='1' max='100' step='1'></span></label>
+        </div>
+        <p class='draft-note'>Stops after the seed; the extension and final assessment do not run. The seed's final state
+          is what a family starts from.</p>
+      </div>
+      <div class='draft-mode-fields' data-mode='replicas' hidden>
+        <div class='settings-grid'>
+          <label>Seed run
+            <span class='setting-control'><select><option>DDM_micelle_150_libconf_seed · 10 ns</option><option>DDM_2ydo_192_libconf_seed · 10 ns</option></select></span></label>
+          <label>Replicas<span class='setting-control'><input type='number' value='5' min='2' max='20' step='1'></span></label>
+          <label>Length each <span class='hint'>ns</span><span class='setting-control'><input type='number' value='300' min='1' step='1'></span></label>
+        </div>
+        <p class='draft-note'>The seed carries the detergent, protein, box and physics; only the family is chosen here.
+          Each replica draws its own velocities and queues one GPU leg at a time.</p>
+      </div>
+    </section>
+
+    <section class='card draft-system'>
+      <p class='draft-step'><b>2</b> System</p>
+      <div class='settings-grid'>
+        <label>Detergent <span class='setting-control'><select id='draft-detergent'><option>DDM</option><option>LMNG</option><option>OG</option></select></span></label>
+        <label>Protein <span class='setting-control'><select id='draft-protein'><option value=''>No protein · empty micelle</option><option value='2ydo'>2ydo · membrane protein</option><option value='1qj8'>1qj8 · membrane protein</option></select></span></label>
+        <label>Detergent shape
+          <span class='setting-control'><select id='draft-shape'><option value='libconf'>Stored conformation library</option><option value='1conf'>One rigid conformation</option></select></span></label>
+        <label>Initialisation style
+          <span class='setting-control'><select><option>Pre-assembled micelle · CHARMM-GUI</option><option>Self-assembly · MemProtMD</option></select></span></label>
+      </div>
+      <div class='draft-shape-row'>
+        <span class='hint'>Detergents in the system: <b id='draft-count-label'>150</b> · the preview follows these choices.</span>
+        <span class='hint'>Belt numbers, box, cutoffs and the back-map live under Advanced settings.</span>
+      </div>
+    </section>
+
+    <details class='card new-pdc-advanced' id='draft-advanced'>
+      <summary><span class='draft-advanced-title'><span class='draft-step' style='margin:0'><b>3</b> Advanced settings</span></span>
+        <span class='hint'>Stages · timesteps · belt · cutoffs · salt, seed and box · back-map · execution</span></summary>
+      <div class='draft-advanced-body'>
+        <div class='draft-advanced-row'><b>Stages and timesteps</b>Minimisation, NVT, NPT, production; durations, dt and
+          the derived step counts. A seed's fixed production lengths are disabled here.</div>
+        <div class='draft-advanced-row'><b>Detergent belt and sampling</b>Count, gap, axial window, vertical spread, offset,
+          outlier distance, initialisation style.</div>
+        <div class='draft-advanced-row'><b>Neighbour search and cutoffs</b>rlist, rcoulomb, rvdw, Verlet tolerance,
+          nstlist, update scheme.</div>
+        <div class='draft-advanced-row'><b>Salt, seed and box</b>Salt molarity, random seed, starting box x/y/z.</div>
+        <div class='draft-advanced-row'><b>Back-map and execution</b>CG2AT2 back-map, protein virtual sites, GPU device,
+          GPU sharing, output cadence.</div>
+        <div class='draft-advanced-row'><b>Presets</b>Load or save the whole advanced set as a named preset.</div>
+      </div>
+    </details>
+  </div>
+
+  <aside class='new-run-settings'>
+    <section class='card new-pdc-preview'>
+      <span class='eyebrow'>SYSTEM PREVIEW</span>
+      <h3>What these inputs would build</h3>
+      <div class='new-pdc-preview-viewer draft-viewer' role='img' aria-label='Preview of the detergent beads in the simulation box'>
+        <span class='draft-viewer-tag'>example geometry · not a live viewer</span>
+        <svg viewBox='0 0 560 300' xmlns='http://www.w3.org/2000/svg'>
+          <rect width='560' height='300' fill='#142236'/>
+          <path d='M70 190 C120 90 190 250 260 150 S390 90 480 180' fill='none' stroke='#8fa8c8' stroke-width='7' stroke-linecap='round' opacity='.8'/>
+          <circle cx='275' cy='150' r='78' fill='none' stroke='#3b5677' stroke-width='1.5' stroke-dasharray='4 5'/>
+          <g fill='#5b8def'>
+            <circle cx='275' cy='72' r='6'/><circle cx='310' cy='80' r='5'/><circle cx='340' cy='100' r='6'/>
+            <circle cx='353' cy='132' r='5'/><circle cx='340' cy='166' r='6'/><circle cx='310' cy='188' r='5'/>
+            <circle cx='275' cy='198' r='6'/><circle cx='240' cy='188' r='5'/><circle cx='210' cy='166' r='6'/>
+            <circle cx='197' cy='132' r='5'/><circle cx='210' cy='100' r='6'/><circle cx='240' cy='80' r='5'/>
+          </g>
+          <g fill='#e0a94a'>
+            <circle cx='292' cy='66' r='4'/><circle cx='322' cy='88' r='3.5'/><circle cx='330' cy='118' r='4'/>
+            <circle cx='320' cy='150' r='3.5'/><circle cx='292' cy='176' r='4'/><circle cx='258' cy='176' r='3.5'/>
+            <circle cx='230' cy='150' r='4'/><circle cx='220' cy='118' r='3.5'/><circle cx='228' cy='88' r='4'/>
+          </g>
+        </svg>
+      </div>
+      <p class='hint'>A stored library's bodies are stamped at each site; the box is derived from the placed centres.</p>
+      <div class='new-pdc-preview-actions'>
+        <button type='button' class='secondary'>Derive the preview</button>
+        <label class='new-pdc-preview-ribbon'><input type='checkbox' checked> Ribbon</label>
+        <span class='hint'>Derived from the latest choices.</span>
+      </div>
+      <dl class='review-grid new-pdc-preview-facts'>
+        <dt>Derived from</dt><dd>DDM · 150 · micelle</dd>
+        <dt>Beads</dt><dd>4,800</dd>
+        <dt>Box</dt><dd>12.6 nm</dd>
+        <dt>Cost</dt><dd>0.26 GB at 10 ns</dd>
+      </dl>
+    </section>
+
+    <section class='card draft-name'>
+      <span class='eyebrow'>RUN NAME</span>
+      <div class='draft-name-row'>
+        <label>Name for this run<span class='setting-control'><input id='draft-name' name='label' value='DDM_1qj8_150_libconf_1us' maxlength='160'></span></label>
+        <button type='button' class='secondary'>Suggest</button>
+      </div>
+      <p class='hint' id='draft-name-hint'>Automatic until you type. A seed ends in <code>_seed</code>; a family takes
+        the seed's name plus its index.</p>
+    </section>
+
+    <section class='card run-review draft-review'>
+      <div class='review-heading'><h3>Review before launch</h3><span class='draft-status'><i></i><span id='draft-protocol'>Single production run</span> · ready</span></div>
+      <dl class='review-grid'>
+        <dt>Protocol</dt><dd id='draft-review-protocol'>Single production run</dd>
+        <dt>Detergent</dt><dd id='draft-review-detergent'>DDM</dd>
+        <dt>Protein</dt><dd id='draft-review-protein'>none · empty micelle</dd>
+        <dt>Detergents</dt><dd id='draft-review-count'>150</dd>
+        <dt>Conformation</dt><dd id='draft-review-shape'>stored library</dd>
+        <dt data-family>Replicas</dt><dd data-family>—</dd>
+        <dt data-family>Length each</dt><dd data-family>—</dd>
+        <dt>Sampling</dt><dd id='draft-review-sampling'>1000 ns</dd>
+        <dt>Estimated output</dt><dd id='draft-review-output'>25.7 GB</dd>
+      </dl>
+      <p class='hint'>Execution success does not establish scientific validation.</p>
+      <div class='run-actions'>
+        <button type='button'>Queue run on GPU</button>
+        <button type='button' class='secondary'>Share run on GPU</button>
+      </div>
+    </section>
+
+    <details class='card draft-collapse'>
+      <summary>What this run will do</summary>
+      <p>The stage chain, drawn from the current settings, and the stages this mode skips.</p>
+    </details>
+    <details class='card draft-collapse'>
+      <summary>Detailed provenance and stages</summary>
+      <p>Readiness details, recorded stage scripts and the exact numbers this run would write.</p>
+    </details>
+  </aside>
+</form>
+
+<div class='draft-notes'>
+  <h3>What to look at</h3>
+  <ul>
+    <li><b>First screen:</b> mode + system + preview. The physics is one closed row below, not a scroll the reader has
+      to pass to reach the shape card.</li>
+    <li><b>Mode switching:</b> the launch fields change; a single run never shows a seed or family box. The name and
+      review follow: <code>_1us</code> for a single run, <code>_seed</code> for a seed, and the family note for replicas.</li>
+    <li><b>Preview in the rail:</b> stays beside the choices. The run name and the two launch buttons stay under it.</li>
+    <li><b>One Advanced block:</b> the stage editors, belt, cutoffs, salt/seed/box, back-map and execution are still
+      there, opened by one click.</li>
+    <li><b>No card is removed</b> except the separate Replica protocol card: its choice becomes the first row.</li>
+  </ul>
+  <p>The real page keeps the same form, controls and CSS; this draft is only the arrangement.</p>
+</div>
+</main>
+<script>
+  const mode = () => document.querySelector('input[name=draft_mode]:checked').value;
+  const nameInput = document.getElementById('draft-name');
+  const state = () => ({
+    detergent: document.getElementById('draft-detergent').value,
+    protein: document.getElementById('draft-protein').value,
+    shape: document.getElementById('draft-shape').value,
+    count: document.getElementById('draft-count-label').textContent.trim(),
+  });
+  function refresh() {
+    const value = state();
+    for (const block of document.querySelectorAll('.draft-mode-fields')) block.hidden = block.dataset.mode !== mode();
+    const single = mode() === 'single', seed = mode() === 'seed', replicas = mode() === 'replicas';
+    const tail = seed ? 'seed' : '1us';
+    nameInput.value = replicas ? '' : [value.detergent, value.protein || 'micelle', value.count, value.shape, tail].join('_');
+    nameInput.disabled = replicas;
+    document.getElementById('draft-name-hint').innerHTML = replicas
+      ? "The family's names come from the seed: <code>&lt;seed label&gt; r1</code> … <code>r5</code>."
+      : 'Automatic until you type. A seed ends in <code>_seed</code>; a family takes the seed\'s name plus its index.';
+    document.getElementById('draft-protocol').textContent = single ? 'Single production run' : seed ? 'Seed run' : 'Replicas from a seed';
+    document.getElementById('draft-review-protocol').textContent = single ? 'Single production run' : seed ? 'Seed run · 10 ns' : 'Replicas from a seed';
+    document.getElementById('draft-review-detergent').textContent = value.detergent;
+    document.getElementById('draft-review-protein').textContent = value.protein ? value.protein + ' · membrane protein' : 'none · empty micelle';
+    document.getElementById('draft-review-count').textContent = value.count;
+    document.getElementById('draft-review-shape').textContent = value.shape === 'libconf' ? 'stored library' : 'one rigid conformation';
+    const familyLabels = ['Replicas', 'Length each'];
+    const familyValues = ['5', '300 ns'];
+    document.querySelectorAll('dt[data-family]').forEach((label, index) => {
+      const value = label.nextElementSibling;
+      label.hidden = !replicas;
+      value.hidden = !replicas;
+      if (replicas) { label.textContent = familyLabels[index]; value.textContent = familyValues[index]; }
+    });
+    // A replica family posts only the seed, the count and the length: the system and the physics come from the seed.
+    document.querySelector('.draft-system').hidden = replicas;
+    document.getElementById('draft-advanced').hidden = replicas;
+    document.getElementById('draft-review-sampling').textContent = replicas ? '1,510 ns family' : seed ? '10 ns seed' : '1000 ns';
+    document.getElementById('draft-review-output').textContent = replicas ? '≈ 39 GB' : seed ? '0.26 GB' : '25.7 GB';
+  }
+  for (const radio of document.querySelectorAll('input[name=draft_mode]')) radio.addEventListener('change', refresh);
+  for (const control of document.querySelectorAll('#draft-detergent, #draft-protein, #draft-shape')) control.addEventListener('change', refresh);
+  refresh();
+</script>
+</body>
+</html>
