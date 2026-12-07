@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang='en'>
+<head>
+<meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>
+<title>Compare runs · matplotlib figures and ensembles · draft for review</title>
+<link rel='stylesheet' href='../../../packages/core/src/dashboard/web/static/dashboard.css'>
+<link rel='stylesheet' href='../../../packages/core/src/dashboard/web/static/workspaces.css'>
+<link rel='stylesheet' href='../../../packages/pdc/src/detergent_pdc/static/pdc.css'>
+<style>
+  body { padding: 14px 24px 40px; }
+  main { max-width: 1240px; margin: 0 auto; }
+  .draft-banner { background: #fffbe6; border: 1px solid #e6d78a; border-radius: 10px; padding: 14px 18px; margin: 0 0 22px; }
+  .draft-banner h2 { margin: 0 0 6px; font-size: 17px; }
+  .draft-banner p { font-size: 13px; line-height: 1.55; margin: 4px 0; }
+  .draft-tag { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--accent); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; margin: 0 0 10px; }
+  .demo-frame { border: 1px solid var(--line); border-radius: 12px; padding: 14px; background: #fff; overflow: hidden; }
+  .demo-frame > h4 { margin: 0 0 10px; font-size: 12px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+  .draft-figure { margin: 0; }
+  .draft-figure img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 9px; background: #fff; }
+  .draft-figure figcaption { font-size: 12px; color: var(--muted); line-height: 1.55; margin: 8px 0 0; }
+  .draft-downloads { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; }
+  .draft-downloads a { font-size: 12px; text-decoration: none; border: 1px solid var(--line); border-radius: 7px; padding: 6px 10px; color: var(--accent); background: #fff; }
+  .draft-ensemble { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .draft-ensemble th, .draft-ensemble td { text-align: left; padding: 6px 7px; border-top: 1px solid var(--line); vertical-align: top; }
+  .draft-ensemble th { font-size: 10px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); border-top: 0; }
+  .draft-ensemble td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .draft-family { display: flex; flex-wrap: wrap; gap: 5px 16px; margin: 8px 0 0; font-size: 11.5px; color: var(--muted); }
+  .draft-family span { display: inline-flex; align-items: center; gap: 6px; }
+  .draft-family i { width: 18px; height: 3px; border-radius: 2px; display: inline-block; }
+  .draft-note { font-size: 12px; color: var(--muted); line-height: 1.55; margin: 10px 0 0; }
+  h3.draft-h { font-size: 15px; margin: 28px 0 4px; padding-top: 14px; border-top: 1px solid var(--line); }
+  p.draft-lede { font-size: 13px; color: var(--muted); margin: 0 0 14px; max-width: 82ch; line-height: 1.55; }
+  .notes { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 18px 22px; margin-top: 26px; }
+  .notes h3 { margin: 16px 0 6px; font-size: 13px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+  .notes li, .notes p { font-size: 13px; line-height: 1.55; }
+  .notes code { font-size: 11.5px; }
+</style>
+</head>
+<body>
+<main>
+<div class='draft-banner'>
+  <span class='draft-tag'>Draft · not wired up</span>
+  <h2>Compare runs: matplotlib figures, ensembles and raw values</h2>
+  <p>The Compare runs figures are drawn with <b>matplotlib</b> on the server and served as <b>PNG</b> (and SVG), so
+    every figure has a real legend, axis and a <b>Download</b> link. Runs started from the same seed form an
+    <b>ensemble</b>: the figure and the table show the ensemble's <b>mean ± SD</b> (standard deviation) instead of
+    one line per replica. One detergent keeps one colour everywhere, and every legend names it.</p>
+  <p>The <b>Tail minus head density within 1 nm · g·nm</b> value is printed <b>raw</b> (four decimals), so a run at
+    0.0043 no longer reads <code>0.00</code>; the 1 nm is the integration limit, not a display threshold. The energy
+    figure gains the three pair totals and a LJ/Coulomb split. The example figures below are real matplotlib output
+    from synthetic numbers; nothing is committed.</p>
+</div>
+
+<section class='pdc-compare'>
+  <div class='panel-head'>
+    <div><h2>Compare runs</h2></div>
+    <span class='state'>3 ensembles · 13 runs</span>
+  </div>
+  <div class='pdc-compare-layout'>
+    <aside class='pdc-compare-rail'>
+      <p class='hint'>Each row is one seed ensemble. The colour is the detergent; the line style is the seed.</p>
+      <ul class='pdc-compare-runs'>
+        <li><label class='pdc-compare-run'><input type='checkbox' checked><span class='pdc-compare-swatch' style='background:#2455b0'></span>
+          <span class='pdc-compare-run-body'><span class='pdc-compare-run-name'>DDM · seed 20261201</span>
+          <span class='pdc-compare-run-meta'>DDM · N 192 · 5 replicas<br>protein 2ydo · 300 ns each</span></span></label></li>
+        <li><label class='pdc-compare-run'><input type='checkbox' checked><span class='pdc-compare-swatch' style='background:#2455b0'></span>
+          <span class='pdc-compare-run-body'><span class='pdc-compare-run-name'>DDM · seed 20261203</span>
+          <span class='pdc-compare-run-meta'>DDM · N 192 · 4 replicas<br>protein 2ydo · 300 ns each</span></span></label></li>
+        <li><label class='pdc-compare-run'><input type='checkbox' checked><span class='pdc-compare-swatch' style='background:#2f7d5b'></span>
+          <span class='pdc-compare-run-body'><span class='pdc-compare-run-name'>OG · seed 20261202</span>
+          <span class='pdc-compare-run-meta'>OG · N 123 · 4 replicas<br>protein 2ydo · 300 ns each</span></span></label></li>
+      </ul>
+      <p class='pdc-compare-count'>3 selected · 0 flagged</p>
+      <div class='pdc-compare-legend'>
+        <span><i style='background:#2455b0'></i>DDM</span>
+        <span><i style='background:#2f7d5b'></i>OG</span>
+        <span><i style='background:#c98a1f'></i>DM</span>
+        <span><i style='background:#7a4fa0'></i>NG</span>
+        <span><i style='background:#b4485f'></i>NM</span>
+      </div>
+    </aside>
+
+    <div class='pdc-compare-main'>
+      <div class='demo-frame'>
+        <h4>Ensemble summary · mean ± SD across the replicas</h4>
+        <table class='draft-ensemble'>
+          <thead><tr><th>Ensemble</th><th>n</th><th>R<sub>g</sub> (nm)</th><th>Aggregation</th>
+            <th>Tail − head (g·nm)</th><th>Protein–water (kJ/mol)</th><th>Protein–detergent (kJ/mol)</th></tr></thead>
+          <tbody>
+            <tr><td><b style='color:#2455b0'>DDM</b> · seed 20261201</td><td class='num'>5</td><td class='num'>4.73 ± 0.03</td>
+              <td class='num'>191.4 ± 1.2</td><td class='num'>0.0043 ± 0.0011</td><td class='num'>120 ± 14</td><td class='num'>−340 ± 32</td></tr>
+            <tr><td><b style='color:#2455b0'>DDM</b> · seed 20261203</td><td class='num'>4</td><td class='num'>4.61 ± 0.05</td>
+              <td class='num'>188.7 ± 1.5</td><td class='num'>0.0038 ± 0.0009</td><td class='num'>88 ± 11</td><td class='num'>−298 ± 27</td></tr>
+            <tr><td><b style='color:#2f7d5b'>OG</b> · seed 20261202</td><td class='num'>4</td><td class='num'>3.95 ± 0.04</td>
+              <td class='num'>121.8 ± 0.9</td><td class='num'>0.0512 ± 0.0031</td><td class='num'>64 ± 9</td><td class='num'>−205 ± 22</td></tr>
+          </tbody>
+        </table>
+        <div class='draft-family'>
+          <span><i style='background:#2455b0'></i>DDM · seed 20261201</span>
+          <span><i style='background:#2455b0'></i>DDM · seed 20261203 (dashed)</span>
+          <span><i style='background:#2f7d5b'></i>OG · seed 20261202</span>
+        </div>
+        <p class='draft-note'>A seed ensemble is compared as one entry: the mean of its replicas, with the sample
+          standard deviation (SD) of those replicas. A run without a seed is a family of one and shows a dash, never a
+          zero, for its SD.</p>
+      </div>
+
+      <div class='demo-frame' style='margin-top:14px'>
+        <h4>Radial distribution · protein → head · mean ± SD</h4>
+        <figure class='draft-figure'>
+          <img src='pdc-compare-examples/rdf.png' alt='Radial distribution example'>
+          <figcaption>Each line is one seed ensemble; the shaded band is ±1 SD across its replicas. The legend names
+            the detergent and the seed, so two DDM ensembles share a blue but differ by line style.</figcaption>
+        </figure>
+        <div class='draft-downloads'><a href='pdc-compare-examples/rdf.png' download>Download PNG</a><a href='#'>Download SVG</a></div>
+        <h4 style='margin-top:16px'>Tail minus head density within 1 nm · g·nm</h4>
+        <table class='draft-ensemble'>
+          <thead><tr><th>Ensemble</th><th>Raw value</th><th>Members</th></tr></thead>
+          <tbody>
+            <tr><td>DDM · seed 20261201</td><td class='num'>0.0043 ± 0.0011</td><td class='num'>0.0039, 0.0047, 0.0041, 0.0052, 0.0036</td></tr>
+            <tr><td>DDM · seed 20261203</td><td class='num'>0.0038 ± 0.0009</td><td class='num'>0.0033, 0.0040, 0.0044, 0.0035</td></tr>
+            <tr><td>OG · seed 20261202</td><td class='num'>0.0512 ± 0.0031</td><td class='num'>0.0498, 0.0521, 0.0534, 0.0495</td></tr>
+          </tbody>
+        </table>
+        <p class='draft-note'>The number is the raw integral difference up to 1 nm, printed with four decimals so a
+          small value never becomes <code>0.00</code>. The 1 nm is the metric's integration limit and is stated beside
+          it, not applied as a display threshold.</p>
+      </div>
+
+      <div class='demo-frame' style='margin-top:14px'>
+        <h4>Energy · measured pair totals and the LJ/Coulomb split</h4>
+        <figure class='draft-figure'>
+          <img src='pdc-compare-examples/energy.png' alt='Energy comparison example'>
+          <figcaption>Left: the three measured pair totals (protein–water, protein–detergent, protein–protein) as one
+            bar per ensemble, mean ± SD across its replicas. Right: the protein–detergent pair split into short-range
+            Lennard-Jones and reaction-field Coulomb. These are the recorded means; the record's caveat that the terms
+            are not a decomposition of the total potential travels with the figure.</figcaption>
+        </figure>
+        <div class='draft-downloads'><a href='pdc-compare-examples/energy.png' download>Download PNG</a><a href='#'>Download SVG</a></div>
+        <p class='draft-note'>The measured-value scatter (a typed number against the protein–detergent total) stays as
+          its own panel, because that is the calibration question, not the ranking question.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class='notes'>
+  <h3>What changes in the page</h3>
+  <ul>
+    <li>Every Compare runs chart kind (contacts, radial distribution, energy, shape, distributions) becomes a
+      server-rendered matplotlib figure, PNG plus SVG, each with a download link. The pair selector and the palette
+      selector re-request the figure; the typed measured values stay in the table rather than on the canvas.</li>
+    <li>The compare route adds the seed grouping: runs with the same <code>seed_run_id</code> form one entry, and the
+      figures/table use the mean and sample SD across that entry's runs. A single run is an entry of one.</li>
+    <li>Colours come from <code>palettes.DETERGENT_COLOURS</code> (the PI's one-colour-per-detergent rule). Families
+      of one detergent share the colour and differ by line style, marker or hatch; the legend names both.</li>
+    <li>The density value is printed with four decimals (mean ± SD for an ensemble); the bar strip's
+      length-as-value display is replaced by this table.</li>
+  </ul>
+  <h3>Open choices for you</h3>
+  <ol>
+    <li><b>Ensembles:</b> show only the ensemble mean ± SD, or keep the individual replica lines faint/optional
+      underneath? (Draft: mean ± SD band plus a “Show replicas” toggle.)</li>
+    <li><b>Energy:</b> is the grouped pair-total plot plus the LJ/Coulomb split the right pair of panels, and should
+      the measured-value scatter stay as a third panel? (Draft: yes to both.)</li>
+    <li><b>Static figures:</b> the current SVG charts lose their hover annotations; the typed values and the
+      annotation editor move into the table. Is that acceptable, or should the figures remain interactive and only the
+      download be matplotlib? (Draft: static figures, table keeps the numbers.)</li>
+    <li><b>Downloads:</b> PNG and SVG per figure, or PNG only? (Draft: both.)</li>
+  </ol>
+</div>
+</main>
+</body>
+</html>
