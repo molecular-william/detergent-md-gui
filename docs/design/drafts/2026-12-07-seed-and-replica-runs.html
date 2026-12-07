@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang='en'>
+<head>
+<meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>
+<title>Seed runs and replicas · draft for review</title>
+<link rel='stylesheet' href='../../../packages/core/src/dashboard/web/static/dashboard.css'>
+<link rel='stylesheet' href='../../../packages/core/src/dashboard/web/static/workspaces.css'>
+<link rel='stylesheet' href='../../../packages/core/src/dashboard/web/static/new-run.css'>
+<link rel='stylesheet' href='../../../packages/core/src/dashboard/web/static/runs.css'>
+<link rel='stylesheet' href='../../../packages/pdc/src/detergent_pdc/static/pdc.css'>
+<style>
+  body { padding: 14px 24px 40px; }
+  main { max-width: 1240px; margin: 0 auto; }
+  .draft-banner { background: #fffbe6; border: 1px solid #e6d78a; border-radius: 10px; padding: 14px 18px; margin: 0 0 22px; }
+  .draft-banner h2 { margin: 0 0 6px; font-size: 17px; }
+  .draft-banner p { font-size: 13px; line-height: 1.55; margin: 4px 0; }
+  .draft-tag { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--accent); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; margin: 0 0 10px; }
+  h3.draft-h { font-size: 15px; margin: 30px 0 4px; padding-top: 16px; border-top: 1px solid var(--line); }
+  p.draft-lede { font-size: 13px; color: var(--muted); margin: 0 0 14px; max-width: 84ch; line-height: 1.55; }
+  .demo-frame { border: 1px solid var(--line); border-radius: 12px; padding: 14px; background: #fff; overflow: hidden; }
+  .demo-frame > h4 { margin: 0 0 10px; font-size: 12px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+  .context-strip { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+  .context-strip span { font-size: 12px; border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; color: var(--muted); }
+  .mode-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 14px; }
+  .mode-row button { font: inherit; font-size: 13px; font-weight: 600; padding: 7px 14px; border: 1px solid var(--line); border-radius: 999px; background: #fff; color: var(--muted); cursor: pointer; }
+  .mode-row button[aria-pressed='true'] { border-color: var(--accent); color: var(--accent); background: #eef4ff; }
+  .mode-block { padding: 2px 0 0; }
+  .mode-block[hidden] { display: none; }
+  .seed-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0 4px; }
+  .seed-flow .chip { font-size: 12px; border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; background: #f8fafc; white-space: nowrap; }
+  .seed-flow .chip.hot { border-color: var(--accent); background: #eef4ff; color: var(--accent); font-weight: 650; }
+  .seed-flow .chip.done { border-color: #9ec5a8; background: #f2faf4; color: #2f6b45; font-weight: 650; }
+  .seed-flow .arrow { color: var(--muted); font-size: 12px; }
+  .forced { margin: 8px 0 0; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 8px; font-size: 12.5px; color: var(--muted); }
+  .forced b { color: var(--text); }
+  .cost-line { margin: 10px 0 0; font-size: 12.5px; color: var(--muted); }
+  .cost-line b { color: var(--text); }
+  .velocity-line { font-family: var(--mono, ui-monospace, monospace); font-size: 12.5px; }
+  .family-table { width: 100%; min-width: 0; table-layout: auto; border-collapse: collapse; font-size: 13px; }
+  .family-table th, .family-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  .family-table th { font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+  .family-table .mono { font-family: var(--mono, ui-monospace, monospace); }
+  .convergence-grid { display: grid; grid-template-columns: minmax(320px, 1.15fr) minmax(300px, 1.2fr); gap: 18px; align-items: start; }
+  @media (max-width: 900px) { .convergence-grid { grid-template-columns: 1fr; } }
+  .conv-note { font-size: 12px; color: var(--muted); margin: 6px 0 0; }
+  .draft-only { outline: 1px dashed #c9a227; outline-offset: 3px; }
+  svg.conv { width: 100%; height: auto; display: block; background: #fff; }
+  svg.conv text { font-size: 10px; fill: var(--muted); font-family: inherit; }
+  .notes table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .notes td { vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  .notes td:first-child { width: 170px; font-weight: 650; }
+  .notes ol { font-size: 13px; line-height: 1.55; }
+</style>
+</head>
+<body>
+<main>
+  <div class='draft-banner'>
+    <span class='draft-tag'>Draft · not wired up</span>
+    <h2>Seed runs and replicas for protein-detergent</h2>
+    <p>The paper's protocol: after the restrained equilibration, a short <b>unrestrained seed</b> run; then several
+      independent production runs started from that seed with <b>different initial velocities</b>; then a
+      <b>convergence</b> analysis of the ensemble. This page is the New run panel sketch and where the family lands.
+      Nothing here is committed code.</p>
+    <p>Defaults in the sketch: seed <b>5 ns</b>, <b>5</b> replicas of <b>100 ns</b> each, fresh velocities per replica,
+      convergence analysis on. The open science decisions are listed at the bottom.</p>
+  </div>
+
+  <h3 class='draft-h'>1 · New run: the Replica protocol card</h3>
+  <p class='draft-lede'>The card sits with the run settings, after the detergent and protein cards. The mode decides
+    which fields apply: a single production run is today's form; a seed run stops after 5 ns and keeps the state the
+    replicas start from; replicas inherit the seed's detergent, protein, box and physics, so those cards collapse to
+    a seed summary.</p>
+
+  <div class='demo-frame'>
+    <h4>Panel context (read-only in this sketch)</h4>
+    <div class='context-strip'>
+      <span>Detergent <b>DDM</b></span>
+      <span>Template <b>DDM-192</b></span>
+      <span>Protein <b>2ydo · chain A</b></span>
+      <span>Model <b>DDM-revision-7</b></span>
+      <span>Workspace <b>protein-detergent</b></span>
+    </div>
+
+    <section class='card'>
+      <span class='eyebrow'>REPLICA PROTOCOL</span>
+      <h3 class='new-option-title' id='protocol-title'>What should this launch produce?</h3>
+      <div class='mode-row' role='group' aria-label='Replica protocol'>
+        <button type='button' data-mode='single' aria-pressed='true'>Single production run</button>
+        <button type='button' data-mode='seed' aria-pressed='false'>Seed run</button>
+        <button type='button' data-mode='replicas' aria-pressed='false'>Replicas from a seed</button>
+      </div>
+
+      <div class='mode-block' data-block='single'>
+        <p class='hint'>One run, as today: the restrained equilibration, then production and the extension. No family,
+          no convergence analysis.</p>
+        <div class='seed-flow' aria-label='Workflow for a single run'>
+          <span class='chip'>Minimisation</span><span class='arrow'>→</span>
+          <span class='chip'>NVT</span><span class='arrow'>→</span>
+          <span class='chip'>NPT</span><span class='arrow'>→</span>
+          <span class='chip hot'>Production 100 ns</span><span class='arrow'>→</span>
+          <span class='chip'>Extension 400 ns</span><span class='arrow'>→</span>
+          <span class='chip'>Back-map</span>
+        </div>
+      </div>
+
+      <div class='mode-block' data-block='seed' hidden>
+        <div class='settings-grid pdc-time-row'>
+          <label>Seed duration <span class='hint'>ns · unrestrained, production physics</span><span class='setting-control'>
+            <input id='seed-ns' type='number' value='5' min='1' max='100' step='1'></span></label>
+          <label>Timestep <span class='hint'>fs · the production profile's 20 fs</span><span class='setting-control'>
+            <input type='number' value='20' readonly></span></label>
+        </div>
+        <div class='forced'>
+          <b>Stops after the seed.</b> Extension, out-of-micelle removal and back-map are off for this run; the
+          seed keeps its final <code>run.gro</code>, <code>system.top</code> and checkpoint for the replicas. No
+          automatic analyses: a seed is a starting state, not a measurement.
+        </div>
+        <div class='seed-flow' aria-label='Workflow for a seed run'>
+          <span class='chip'>Minimisation</span><span class='arrow'>→</span>
+          <span class='chip'>NVT</span><span class='arrow'>→</span>
+          <span class='chip'>NPT</span><span class='arrow'>→</span>
+          <span class='chip hot'>Seed 5 ns</span><span class='arrow'>→</span>
+          <span class='chip'>stop · state published</span>
+        </div>
+        <p class='cost-line'>Estimated: <b>0.13 GB</b> trajectory, one GPU leg of about 5 ns. The seed is listed as a
+          normal run with a <b>Seed</b> badge; its Run view offers <b>Start replicas…</b>.</p>
+      </div>
+
+      <div class='mode-block' data-block='replicas' hidden>
+        <p class='hint'>The detergent, protein, box and physics come from the seed; only the seed, the count and the
+          length are chosen here.</p>
+        <div class='settings-grid'>
+          <label>Seed <span class='hint'>a completed seed run in this workspace</span><span class='setting-control'>
+            <select id='seed-pick'>
+              <option>DDM_2ydo_192_seed_5ns · 5 ns (2026-12-07)</option>
+              <option>DDM_2ydo_144_seed_5ns · 5 ns (2026-12-06)</option>
+            </select></span></label>
+          <label>Replicas <span class='hint'>independent runs</span><span class='setting-control'>
+            <input type='number' value='5' min='2' max='20' step='1'></span></label>
+          <label>Length each <span class='hint'>ns · production from the seed</span><span class='setting-control'>
+            <input type='number' value='100' min='1' max='10000' step='1'></span></label>
+        </div>
+        <div class='seed-flow' aria-label='Workflow for the replica family'>
+          <span class='chip done'>Seed 5 ns · done</span><span class='arrow'>→</span>
+          <span class='chip hot'>R1 100 ns</span><span class='arrow'>→</span>
+          <span class='chip hot'>R2 100 ns</span><span class='arrow'>→</span>
+          <span class='chip'>…</span><span class='arrow'>→</span>
+          <span class='chip hot'>R5 100 ns</span><span class='arrow'>→</span>
+          <span class='chip'>Convergence</span>
+        </div>
+        <div class='forced'>
+          <b>Starting velocities are drawn fresh for each replica.</b>
+          <span class='velocity-line'>velocity seeds 101, 102, 103, 104, 105</span> — recorded in each run's manifest,
+          so the five runs differ only in their initial velocities. Each replica copies the seed's start structure and
+          topology; the seed can be moved or renamed later.
+        </div>
+        <label class='new-pdc-backmap' style='margin-top:10px'>Analyse convergence across the replicas
+          <input type='checkbox' checked></label>
+        <p class='hint'>When the last replica completes, a <b>Convergence</b> record is queued on the seed. It reads the
+          replicas' published structure records — no trajectory is re-read — and reports per-replica traces, the
+          ensemble mean ± SEM, and the last-window values. It states no pass/fail until a tolerance is set.</p>
+        <p class='cost-line'>Estimated: <b>505 ns</b> of sampling (5 + 5 × 100), <b>≈ 13 GB</b> of trajectories,
+          <b>5 GPU legs queued one at a time</b>. Admission checks the workspace's storage quota before the family is
+          created.</p>
+      </div>
+
+      <p class='draft-only hint' style='margin:12px 0 0'>Draft note: the fields above are static; the real form reads
+        the seed list, validates the count and length, and shows the same estimate before launch.</p>
+    </section>
+
+    <section class='card run-review' style='margin-top:14px'>
+      <div class='review-heading'><h3>Review before launch</h3><span class='review-status' role='status'>Ready</span></div>
+      <dl class='review-grid' data-review='single'>
+        <dt>Protocol</dt><dd>Single production run</dd>
+        <dt>Sampling</dt><dd>100 ns assessment + 900 ns extension</dd>
+        <dt>Estimated output</dt><dd>≈ 25.7 GB trajectory</dd>
+        <dt>Analyses</dt><dd>Structure, interaction energy</dd>
+      </dl>
+      <dl class='review-grid' data-review='seed' hidden>
+        <dt>Protocol</dt><dd><b>Seed run</b> · 5 ns unrestrained</dd>
+        <dt>Stops after</dt><dd>Seed stage · no removal, extension or back-map</dd>
+        <dt>Estimated output</dt><dd>≈ 0.13 GB trajectory</dd>
+        <dt>Analyses</dt><dd>None automatic; the family's convergence reads the replicas</dd>
+        <dt>Next step</dt><dd>Start replicas from the seed's Run view</dd>
+      </dl>
+      <dl class='review-grid' data-review='replicas' hidden>
+        <dt>Protocol</dt><dd><b>Replicas from a seed</b> · 5 × 100 ns</dd>
+        <dt>Seed</dt><dd><code>DDM_2ydo_192_seed_5ns</code> · 5 ns · completed</dd>
+        <dt>Starting velocities</dt><dd>Fresh per replica · seeds 101–105</dd>
+        <dt>Sampling</dt><dd>505 ns family total (5 + 5 × 100)</dd>
+        <dt>Estimated output</dt><dd>≈ 13 GB · five 100 ns trajectories</dd>
+        <dt>Analyses</dt><dd>Structure + interaction energy per replica; convergence on the seed</dd>
+        <dt>Queue</dt><dd>Five GPU legs, one at a time</dd>
+      </dl>
+    </section>
+  </div>
+
+  <h3 class='draft-h'>2 · Where the family lands: the seed's Run view</h3>
+  <p class='draft-lede'>The Runs table keeps one row per run; each replica names its seed and index. The seed's Run
+    view carries the family — the five replicas, their lengths and velocity seeds, and the convergence record — so the
+    seed stays the one place the ensemble is read from.</p>
+
+  <div class='demo-frame'>
+    <h4>Seed run view · Replicas panel</h4>
+    <section class='card'>
+      <span class='eyebrow'>REPLICAS</span>
+      <h3 class='new-option-title'>This seed has five replicas</h3>
+      <p class='hint'>Seed <code>DDM_2ydo_192_seed_5ns</code> · 5 ns · 192 DDM · 21 004 water beads. The replicas
+        share its coordinates and topology; only their initial velocities differ.</p>
+      <table class='family-table'>
+        <thead><tr><th>Run</th><th>Status</th><th>Length</th><th>Velocity seed</th><th>Structure</th></tr></thead>
+        <tbody>
+          <tr><td class='mono'>DDM_2ydo_192_seed_5ns_r1</td><td><span class='badge' data-status='completed'>completed</span></td><td>100 ns</td><td>101</td><td>published</td></tr>
+          <tr><td class='mono'>DDM_2ydo_192_seed_5ns_r2</td><td><span class='badge' data-status='completed'>completed</span></td><td>100 ns</td><td>102</td><td>published</td></tr>
+          <tr><td class='mono'>DDM_2ydo_192_seed_5ns_r3</td><td><span class='badge' data-status='running'>running</span></td><td>100 ns</td><td>103</td><td>pending</td></tr>
+          <tr><td class='mono'>DDM_2ydo_192_seed_5ns_r4</td><td><span class='badge' data-status='queued'>queued</span></td><td>100 ns</td><td>104</td><td>pending</td></tr>
+          <tr><td class='mono'>DDM_2ydo_192_seed_5ns_r5</td><td><span class='badge' data-status='queued'>queued</span></td><td>100 ns</td><td>105</td><td>pending</td></tr>
+        </tbody>
+      </table>
+      <div class='toolbar' style='margin-top:10px'>
+        <button type='button' class='secondary'>Start replicas…</button>
+        <span class='hint'>An existing family keeps its finished replicas; a new count creates a new family only from a
+          seed with none.</span>
+      </div>
+    </section>
+
+    <section class='card' style='margin-top:14px'>
+      <span class='eyebrow'>CONVERGENCE</span>
+      <h3 class='new-option-title'>Ensemble convergence · draft figure</h3>
+      <div class='convergence-grid'>
+        <svg class='conv' viewBox='0 0 420 220' role='img' aria-label='Five replica traces with the ensemble mean and band'>
+          <rect x='40' y='10' width='360' height='180' fill='#fbfcfe' stroke='#e3e8ef'/>
+          <!-- ensemble band -->
+          <path d='M40,80 C90,70 120,100 170,92 C220,84 260,105 310,98 C345,93 380,100 400,97 L400,135 C380,132 345,140 310,136 C260,128 220,150 170,142 C120,134 90,120 40,128 Z' fill='#3b6fd4' opacity='0.14'/>
+          <!-- five traces -->
+          <path d='M40,86 C90,74 120,104 170,96 C220,88 260,112 310,104 C345,99 380,106 400,103' fill='none' stroke='#b23a48' stroke-width='1.4'/>
+          <path d='M40,92 C90,84 120,96 170,90 C220,80 260,100 310,94 C345,88 380,96 400,92' fill='none' stroke='#c47a1d' stroke-width='1.4'/>
+          <path d='M40,102 C90,96 120,112 170,104 C220,96 260,118 310,110 C345,104 380,112 400,108' fill='none' stroke='#2f7a4f' stroke-width='1.4'/>
+          <path d='M40,110 C90,104 120,118 170,110 C220,102 260,124 310,118 C345,110 380,118 400,114' fill='none' stroke='#6a4c93' stroke-width='1.4'/>
+          <path d='M40,96 C90,90 120,108 170,100 C220,92 260,114 310,106 C345,100 380,108 400,104' fill='none' stroke='#2b6f7a' stroke-width='1.4'/>
+          <!-- mean -->
+          <path d='M40,97 C90,89 120,108 170,100 C220,92 260,114 310,106 C345,100 380,108 400,104' fill='none' stroke='#1f3b73' stroke-width='2'/>
+          <text x='40' y='206'>0</text><text x='210' y='206'>50</text><text x='390' y='206'>100 ns</text>
+          <text x='8' y='20'>Rg</text>
+          <text x='8' y='34'>(nm)</text>
+          <text x='44' y='20' fill='#b23a48'>R1</text><text x='70' y='20' fill='#c47a1d'>R2</text>
+          <text x='96' y='20' fill='#2f7a4f'>R3</text><text x='122' y='20' fill='#6a4c93'>R4</text>
+          <text x='148' y='20' fill='#2b6f7a'>R5</text>
+          <text x='182' y='20' fill='#1f3b73'>mean ± SEM</text>
+        </svg>
+        <div>
+          <table class='family-table'>
+            <thead><tr><th>Observable</th><th>Last-window mean</th><th>Across replicas</th></tr></thead>
+            <tbody>
+              <tr><td>Rg</td><td>4.73 nm</td><td>± 0.03 nm SEM</td></tr>
+              <tr><td>Aggregation number</td><td>191.4</td><td>± 1.2 molecules</td></tr>
+              <tr><td>Protein–head contacts</td><td>396.0</td><td>± 9.8 bead pairs</td></tr>
+              <tr><td>Protein–tail contacts</td><td>378.8</td><td>± 9.1 bead pairs</td></tr>
+              <tr><td>Head RDF peak</td><td>0.66 nm</td><td>± 0.01 nm</td></tr>
+            </tbody>
+          </table>
+          <p class='conv-note'><b>Report only.</b> The record states the observables and the spread; it does not
+            declare the ensemble converged. A pass/fail needs a tolerance and a window from the PI.</p>
+        </div>
+      </div>
+      <p class='draft-only hint' style='margin:10px 0 0'>Draft note: the figure is a sketch, not data. The producer
+        would draw the same axes from the replicas' published records, one trace per replica plus the mean ± SEM band.</p>
+    </section>
+  </div>
+
+  <h3 class='draft-h'>3 · What the implementation changes</h3>
+  <div class='notes'>
+    <table>
+      <tr><td><b>Run model</b></td><td>Rows gain a <code>protocol_role</code> (single, seed, replica). A replica carries
+        <code>seed_run_id</code>, <code>replica_index</code>, <code>replica_count</code>, <code>replica_ns</code> and
+        the recorded velocity seed <code>replica_seed</code>. A seed carries <code>seed_ns</code>.</td></tr>
+      <tr><td><b>Seed</b></td><td>Reuses the chain: 01–06 with the 5 ns production leg, 07–10 skipped by the existing
+        settings (removal off, back-map off). The seed stage is shown as <b>Seed (unrestrained)</b>; its directory stays
+        <code>06_assessment</code>, so the existing readers do not move.</td></tr>
+      <tr><td><b>Replica</b></td><td>A new one-stage plan: <b>Replica production</b> copies the seed's final
+        <code>run.gro</code>, its small <code>02_system/cg/</code> topology tree and the detergent itp into the replica
+        run, writes <code>replica.mdp</code> from the production profile with <code>gen-vel=yes</code> and the run's own
+        <code>gen-seed</code>, then grompp + mdrun. Stages 01–05 and 07–10 are skipped.</td></tr>
+      <tr><td><b>Creation</b></td><td>The seed uses the existing create route with the protocol set to seed. Replicas are
+        created together by one request (a new pdc route) after the seed completes; the seed's Run view offers the same
+        action. A one-click seed + replicas is a later convenience, not the first slice.</td></tr>
+      <tr><td><b>Analyses</b></td><td>Each replica queues the normal pdc structure and interaction-energy analyses. A new
+        <b>pdc-convergence</b> kind runs on the seed when the last replica completes; its sources are the replicas'
+        published records, read the way <code>pdc-comparison</code> reads pinned runs.</td></tr>
+      <tr><td><b>Retention</b></td><td>Deleting a seed with replicas is refused; renaming it rewrites the replicas'
+        <code>seed_run_id</code> references. The start bytes are copies, so the replicas themselves do not depend on the
+        seed's directory.</td></tr>
+      <tr><td><b>Not changed</b></td><td>The single-run form and chain; the existing production physics; the Runs table's
+        one-row-per-run layout; the back-map and extension paths.</td></tr>
+    </table>
+    <h3>Open decisions</h3>
+    <ol>
+      <li>Seed 5 ns at the 20 fs production timestep, from the NPT state — confirm.</li>
+      <li>Five replicas, 100 ns each — confirm.</li>
+      <li>Fresh velocities only, no re-minimisation or ramp — confirm; the existing 100 ps ramp is the fallback if
+        LINCS failures appear.</li>
+      <li>No out-of-micelle removal for the seed or the replicas — confirm.</li>
+      <li>Convergence reports the observables and the SEM; a pass/fail needs a tolerance and a window from you.</li>
+      <li>Replicas are production-only (no extension or back-map) — confirm.</li>
+      <li>Two-step flow (seed, then replicas) before a one-click seed + replicas — confirm.</li>
+    </ol>
+  </div>
+</main>
+<script>
+  const buttons = [...document.querySelectorAll('.mode-row button')];
+  const blocks = [...document.querySelectorAll('.mode-block')];
+  const reviews = [...document.querySelectorAll('[data-review]')];
+  function select(mode) {
+    for (const button of buttons) button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
+    for (const block of blocks) block.hidden = block.dataset.block !== mode;
+    for (const review of reviews) review.hidden = review.dataset.review !== mode;
+  }
+  for (const button of buttons) button.addEventListener('click', () => select(button.dataset.mode));
+</script>
+</body>
+</html>
