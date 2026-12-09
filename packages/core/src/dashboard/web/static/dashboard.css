@@ -193,6 +193,16 @@ nav{max-width:100%;overflow-x:auto;white-space:nowrap}nav button{flex:0 0 auto}
 .bonded-workspace .setting-tip dd { margin: 2px 0 0; color: #cbd5e1 }
 .bonded-workspace .setting-tip .caveat { display: block; margin-top: 8px; padding: 6px 8px; border-radius: 6px;
   background: #3a2f12; color: #fde68a }
+/* The save tips sit at the left of the toolbar, so they open rightwards rather than off the pane. */
+.bonded-workspace .bonded-terms-actions .setting-tip { left: 0; right: auto }
+.bonded-workspace .bonded-source-help { margin-left: 4px }
+.bonded-workspace .bonded-source-help .info-btn::before { content: "i" }
+/* The Source circle is in the table's header, which is inside the scroll container. Its tip lives beside the table and
+   is fixed-positioned under the circle by bonded.js, so the header's overflow cannot clip it. */
+.bonded-workspace .bonded-source-tip-help .setting-tip { position: fixed; top: auto; left: auto; right: auto }
+.bonded-workspace .bonded-bead-names { display: block }
+.bonded-workspace .bonded-bead-types { display: block; margin-top: 2px; color: var(--muted); font-size: 11px;
+  line-height: 1.3; white-space: nowrap }
 .bonded-terms-status[data-state=warn] { color: #8a4a00 }
 .bonded-terms-status[data-state=error] { color: var(--danger); font-weight: 600 }
 

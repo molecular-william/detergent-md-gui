@@ -3,7 +3,7 @@ from flask import Blueprint, abort, jsonify, request
 
 from ... import features, paths
 from ...models import mappings
-from ...models.bonded import parameterization
+from ...models.bonded import lipid_references, parameterization
 from ...models.mappings import (
     context as molecule_context,
 )
@@ -45,6 +45,17 @@ def mapping_context():
     return jsonify(molecule=mappings.molecule(), bead_types=mappings.bead_types())
 
 
+@blueprint.get('/api/mappings/references')
+def mapping_lipid_references():
+    """Every published Martini 3 lipid entry the Bond interactions pane may show, grouped by source file.
+
+    The set is hundreds of entries, so the catalogue names each one's ITP file stem as its `category` and the
+    browser groups the dropdown by it. This is a catalogue of published models, not of the user's saved mappings:
+    the two lists are read by different controls.
+    """
+    return jsonify(references=lipid_references.catalogue())
+
+
 @blueprint.get('/api/mappings/reference/<molecule_id>')
 def mapping_reference(molecule_id):
     """The published Martini 3 sugar entry that is this molecule's own model, as a read-only transcription.
@@ -63,7 +74,16 @@ def mapping_reference(molecule_id):
     that the layout alone could not choose; it is ``None`` when the layout named the molecule's own entry.
 
     A molecule with no published entry, or a layout that departs from the entry, answers 404 with the reason.
+    A published lipid entry answers first: it is identified by its own moleculetype name, not by an all-atom
+    molecule context, and its read-only transcription carries no bead coordinates. An id that is not a lipid keeps
+    the sugar and saved-molecule behaviour unchanged.
     """
+    try:
+        lipid = lipid_references.model(molecule_id)
+    except (OSError, ValueError) as exc:
+        abort(400, str(exc))
+    if lipid is not None:
+        return jsonify(model=lipid)
     context = query_context(molecule_id)
     try:
         model = sugar_reference.published_model(molecule_id, molecule_context.as_structure(context))

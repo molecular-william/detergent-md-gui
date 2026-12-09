@@ -40,6 +40,7 @@ AREAS = {
         'unit/test_cg_assessment_validation.py',
         'unit/test_migrate_parameterization_owners.py', 'unit/test_cg_models.py',
         'integration/test_bonded_api.py', 'integration/test_parameterization_*',
+        'integration/test_lipid_references_api.py',
         'browser/test_bonded_*',
     ),
     'carbohydrate': (

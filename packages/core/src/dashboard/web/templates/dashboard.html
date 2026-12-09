@@ -705,13 +705,32 @@
     <p class="hint bonded-selection-status">Select a bead to read its name.</p>
     <div class="bonded-diagram" role="img" aria-label="Interactive three-dimensional CG bead connectivity diagram"><div class="bonded-plot"></div></div>
     <h3 class="bonded-subhead">Interactions</h3>
-    <p class="hint">The terms of the parameterization shown above, read from its own topology. <b>Source</b> says where each came from: the engine that fitted it, the mapping (a ring constraint or a virtual site), a <b>hand edit</b>, or geometry where the automatic draft had no reference. A bond's length and force, an angle's angle and force, a dihedral's phase, force and multiplicity, and a rigid constraint's length are editable here; the function form and a virtual site's parents are readings. Editing a constraint overrides the mapping's ring target and marks the term a hand edit. <b>Save in place</b> rewrites the current revision, and only when it carries hand edits; <b>Save as new</b> appends a revision cloned from the shown one and makes it current. A published Martini 3 reference is read-only and a run consumes it directly. Select a row to highlight it in the diagram.</p>
+    <p class="hint">The terms of the parameterization shown above, read from its own topology. A bond's length and force, an angle's angle and force, a dihedral's phase, force and multiplicity, and a rigid constraint's length are editable here; the function form and a virtual site's parents are readings. Editing a constraint overrides the mapping's ring target and marks the term a hand edit. A published Martini 3 reference is read-only and a run consumes it directly. Select a row to highlight it in the diagram.</p>
     <div class="bonded-interaction-table"><p class="hint">No bonded terms loaded.</p></div>
     <div class="toolbar bonded-terms-actions">
       <button type="button" class="secondary" id="bonded-save-terms-inplace{{ suffix }}" disabled
               aria-describedby="bonded-terms-status{{ suffix }}">Save in place</button>
+      <span class="field-help">
+        <button type="button" class="info-btn" aria-expanded="false"
+                aria-controls="bonded-save-inplace-tip{{ suffix }}" aria-label="About Save in place">i</button>
+        <span class="setting-tip" id="bonded-save-inplace-tip{{ suffix }}" role="tooltip">
+          <b>Save in place</b><br>
+          Rewrites the revision you are showing and keeps the saved mapping's identity. It is offered only when that
+          revision is the one a run consumes and the server's edit gate allows it; an earlier revision must be made
+          current first, or saved as new. A published reference cannot be rewritten.
+        </span>
+      </span>
       <button type="button" id="bonded-save-terms-new{{ suffix }}" disabled
               aria-describedby="bonded-terms-status{{ suffix }}">Save as new</button>
+      <span class="field-help">
+        <button type="button" class="info-btn" aria-expanded="false"
+                aria-controls="bonded-save-new-tip{{ suffix }}" aria-label="About Save as new">i</button>
+        <span class="setting-tip" id="bonded-save-new-tip{{ suffix }}" role="tooltip">
+          <b>Save as new</b><br>
+          Clones the shown revision, appends it as the next revision and makes it current. Earlier revisions stay as they
+          were, and a run queued afterwards consumes the clone. A model with no stored revision has nothing to clone.
+        </span>
+      </span>
     </div>
     <p class="hint bonded-terms-status" id="bonded-terms-status{{ suffix }}" role="status">Choose a parameterization revision to edit its terms.</p>
     {# Bulk edits change the table's pending values; Save in place / Save as new is still the one write. Revert

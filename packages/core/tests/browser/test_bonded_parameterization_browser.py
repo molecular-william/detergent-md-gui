@@ -877,11 +877,12 @@ def test_the_interactions_table_carries_a_source_column(dashboard, live_page):
     rows = table(page).locator('tbody tr')
     expect(rows).to_have_count(4)
     assert cells(page, 0).nth(0).inner_text() == 'constraints'
-    assert cells(page, 0).nth(1).inner_text() == 'B01 · B02'
+    # The Beads cell carries names then bead types; the names are the store's own reading.
+    assert cells(page, 0).nth(1).get_attribute('data-beads') == 'B01 · B02'
     assert cells(page, 0).last.inner_text() == 'mapping'
     assert cells(page, 1).last.inner_text() == 'ff_inter'
     assert cells(page, 3).nth(0).inner_text() == 'dihedrals'
-    assert cells(page, 3).nth(1).inner_text() == 'B01 · B02 · B03 · B04'
+    assert cells(page, 3).nth(1).get_attribute('data-beads') == 'B01 · B02 · B03 · B04'
     assert cells(page, 3).last.inner_text() == 'geometry', "a fallback term is not the engine's"
     # The constraint's length is a number in nanometres, as the section states it, and it is an editable input.
     length = cells(page, 0).nth(3).locator('input')

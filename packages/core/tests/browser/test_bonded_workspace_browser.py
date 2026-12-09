@@ -240,8 +240,22 @@ def test_a_constraint_is_editable_and_virtual_site_parents_are_read_only(dashboa
     read = {}
     for index in range(rows.count()):
         cells = rows.nth(index).locator('td')
-        read[(cells.nth(0).inner_text(), cells.nth(1).inner_text())] = cells.nth(4).inner_text()
+        # The Beads cell carries two lines now: names, then the mapping's bead types. The names are the store's own
+        # reading of the row, so they are read from the cell's data attribute rather than from both lines' text.
+        read[(cells.nth(0).inner_text(), cells.nth(1).get_attribute('data-beads'))] = cells.nth(4).inner_text()
     assert read == expected, read
+
+    # The bead types are a real second line under the names, in the same order, measured from the mapping's own beads.
+    bond_beads = rows.nth(2).locator('td').nth(1)
+    names = ['B01', 'B02']
+    types = ' · '.join(mapping['beads'][index].get('type') or '—' for index in (0, 1))
+    expect(bond_beads.locator('.bonded-bead-names')).to_have_text(' · '.join(names))
+    expect(bond_beads.locator('.bonded-bead-types')).to_have_text(types)
+    expect(bond_beads).to_have_attribute('data-beads', ' · '.join(names))
+    names_box = bond_beads.locator('.bonded-bead-names').bounding_box()
+    types_box = bond_beads.locator('.bonded-bead-types').bounding_box()
+    assert names_box and types_box, (names_box, types_box)
+    assert types_box['y'] >= names_box['y'] + names_box['height'] - 1, (names_box, types_box)
 
     # The constraint: its own length, in nanometres, as an editable input; a rigid constraint rather than a potential.
     constraint = rows.nth(0).locator('td')
@@ -656,6 +670,159 @@ def test_a_molecule_scopes_its_mappings_and_offers_its_published_reference(dashb
     expect(pane_id(page, 'bonded-save-terms-new')).to_be_disabled()
     expect(pane_id(page, 'bonded-save-terms-new')).to_have_attribute(
         'title', 'This model has no stored revision to clone.')
+    assert errors == [], errors
+
+
+def test_a_published_lipid_is_offered_and_shows_its_read_only_terms(dashboard, live_page):
+    """A published Martini 3 lipid is its own catalogue: the molecule select appends it, and choosing it reads the
+    reference route's model -- terms, types and the model's own geometry note -- without asking the context route.
+
+    The two reference routes belong to the backend lane; the listing and the model are stubbed here so this pane's
+    contract is proved independently of that slice. A missing listing route is covered by every other test in this
+    file: none stubs it, and each still mounts the pane.
+    """
+    bead_type = 'C1'
+    topology = '\n'.join([
+        '[ moleculetype ]', 'DOPC 1', '',
+        '[ atoms ]',
+        '1 C1 1 DOPC B01 1 0 54',
+        '2 C1 1 DOPC B11 2 0 54',
+        '',
+        '[ bonds ]',
+        '1 2 1 0.47 1250',
+    ]) + '\n'
+    note = 'The published entry states its own bead geometry; no AA coordinates are attached to this read-only model.'
+    model = {
+        'file': 'reference:DOPC', 'name': 'Martini 3 lipid reference · DOPC', 'molecule_id': 'DOPC',
+        'read_only': True, 'reference_entry': 'DOPC',
+        'beads': [{'name': 'B01', 'type': bead_type}, {'name': 'B11', 'type': bead_type}],
+        'connections': [['B01', 'B11']], 'topology': topology, 'structure_note': note,
+        'reference': {'path': 'references/DOPC.itp', 'sha256': 'f' * 64},
+        'limitations': [], 'status': 'published-reference',
+    }
+
+    page, errors = live_page
+    page.route(re.compile(r'/api/mappings/references$'), lambda route: route.fulfill(json={'references': [
+        {'id': 'DOPC', 'name': 'DOPC', 'file': 'reference:DOPC', 'entry': 'DOPC', 'kind': 'lipid',
+         'category': 'martini_v3.0.0_phospholipids_PC_v2'},
+        {'id': 'POPC', 'name': 'POPC', 'file': 'reference:POPC', 'entry': 'POPC', 'kind': 'lipid',
+         'category': 'martini_v3.0.0_phospholipids_PC_v2'},
+        {'id': 'CHOL', 'name': 'CHOL', 'file': 'reference:CHOL', 'entry': 'CHOL', 'kind': 'lipid',
+         'category': 'martini_v3.0.0_sterols_v1'},
+    ]}))
+    page.route(re.compile(r'/api/mappings/reference/DOPC$'), lambda route: route.fulfill(json={'model': model}))
+    context_reads = []
+    page.on('request', lambda request: context_reads.append(request.url)
+            if '/api/mappings/context' in request.url else None)
+    page.goto(f'{live_page.base_url}/detergent-validation/bond-interactions')
+    page.wait_for_function(
+        f"() => document.querySelectorAll('{PANE_A} #bonded-molecule-select option').length > 0", timeout=30000)
+
+    # The 691-entry catalogue is grouped by ITP category, and a category stem is read as words rather than plumbing.
+    group = pane_id(page, 'bonded-molecule-select').locator(
+        'optgroup[label="Published Martini 3 lipids · phospholipids PC"]')
+    expect(group.locator('option')).to_have_count(2)
+    assert group.locator('option').first.get_attribute('value') == 'DOPC'
+    assert group.locator('option').nth(1).get_attribute('value') == 'POPC'
+    expect(pane_id(page, 'bonded-molecule-select').locator(
+        'optgroup[label="Published Martini 3 lipids · sterols"] option')).to_have_count(1)
+    # Selecting the reference id loads it through the existing molecule -> reference path.
+    pane_id(page, 'bonded-molecule-select').select_option('DOPC')
+    page.wait_for_function(
+        """() => Array.from(document.querySelectorAll(
+            '.bonded-column[data-side="A"] #bonded-parameterization-display option'))
+          .some(option => option.value === 'draft:reference:DOPC')""", timeout=30000)
+    pane_id(page, 'bonded-parameterization-display').select_option('draft:reference:DOPC')
+
+    rows = pane(page, 'A').locator('.bonded-interaction-table tbody tr')
+    rows.first.wait_for(timeout=30000)
+    expect(rows).to_have_count(1)
+    cells = rows.first.locator('td')
+    expect(cells.nth(0)).to_have_text('bonds')
+    expect(rows.first.locator('.bonded-bead-names')).to_have_text('B01 · B11')
+    expect(rows.first.locator('.bonded-bead-types')).to_have_text(f'{bead_type} · {bead_type}')
+    expect(cells.nth(1)).to_have_attribute('data-beads', 'B01 · B11')
+    expect(cells.nth(3).locator('input')).to_have_count(0)
+    expect(cells.nth(4)).to_have_text('martini-reference')
+    expect(pane_id(page, 'bonded-save-terms-inplace')).to_be_disabled()
+    expect(pane_id(page, 'bonded-save-terms-new')).to_be_disabled()
+
+    # The model's own geometry note is the pane's notice; the context route is never asked for this molecule.
+    expect(page.locator('.bonded-panel-message')).to_contain_text('The diagram is not drawn')
+    expect(pane(page, 'A').locator('.bonded-selection-status')).to_have_text(note)
+    assert not [url for url in context_reads if 'DOPC' in url], context_reads
+    assert errors == [], errors
+
+
+def test_the_field_help_circles_explain_the_save_rules_and_source(dashboard, live_page):
+    """Three per-pane info circles state what each save writes and where Source comes from.
+
+    The Source circle sits in the table's own header cell; its tip is fixed-positioned beside the table so the scroll
+    container cannot clip it. A click toggles once, closes another circle, and Escape or an outside click closes it;
+    the pane's own torsion control keeps its separate listener.
+    """
+    save_mapping(dashboard)
+    page, errors = live_page
+    page.goto(f'{live_page.base_url}/detergent-validation/bond-interactions')
+    pane(page, 'A').wait_for()
+    page.wait_for_function(
+        f"() => document.querySelectorAll('{PANE_A} #bonded-molecule-select option').length > 0", timeout=30000)
+    expect(pane(page, 'A')).to_have_attribute('aria-busy', 'false', timeout=30000)
+
+    for side, suffix in (('A', ''), ('B', '-B')):
+        expect(pane(page, side).locator('.field-help .info-btn')).to_have_count(3)
+        expect(page.locator(f'#bonded-source-info{suffix}')).to_have_count(1)
+        expect(pane(page, side).locator('button[aria-label="About Save in place"]')).to_have_count(1)
+        expect(pane(page, side).locator('button[aria-label="About Save as new"]')).to_have_count(1)
+
+    # The circle belongs to the Source column, which is the table's last header cell.
+    pane(page, 'A').locator('.bonded-interaction-table thead th').last.wait_for(timeout=30000)
+    source = pane_id(page, 'bonded-source-info')
+    source_tip = pane_id(page, 'bonded-source-tip')
+    assert source.evaluate(
+        "el => { const th = el.closest('th');"
+        " return !!th && th === th.parentElement.lastElementChild && th.textContent.includes('Source'); }")
+    source.click()
+    expect(source_tip).to_be_visible()
+    expect(source).to_have_attribute('aria-expanded', 'true')
+    assert 'ff_inter' in source_tip.inner_text() and 'hand edit' in source_tip.inner_text()
+    box = source_tip.bounding_box()
+    viewport = page.viewport_size
+    assert box and box['x'] >= 0 and box['y'] >= 0, box
+    assert box['x'] + box['width'] <= viewport['width'] + 1, (box, viewport)
+    # Fully visible, not clipped by the table's scroll container: a point in the middle of the tip is the tip.
+    assert page.evaluate(
+        "([x, y]) => !!document.elementFromPoint(x, y)?.closest('#bonded-source-tip')",
+        [box['x'] + box['width'] / 2, box['y'] + box['height'] / 2])
+
+    # One click opens one circle and closes the other, rather than toggling twice.
+    inplace = pane(page, 'A').locator('button[aria-label="About Save in place"]')
+    inplace_tip = pane_id(page, 'bonded-save-inplace-tip')
+    inplace.click()
+    expect(source_tip).to_be_hidden()
+    expect(source).to_have_attribute('aria-expanded', 'false')
+    expect(inplace_tip).to_be_visible()
+    expect(inplace).to_have_attribute('aria-expanded', 'true')
+    assert 'current' in inplace_tip.inner_text() and 'identity' in inplace_tip.inner_text()
+
+    save_new = pane(page, 'A').locator('button[aria-label="About Save as new"]')
+    save_new_tip = pane_id(page, 'bonded-save-new-tip')
+    save_new.click()
+    expect(inplace_tip).to_be_hidden()
+    expect(save_new_tip).to_be_visible()
+    expect(save_new_tip).to_contain_text('Clones the shown revision')
+
+    # Keep the pointer off the circle: hover is a separate reason the sheet shows a tip, and Escape closes the
+    # script's own open state.
+    page.mouse.move(0, 0)
+    page.keyboard.press('Escape')
+    expect(save_new_tip).to_be_hidden()
+    expect(save_new).to_have_attribute('aria-expanded', 'false')
+
+    source.click()
+    expect(source_tip).to_be_visible()
+    page.locator('#bonded-fit-title').click()
+    expect(source_tip).to_be_hidden()
     assert errors == [], errors
 
 

@@ -54,6 +54,16 @@ const STATE_KEY = 'bonded.state';
 const formatNumber = value => Number.isFinite(Number(value)) ? Number(value).toString() : '';
 const date = iso => (typeof iso === 'string' ? iso.slice(0, 10) : '');
 
+/** The optgroup a published reference belongs to, from its ITP stem: `…_phospholipids_PC_v2` reads
+ * `phospholipids PC`. The Martini prefix/version and the trailing edition are catalogue plumbing, not a category. */
+function referenceCategoryLabel(category) {
+  const stem = String(category || '').split('/').pop().replace(/\.itp$/i, '').trim();
+  if (!stem) return 'Published Martini 3 lipids (read-only)';
+  const words = stem.replace(/^martini[_-]v?\d+(?:\.\d+)*[_-]/i, '').replace(/[_-]v\d+$/i, '')
+    .replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim() || stem;
+  return `Published Martini 3 lipids · ${words}`;
+}
+
 /** A display option's value: a revision of a saved mapping, or a model that carries no revision. */
 function optionValue(file, revision) {
   return revision === null || revision === undefined ? `draft:${file}` : `revision:${file}:${revision}`;
@@ -149,6 +159,63 @@ export function setupBondedWorkspace(mappingData, {loadMapping}) {
 
   // --- the panes --------------------------------------------------------------------------------------------------
 
+  /** The button that owns a tip: inside its `.field-help` for the template's circles, or named by the detached Source
+   * tip, whose element sits beside the table so the scroll container cannot clip it. */
+  function helpButtonFor(tip) {
+    const inside = tip.closest('.field-help')?.querySelector('.info-btn');
+    if (inside) return inside;
+    const id = tip.dataset.buttonId;
+    return id ? host.querySelector('#' + CSS.escape(id)) : null;
+  }
+
+  /** Close every field-help tip in this panel, optionally sparing one that is about to open. */
+  function closeHelpTips(except = null) {
+    for (const tip of $$('.bonded-workspace .setting-tip', host)) {
+      if (tip === except) continue;
+      // Close even when another handler has already removed the class: the button's aria-expanded is ours to state.
+      tip.classList.remove('is-open');
+      const button = helpButtonFor(tip);
+      button?.setAttribute('aria-expanded', 'false');
+      // Focus keeps a tip visible through the sheet's :focus-within rule; closing must actually close it.
+      if (button && document.activeElement === button) button.blur();
+    }
+  }
+
+  /** Anchor the Source header's tip to its circle in viewport coordinates. It is `position: fixed` because the table is
+   * a scroll container: an absolutely positioned tip would be clipped at the table's edge. */
+  function anchorSourceTip(button, tip) {
+    if (!tip) return;
+    const rect = button.getBoundingClientRect();
+    const margin = 8;
+    const width = Math.min(30 * 16, window.innerWidth * 0.78);
+    tip.style.position = 'fixed';
+    tip.style.left = `${Math.round(Math.max(margin, Math.min(rect.right - width, window.innerWidth - width - margin)))}px`;
+    tip.style.right = 'auto';
+    tip.style.top = `${Math.round(rect.bottom + 6)}px`;
+  }
+
+  //: One listener for the panel's static field-help circles. The torsion explainer keeps its own control and listener
+  //: (bonded-parameterization.js), so a click on it is left alone rather than toggled twice; this handler owns only the
+  //: circles the template renders. Escape and an outside click close whatever is open.
+  host.addEventListener('click', event => {
+    const button = event.target.closest('.info-btn');
+    if (!button || !host.contains(button) || button.id === 'bonded-torsion-info') return;
+    const tip = button.closest('.field-help')?.querySelector('.setting-tip')
+      || (button.getAttribute('aria-controls')
+        ? host.querySelector('#' + CSS.escape(button.getAttribute('aria-controls'))) : null);
+    if (!tip) return;
+    event.stopPropagation();
+    const open = !tip.classList.contains('is-open');
+    closeHelpTips(tip);
+    if (open) anchorSourceTip(button, tip);
+    tip.classList.toggle('is-open', open);
+    button.setAttribute('aria-expanded', String(open));
+  });
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') closeHelpTips(); });
+  document.addEventListener('click', event => {
+    if (!event.target.closest?.('.bonded-workspace .field-help')) closeHelpTips();
+  });
+
   function createPane(root, side) {
     const suffix = side === 'A' ? '' : `-${side}`;
     const id = name => root.querySelector('#' + name + suffix);
@@ -160,6 +227,22 @@ export function setupBondedWorkspace(mappingData, {loadMapping}) {
     const paneBridge = side === 'A' ? bridgeSelect : null;
     const deleteButton = id('bonded-delete-parameterization');
     const tableHost = $('.bonded-interaction-table', root);
+    const sourceTip = document.createElement('span');
+    sourceTip.className = 'setting-tip';
+    sourceTip.id = `bonded-source-tip${suffix}`;
+    sourceTip.setAttribute('role', 'tooltip');
+    sourceTip.dataset.buttonId = `bonded-source-info${suffix}`;
+    sourceTip.innerHTML = '<b>Where Source values come from</b><br>Source is the store\'s own reading of each term: '
+      + 'the engine that fitted it (<b>ff_inter</b> or <b>bartender</b>), the mapping for a ring constraint or a '
+      + 'virtual site, a <b>hand edit</b> saved through this table, or geometry where the automatic draft had no '
+      + 'reference. A published Martini 3 reference reads <b>martini-reference</b>: the upstream ITP transcribed, '
+      + 'not a fit.';
+    // A sibling of the scroll container, not a descendant: its fixed positioning keeps it clear of the table edge.
+    // The field-help wrapper keeps a click inside the tip from counting as an outside click that closes it.
+    const sourceTipHelp = document.createElement('span');
+    sourceTipHelp.className = 'field-help bonded-source-tip-help';
+    sourceTipHelp.append(sourceTip);
+    tableHost.after(sourceTipHelp);
     const selectionStatus = $('.bonded-selection-status', root);
     const saveInPlace = id('bonded-save-terms-inplace');
     const saveNew = id('bonded-save-terms-new');
@@ -393,6 +476,17 @@ export function setupBondedWorkspace(mappingData, {loadMapping}) {
     /** A revision's bead names, as the scene's: `B01` is the first bead of the mapping, virtual sites included. */
     function revisionAliases(mapping) {
       return new Map((mapping?.beads || []).map((bead, index) => [`B${String(index + 1).padStart(2, '0')}`, bead.name]));
+    }
+
+    /** A term's bead names to their Martini 3 types: by export name (`B01`) and by the mapping's own bead name. */
+    function beadTypeMap(mapping) {
+      const types = new Map();
+      (mapping?.beads || []).forEach((bead, index) => {
+        if (!bead || !bead.type) return;
+        types.set(`B${String(index + 1).padStart(2, '0')}`, String(bead.type));
+        if (bead.name) types.set(String(bead.name), String(bead.type));
+      });
+      return types;
     }
 
     /** A published reference's own ITP, read the way a revision's is, and never an input: a run consumes it. */
@@ -707,6 +801,24 @@ export function setupBondedWorkspace(mappingData, {loadMapping}) {
       }
     }
 
+    /** The Source column's own info circle: in the header, which is where a reader looks for the column's meaning.
+     * Its tip is fixed-positioned from the script (see `anchorSourceTip`) so the table's scroll container cannot clip it. */
+    function sourceHelp() {
+      const help = document.createElement('span');
+      help.className = 'field-help bonded-source-help';
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'info-btn';
+      button.id = `bonded-source-info${suffix}`;
+      button.setAttribute('aria-expanded', 'false');
+      button.setAttribute('aria-controls', `bonded-source-tip${suffix}`);
+      button.setAttribute('aria-label', 'About the Source column');
+      // The glyph is drawn by the sheet, so the header cell's own text stays exactly its column name; the tip lives
+      // beside the table because the scroll container would clip it.
+      help.append(button);
+      return help;
+    }
+
     function renderTable() {
       tableHost.replaceChildren();
       if (!terms.length) {
@@ -714,9 +826,22 @@ export function setupBondedWorkspace(mappingData, {loadMapping}) {
         return;
       }
       const table = document.createElement('table');
-      table.innerHTML = '<caption>Kind names the GROMACS topology section; function is its potential form; source is where the term came from. Editable parameters are inputs; a virtual site\'s parents are readings, and the function form is never a draft. A Fast-Forward torsion is one line per harmonic, so each such row is one line.</caption>'
-        + '<thead><tr><th>Kind</th><th>Beads</th><th>Function</th><th>Parameters</th><th>Source</th></tr></thead>';
+      const caption = document.createElement('caption');
+      caption.textContent = 'Kind names the GROMACS topology section; function is its potential form; source is where '
+        + 'the term came from. Editable parameters are inputs; a virtual site\'s parents are readings, and the function '
+        + 'form is never a draft. A Fast-Forward torsion is one line per harmonic, so each such row is one line.';
+      const head = document.createElement('thead');
+      const headRow = document.createElement('tr');
+      for (const label of ['Kind', 'Beads', 'Function', 'Parameters', 'Source']) {
+        const th = document.createElement('th');
+        th.textContent = label;
+        if (label === 'Source') th.append(sourceHelp());
+        headRow.append(th);
+      }
+      head.append(headRow);
+      table.append(caption, head);
       const body = document.createElement('tbody');
+      const beadTypes = beadTypeMap(selectedMapping || {});
       for (const term of terms) {
         const row = document.createElement('tr');
         row.dataset.id = term.id;
@@ -725,7 +850,22 @@ export function setupBondedWorkspace(mappingData, {loadMapping}) {
         const kindCell = document.createElement('td');
         kindCell.textContent = term.kind;
         const beadsCell = document.createElement('td');
-        beadsCell.textContent = term.beads.join(' · ');
+        const beadNames = term.beads.join(' · ');
+        beadsCell.dataset.beads = beadNames;
+        const beadNamesLine = document.createElement('span');
+        beadNamesLine.className = 'bonded-bead-names';
+        beadNamesLine.textContent = beadNames;
+        beadsCell.append(beadNamesLine);
+        // The second line is the bead types in the same order, from the mapping's own beads: a term names its beads
+        // by export name (B01..), and the type is what the ITP writes beside that bead. Read-only when no type is known.
+        const types = term.beads.map(name => beadTypes.get(String(name)) || '');
+        if (types.some(Boolean)) {
+          beadsCell.dataset.beadTypes = types.map(type => type || '—').join(' · ');
+          const beadTypesLine = document.createElement('span');
+          beadTypesLine.className = 'bonded-bead-types';
+          beadTypesLine.textContent = beadsCell.dataset.beadTypes;
+          beadsCell.append(beadTypesLine);
+        }
         const functionCell = document.createElement('td');
         functionCell.textContent = functionSentence(term);
         row.append(kindCell, beadsCell, functionCell);
@@ -857,16 +997,53 @@ export function setupBondedWorkspace(mappingData, {loadMapping}) {
       syncSurface();
     }
 
-    /** The molecule select: every all-atom molecule the catalogue offers, plus CG compositions as one last group. */
+    /** The molecule select: every all-atom molecule the catalogue offers, CG compositions, then published lipids. */
     async function fillMolecules() {
       // Compositions are CG models, not molecules, so they are not in `/api/molecules`: offered only where the
       // catalogue holds one, and last, because they are a different kind of thing rather than another molecule.
       const offered = (mappingData.candidates || []).some(candidate => String(candidate.file || '').startsWith('composition:'));
       const named = (mappingData.candidates || []).find(candidate => candidate.molecule_id);
+      const previous = moleculeSelect.value;
       await fillMoleculeOptions(moleculeSelect, {
         extra: offered ? [new Option('CG compositions', COMPOSITIONS)] : [],
         preferred: named?.molecule_id,
       });
+      const hadMolecules = moleculeSelect.options.length > 0;
+      // The published lipids are their own catalogue, not packaged molecules: a listing route that has not landed yet
+      // answers 404, and the pane keeps the molecules it already has rather than failing its mount.
+      let listed = [];
+      try {
+        const answer = await cachedApi('/api/mappings/references', {maxAge: CATALOGUE_MAX_AGE});
+        listed = Array.isArray(answer?.references) ? answer.references.filter(item => item && item.id) : [];
+      } catch (error) { listed = []; }
+      const taken = new Set([...moleculeSelect.options].map(option => option.value));
+      const groups = new Map();
+      const offeredIds = new Set();
+      let firstFresh = '';
+      for (const item of listed) {
+        const value = String(item.id);
+        if (taken.has(value) || offeredIds.has(value)) continue;
+        offeredIds.add(value);
+        firstFresh ||= value;
+        const label = referenceCategoryLabel(item.category);
+        if (!groups.has(label)) groups.set(label, []);
+        groups.get(label).push(new Option(item.name || value, value));
+      }
+      // One optgroup per published ITP category, in name order: the listing is large, and a category heading is what
+      // makes a lipid findable without a second filter control.
+      for (const [label, options] of [...groups].sort(([first], [second]) => first.localeCompare(second))) {
+        const group = document.createElement('optgroup');
+        group.label = label;
+        group.append(...options);
+        moleculeSelect.append(group);
+      }
+      // A refill keeps the reader's choice; a workspace with no AA molecule at all starts on the first published one,
+      // so the pane still has a model to read instead of an empty sentence.
+      if (previous && [...moleculeSelect.options].some(option => option.value === previous)) {
+        moleculeSelect.value = previous;
+      } else if (!hadMolecules && firstFresh) {
+        moleculeSelect.value = firstFresh;
+      }
     }
 
     /** Each saved mapping's parameterization record: the selector names every revision, not only the shown mapping's. */
@@ -1041,12 +1218,17 @@ export function setupBondedWorkspace(mappingData, {loadMapping}) {
           return;
         }
         // Before anything is drawn from it: every geometry below is measured against this molecule's atoms. A geometry
-        // that cannot be read is stated, not replaced by the packaged molecule's.
-        try {
-          structure = await resolveStructure(loaded);
-        } catch (error) {
-          structure = null;
-          geometryNotice = error.message;
+        // that cannot be read is stated, not replaced by the packaged molecule's. A published reference states its own
+        // `structure_note` -- a read-only transcription has no AA coordinates to attach -- so it is not sent to the
+        // context route at all.
+        geometryNotice = loaded.structure_note ? String(loaded.structure_note) : '';
+        structure = null;
+        if (!geometryNotice) {
+          try {
+            structure = await resolveStructure(loaded);
+          } catch (error) {
+            geometryNotice = error.message;
+          }
         }
         if (token !== generation) return;
         // The pane's record, the delete button and the status are read from the mapping's own parameterization; the
