@@ -1,4 +1,4 @@
-"""CG Bond Interactions as the place a parameterization is produced: the model card, the fit job, the result,
+"""CG Bond interactions as the place a parameterization is produced: the model card, the fit job, the result,
 and the editable `source`/parameter table.
 
 The six routes this panel drives are landing in `web/routes/**` in a parallel slice, so all six are stubbed here
@@ -269,7 +269,7 @@ def choose_revision(page, file, revision):
 
 
 def open_panel(page, live_page, file):
-    """The CG Bond Interactions panel, on the mapping the test means.
+    """The CG Bond interactions panel, on the mapping the test means.
 
     The catalogue offers several candidates and which one comes first is the catalogue's order rather than this file's
     subject, so the mapping is chosen the way a reader would choose it -- its own molecule first, because the molecule

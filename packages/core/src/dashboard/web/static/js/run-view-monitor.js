@@ -13,7 +13,8 @@
 // twice.
 
 import { $, api, artifactText as artifactFile } from './shared.js';
-import { BEAD_FAMILY_PARAMETERS, BEAD_RADIUS_PARAMETERS, applyBeadRadii, renderBeadLegend, sizeClassOf } from './ngl-beads.js';
+import { BEAD_FAMILY_COLOURS, BEAD_FAMILY_ORDER, BEAD_FAMILY_PARAMETERS, BEAD_RADIUS_PARAMETERS, applyBeadRadii,
+         renderBeadLegend, sizeClassOf } from './ngl-beads.js';
 import { conectCount, dropBonds, inStage, isCoarseGrained, loadParameters, structureExtension,
          structureRank } from './run-view-structure.js';
 import { createTrajectory, trajectoryMarkup } from './run-view-trajectory.js';
@@ -25,6 +26,31 @@ import { ensureNgl } from './ngl-loader.js';
 const PAGE_LIMIT = 100;
 //: D18 -- the scale this panel draws its beads at, on top of `ngl-beads.js`'s table, for reading only.
 const BEAD_SCALE = 0.3;
+//: The residue names the structure writer gives a run's protein and detergent beads (`analysis/runs/structures.py`'s
+//: `PROTEIN_RESIDUE` / `DETERGENT_RESIDUE`). A file carrying both is drawn as two layers: the protein solid, so it is
+//: the dark subject, and the detergent behind it at partial alpha, so a micelle reads as context around the protein
+//: rather than as a second equal subject. A file with only one of the two is drawn in one layer, unchanged.
+const PROTEIN_RESIDUE = 'PRO';
+const DETERGENT_RESIDUE = 'DET';
+const DETERGENT_OPACITY = 0.35;
+//: The protein bead martinize2 names for a residue's backbone: the fold's outline. It is drawn in its own dark grey
+//: rather than its type's family colour, because a protein coloured by four polarity families is a pile of beads
+//: while a grey backbone draws the chain a reader is following.
+const BACKBONE_ATOM = 'BB';
+const BACKBONE_COLOUR = '#4d4d4d';
+//: How much smaller a backbone bead is drawn than a regular bead of the same size class: a fold's outline reads
+//: better as a thin chain through the side chains than as beads as large as the groups around them. It multiplies
+//: the radius `applyBeadRadii` gave every bead, so the model's own class is still the base and this is only the view.
+const BACKBONE_BEAD_SCALE = 0.7;
+//: The backbone beads' alpha. NGL's opacity is a representation's uniform, not an atom's field, so the backbone is
+//: its own sphere layer; the protein's bonds are drawn by a third layer that covers both, which is what keeps the
+//: backbone-to-side-chain bonds.
+const BACKBONE_OPACITY = 0.9;
+//: The one custom colour scheme this panel registers: a protein bead's own family colour, or the backbone grey for
+//: the `BB` beads. One scheme and one representation keeps every protein bond -- a representation's selection is
+//: also the set its bonds are drawn within, so two selections (`BB` and not-`BB`) left the backbone-to-side-chain
+//: bonds undrawn. Registered once, after NGL loads; the id is a user scheme of the registry.
+let proteinColourScheme = null;
 //: This monitor reads files a reader opened, so a refused one is an error for the caller and not an absent entry.
 const artifactText = (jobId, path) => artifactFile(jobId, path, {strict: true});
 
@@ -45,14 +71,28 @@ export function createMonitor({root, side, runs, onPick}) {
   const viewer = $(id('run-view-viewer'));
   const readoutHost = $(id('run-view-readout'));
   const legend = $(id('run-view-legend'));
+  const stageControls = $(id('run-view-stage-controls'));
+  const hideSideChainsBox = $(id('run-view-hide-side-chains'));
 
   let selected = null;               // the run this monitor holds
   let structures = [];
   let sizeClasses = null;
+  //: A reader's choice to draw only a protein's backbone, and the component it applies to: the toggle redraws the
+  //: component already on the stage rather than reloading it.
+  let hideSideChains = false;
+  let shownComponent = null;
+  let shownCoarse = false;
 
   // NGL measures itself when its host changes size. The second monitor's host goes to zero while collapsed and
   // returns on Expand; the observer makes the renderer follow that, without a page reload.
   new ResizeObserver(() => { viewer.runViewStage?.handleResize(); }).observe(viewer);
+
+  hideSideChainsBox.addEventListener('change', () => {
+    hideSideChains = hideSideChainsBox.checked;
+    if (!shownComponent || !shownCoarse) return;
+    shownComponent.removeAllRepresentations();
+    decorate(shownComponent, shownCoarse);
+  });
 
   // The counts in the two summaries are read off the panels themselves rather than tracked separately, so a
   // collapsed panel still says how much is behind it and no second bookkeeping can disagree with the first.
@@ -103,6 +143,10 @@ function monitorMarkup(side) {
     <div class="card run-view-stage">
       <div id="run-view-viewer-${side}" class="run-view-viewer" role="img"
            aria-label="Structure from the run this monitor holds"></div>
+      <div id="run-view-stage-controls-${side}" class="run-view-stage-controls" hidden>
+        <label class="hint"><input type="checkbox" id="run-view-hide-side-chains-${side}">
+          Hide side chains</label>
+      </div>
       <div id="run-view-legend-${side}" class="bead-legend" data-bead-legend hidden
            aria-label="Bead colour by Martini 3 polarity family"></div>
       <div id="run-view-readout-${side}" class="run-view-readout"></div>
@@ -419,6 +463,60 @@ function chooser(root, side, runs, onPick) {
     return viewer.runViewStage;
   }
 
+  // The custom scheme's atom colour: a hex number from the shared family table for a side chain, the backbone grey
+  // for a `BB` bead. It reads the family from the b-factor code the file carries, the same column
+  // `BEAD_FAMILY_PARAMETERS` reads, so the picture and the legend are still one table.
+  function proteinColour() {
+    if (proteinColourScheme === null) {
+      proteinColourScheme = window.NGL.ColormakerRegistry.addScheme(function () {
+        this.atomColor = atom => {
+          if (String(atom.atomname || '').trim().toUpperCase() === BACKBONE_ATOM) {
+            return parseInt(BACKBONE_COLOUR.slice(1), 16);
+          }
+          const family = BEAD_FAMILY_ORDER[Math.round(Number(atom.bfactor) || 0)] || 'unstated';
+          return parseInt(BEAD_FAMILY_COLOURS[family].slice(1), 16);
+        };
+      });
+    }
+    return proteinColourScheme;
+  }
+
+  // The backbone beads' drawn radius, on top of the model's own class: the one knob that makes the chain read as a
+  // line rather than as a second set of side-chain-sized beads.
+  function shrinkBackboneBeads(structure) {
+    if (!structure || !structure.atomStore.radius) return;
+    structure.eachAtom(atom => {
+      if (String(atom.resname || '').trim().toUpperCase() === PROTEIN_RESIDUE
+          && String(atom.atomname || '').trim().toUpperCase() === BACKBONE_ATOM) {
+        structure.atomStore.radius[atom.index] *= BACKBONE_BEAD_SCALE;
+      }
+    });
+  }
+
+  // What one loaded structure carries. A file with both residues the writer gives a run's two molecules, and no
+  // third residue, is the two-layer picture: the protein as subject and the detergent as context. Anything else --
+  // one molecule alone, or a file the route refused so the artifact's own residue names are drawn -- keeps one layer,
+  // because a selection split it does not cover would drop beads from the picture.
+  function hasBackbone(structure) {
+    if (!structure) return false;
+    let found = false;
+    structure.eachAtom(atom => {
+      if (String(atom.resname || '').trim().toUpperCase() === PROTEIN_RESIDUE
+          && String(atom.atomname || '').trim().toUpperCase() === BACKBONE_ATOM) found = true;
+    });
+    return found;
+  }
+
+  function beadLayers(structure) {
+    const layers = {split: false, backbone: hasBackbone(structure)};
+    if (!structure) return layers;
+    const names = new Set();
+    structure.eachAtom(atom => names.add(String(atom.resname || '').trim().toUpperCase()));
+    layers.split = names.has(PROTEIN_RESIDUE) && names.has(DETERGENT_RESIDUE)
+      && [...names].every(residue => residue === PROTEIN_RESIDUE || residue === DETERGENT_RESIDUE);
+    return layers;
+  }
+
   // How a file of this run is drawn. One function because two things are drawn through it -- the structure file and a
   // trajectory series -- and a bead drawn at two different radii in one monitor would say the model changed size.
   function decorate(component, coarse) {
@@ -432,13 +530,57 @@ function chooser(root, side, runs, onPick) {
         const named = sizeClasses && sizeClasses[String(atom.atomname || '').trim().toUpperCase()];
         return named || sizeClassOf(atom);
       }});
+      // The backbone is the fold's outline, so it is drawn thinner than the side chains around it. `applyBeadRadii`
+      // resets every radius from the model on each draw, so this multiplies that base rather than compounding.
+      shrinkBackboneBeads(component.structure);
       // The colour is the bead's own type family, from the code the structure writer puts in the b-factor column
       // of the file this panel serves (`ngl-beads.js` is the one table); a file that carries none draws every
       // bead as family-not-stated rather than as the first family.
-      component.addRepresentation('ball+stick', {...BEAD_RADIUS_PARAMETERS, ...BEAD_FAMILY_PARAMETERS});
+      const parameters = {...BEAD_RADIUS_PARAMETERS, ...BEAD_FAMILY_PARAMETERS};
+      const layers = beadLayers(component.structure);
+      // The toggle exists for a picture that has a backbone to fall back to; a molecule-only run hides it.
+      if (stageControls) stageControls.hidden = !(layers.split && layers.backbone);
+      if (layers.split) {
+        // The protein is the subject and the detergent is context: the same family palette, the protein solid and
+        // the micelle at `DETERGENT_OPACITY`. The backbone's own grey sits on top of the family key as a sixth
+        // legend entry, so the fold is the dark line a reader follows and every other bead keeps its family.
+        if (layers.backbone) {
+          // NGL has one opacity per representation, so the backbone beads are their own sphere layer at
+          // `BACKBONE_OPACITY`; the side chains are a second sphere layer, and one cylinder-only layer over the
+          // whole protein draws the bonds -- including every backbone-to-side-chain bond, which a selection that
+          // leaves those atoms out would silently drop. Hiding side chains leaves the backbone spheres and its own
+          // bonds.
+          const backbone = `${PROTEIN_RESIDUE} and .${BACKBONE_ATOM}`;
+          component.addRepresentation('spacefill', {sele: backbone, radiusType: 'explicit', radiusScale: 1,
+                                                    colorScheme: proteinColour(), opacity: BACKBONE_OPACITY});
+          if (hideSideChains) {
+            component.addRepresentation('ball+stick', {...BEAD_RADIUS_PARAMETERS, sele: backbone,
+                                                       cylinderOnly: true, colorScheme: proteinColour()});
+          } else {
+            component.addRepresentation('spacefill', {sele: `${PROTEIN_RESIDUE} and not .${BACKBONE_ATOM}`,
+                                                      radiusType: 'explicit', radiusScale: 1,
+                                                      colorScheme: proteinColour()});
+            component.addRepresentation('ball+stick', {...BEAD_RADIUS_PARAMETERS, sele: PROTEIN_RESIDUE,
+                                                       cylinderOnly: true, colorScheme: proteinColour()});
+          }
+        } else {
+          component.addRepresentation('ball+stick', {...parameters, sele: PROTEIN_RESIDUE});
+        }
+        component.addRepresentation('ball+stick', {...parameters, sele: DETERGENT_RESIDUE,
+                                                   opacity: DETERGENT_OPACITY});
+        if (legend) {
+          renderBeadLegend(legend, layers.backbone
+            ? [{family: 'backbone', label: 'protein backbone (BB)', colour: BACKBONE_COLOUR}]
+            : []);
+        }
+      } else {
+        component.addRepresentation('ball+stick', parameters);
+      }
     } else {
       component.addRepresentation('ball+stick', {radiusScale: 0.55, aspectRatio: 2});
     }
+    shownComponent = component;
+    shownCoarse = coarse;
   }
 
   async function draw(job, path) {
@@ -447,6 +589,10 @@ function chooser(root, side, runs, onPick) {
     // component. That happens before the first await: NGL is fetched on demand now, so a Play pressed while this
     // structure is still loading would otherwise be invalidated by a detach that the file fetch only delays.
     trajectory.detach();
+    // The component the toggle would redraw is being replaced: a click during the load must find nothing rather than
+    // a disposed representation set.
+    shownComponent = null;
+    shownCoarse = false;
     what.textContent = `Loading ${path}…`;
     const coarse = isCoarseGrained(path, job.run_type);
     // The legend is the key to a bead picture, so it appears with one: the family colours are what a coarse-grained
@@ -511,7 +657,9 @@ function chooser(root, side, runs, onPick) {
       ['bead radii', coarse
         ? (sizeClasses
             ? `the run's own stages/2_mapping/model.json size classes, drawn at ${BEAD_SCALE}x`
-            : 'uniform — no readable size class')
+            : `each bead's own size class from the file's element column, drawn at ${BEAD_SCALE}x`)
+          + (hasBackbone(structure)
+             ? `; backbone ${BACKBONE_BEAD_SCALE}x smaller, ${BACKBONE_OPACITY} alpha` : '')
         : 'not applicable (all-atom)'],
     ]);
   }

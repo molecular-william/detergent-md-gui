@@ -1,0 +1,588 @@
+/* The bench sheet: the dashboard's type, colour and shell.
+ *
+ * Loaded last, after theme.css, so it can state one palette for both themes without restating every feature sheet.
+ * It is deliberately a foundation: it changes the voice, the measure and the controls, and leaves the panels' own
+ * markup and behaviour alone. The panel layouts follow in their own slices.
+ *
+ * Fonts: Zilla Slab (display) and Archivo (UI), SIL Open Font License, vendored under static/fonts/.
+ */
+
+@font-face{font-family:"Zilla Slab";font-style:normal;font-weight:400;font-display:swap;src:url("fonts/zilla-400.woff2") format("woff2")}
+@font-face{font-family:"Zilla Slab";font-style:normal;font-weight:500;font-display:swap;src:url("fonts/zilla-500.woff2") format("woff2")}
+@font-face{font-family:"Zilla Slab";font-style:normal;font-weight:600;font-display:swap;src:url("fonts/zilla-600.woff2") format("woff2")}
+@font-face{font-family:"Archivo";font-style:normal;font-weight:400 700;font-stretch:75% 125%;font-display:swap;src:url("fonts/archivo-var.woff2") format("woff2")}
+
+:root{
+  color-scheme:light;
+  --bench:#e9ebe4;
+  --sheet:#f7f8f3;
+  --ink:#1b241e;
+  --muted:#59645b;
+  --rule:#c9cfc5;
+  --rule-strong:#9ba69c;
+  --live:#1e5ca8;
+  --done:#2d6647;
+  --stop:#9e2b33;
+  --hold:#8a6415;
+  --queue:#6e786f;
+  --btn-bg:#1b241e;
+  --btn-ink:#f7f8f3;
+  --cell:#ffffff;
+  --surface-2:#f1f2ec;
+  --surface-3:#e8eae2;
+  --accent-ink:var(--live);
+
+  /* The app's existing vocabulary, mapped onto the sheet. */
+  --bg:var(--bench);
+  --surface:var(--sheet);
+  --card:var(--sheet);
+  --line:var(--rule);
+  --accent:var(--live);
+  --danger:var(--stop);
+  --shadow:0 10px 28px rgba(24,34,26,.14);
+}
+[data-theme="dark"]{
+  color-scheme:dark;
+  --bench:#121711;
+  --sheet:#171d16;
+  --ink:#e3e8df;
+  --muted:#a0aa9f;
+  --rule:#2b332b;
+  --rule-strong:#4a544b;
+  --live:#8fb8f0;
+  --done:#86c29a;
+  --stop:#f09aa0;
+  --hold:#d8b66a;
+  --queue:#98a297;
+  --btn-bg:#e3e8df;
+  --btn-ink:#121711;
+  --cell:#1b241e;
+  --surface-2:#1d251e;
+  --surface-3:#243029;
+  --accent-ink:var(--live);
+  --bg:var(--bench);
+  --surface:var(--sheet);
+  --card:var(--sheet);
+  --line:var(--rule);
+  --accent:var(--live);
+  --danger:var(--stop);
+  --shadow:0 12px 30px rgba(0,0,0,.45);
+}
+
+/* ---------- type ---------- */
+html{-webkit-text-size-adjust:100%}
+body{
+  margin:0;background:var(--bench);color:var(--ink);
+  font:400 15px/1.5 "Archivo",system-ui,sans-serif;
+  font-variant-numeric:tabular-nums;
+  -webkit-font-smoothing:antialiased;
+}
+h1,h2,h3,h4{color:var(--ink);letter-spacing:0}
+h1{font:600 23px/1.05 "Zilla Slab",Georgia,serif;letter-spacing:-.01em;margin:0}
+h2{font:600 26px/1.2 "Zilla Slab",Georgia,serif;letter-spacing:-.005em;margin:0 0 6px}
+h3{font:600 17px/1.35 "Archivo",sans-serif;margin:0 0 8px}
+h4{font:600 13px/1.4 "Archivo",sans-serif;margin:0 0 6px}
+p{margin:0 0 10px}
+a{color:var(--ink);text-decoration:underline;text-underline-offset:3px}
+a:hover{color:var(--live)}
+code,kbd,samp{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.92em}
+pre{
+  background:var(--surface);color:var(--ink);border:1px solid var(--rule);border-radius:4px;
+  font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;padding:12px;overflow:auto;max-height:280px;
+  white-space:pre-wrap;overflow-wrap:anywhere;
+}
+:focus-visible{outline:2px solid var(--live);outline-offset:2px;border-radius:2px}
+::selection{background:var(--live);color:var(--btn-ink)}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
+.eyebrow{display:none}
+.hint{color:var(--muted);font-size:12.5px;line-height:1.5;overflow-wrap:anywhere}
+.hint code{font-size:.9em}
+
+/* ---------- shell ---------- */
+header{
+  max-width:1680px;margin:0 auto;padding:18px 32px 16px;
+  display:flex;align-items:center;justify-content:space-between;gap:18px;
+}
+header>div:first-child{display:flex;align-items:baseline;gap:16px;min-width:0}
+header>div:first-child>p{display:none}
+header>div:first-child::after{
+  content:"local workspace";font:400 12px/1.2 "Archivo",sans-serif;color:var(--muted);
+  padding-left:16px;border-left:1px solid var(--rule-strong);white-space:nowrap;
+}
+header h1{font:600 23px/1 "Zilla Slab",Georgia,serif;letter-spacing:-.01em;margin:0;white-space:nowrap}
+.header-actions{display:flex;align-items:center;gap:16px;font-size:12.5px;color:var(--muted)}
+#connection{font-size:12px;color:var(--muted)}
+#connection::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--done);margin-right:7px;vertical-align:1px}
+#modules-button{background:transparent;color:var(--muted);border:1px solid transparent;padding:6px 8px;font-size:12.5px;font-weight:500}
+#modules-button:hover{color:var(--ink);border-color:var(--rule)}
+#theme-toggle{background:transparent;color:var(--muted);border:1px solid transparent;padding:6px 8px;font-size:12.5px;font-weight:500}
+#theme-toggle:hover{color:var(--ink);border-color:var(--rule)}
+#theme-toggle .theme-glyph{margin-right:4px}
+
+main{
+  max-width:1680px;margin:0 auto;padding:0 32px 72px;
+  display:grid;grid-template-columns:max-content minmax(0,1fr);
+  column-gap:24px;row-gap:10px;align-items:start;
+}
+main>.section-tabs{grid-column:1;grid-row:1}
+main>.subtabs{grid-column:2;grid-row:1;align-self:center}
+main>.app-shell{grid-column:1 / -1;grid-row:2}
+main>script{display:none}
+
+/* Level 1: a compact segmented switch, not two half-page blocks. */
+nav.section-tabs[role=tablist]{
+  display:flex;flex-direction:row;flex-wrap:nowrap;gap:0;align-items:stretch;
+  width:max-content;max-width:100%;margin:0;padding:0;
+  border:1px solid var(--rule-strong);border-radius:7px;overflow:hidden;
+}
+nav.section-tabs[role=tablist] .section-tab{
+  flex:0 0 auto;min-width:0;text-align:left;text-decoration:none;color:var(--muted);
+  background:transparent;border:0;border-radius:0;padding:8px 13px;font-size:12.5px;font-weight:500;line-height:1.25;
+  white-space:nowrap;
+}
+nav.section-tabs[role=tablist] .section-tab + .section-tab{border-left:1px solid var(--rule)}
+nav.section-tabs[role=tablist] .section-tab:hover{background:var(--surface);color:var(--ink)}
+nav.section-tabs[role=tablist] .section-tab[aria-selected="true"]{
+  background:var(--surface);color:var(--ink);font-weight:600;box-shadow:inset 0 -2px 0 var(--ink);
+}
+nav.section-tabs[role=tablist] .section-tab .sub{display:none}
+
+/* Level 2: text tabs with an ink rule. */
+nav.subtabs[role=tablist]{
+  position:relative;display:flex;flex-direction:row;flex-wrap:wrap;gap:0 2px;align-items:center;
+  background:transparent;border:0;border-radius:0;padding:0;margin:0;justify-self:start;
+}
+nav.subtabs[role=tablist] .subtab{
+  display:inline-flex;align-items:center;gap:0;width:auto;text-align:left;border:0;border-bottom:2px solid transparent;
+  padding:8px 10px;border-radius:0;text-decoration:none;color:var(--muted);font-size:13px;font-weight:500;white-space:nowrap;
+}
+nav.subtabs[role=tablist] .subtab:hover{background:transparent;color:var(--ink);border-bottom-color:var(--rule-strong)}
+nav.subtabs[role=tablist] .subtab[aria-selected="true"]{
+  background:transparent;color:var(--ink);font-weight:600;box-shadow:none;border-bottom-color:var(--ink);
+}
+nav.subtabs[role=tablist] .subtab .tab-glyph{display:none}
+.app-content{padding-top:24px}
+
+/* ---------- page and cards ---------- */
+.section-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:24px;margin:0 0 22px}
+.section-heading h2{font:600 46px/1.02 "Zilla Slab",Georgia,serif;letter-spacing:-.015em;margin:0}
+.section-heading p{max-width:62ch;margin:10px 0 0;color:var(--muted);font-size:15px;line-height:1.5}
+.card{
+  background:var(--surface);border:1px solid var(--line);border-radius:4px;box-shadow:none;
+  padding:22px 24px;margin:16px 0;
+}
+.card .card{border:0;background:transparent;padding:0;margin:0;border-radius:0}
+.card h2{font-size:26px}
+.card h3{font-size:17px}
+.card>p:last-child{margin-bottom:0}
+.section-heading + .card{margin-top:0}
+.panel{min-width:0}
+.metrics{gap:18px}
+.toolbar{gap:10px}
+.toolbar label{font-size:12.5px}
+
+/* ---------- controls ---------- */
+button,a.button{
+  font:600 13.5px/1.2 "Archivo",sans-serif;border:1px solid var(--btn-bg);border-radius:6px;
+  padding:9px 14px;background:var(--btn-bg);color:var(--btn-ink);cursor:pointer;text-decoration:none;
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;
+}
+button:hover,a.button:hover{filter:none;background:var(--live);border-color:var(--live);color:#fff}
+[data-theme="dark"] button:hover,[data-theme="dark"] a.button:hover{color:#121711}
+button.secondary,a.secondary,.button.secondary{
+  background:transparent;color:var(--ink);border-color:var(--rule-strong);font-weight:600;
+}
+button.secondary:hover,a.secondary:hover{background:var(--surface);color:var(--ink);border-color:var(--ink)}
+button.danger,a.danger,.button.danger{
+  background:transparent;color:var(--stop);border-color:transparent;font-weight:600;
+}
+button.danger:hover,a.danger:hover{border-color:var(--stop);background:transparent;color:var(--stop)}
+button:disabled,a.button:disabled{opacity:.45;cursor:not-allowed;filter:none}
+button.linkish,.linkish{
+  padding:0;border:0;background:none;color:var(--ink);text-decoration:underline;text-underline-offset:3px;
+  font-size:12.5px;font-weight:500;cursor:pointer;
+}
+button.linkish:hover,.linkish:hover{color:var(--live)}
+a.section-tab,a.subtab,a.button{text-decoration:none}
+
+label{font-size:12.5px;font-weight:600;color:var(--ink)}
+input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),select,textarea{
+  font:400 13.5px/1.4 "Archivo",sans-serif;color:var(--ink);background:var(--surface);
+  border:1px solid var(--rule-strong);border-radius:6px;padding:8px 10px;max-width:100%;
+}
+input[type=checkbox],input[type=radio]{accent-color:var(--ink)}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--live);outline-offset:1px;border-color:var(--rule-strong)}
+input::placeholder,textarea::placeholder{color:var(--muted)}
+input[type=range]{accent-color:var(--ink)}
+select{appearance:auto}
+.settings-grid,.form-grid{gap:16px}
+.setting-control input{min-width:0}
+
+/* ---------- tables ---------- */
+table{font-size:13px}
+th{
+  font-size:12px;font-weight:600;letter-spacing:0;text-transform:none;color:var(--muted);
+  border-bottom:1px solid var(--rule-strong);text-align:left;
+}
+td{border-bottom:1px solid var(--rule);text-align:left}
+caption{text-align:left;color:var(--muted);font-size:12px;margin:0 0 8px}
+
+/* ---------- status, notes, dialogs, details ---------- */
+.badge,.badge[data-status]{
+  display:inline-flex;align-items:center;gap:6px;background:transparent;border:0;border-radius:0;
+  padding:0;font:500 12.5px/1.3 "Archivo",sans-serif;color:var(--ink);letter-spacing:0;white-space:nowrap;
+}
+.badge::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--queue);flex:none}
+.badge[data-status=running]::before,.badge[data-status=cancelling]::before{background:var(--live)}
+.badge[data-status=completed]::before{background:var(--done)}
+.badge[data-status=failed]::before,.badge[data-status=cancelled]::before{background:var(--stop)}
+.badge[data-status=blocked]::before{background:var(--hold)}
+.badge[data-status=queued]::before{background:transparent;border:1.5px solid var(--queue)}
+.badge.execution-note{border:0;background:transparent;color:var(--muted);font-weight:400}
+.badge.execution-note::before{display:none}
+.filter-count{
+  background:transparent;border:1px solid var(--rule-strong);border-radius:999px;color:var(--muted);
+  font-size:10.5px;font-weight:600;letter-spacing:0;text-transform:none;padding:1px 7px;
+}
+.notice{
+  background:transparent;border:0;border-left:3px solid var(--hold);border-radius:0;
+  padding:6px 0 6px 12px;color:var(--muted);font-size:12.5px;line-height:1.5;
+}
+.distance-diagnostic,.modules-dirty,.adopt-banner{
+  background:transparent;border:1px solid var(--rule);border-left:3px solid var(--hold);border-radius:0;
+  color:var(--ink);
+}
+.adopt-banner{border-left-color:var(--live)}
+dialog{background:var(--surface);color:var(--ink);border:1px solid var(--rule-strong);border-radius:6px;box-shadow:var(--shadow)}
+dialog::backdrop{background:rgba(18,23,17,.55)}
+.modules-popover{background:var(--surface);border:1px solid var(--rule-strong);border-radius:6px;box-shadow:var(--shadow)}
+.modules-popover h2{font:600 12.5px/1.3 "Archivo",sans-serif;letter-spacing:0;text-transform:none;color:var(--muted)}
+.module-row:hover{background:var(--bench)}
+.module-glyph{background:var(--bench);color:var(--ink)}
+summary{cursor:pointer;color:var(--ink);font-weight:600}
+details{margin-top:12px}
+details>summary{font-size:13px}
+details>summary:hover{color:var(--live)}
+fieldset{border:0;padding:0;margin:0}
+legend{font-size:12px;font-weight:600;color:var(--muted);letter-spacing:0;text-transform:none;padding:0 0 4px}
+
+/* ---------- Runs: the ledger's skin; its layout follows in the next slice ---------- */
+.runs-controls{display:flex;flex-wrap:wrap;align-items:flex-start;gap:10px;margin:0 0 14px}
+.runs-controls .runs-filters{flex:1 1 520px;min-width:0;margin:0}
+.runs-filters{background:transparent;border:1px solid var(--rule);border-radius:4px;margin:0 0 12px}
+.runs-filters>summary{padding:8px 12px;font-size:12.5px;font-weight:600;color:var(--ink)}
+.runs-filters>summary:hover{color:var(--live)}
+.filter-summary{font-weight:400;color:var(--muted);font-size:12px}
+.filter-groups{gap:8px 26px;padding:2px 12px 12px 20px}
+.filter-groups legend{font-size:12px;letter-spacing:0;text-transform:none;color:var(--muted)}
+.filter-options label{font-size:12.5px;font-weight:400}
+.filter-slug{font:10.5px/1 "Archivo",sans-serif;color:var(--muted)}
+.filters-foot{border-top:1px solid var(--rule);padding:10px 12px 12px 20px}
+.run-table-scroll{position:relative;background:var(--surface);border:1px solid var(--rule);border-radius:4px}
+.run-table{min-width:1280px;font-size:13px}
+.run-table>thead th{
+  background:transparent;color:var(--muted);font-size:12px;letter-spacing:0;text-transform:none;
+  border-bottom:1px solid var(--rule-strong);padding:10px 12px;
+}
+.run-table>tbody>tr>td{padding:11px 10px;border-bottom:1px solid var(--rule)}
+.run-summary .job-title{font-size:15px;font-weight:600;line-height:1.35;margin:0 0 3px}
+.run-summary .job-meta{font:11.5px/1.5 "Archivo",sans-serif;color:var(--muted)}
+.run-table .timeline-step{font-size:10.5px;line-height:1.3}
+.run-table .timeline-dot{width:16px;height:16px;border:1px solid var(--rule-strong);background:var(--surface);color:var(--muted);font-size:10px;margin-bottom:7px}
+.timeline-step[data-status=completed] .timeline-dot{background:var(--done);border-color:var(--done);color:var(--btn-ink)}
+.timeline-step[data-status=reused] .timeline-dot{background:var(--live);border-color:var(--live);color:var(--btn-ink)}
+.timeline-step[data-status=running] .timeline-dot,.timeline-step[data-status=cancelling] .timeline-dot{background:var(--live);border-color:var(--live);color:var(--btn-ink)}
+.timeline-step[data-status=failed] .timeline-dot,.timeline-step[data-status=cancelled] .timeline-dot{background:var(--stop);border-color:var(--stop);color:var(--btn-ink)}
+.run-table .timeline-step[data-status=completed] .timeline-dot{background:var(--done);border-color:var(--done);color:var(--btn-ink)}
+.run-table .timeline-step[data-status=reused] .timeline-dot{background:var(--live);border-color:var(--live);color:var(--btn-ink)}
+.run-table .timeline-step[data-status=skipped] .timeline-dot{background:transparent;border-style:dashed;color:var(--muted)}
+.run-table .timeline-step[data-status=running] .timeline-dot,.run-table .timeline-step[data-status=cancelling] .timeline-dot{background:var(--live);border-color:var(--live);color:var(--btn-ink);box-shadow:0 0 0 3px color-mix(in srgb,var(--live) 18%,transparent)}
+.run-table .timeline-step[data-status=failed] .timeline-dot,.run-table .timeline-step[data-status=cancelled] .timeline-dot{background:var(--stop);border-color:var(--stop);color:var(--btn-ink)}
+.run-table .timeline-step[data-status=completed]::after,.run-table .timeline-step[data-status=reused]::after{background:var(--rule-strong)}
+.run-status .job-status,.run-view-actions .badge{text-transform:capitalize}
+.run-status .job-stage{font-size:12px;color:var(--ink)}
+.run-table .job-method{white-space:nowrap}
+.run-status .job-eta{font-size:11px;color:var(--muted)}
+.job-progress{background:var(--rule);height:6px;border-radius:3px}
+.job-progress-fill{background:var(--done)}
+.job-progress[data-indeterminate="true"] .job-progress-fill{background:linear-gradient(90deg,var(--rule) 0%,var(--live) 50%,var(--rule) 100%)}
+.job-progress-seg{background:linear-gradient(to right,var(--segment-color) var(--fill),var(--rule) var(--fill))}
+.job-progress-seg.future{background:var(--rule)}
+.job-progress-seg.skipped{background:repeating-linear-gradient(45deg,var(--rule),var(--rule) 3px,transparent 3px,transparent 6px)}
+.job-progress-text{font-size:11px;color:var(--muted)}
+.run-resources>.job-view-run{background:transparent;border:1px solid var(--rule-strong);border-radius:5px;font-size:12px;color:var(--ink)}
+.run-resources>.job-view-run:hover{background:var(--surface);color:var(--ink);border-color:var(--ink)}
+.run-resources>details>summary{background:transparent;border:1px solid var(--rule-strong);border-radius:5px;font-size:12px}
+.run-resources>details[open]>summary{background:var(--surface)}
+.run-resources>details>.resource-content{border:1px solid var(--rule);border-top:0;border-radius:0 0 5px 5px;background:transparent}
+.run-table .run-actions button{font-size:12px;padding:5px 9px!important}
+.run-table .job-error{font:12px/1.5 ui-monospace,monospace;color:var(--stop)}
+.run-table .run-detail-row>td{border-bottom:1px solid var(--rule-strong)}
+
+/* ---------- common feature surfaces that carry a literal ---------- */
+.figure-viewport,.bonded-plot,.bonded-diagram,.lincs-viewer{background:#fff;border-color:var(--rule)}
+.figure-tabs button{background:var(--surface);color:var(--ink);border-color:var(--rule)}
+.figure-tabs button[aria-selected=true]{background:var(--ink);color:var(--btn-ink)}
+.analysis-plots figcaption{color:var(--ink)}
+.mapping-editor-diagram{border-color:var(--rule);background:var(--surface)}
+.bonded-editor-panel{background:var(--surface);border:1px solid var(--rule);border-radius:4px}
+.bonded-editor-panel:empty{display:none}
+.bonded-term-inputs input{background:var(--cell);color:var(--ink);border-color:var(--rule)}
+.bonded-readonly-parameter{background:var(--surface-2);border-color:var(--rule);color:var(--ink)}
+.run-view-viewer,.lincs-viewer,..modules-dirty button{background:var(--btn-bg);color:var(--btn-ink)}
+
+/* ---------- responsive ---------- */
+@media (max-width:1100px){
+  header{padding:16px 24px 14px}
+  main{display:block;padding:0 24px 56px}
+  main>.section-tabs,main>.subtabs{margin-bottom:10px}
+  nav.section-tabs[role=tablist]{width:100%;overflow:auto}
+  nav.section-tabs[role=tablist] .section-tab{flex:1 1 auto;text-align:center;white-space:normal}
+  nav.subtabs[role=tablist]{overflow-x:auto;flex-wrap:nowrap;padding-bottom:2px}
+  .section-heading h2{font-size:38px}
+}
+@media (max-width:700px){
+  header{padding:14px 16px 12px;gap:12px}
+  header>div:first-child::after{display:none}
+  header h1{font-size:21px}
+  .header-actions{gap:10px}
+  main{padding:0 16px 48px}
+  .section-heading h2{font-size:34px}
+  .section-heading{flex-wrap:wrap}
+  .card{padding:18px 16px}
+  .run-table{min-width:1180px}
+}
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+}
+
+/* ---------- Runs: the opening run, the one door and the ledger's silent rail ---------- */
+.page-head{display:flex;align-items:flex-end;gap:32px;flex-wrap:wrap;margin:0 0 26px}
+.page-head h1{font:600 46px/1.02 "Zilla Slab",Georgia,serif;letter-spacing:-.015em;margin:0}
+.page-head .lede{max-width:62ch;margin:10px 0 0;font-size:15px;line-height:1.5;color:var(--muted)}
+.page-head .head-actions{margin-left:auto;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.search{display:flex;align-items:center;gap:8px;height:38px;min-width:260px;padding:0 10px;background:var(--surface);border:1px solid var(--rule);border-radius:6px}
+.search:focus-within{outline:2px solid var(--live);outline-offset:2px}
+.search input{flex:1;min-width:0;height:auto;padding:0;border:0;background:transparent;font-size:13.5px;color:var(--ink)}
+.search input::placeholder{color:var(--muted)}
+.runs-controls{display:flex;flex-wrap:wrap;align-items:flex-start;gap:10px;margin:0 0 10px}
+.runs-controls .runs-filters{flex:1 1 520px;min-width:0;margin:0}
+.runs-controls .runs-toolbar{margin:0}
+.runs-storage{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin:0 0 14px;font-size:12px;color:var(--muted)}
+.runs-storage .hint{margin:0}
+.runs-storage .linkish{font-size:12px}
+
+.runs-now{margin:0 0 26px}
+.now{background:var(--surface);border:1px solid var(--rule);border-top:3px solid var(--live);border-radius:0 0 6px 6px;padding:18px 22px 20px}
+.now-head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+.now-head h2{font:600 13px/1.3 "Archivo",sans-serif;margin:0}
+.now-head .since{margin-left:auto;font-size:12px;color:var(--muted)}
+.now-body{display:flex;align-items:flex-start;gap:28px;flex-wrap:wrap;margin-top:8px}
+.now-id{flex:1 1 520px;min-width:0}
+.now-name{margin:0;font:500 26px/1.2 "Zilla Slab",Georgia,serif;letter-spacing:-.005em;overflow-wrap:anywhere}
+.now-meta{margin:5px 0 0;font-size:12.5px;color:var(--muted)}
+.now-stage{margin:8px 0 0;font-size:13px}
+.now-stage strong{font-weight:600}
+.now-readout{display:flex;align-items:flex-end;gap:18px;flex-wrap:wrap}
+.clock{margin:0;font:500 30px/1 "Zilla Slab",Georgia,serif;letter-spacing:-.01em;white-space:nowrap}
+.eta{margin:4px 0 0;font-size:12px;color:var(--muted);white-space:nowrap}
+.hero-rail{display:grid;grid-template-columns:repeat(var(--stages,10),minmax(0,1fr));gap:3px;width:100%;list-style:none;margin:18px 0 0;padding:0}
+.hero-rail li{min-width:0}
+.hero-rail .seg{display:block;height:10px;border-radius:2px;background:var(--rule);position:relative;overflow:hidden}
+.hero-rail .seg.done{background:var(--done)}
+.hero-rail .seg.reused{background:var(--live)}
+.hero-rail .seg.running{background:var(--live)}
+.hero-rail .seg.running .fill{display:block;position:absolute;inset:0 auto 0 0;height:100%;background:var(--live);opacity:1}
+.hero-rail .seg.failed{background:var(--stop)}
+.hero-rail .seg.skipped{background:repeating-linear-gradient(135deg,var(--rule) 0 2px,transparent 2px 5px);border:1px solid var(--rule)}
+.hero-rail .lab{display:block;font-size:11px;line-height:1.3;color:var(--muted);overflow-wrap:break-word;margin-top:7px}
+.hero-rail li.current .lab{color:var(--ink);font-weight:600}
+.hero-rail li.skipped .lab{color:var(--muted)}
+@media (prefers-reduced-motion: no-preference){
+  .hero-rail .seg.running .fill{animation:now-pen 2.6s ease-in-out infinite}
+  @keyframes now-pen{0%,100%{opacity:.45}50%{opacity:1}}
+}
+
+.run-table .col-identity{width:48%}
+.run-table .col-molecule{width:5%}
+.run-table .col-method{width:9%}
+.run-table .col-actions{width:9%}
+.run-summary .run-identity{display:block;width:100%;padding:0 0 6px}
+.run-table .workflow-timeline{width:100%;margin:0;padding:0}
+.run-table .timeline-step{padding:0 1px}
+.run-table .timeline-label{display:none}
+.run-table .run-actions{text-align:right;vertical-align:middle}
+.run-table .run-actions .job-view-run{display:inline-flex;min-height:30px;padding:0 12px;font-size:12px;background:transparent;color:var(--ink);border:1px solid var(--rule-strong);border-radius:5px}
+.run-table .run-actions .job-view-run:hover{background:var(--surface);border-color:var(--ink);color:var(--ink)}
+.run-actions-more>summary{font-size:12px}
+.run-actions-more>.resource-content{padding:10px 0 4px}
+.run-actions-more .toolbar{margin:0 0 8px}
+.run-actions-more .resume-control{margin-top:6px}
+@media (max-width:700px){
+  .page-head h1{font-size:34px}
+  .page-head .head-actions{width:100%;margin-left:0}
+  .search{flex:1 1 200px;min-width:0}
+  .now{padding:16px 14px 18px}
+  .now-name{font-size:20px}
+  .now-body{gap:14px}
+  .now-readout{width:100%;justify-content:space-between}
+  .hero-rail .lab{display:none}
+  .hero-rail .seg{height:12px}
+  .runs-controls .runs-toolbar{width:100%}
+}
+/* The ledger's rail is the same object as the hero's, at row scale: one bar per stage, no glyphs, the step's own
+   aria-label carrying the status and duration. */
+.run-table .timeline-step:not(:last-child)::after{display:none}
+.run-table .timeline-dot{
+  width:100%;height:6px;margin:6px 0 0;border:0;border-radius:1.5px;
+  color:transparent;font-size:0;line-height:0;
+}
+.run-table .timeline-step[data-status=skipped] .timeline-dot{
+  border:1px dashed var(--rule-strong);background:transparent;
+}
+
+/* The selected run's actions, above the monitors. */
+.run-view-actions{margin:0 0 18px;padding:12px 16px;border:1px solid var(--rule);border-radius:4px;background:var(--surface)}
+.run-actions-line{display:flex;align-items:center;gap:12px 16px;flex-wrap:wrap}
+.run-actions-id{display:flex;align-items:center;gap:10px;flex-wrap:wrap;flex:1 1 340px;min-width:0}
+.run-actions-label{font-size:12px;font-weight:600;color:var(--muted)}
+.run-actions-name{font:500 18px/1.2 "Zilla Slab",Georgia,serif;overflow-wrap:anywhere}
+.run-actions-line .toolbar{margin:0;gap:8px}
+.run-actions-line .toolbar button{min-height:32px;padding:0 11px;font-size:12px}
+.run-view-actions .resume-control{display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap;margin-top:8px}
+.run-view-actions .resume-control label{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);font-weight:400}
+.run-view-actions .resume-stage{max-width:220px}
+
+/* New run: the review and launch lead the right column; the stage settings follow it. The pdc form puts its system
+   preview first, then the review, then the run name and the workflow map. */
+.new-run-settings{display:flex;flex-direction:column}
+.new-run-settings > .run-review{order:-1}
+.new-pdc-form .new-run-settings > .new-pdc-preview{order:-3}
+.new-pdc-form .new-run-settings > .run-review{order:-2}
+.new-pdc-form .new-run-settings > .new-pdc-name{order:-1}
+@media (max-width:1100px){
+  .new-run-settings{display:block}
+  .new-pdc-form .new-run-settings > .run-review{position:static}
+}
+
+/* Bead assignment: the page is one workspace, not a card holding another card. */
+#mappings .molecule-mapping-workspace{border:0;background:transparent;padding:0;box-shadow:none;margin:0}
+#mappings .molecule-mapping-workspace > .section-heading{display:none}
+#mappings .mapping-editor-layout{gap:34px}
+#mappings .mapping-editor-diagram{border:1px solid var(--rule);border-radius:3px;background:#fff}
+#mappings .mapping-selectors{gap:10px}
+#mappings .mapping-selection-row{margin:12px 0 8px}
+#mappings .mapping-editor-controls .table-scroll{border:1px solid var(--rule);border-radius:4px;background:var(--surface)}
+#mappings .mapping-editor-controls table caption{padding:8px 10px;font-size:11.5px;background:var(--surface);border-bottom:1px solid var(--rule);margin:0}
+#mappings .mapping-editor-controls table th{padding:8px 8px;font-size:11.5px}
+#mappings .mapping-editor-controls table td{padding:5px 7px}
+#mappings .mapping-editor-controls table td input,#mappings .mapping-editor-controls table td select{height:28px;padding:0 6px;font-size:12px}
+#mappings .validation{border:0;margin:16px 0 0;padding:0;background:transparent}
+#mappings .validation h3{font:600 12.5px/1.3 "Archivo",sans-serif;color:var(--muted);margin:0 0 4px}
+#mappings .validation-summary{font-size:12.5px;margin:0}
+#mappings .mapping-primary-actions{margin-top:14px}
+#mappings .mapping-primary-actions .mapping-algorithm-pick{font-size:12px;color:var(--muted)}
+#mappings #save-mapping-editor{background:var(--btn-bg);color:var(--btn-ink);border-color:var(--btn-bg)}
+#mappings #save-mapping-editor:hover{background:var(--live);border-color:var(--live);color:#fff}
+#mappings #delete-mapping{background:transparent;color:var(--stop);border-color:transparent}
+#mappings .mapping-bead-actions{margin-top:8px}
+
+/* Combinations: before the first preview the card is the invitation, not three empty viewers. */
+.composition-preview.is-empty .composition-plots,
+.composition-preview.is-empty > #composition-plot-joined,
+.composition-preview.is-empty > #composition-geometry-basis{display:none}
+.composition-preview.is-empty{padding:28px 26px;min-height:220px}
+.composition-preview.is-empty #composition-diagnostics{font:400 14px/1.5 "Archivo",sans-serif;color:var(--muted);margin:0}
+
+/* Bond interactions: a same-model second pane is one note, not a second copy of the graph and table. */
+#bonded-column-B.same-model .bonded-pane-detail{display:none}
+.bonded-same-model{margin:14px 0 0;padding:10px 12px;border-left:2px solid var(--rule-strong);color:var(--muted);font-size:12.5px}
+/* The fit result is a strip of readings, not a form. */
+#bonded-result .bonded-provenance{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px 18px;margin:12px 0 0}
+#bonded-result .bonded-provenance dt{font-size:11.5px;color:var(--muted);font-weight:400}
+#bonded-result .bonded-provenance dd{margin:2px 0 0;font-size:13px}
+@media (max-width:1000px){#bonded-result .bonded-provenance{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:620px){#bonded-result .bonded-provenance{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* An empty monitor says what to do instead of showing an unexplained white stage. */
+.run-view-viewer:empty::after{
+  content:"Choose a finished run to draw its structure.";
+  display:flex;align-items:center;justify-content:center;
+  height:100%;min-height:260px;padding:24px;text-align:center;
+  font:400 14px/1.5 "Archivo",sans-serif;color:var(--muted);
+}
+
+/* The pdc OPM row is one line: the id, its Download, then one tick per chain. The row may extend past the download
+   column into the card's own width; it must not wrap the ticks onto a line of their own. */
+#run-form .new-pdc-opm-row{flex-wrap:nowrap;width:max-content;max-width:100%}
+#run-form .new-pdc-opm-row input{flex:0 0 5.5rem}
+#run-form .new-pdc-opm-row .new-pdc-import-button{flex:0 0 auto}
+#run-form .new-pdc-subunits{flex:0 1 auto;min-width:0}
+#run-form .new-pdc-chain-list{flex-wrap:nowrap}
+/* The OPM row's max-width was meant for the text field; a checkbox in a chain tick must stay a checkbox. */
+#run-form .new-pdc-chain input[type=checkbox]{width:13px;height:13px;min-width:0;max-width:none;flex:0 0 auto;margin:0}
+/* Keep the whole tick row inside the left column at the 1700 px check: a tighter chain gap, not a wider column. */
+#run-form .new-pdc-opm-row{gap:6px 8px}
+#run-form .new-pdc-chain-list{gap:4px}
+
+/* The panel CSS written before the bench-sheet still uppercases a few labels and pill-shapes a few tags. The
+   bench's case is sentence, and a state is a word, not a capsule. */
+.pdc-analysis .state,.pdc-analysis .controls label,.pdc-analysis .opt-grid label,
+.pdc-compare .state,.pdc-compare .controls label,.pdc-compare-panel-title,
+.pds-heading,.pds-chip,.pdc-compare-flag,
+.pdc-compare-summary caption,.pdc-compare-summary th,.pdc-compare-density-table th,.pdc-compare-conditions th,
+.new-pdc-step,.new-tag,.eligible-run .tag,.stored-library .tag,
+.monitor-head-bar .who,.run-view-trajectory-title,.run-view-analysis-title,
+.run-view-structures th,.run-view-segments th,
+.transfer-facts span,.new-option-title,.run-lincs h6,.lincs-warnings th,.lincs-table th{
+  text-transform:none;letter-spacing:0;
+}
+.pds-chip,.new-tag,.eligible-run .tag,.stored-library .tag{
+  border-radius:2px;background:transparent;border:1px solid var(--rule-strong);
+  padding:0 6px;font-size:11px;font-weight:600;color:var(--muted);
+}
+
+/* Osmotic series: the five conditions are five slots on one line, not five stacked rows. */
+.osmotic-concentrations{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;align-items:stretch}
+.osmotic-conc-row{display:flex;flex-direction:column;gap:4px;margin:0;padding:8px;background:var(--surface)}
+.osmotic-conc-row input{width:100%;min-width:0}
+.osmotic-conc-row .osmotic-molality-note{display:block;font-size:11.5px}
+.osmotic-conc-row .osmotic-molality-note .osmotic-row-note{display:block;overflow-wrap:anywhere}
+.osmotic-conc-row button{align-self:flex-start;min-height:26px;padding:0 8px;font-size:11.5px;margin-top:2px}
+@media (max-width:1000px){.osmotic-concentrations{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:620px){.osmotic-concentrations{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Water-octanol transfer: the model, measurement and advanced settings are sections on the bench; the cost and the
+   review are one side column, so the price and the launch are read together. */
+.transfer-layout .card{border:0;background:transparent;padding:0;box-shadow:none;margin:0 0 16px}
+.transfer-layout .card + .card{border-top:1px solid var(--rule);padding-top:16px}
+.transfer-cost-ns{font:500 20px/1.2 "Zilla Slab",Georgia,serif;color:var(--ink)}
+.transfer-cost-table th{font-weight:400;color:var(--muted)}
+
+/* Run view: each monitor is a section on the bench; only its structure stage and its figures are plates. */
+.run-view-monitors .monitor-head,
+.run-view-monitors .run-view-sub,
+.run-view-monitors .run-view-trajectory,
+.run-view-monitors .run-view-analysis,
+.run-view-monitors .run-view-extension-cards .card{
+  border:0;background:transparent;padding:0;box-shadow:none;
+}
+.run-view-monitors .monitor-head{margin-bottom:14px}
+.run-view-monitors .run-view-stage{
+  border:1px solid var(--rule);border-radius:3px;background:#fff;
+}
+.run-view-monitors .run-view-sub{margin-top:14px;border-top:1px solid var(--rule);padding-top:10px}
+
+/* PDC analysis: one large figure plate with a tab per view, not a wall of every figure at once. */
+.pdc-figure-tabs{margin-top:12px;border:1px solid var(--rule);border-radius:4px;background:var(--surface)}
+.pdc-figure-tablist{display:flex;flex-wrap:wrap;gap:2px;padding:6px;border-bottom:1px solid var(--rule)}
+.pdc-figure-tab{
+  appearance:none;border:0;border-radius:2px;background:transparent;color:var(--muted);
+  font:600 12px/1 "Archivo",sans-serif;padding:8px 10px;cursor:pointer;
+}
+.pdc-figure-tab:hover{background:var(--cell);color:var(--ink)}
+.pdc-figure-tab[aria-selected=true]{background:var(--cell);color:var(--ink)}
+.pdc-figure-panel{padding:8px}
+.pdc-figure-panel[hidden]{display:none}
+.pdc-figure-panel .pdc-analysis-row{margin:0}
+.pdc-figure-panel .analysis-figure img{max-height:320px;width:auto;max-width:100%}

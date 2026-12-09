@@ -69,10 +69,7 @@ export async function boot(specs = {}, extensions = []) {
   // `load` event, so a hook published after an await is missing when a browser test (or a person at a console) calls
   // it from `load`. A feature panel is created after its own import resolves; `pdcSetRun` is promise-backed until
   // then and is replaced by the instance's own method once that instance exists, so both callers see one panel.
-  const runs = createRuns({
-    onClone: source => newRun.cloneRun(source),
-    onDeleted: id => newRun.clearDeletedClone(id),
-  });
+  const runs = createRuns();
   const newRun = createNewRun({
     selectTab,
     refreshJobs: runs.refreshJobs,
@@ -83,7 +80,12 @@ export async function boot(specs = {}, extensions = []) {
     openBondedModel: model => { selectTab('bonded'); return mappings.openBondedModel(model); },
     openCompositionRun: model => newRun.openComposition(model.id),
   });
-  const runView = createRunView();
+  const runView = createRunView({
+    openClone: source => newRun.cloneRun(source),
+    openRename: job => runs.openRename(job),
+    onDeleted: id => newRun.clearDeletedClone(id),
+    refreshJobs: runs.refreshJobs,
+  });
   const mappings = createMappings();
   const hooks = {
     refreshJobs: runs.refreshJobs,          // re-poll the run list without waiting for the timer

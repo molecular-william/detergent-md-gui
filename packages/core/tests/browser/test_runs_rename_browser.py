@@ -1,10 +1,12 @@
-"""The Runs panel's Rename control: a dialog that moves a run's identity and reports a refusal in place."""
+"""The Run view's Rename control: a dialog that moves a run's identity and reports a refusal in place."""
+import re
+
 from dashboard import files
 from playwright.sync_api import expect
 
 
 def seed(dashboard, run_id, label='A run', status='completed'):
-    """A completed run the card can draw: a row, a directory and a manifest whose inputs record nothing."""
+    """A completed run the panel can hold: a row, a directory and a manifest whose inputs record nothing."""
     workspace = dashboard.paths.workspace
     run = workspace / 'runs' / run_id
     (run / 'inputs').mkdir(parents=True)
@@ -19,14 +21,21 @@ def seed(dashboard, run_id, label='A run', status='completed'):
          'layout_version': 2, 'analyses': []})
 
 
-def test_renaming_a_run_updates_its_card_and_its_run_view_link(dashboard, live_page):
+def open_run_view(page, base_url, run_id):
+    page.goto(f'{base_url}/detergent-validation/run-view?run={run_id}')
+    expect(page.locator('#run-view-actions')).to_be_visible(timeout=15000)
+
+
+def rename_button(page):
+    return page.locator('#run-view-actions button', has_text='Rename…')
+
+
+def test_renaming_a_run_moves_the_run_view_and_its_actions_to_the_new_name(dashboard, live_page):
     seed(dashboard, 'old-run')
     page, errors = live_page
-    page.goto(f'{live_page.base_url}/detergent-validation/runs')
+    open_run_view(page, live_page.base_url, 'old-run')
 
-    card = page.locator('.job[data-id="old-run"]')
-    expect(card).to_be_visible()
-    card.locator('.job-rename').click()
+    rename_button(page).click()
     expect(page.locator('#rename-run-dialog')).to_be_visible()
     expect(page.locator('#rename-run-current')).to_have_text('old-run')
     expect(page.locator('#rename-run-name')).to_have_value('old-run')
@@ -34,14 +43,9 @@ def test_renaming_a_run_updates_its_card_and_its_run_view_link(dashboard, live_p
     page.locator('#rename-run-name').fill('new-run')
     page.locator('#rename-run-confirm').click()
 
-    renamed = page.locator('.job[data-id="new-run"]')
-    expect(renamed).to_be_visible(timeout=15000)
-    expect(renamed.locator('.job-title')).to_have_text('new-run')
-    expect(page.locator('.job[data-id="old-run"]')).to_have_count(0)
+    expect(page).to_have_url(re.compile(r'run=new-run'), timeout=15000)
     expect(page.locator('#rename-run-dialog')).to_be_hidden()
-    expect(page.locator('#notice')).to_contain_text('Renamed to new-run')
-    expect(renamed.locator('.job-view-run')).to_have_attribute(
-        'href', '/detergent-validation/run-view?run=new-run')
+    expect(page.locator('#run-view-actions')).to_contain_text('new-run', timeout=15000)
     assert errors == [], errors
 
 
@@ -49,51 +53,48 @@ def test_a_refused_rename_keeps_the_dialog_open_with_the_server_sentence(dashboa
     seed(dashboard, 'old-run')
     seed(dashboard, 'taken-run', label='The other run')
     page, errors = live_page
-    page.goto(f'{live_page.base_url}/detergent-validation/runs')
+    open_run_view(page, live_page.base_url, 'old-run')
 
-    page.locator('.job[data-id="old-run"] .job-rename').click()
+    rename_button(page).click()
     page.locator('#rename-run-name').fill('taken-run')
     page.locator('#rename-run-confirm').click()
 
     expect(page.locator('#rename-run-dialog')).to_be_visible()
     expect(page.locator('#rename-run-status')).to_contain_text('already exists or its name is retired')
     expect(page.locator('#rename-run-confirm')).to_be_enabled()
-    expect(page.locator('.job[data-id="old-run"]')).to_be_visible()
+    expect(page).to_have_url(re.compile(r'run=old-run'))
+    expect(page.locator('#run-view-actions')).to_contain_text('A run')
     assert errors == [], errors
 
 
-def test_a_rename_queued_on_a_busy_run_shows_on_the_card_and_can_be_cancelled(dashboard, live_page):
+def test_a_rename_queued_on_a_busy_run_can_be_cancelled_from_the_dialog(dashboard, live_page):
     seed(dashboard, 'old-run', status='running')
     page, errors = live_page
-    page.goto(f'{live_page.base_url}/detergent-validation/runs')
+    open_run_view(page, live_page.base_url, 'old-run')
 
-    card = page.locator('.job[data-id="old-run"]')
-    expect(card).to_be_visible()
-    card.locator('.job-rename').click()
+    rename_button(page).click()
     page.locator('#rename-run-name').fill('new-run')
     page.locator('#rename-run-confirm').click()
 
     expect(page.locator('#rename-run-dialog')).to_be_hidden()
     expect(page.locator('#notice')).to_contain_text('queued')
-    expect(card.locator('.job-meta')).to_contain_text('rename to new-run queued')
-    expect(page.locator('.job[data-id="new-run"]')).to_have_count(0)
+    expect(page.locator('#run-view-actions')).to_contain_text('A run')
 
     # Reopen: the queued name is the dialog's state, and cancelling clears only the marker.
-    card.locator('.job-rename').click()
+    rename_button(page).click()
     expect(page.locator('#rename-run-pending')).to_contain_text('Queued rename to new-run')
     expect(page.locator('#rename-run-cancel-pending')).to_be_visible()
     page.locator('#rename-run-cancel-pending').click()
     expect(page.locator('#rename-run-dialog')).to_be_hidden()
     expect(page.locator('#notice')).to_contain_text('Queued rename cancelled')
-    expect(card.locator('.job-meta')).not_to_contain_text('queued')
 
-    # Queue again, then let the workspace go idle: the polled card picks up the new identity.
-    card.locator('.job-rename').click()
+    # Queue again, then let the workspace go idle: the coordinator applies it and the link by the new name opens it.
+    rename_button(page).click()
     page.locator('#rename-run-name').fill('new-run')
     page.locator('#rename-run-confirm').click()
-    expect(card.locator('.job-meta')).to_contain_text('rename to new-run queued')
+    expect(page.locator('#notice')).to_contain_text('queued')
     dashboard.coordinator.database().update('old-run', status='completed')
     dashboard.coordinator.apply_pending_renames()
-    expect(page.locator('.job[data-id="new-run"]')).to_be_visible(timeout=15000)
-    expect(page.locator('.job[data-id="old-run"]')).to_have_count(0)
+    open_run_view(page, live_page.base_url, 'new-run')
+    expect(page.locator('#run-view-actions')).to_contain_text('new-run', timeout=15000)
     assert errors == [], errors

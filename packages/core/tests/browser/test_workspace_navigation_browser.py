@@ -1,4 +1,4 @@
-"""The two-level navigation: two workspace tabs across the top, and the active workspace's sub-panels beneath.
+"""The two-level navigation: a compact workspace switch, and the active workspace's text tabs beside it.
 
 This file replaces one that specified the vertical rail -- its 220 px column, its right-hand placement, its
 icon-only medium width and its row below 900 px. The rail is gone, and so is everything that described it. What
@@ -18,7 +18,8 @@ NARROW = {'width': 820, 'height': 900}
 
 # The panels of each workspace, in its own order, by DOM id. The two navigations are different lists, which is the
 # point of the split: `runs` and `new` appear in both because they are different run lists and different forms.
-VALIDATION = ('runs', 'runview', 'new', 'mappings', 'bonded', 'compositions', 'osmotic-pressure')
+VALIDATION = ('runs', 'runview', 'new', 'mappings', 'bonded', 'compositions', 'osmotic-pressure',
+              'water-octanol')
 SIMULATIONS = ('runs', 'runview', 'new', 'pdc', 'compare')
 
 
@@ -32,8 +33,12 @@ def box(page, selector):
       return {top: Math.round(r.top), left: Math.round(r.left), width: Math.round(r.width), height: Math.round(r.height)}; }""", selector)
 
 
-def test_the_two_workspace_tabs_share_one_row_and_split_it_evenly(dashboard, live_page):
-    """The failure this catches is invisible in a screenshot: a column of tabs reads as a plausible layout."""
+def test_the_workspace_switch_is_one_compact_row(dashboard, live_page):
+    """The switch is a segmented control, not two half-page blocks.
+
+    The failure it guards is still a layout one: a switch that turns into a column, or a group that pushes the
+    panel tabs onto a second line without the media query that owns it.
+    """
     page, errors = live_page
     page.set_viewport_size(WIDE)
     page.goto(live_page.base_url)
@@ -42,12 +47,13 @@ def test_the_two_workspace_tabs_share_one_row_and_split_it_evenly(dashboard, liv
     expect(tabs).to_have_count(2)
     first, second = box(page, '.section-tab:nth-of-type(1)'), box(page, '.section-tab:nth-of-type(2)')
     assert abs(first['top'] - second['top']) < 4, f'the two tabs are on one row: {first} {second}'
-    assert abs(first['width'] - second['width']) < 8, 'and they split it evenly'
     assert first['left'] < second['left'], 'in registry order'
-    # Each carries a one-line description: that sentence is what the abandoned overview page was for.
+    assert page.evaluate("() => getComputedStyle(document.querySelector('.section-tab')).flexGrow") != '1', 'a compact switch, not two equal halves'
+    # The descriptions still exist for the registry and for a reader who needs them; the compact switch does not print them.
     assert page.evaluate(
         "() => [...document.querySelectorAll('.section-tab .sub')].every(el => el.textContent.trim().length > 20)"
-    ), 'each tab says what is in its workspace'
+    ), 'the registry still carries each workspace description'
+    assert page.evaluate("() => [...document.querySelectorAll('.section-tab .sub')].every(el => getComputedStyle(el).display === 'none')")
     assert errors == []
 
 
@@ -78,7 +84,7 @@ def test_the_open_panel_is_the_one_the_server_marked(dashboard, live_page):
     page.set_viewport_size(WIDE)
     page.goto(f'{live_page.base_url}/detergent-validation/bond-interactions')
     expect(page.locator('#bonded:not([hidden])')).to_be_visible()
-    expect(page.locator('#subtabs .subtab[aria-selected=true]')).to_contain_text('Bond Interactions')
+    expect(page.locator('#subtabs .subtab[aria-selected=true]')).to_contain_text('Bond interactions')
     assert errors == []
 
 
@@ -99,14 +105,15 @@ def test_the_arrow_keys_move_within_each_row(dashboard, live_page):
 
 
 def test_nothing_overflows_sideways_at_a_narrow_window(dashboard, live_page):
-    """A six-item row has to wrap rather than push the page wide, and the workspace tabs stack."""
+    """The switch stays one row and the panel tabs scroll; the page itself never widens."""
     page, errors = live_page
     page.set_viewport_size(NARROW)
     page.goto(live_page.base_url)
 
     assert page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth") == 0
     first, second = box(page, '.section-tab:nth-of-type(1)'), box(page, '.section-tab:nth-of-type(2)')
-    assert second['top'] >= first['top'] + first['height'] - 2, 'the workspace tabs stack when there is no room'
+    assert abs(first['top'] - second['top']) < 4, 'the switch remains one row at the narrow width'
+    assert page.evaluate("() => getComputedStyle(document.querySelector('nav.subtabs')).overflowX") in ('auto', 'scroll')
     assert errors == []
 
 

@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  {# The page is dark unless the reader chose light, and the choice is applied before the first paint so a light
-     reader never sees a dark flash. `js/theme.js` owns the switch itself; this line only restates its saved answer. #}
+  {# The page is light unless the reader chose dark, and the choice is applied before the first paint so a dark
+     reader never sees a light flash. `js/theme.js` owns the switch itself; this line only restates its saved answer. #}
   <script>
-    try { if (JSON.parse(localStorage.getItem('ddm.theme')) === 'light') document.documentElement.dataset.theme = 'light'; } catch (error) {}
+    try { if (JSON.parse(localStorage.getItem('ddm.theme')) === 'dark') document.documentElement.dataset.theme = 'dark'; } catch (error) {}
   </script>
   <title>Detergent MD · Laboratory</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}">
@@ -25,6 +25,8 @@
   {# The theme sheet goes last: its dark overrides state no more specificity than the sheets they replace, so order is
      what makes them win. #}
   <link rel="stylesheet" href="{{ url_for('static', filename='theme.css') }}">
+  {# The bench-sheet layer is last: it states one palette and one type system for both themes. #}
+  <link rel="stylesheet" href="{{ url_for('static', filename='bench.css') }}">
   <meta name="plotly-src" content="{{ url_for('catalog.plotly_asset') }}">
   {# The 1.28 MB NGL bundle is fetched by `ngl-loader.js` when a panel first draws a 3D stage, not here: the
      default Runs tab draws none, and a parser-blocking script in <head> charged every load for it. #}
@@ -47,7 +49,7 @@
 <body data-workspace="{{ workspace.slug }}">
 <header><div><span class="eyebrow">LOCAL SIMULATION WORKSPACE</span><h1>Detergent MD</h1><p>Run, inspect, and refine molecular models.</p></div>
 <div class="header-actions">
-  <button type="button" id="theme-toggle" aria-pressed="true" title="Switch to the light theme"><span class="theme-glyph" aria-hidden="true">☾</span><span class="sr-only">Dark mode</span></button>
+  <button type="button" id="theme-toggle" aria-pressed="false" title="Switch to the dark theme"><span class="theme-glyph" aria-hidden="true">☀</span><span class="sr-only">Light mode</span></button>
   <div class="modules-menu">
     <button type="button" id="modules-button" aria-expanded="false" aria-controls="modules-popover">Modules <span aria-hidden="true">▾</span></button>
     <div id="modules-popover" class="modules-popover" role="dialog" aria-label="Installed modules" hidden>
@@ -102,25 +104,41 @@
 <div class="app-content">
 <p id="notice" role="status" class="notice" hidden></p>
 <section id="runs" class="panel" role="tabpanel" aria-labelledby="tab-runs"{% if panel != 'runs' %} hidden{% endif %}>
-  <div class="section-heading"><div><h2>Run activity</h2><p>Status updates in the background. Your workspace stays in place.</p></div><button data-go="new">New molecule run</button></div>
-  <div class="card">
-    {# One list, narrowed by checkboxes. The boxes apply as they change: a filter that needed a submit button would
-       let a reader look at a list that does not match the boxes on screen. #}
+  <div class="page-head">
+    <div>
+      <h1>Runs</h1>
+      <p class="lede" id="runs-summary">This workspace's runs, newest first. Status updates in the background.</p>
+    </div>
+    <div class="head-actions">
+      <label class="search"><span class="sr-only">Search runs</span><input id="run-search" type="search" maxlength="160" placeholder="Name, molecule, or protein"></label>
+      <button data-go="new" type="button">New run</button>
+    </div>
+  </div>
+
+  {# The running run is the page's opening: one stage rail with the stage names written once. `runs.js` builds it
+     from the same jobs answer the ledger uses, so a poll refreshes both together. #}
+  <div id="runs-now" class="runs-now" hidden></div>
+
+  {# One list, narrowed by checkboxes. The boxes apply as they change: a filter that needed a submit button would
+     let a reader look at a list that does not match the boxes on screen. #}
+  <div class="runs-controls">
     <details id="runs-filters" class="runs-filters">
       <summary>Filters <span id="runs-filter-count" class="filter-count" hidden></span><span id="runs-filter-summary" class="filter-summary">Nothing narrowed &mdash; every run is listed</span></summary>
       <div class="filter-groups">
         <fieldset><legend>Run type</legend><div id="run-type-filters" class="filter-options"></div></fieldset>
         <fieldset><legend>Status</legend><div class="filter-options"><label><input type="checkbox" name="status" value="queued"> queued</label><label><input type="checkbox" name="status" value="running"> running</label><label><input type="checkbox" name="status" value="completed"> completed</label><label><input type="checkbox" name="status" value="failed"> failed</label><label><input type="checkbox" name="status" value="blocked"> blocked</label><label><input type="checkbox" name="status" value="cancelled"> cancelled</label></div></fieldset>
+        {# The seeded-replica protocol: a run is a single run, the seed a family starts from, or one replica of it.
+           Fixed vocabulary, so the shell renders the three boxes like the status ones. #}
+        <fieldset><legend>Run role</legend><div class="filter-options"><label><input type="checkbox" name="role" value="single"> single runs</label><label><input type="checkbox" name="role" value="seed"> seed checkpoints</label><label><input type="checkbox" name="role" value="replica"> seeded replicas</label></div></fieldset>
         <fieldset><legend>Method</legend><div id="run-method-filters" class="filter-options"></div></fieldset>
       </div>
       <div class="filters-foot"><button class="secondary" id="runs-clear-filters" type="button">Clear filters</button><span class="hint">Leave a group empty to include everything in it; tick two boxes to see either.</span></div>
     </details>
-    <div class="toolbar">
-      <label>Search runs<input id="run-search" type="search" maxlength="160"></label>
+    <div class="toolbar runs-toolbar">
       <button class="secondary" id="runs-prev">Previous</button><span id="runs-page" role="status"></span><button class="secondary" id="runs-next">Next</button>
     </div>
-    <p id="storage-report" class="hint" role="status"></p><button class="secondary" id="refresh-storage">Refresh storage report</button>
   </div>
+  <p class="runs-storage"><span id="storage-report" class="hint" role="status"></span><button class="linkish" id="refresh-storage" type="button">Storage report</button></p>
   {# A run is a directory and a job row. A directory copied in by hand (`cp -r runs/<id> ...`) has no row, so the
      table cannot list it; this banner is the one place a reader learns that, and its dialog registers selected
      directories through POST /api/runs/adopt. Hidden unless GET /api/runs/unregistered returns something. #}
@@ -129,7 +147,7 @@
     <button class="secondary" id="adopt-runs" type="button">Register copied runs…</button>
   </div>
   <div class="run-table-scroll" tabindex="0" aria-label="Run table; scroll horizontally on smaller screens">
-    <table id="jobs" class="run-table"><caption class="sr-only">Simulation runs and their resources</caption><colgroup><col class="col-identity"><col class="col-status"><col class="col-molecule"><col class="col-method"><col class="col-created"><col class="col-duration"><col class="col-actions"></colgroup><thead><tr><th scope="col">Run / progress</th><th scope="col">Status</th><th scope="col">Molecule</th><th scope="col">Method</th><th scope="col">Created</th><th scope="col">Duration</th><th scope="col">Actions</th></tr></thead><tbody id="empty-jobs"><tr><td colspan="7">Loading runs…</td></tr></tbody></table>
+    <table id="jobs" class="run-table"><caption class="sr-only">Simulation runs and their resources</caption><colgroup><col class="col-identity"><col class="col-status"><col class="col-molecule"><col class="col-method"><col class="col-created"><col class="col-duration"><col class="col-actions"></colgroup><thead><tr><th scope="col">Run</th><th scope="col">Status</th><th scope="col">Molecule</th><th scope="col">Method</th><th scope="col">Started</th><th scope="col">Duration</th><th scope="col"><span class="sr-only">Open</span></th></tr></thead><tbody id="empty-jobs"><tr><td colspan="7">Loading runs…</td></tr></tbody></table>
   </div>
   {# The LINCS warning frame. One dialog for the whole table: the card fills its title, frame buttons and caption,
      and the viewer is created only while it is open. The tables in the row remain the text alternative to the 3D
@@ -159,28 +177,7 @@
       </div>
     </form>
   </dialog>
-  {# Rename a run's identity: the directory, the job row, the URL segment and every record that names it. The old name
-     is retired, so the dialog says so; the input's pattern is a first guard only, and the server's rule is the
-     authority. The current name is filled by `runs.js` when the button opens it. #}
-  <dialog id="rename-run-dialog" class="adopt-dialog rename-dialog" aria-labelledby="rename-run-title">
-    <form id="rename-run-form">
-      <h3 id="rename-run-title">Rename this run</h3>
-      <p class="hint">Current name: <code id="rename-run-current"></code></p>
-      <label for="rename-run-name">New name</label>
-      <input id="rename-run-name" name="name" type="text" maxlength="80" autocomplete="off" required
-             pattern="[A-Za-z0-9](?:[A-Za-z0-9_-]{0,78}[A-Za-z0-9])?">
-      <p class="hint">1–80 letters, digits, “-” or “_”, starting and ending with a letter or digit. The new name
-        replaces the old one everywhere — the folder, the URL and the run's title — and the old name is retired:
-        old links stop working.</p>
-      <p id="rename-run-pending" class="hint" role="status" hidden></p>
-      <p id="rename-run-status" class="hint" role="status"></p>
-      <div class="toolbar">
-        <button type="button" class="secondary" id="rename-run-cancel-pending" hidden>Cancel queued rename</button>
-        <button type="button" class="secondary" id="rename-run-cancel">Cancel</button>
-        <button type="submit" id="rename-run-confirm">Rename</button>
-      </div>
-    </form>
-  </dialog>
+
 </section>
 {# The Run view panel. One section, rendered in both workspaces and hidden unless this workspace opened it;
    the run types it offers arrive from the registry (`run_view_scope`), so the module never has to work out
@@ -192,9 +189,8 @@
    `packages/core/tests/integration/test_dom_ids.py` fails if an id is rendered and read by nothing. #}
 <section id="runview" class="panel" role="tabpanel" aria-labelledby="tab-runview"{% if panel != 'run-view' %} hidden{% endif %}>
   <div class="section-heading">
-    <div><h2>Run view</h2><p>Two runs side by side, each drawn from what its own run wrote — a coarse-grained run and
-      the atomistic reference it was measured against, so a mapping can be read next to the thing it was checked
-      against.</p></div>
+    <div><h2>Run view</h2><p>Read a run's structure, its frames and its analyses. Put two runs side by side to compare
+      what each one wrote.</p></div>
   </div>
   <script type="application/json" id="run-view-scope">{{ run_view_scope | tojson }}</script>
   {# The host's own controls: the run list is the two combos inside the monitors, so what is left here is what acts
@@ -208,13 +204,16 @@
             aria-controls="run-view-monitors">Hide second monitor</button>
     <span id="run-view-note" class="hint" role="status">Reading the run list…</span>
   </div>
+  {# The selected run's own actions. The ledger keeps one Open; this is where Clone, Rename, Cancel, Retry, Resume,
+     Restart and Delete live for the run drawn in the first monitor. #}
+  <div id="run-view-actions" class="run-view-actions" hidden></div>
   <div id="run-view-monitors" class="run-view-monitors"></div>
 </section>
 <section id="new" class="panel" role="tabpanel" aria-labelledby="tab-new"{% if panel != 'new-run' %} hidden{% endif %}>
   {# The workspace's section record may name its own form: `form_blurb` is the sentence under the heading and
      `form_fragment` the form element itself, both fragments in the installed feature's template package. A
      workspace that names none gets the engine's single-molecule form below. #}
-  <div class="section-heading"><div><h2>{{ workspace.panel_labels.get('new-run', panel_info['new-run'][0]) }}</h2>{% if workspace.form_blurb %}{% include workspace.form_blurb ignore missing %}{% else %}<p>Check the inputs and requirements before starting.</p>{% endif %}</div></div>
+  <div class="section-heading"><div><h2>{{ workspace.panel_labels.get('new-run', panel_info['new-run'][0]) }}</h2>{% if workspace.form_blurb %}{% include workspace.form_blurb ignore missing %}{% else %}<p>One detergent in water. Run its coarse-grained model, or publish the atomistic reference the next fit is checked against.</p>{% endif %}</div></div>
 {% if workspace.form_fragment %}
   {% include workspace.form_fragment ignore missing %}
 {% else %}
@@ -531,7 +530,7 @@
 {% endif %}
 </section>
 <section id="mappings" class="panel" role="tabpanel" aria-labelledby="tab-mappings"{% if panel != 'bead-assignment' %} hidden{% endif %}>
-  <div class="section-heading"><div><h2>Design and screen CG mappings</h2><p>Assign heavy atoms to local beads and watch the overlay update live.</p></div></div>
+  <div class="section-heading"><div><h2>Bead assignment</h2><p>Assign heavy atoms to beads. One bead is one round particle in the coarse-grained model; the table and the structure are the same assignment.</p></div></div>
   <section class="card molecule-mapping-workspace" aria-labelledby="molecule-mapping-title">
     <div class="section-heading"><div><h3 id="molecule-mapping-title">Molecule-scoped bead editor</h3><p class="hint">Edit a bead's atoms in the table, and save a new mapping draft when the structure is ready.</p></div></div>
     <p id="mapping-editor-status" class="hint" role="status">Choose molecule.</p>
@@ -569,7 +568,7 @@
           </label>
           <button type="button" class="secondary" id="generate-automatic">Generate automatic candidate</button>
           <button type="button" id="save-mapping-editor" disabled>Save as new</button>
-          <button type="button" id="save-mapping-inplace" disabled>Save in-place</button>
+          <button type="button" class="secondary" id="save-mapping-inplace" disabled>Save in place</button>
           <button type="button" class="secondary danger" id="delete-mapping" disabled>Delete mapping</button>
         </div>
         <p id="automatic-message" class="hint" role="status"></p>
@@ -604,7 +603,7 @@
    the shell's cards. #}
 {% for panel_id in panel_modules %}{% include 'panels/' ~ panel_id ~ '.html' ignore missing %}{% endfor %}
 <section id="compositions" class="panel" role="tabpanel" aria-labelledby="tab-compositions"{% if panel != 'combinations' %} hidden{% endif %}>
-  <div class="section-heading"><div><h2>Molecule Combination</h2><p>Attach a reference-backed mapped headgroup to a deterministic Martini carbon tail.</p></div></div>
+  <div class="section-heading"><div><h2>Combinations</h2><p>Build a coarse-grained detergent from two parts: a sugar head with a mapping to follow, and a carbon tail.</p></div></div>
   <div class="composition-workspace">
     <div class="composition-sidebar">
     <section class="card composition-controls" aria-labelledby="composition-controls-title">
@@ -626,10 +625,10 @@
       <h3 id="composition-provenance-title">Saved CG model</h3>
       <p id="composition-model-summary" class="hint">Preview and save to derive a CG model from this recipe.</p>
       <dl id="composition-provenance-list"><dt>Molecule id</dt><dd>—</dd><dt>Molecule name</dt><dd>—</dd><dt>Links to</dt><dd>—</dd><dt>Beads</dt><dd>—</dd><dt>Terms</dt><dd>—</dd><dt>Parameterization</dt><dd>—</dd><dt>Status</dt><dd>—</dd></dl>
-      <div class="toolbar"><button type="button" class="secondary" id="composition-open-bonded" disabled>Open in Bond Interactions</button><button type="button" class="secondary" id="composition-start-run" disabled>Open the CG run</button></div>
+      <div class="toolbar"><button type="button" class="secondary" id="composition-open-bonded" disabled>Open in Bond interactions</button><button type="button" class="secondary" id="composition-start-run" disabled>Open the CG run</button></div>
     </aside>
     </div>
-    <section class="card composition-preview" aria-labelledby="composition-preview-title">
+    <section class="card composition-preview is-empty" id="composition-preview-panel" aria-labelledby="composition-preview-title">
       <h3 id="composition-preview-title">Combined geometry</h3>
       <div class="composition-plots">
         <div id="composition-plot-head" class="composition-plot" role="img" aria-label="CG sugar headgroup beads"></div>
@@ -697,6 +696,10 @@
       <button type="button" class="secondary danger" id="bonded-delete-parameterization{{ suffix }}" disabled
               title="Choose a saved mapping first.">Delete this parameterization</button>
     </div>
+    {% if side == 'B' %}
+    <p class="hint bonded-same-model" id="bonded-same-model-B" hidden>Model B shows the same parameterization as Model A, so its graph, terms and surface are shown once above. Choose another model here to compare them side by side.</p>
+    {% endif %}
+    <div class="bonded-pane-detail">
     {# The drawing comes first: a reader recognises the molecule before reading its terms, and the table's rows
        highlight in it. The two subheads keep the page's scan order, so a collapsed pane still reads top-down. #}
     <h3 class="bonded-subhead">Molecular connectivity</h3>
@@ -748,10 +751,11 @@
     <p class="hint">AA and mapped-CG envelopes from the molecule's current coordinates, 0.191 nm probe. No
       simulation is read: a run's surface is the surfaces analysis.</p>
     <div class="bonded-surface" id="bonded-surface{{ suffix }}"><p class="hint">Choose a model to draw its surface.</p></div>
+    </div>
   </section>
 {%- endmacro %}
 <section id="bonded" class="panel bonded-workspace" role="tabpanel" aria-labelledby="tab-bonded"{% if panel != 'bond-interactions' %} hidden{% endif %}>
-  <div class="section-heading"><div><h2>CG Bond Interactions</h2><p>Produce a CG model's parameterization — the bonded terms fitted to this mapping — from one of its AA references. A fit makes no MD, so nothing from this panel appears in Runs; a run consumes the revision this panel makes current and never re-fits it. The two panes are independent: compare a fitted revision against another molecule's or another revision of the same mapping.</p></div></div>
+  <div class="section-heading"><div><h2>Bond interactions</h2><p>Fit a coarse-grained model's bonded terms to its atomistic reference. Both panes are independent: compare a fit against another molecule's or another revision of the same mapping.</p></div></div>
 
   {# The merged model-and-fit card. The model's own facts and actions live in each pane; this card chooses the fit
      target and states the settings the next fit uses. Every reading here comes off `/api/bonded-parameterizations`
@@ -838,6 +842,28 @@
 </section>
 </div>
 </div>
+  {# Rename a run's identity: the directory, the job row, the URL segment and every record that names it. The old name
+     is retired, so the dialog says so; the input's pattern is a first guard only, and the server's rule is the
+     authority. The current name is filled by `runs.js` when the button opens it. #}
+  <dialog id="rename-run-dialog" class="adopt-dialog rename-dialog" aria-labelledby="rename-run-title">
+    <form id="rename-run-form">
+      <h3 id="rename-run-title">Rename this run</h3>
+      <p class="hint">Current name: <code id="rename-run-current"></code></p>
+      <label for="rename-run-name">New name</label>
+      <input id="rename-run-name" name="name" type="text" maxlength="80" autocomplete="off" required
+             pattern="[A-Za-z0-9](?:[A-Za-z0-9_-]{0,78}[A-Za-z0-9])?">
+      <p class="hint">1–80 letters, digits, “-” or “_”, starting and ending with a letter or digit. The new name
+        replaces the old one everywhere — the folder, the URL and the run's title — and the old name is retired:
+        old links stop working.</p>
+      <p id="rename-run-pending" class="hint" role="status" hidden></p>
+      <p id="rename-run-status" class="hint" role="status"></p>
+      <div class="toolbar">
+        <button type="button" class="secondary" id="rename-run-cancel-pending" hidden>Cancel queued rename</button>
+        <button type="button" class="secondary" id="rename-run-cancel">Cancel</button>
+        <button type="submit" id="rename-run-confirm">Rename</button>
+      </div>
+    </form>
+  </dialog>
 </main>
 <template id="job-template">
   <tbody class="job">
@@ -845,12 +871,11 @@
       <td class="run-summary" data-label="Run"><div class="run-identity"><h3 class="job-title"></h3><span class="job-meta hint"></span></div><ol class="workflow-timeline" aria-label="Workflow stage checkpoints"></ol><span class="job-progress" role="progressbar" aria-label="Stage progress" aria-valuemin="0" aria-valuemax="100" hidden><span class="job-progress-fill"></span></span><span class="job-progress-text hint"></span></td>
       <td class="run-status" data-label="Status"><span class="badge job-status"></span><span class="badge execution-note" hidden></span><span class="job-stage"></span><span class="job-eta hint"></span></td>
       <td class="job-molecule" data-label="Molecule"></td><td class="job-method" data-label="Method"></td><td class="job-created" data-label="Created"></td><td class="job-elapsed" data-label="Duration"></td>
-      <td class="run-actions" data-label="Actions"><div class="toolbar"><button class="secondary job-clone" title="Clone with changed settings">Clone</button><button class="secondary job-rename" title="Rename this run">Rename…</button><button class="secondary job-cancel" hidden>Cancel</button><button class="secondary job-retry" hidden>Retry</button><button class="secondary job-continue" hidden>Resume</button><button class="danger secondary job-delete" hidden>Delete</button></div><div class="resume-control" hidden><label>Restart from stage<select class="resume-stage"></select></label><button class="secondary job-resume" hidden>Restart</button></div></td>
+      <td class="run-actions" data-label="Open"><a class="button secondary job-view-run" href="#">Open</a></td>
     </tr>
     <tr class="run-detail-row"><td colspan="7">
       <p class="job-error notice" hidden></p>
       <div class="run-resources">
-        <a class="button secondary job-view-run" href="#">View run</a>
         {# The values this run actually recorded, grouped by stage. Read-only: the run is the record, and a queued
            run's row shows what it will consume from the record the queue route normalized. #}
         <details class="job-stage-settings"><summary>Stage settings</summary><div class="resource-content"><div class="stage-settings-host" aria-live="polite"><p class="hint">Open to read the values this run recorded.</p></div></div></details>

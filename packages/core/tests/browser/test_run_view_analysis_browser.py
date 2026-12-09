@@ -434,6 +434,8 @@ def test_the_analysis_card_switches_between_figures_and_stage_settings(dashboard
     page.goto(f'{live_page.base_url}/{WORKSPACE}/run-view?run={A_RUN}')
     expect(page.locator('#runview')).to_be_visible()
     card = page.locator('#run-view-analysis-A')
+    expect(page.locator('#run-view-actions')).to_be_visible(timeout=15000)
+    baseline = len(asked)  # the run actions' own detail read is not the analysis card's
 
     figures_tab = card.get_by_role('tab', name='Figures', exact=True)
     settings_tab = card.get_by_role('tab', name='Stage settings', exact=True)
@@ -463,5 +465,5 @@ def test_the_analysis_card_switches_between_figures_and_stage_settings(dashboard
     # Returning to the tab reuses the first read; the compact list payload never carries the groups.
     settings_tab.click()
     expect(settings).to_contain_text('20000')
-    assert len(asked) == 1, f'the card asked for the full record {len(asked)} times'
+    assert len(asked) == baseline + 1, f'the card asked for the full record {len(asked) - baseline} times'
     assert errors == [], errors

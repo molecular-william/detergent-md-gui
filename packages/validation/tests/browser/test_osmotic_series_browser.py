@@ -1,4 +1,4 @@
-"""The Osmotic Series panel: the sugar and its refusal, the concentrations and the tally, the duration, the
+"""The Osmotic series panel: the sugar and its refusal, the concentrations and the tally, the duration, the
 failure behaviour, and the review.
 
 Every claim here is about behaviour the panel has in a real browser against a real server. Most tests answer the
@@ -127,8 +127,8 @@ def test_the_panel_offers_the_sugar_the_concentrations_the_duration_and_the_revi
     serve_catalogue(page)
     open_panel(page, live_page.base_url)
 
-    expect(page.locator('#osmotic-pressure h2')).to_have_text('Osmotic Series')
-    expect(page.locator('#subtabs .subtab[aria-selected=true]')).to_contain_text('Osmotic Series')
+    expect(page.locator('#osmotic-pressure h2')).to_have_text('Osmotic series')
+    expect(page.locator('#subtabs .subtab[aria-selected=true]')).to_contain_text('Osmotic series')
 
     options = page.evaluate("() => Array.from(document.querySelectorAll('.osmotic-sugar option')).map(o => o.value)")
     assert options == ['Maltose', 'Sucrose', 'Trehalose', 'Glucose'], options

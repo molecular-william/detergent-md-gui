@@ -1,4 +1,4 @@
-"""Browser proof that CG Bond Interactions shows two independent model panes and draws the model each belongs to.
+"""Browser proof that CG Bond interactions shows two independent model panes and draws the model each belongs to.
 
 The constructor changed on 2026-11-12: the panel is one Jinja macro rendered twice (pane A keeps the bare ids, pane B
 carries `-B`), the model facts and actions live in each pane, and the fit controls are one merged "Model and fit" card
@@ -930,11 +930,15 @@ def test_the_second_pane_minimises_expands_and_keeps_its_typed_edit(dashboard, l
     """Pane B collapses to its header and comes back with its state: a typed parameter survives, and the choice is
     remembered in `ddm.bonded.state`."""
     saved = save_mapping(dashboard)
+    sucrose = save_mapping(dashboard, 'Sucrose')
     save_revision(mappings.get(saved['file']))
 
     page, errors = live_page
     page.goto(f'{live_page.base_url}/detergent-validation/bond-interactions')
+    # Different models, so the second pane's detail is on screen rather than folded into a same-model note.
+    choose_mapping(page, sucrose['file'], 'Sucrose', side='A')
     choose_mapping(page, saved['file'], saved['molecule_id'], side='B')
+    expect(pane(page, 'B').locator('.bonded-pane-detail')).to_be_visible()
     rows = pane(page, 'B').locator('.bonded-interaction-table tbody tr')
     rows.first.wait_for(timeout=30000)
     # Row order is the topology's: constraints, virtual site, then the bond this test edits.
@@ -965,6 +969,28 @@ def test_the_second_pane_minimises_expands_and_keeps_its_typed_edit(dashboard, l
     assert errors == [], errors
 
 
+def test_a_second_pane_showing_the_same_model_is_one_note(dashboard, live_page):
+    """The comparison pane is not a second copy: same molecule and same parameterization folds to one sentence,
+    and choosing another model brings its graph and terms back."""
+    saved = save_mapping(dashboard)
+    page, errors = live_page
+    page.goto(f'{live_page.base_url}/detergent-validation/bond-interactions')
+    choose_mapping(page, saved['file'], saved['molecule_id'], side='A')
+    choose_mapping(page, saved['file'], saved['molecule_id'], side='B')
+
+    expect(pane(page, 'B')).to_have_class(re.compile('same-model'))
+    expect(page.locator('#bonded-same-model-B')).to_be_visible()
+    expect(pane(page, 'B').locator('.bonded-pane-detail')).to_be_hidden()
+    expect(pane(page, 'B').locator('.bonded-plot')).to_be_hidden()
+
+    other = save_mapping(dashboard, 'Sucrose')
+    choose_mapping(page, other['file'], 'Sucrose', side='B')
+    expect(pane(page, 'B')).not_to_have_class(re.compile('same-model'))
+    expect(pane(page, 'B').locator('.bonded-pane-detail')).to_be_visible()
+    expect(pane(page, 'B').locator('.bonded-plot .plotly')).to_be_visible(timeout=30000)
+    assert errors == [], errors
+
+
 def test_a_save_in_one_pane_leaves_the_other_panes_typed_edits_alone(dashboard, live_page):
     """Panes are independent: saving A reloads only the panes showing A's mapping.
 
@@ -981,6 +1007,7 @@ def test_a_save_in_one_pane_leaves_the_other_panes_typed_edits_alone(dashboard, 
     page.goto(f'{live_page.base_url}/detergent-validation/bond-interactions')
     choose_mapping(page, ddm['file'], 'DDM', side='A')
     choose_mapping(page, sucrose['file'], 'Sucrose', side='B')
+    expect(pane(page, 'B').locator('.bonded-pane-detail')).to_be_visible()
     rows_a = pane(page, 'A').locator('.bonded-interaction-table tbody tr')
     rows_b = pane(page, 'B').locator('.bonded-interaction-table tbody tr')
     rows_a.first.wait_for(timeout=30000)
@@ -1043,3 +1070,4 @@ def test_the_new_run_door_preselects_pane_a(dashboard, live_page):
     assert target['file'] not in pane_id(page, 'bonded-parameterization-display', 'B').input_value()
     expect(pane_id(page, 'bonded-molecule-select', 'B')).to_have_value(default_molecule)
     assert errors == [], errors
+

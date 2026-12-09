@@ -19,7 +19,7 @@
 // fail, and both failure modes it exists for (a selection matching nothing, an inference quietly adding bonds)
 // render as a plausible picture with a clean console.
 
-import { $, api, panelIds, storage } from './shared.js';
+import { $, api, panelIds, post, notice, storage } from './shared.js';
 import { createMonitor } from './run-view-monitor.js';
 
 // The seam a feature's module imports to register its run type's file conventions and stage chain. Re-exported here
@@ -39,11 +39,12 @@ const STATE_KEY = 'run-view.state';
 //: The sides, in the order they are drawn. Two, and only two: a third column was considered and turned down.
 const SIDES = ['A', 'B'];
 
-export function createRunView() {
+export function createRunView({openClone, openRename, onDeleted, refreshJobs} = {}) {
   const section = () => $('#' + panelIds()['run-view']);
   const grid = $('#run-view-monitors');
   const note = $('#run-view-note');
   const swapButton = $('#run-view-swap');
+  const actionsHost = $('#run-view-actions');
 
   let scope = {slug: '', types: []};
   let runs = [];              // completed runs in this workspace, newest first; mutated in place, never replaced
@@ -145,6 +146,99 @@ export function createRunView() {
     if (swapButton) swapButton.addEventListener('click', () => { swap().catch(() => {}); });
   }
 
+
+  // The selected run's own actions. The ledger keeps one Open per row; this block is where the run's secondary
+  // actions live: Clone, Rename, Cancel, Retry, Resume, Restart and Delete. It acts on the run in the first monitor,
+  // the one a deep link names, and re-reads the job detail whenever that run changes (a polled row cannot tell it
+  // what a completed run's can_* fields are).
+  let actionsSeq = 0;
+  let actionsId = '';
+  function workspaceSlug() {
+    return document.body.dataset.workspace || location.pathname.split('/').filter(Boolean)[0] || 'detergent-validation';
+  }
+  async function refreshActions() {
+    if (!actionsHost) return;
+    const job = monitors[0]?.run();
+    const id = (job && job.id) || new URLSearchParams(location.search).get('run') || '';
+    if (!id) { actionsHost.hidden = true; actionsHost.replaceChildren(); actionsId = ''; return; }
+    const seq = ++actionsSeq;
+    let detail = null;
+    try { detail = await api('/api/jobs/' + encodeURIComponent(id)); }
+    catch (error) { detail = null; }
+    if (seq !== actionsSeq) return;
+    if (!detail) { actionsHost.hidden = true; actionsHost.replaceChildren(); return; }
+    actionsId = id;
+    renderActions(detail);
+  }
+  function renderActions(detail) {
+    const line = document.createElement('div'); line.className = 'run-actions-line';
+    const identity = document.createElement('div'); identity.className = 'run-actions-id';
+    const label = document.createElement('span'); label.className = 'run-actions-label'; label.textContent = 'Run actions';
+    const name = document.createElement('strong'); name.className = 'run-actions-name'; name.textContent = detail.label || detail.id;
+    const status = document.createElement('span'); status.className = 'badge'; status.dataset.status = detail.status;
+    status.textContent = detail.status === 'cancelling' ? 'Cancelling…' : detail.status;
+    identity.append(label, name, status);
+    const bar = document.createElement('div'); bar.className = 'toolbar';
+    const run = async (button, work) => {
+      button.disabled = true;
+      try { await work(); } catch (error) { notice(error.message); }
+      finally { button.disabled = false; refreshActions().catch(() => {}); }
+    };
+    const button = (text, work) => {
+      const node = document.createElement('button'); node.type = 'button'; node.className = 'secondary'; node.textContent = text;
+      node.onclick = () => work(node); bar.append(node); return node;
+    };
+    button('Clone', node => run(node, async () => {
+      const source = await api('/api/jobs/' + encodeURIComponent(detail.id));
+      openClone?.(source);
+    }));
+    // Re-read before opening: a queued rename is state on the row, and the block's copy may predate it.
+    button('Rename…', async () => {
+      let fresh = detail;
+      try { fresh = await api('/api/jobs/' + encodeURIComponent(detail.id)); } catch (error) { /* keep the shown copy */ }
+      openRename?.(fresh);
+    });
+    if (detail.can_cancel) button('Cancel', node => run(node, async () => {
+      await post('/control/' + encodeURIComponent(detail.id) + '/cancel', {});
+      if (refreshJobs) await refreshJobs();
+    }));
+    if (detail.can_retry) button('Retry', node => run(node, async () => {
+      await post('/retry/' + encodeURIComponent(detail.id), {});
+      if (refreshJobs) await refreshJobs();
+    }));
+    if (detail.can_continue) button('Resume', node => run(node, async () => {
+      await post('/api/jobs/' + encodeURIComponent(detail.id) + '/resume', {});
+      notice('Run continuing from its checkpoint; the trajectory appends to the same run.');
+      if (refreshJobs) await refreshJobs();
+    }));
+    if (detail.can_delete) button('Delete', node => {
+      if (!window.confirm('Delete this run, its console log, and all generated artifacts? This cannot be undone.')) return;
+      run(node, async () => {
+        await api('/api/jobs/' + encodeURIComponent(detail.id), {method: 'DELETE'});
+        onDeleted?.(detail.id);
+        if (refreshJobs) await refreshJobs();
+        location.href = '/' + workspaceSlug() + '/runs';
+      });
+    });
+    line.append(identity, bar);
+    if (Array.isArray(detail.resume_stages) && detail.resume_stages.length) {
+      const resume = document.createElement('div'); resume.className = 'resume-control';
+      const resumeLabel = document.createElement('label'); resumeLabel.textContent = 'Restart from stage';
+      const select = document.createElement('select'); select.className = 'resume-stage';
+      for (const stage of detail.resume_stages) select.append(new Option(stage, stage));
+      resumeLabel.append(select);
+      const restart = document.createElement('button'); restart.type = 'button'; restart.className = 'secondary'; restart.textContent = 'Restart';
+      restart.onclick = () => run(restart, async () => {
+        await post('/api/jobs/' + encodeURIComponent(detail.id) + '/resume', {stage: select.value});
+        notice('Run resumed; current stage files will be executed.');
+        if (refreshJobs) await refreshJobs();
+      });
+      resume.append(resumeLabel, restart);
+      line.append(resume);
+    }
+    actionsHost.replaceChildren(line); actionsHost.hidden = false;
+  }
+
   function minimizeButton(side = 'B') {
     return monitors[1]?.root.querySelector(`#run-view-minimize-${side}`) || null;
   }
@@ -179,6 +273,13 @@ export function createRunView() {
     }
   }
 
+  // A rename success renames the run under the actions block too; the handler has already moved the URL, so a reload
+  // opens the new identity rather than a retired one.
+  document.addEventListener('dashboard:run-renamed', event => {
+    const current = monitors[0]?.run()?.id;
+    if (current && current === event.detail.oldId) location.reload();
+  });
+
   // ----------------------------------------------------------------------------------------------- the pair
 
   async function open(monitor, job) {
@@ -187,6 +288,7 @@ export function createRunView() {
     // resolves, and the segments (which legs merge, and where the system is rebuilt) come from
     // `/api/jobs/<id>/trajectory`.
     await monitor.loadRun(job);
+    if (monitor === monitors[0]) refreshActions().catch(() => {});
     remember();
   }
 
@@ -213,19 +315,31 @@ export function createRunView() {
       || runs.find(job => String(job.run_type) === 'cg') || runs[0];
     if (!first && !wanted) {
       note.textContent = 'No completed run in this workspace yet.';
+      refreshActions().catch(() => {});
       return;
     }
-    if (known || !wanted) {
-      await open(monitors[0], first);
-    } else {
-      // A link can name a run this workspace's list does not hold. It is drawn anyway -- the artifact routes answer
-      // by id -- and the identity line says what it is, rather than pretending it belongs here.
-      await monitors[0].loadRun({id: wanted});
-      monitors[0].identify(`${wanted} · this run is not in this workspace's scope.`);
+    try {
+      if (known || !wanted) {
+        await open(monitors[0], first);
+      } else {
+        // A link can name a run this workspace's list does not hold -- a running, failed or blocked run. It is drawn
+        // when it has a structure; when it has none, the empty stage says so and the actions block still opens the
+        // run's own record, which is where Resume, Cancel and Delete live.
+        try {
+          await monitors[0].loadRun({id: wanted});
+        } catch (error) {
+          note.textContent = `${wanted} has no structure to draw yet.`;
+        }
+        monitors[0].identify(`${wanted} · this run is not in this workspace's scope.`);
+      }
+      const second = runs.find(job => job.id === remembered[1] && job.id !== first.id)
+        || referenceOf(first) || runs.find(job => job.id !== first.id);
+      if (second) await open(monitors[1], second);
+    } catch (error) {
+      note.textContent = `Could not draw this run: ${error.message}`;
+    } finally {
+      if (!actionsHost || actionsHost.hidden) refreshActions().catch(() => {});
     }
-    const second = runs.find(job => job.id === remembered[1] && job.id !== first.id)
-      || referenceOf(first) || runs.find(job => job.id !== first.id);
-    if (second) await open(monitors[1], second);
   }
 
   return {

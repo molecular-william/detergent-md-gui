@@ -4,7 +4,7 @@ A composition is no longer an anonymous record with a display string: it has a m
 from the sugar residue and carbon count), an optional link to the atomistic molecule its head came from, and a
 derived -- never fitted -- parameterization. The panel is where those two choices are made, and the card beside it is
 where the resulting model is read: molecule id and name, head link, beads, terms, `derived · revision 0 · source`,
-status `candidate-unvalidated`, and the two doors into Bond Interactions and a CG run.
+status `candidate-unvalidated`, and the two doors into Bond interactions and a CG run.
 
 The routes are the real ones: the save builds the immutable artifacts in the test's workspace and the card reads the
 catalog row back from `/api/cg-models`. The name and link defaults are the panel's own claim, asserted on the DOM.
@@ -82,7 +82,7 @@ def test_a_saved_composition_renders_its_derived_model_and_both_doors(dashboard,
     if bonds:
         expect(provenance).to_contain_text(f'{bonds} bonds')
     expect(page.locator('#composition-open-bonded')).to_be_enabled()
-    expect(page.locator('#composition-open-bonded')).to_have_text('Open in Bond Interactions')
+    expect(page.locator('#composition-open-bonded')).to_have_text('Open in Bond interactions')
     expect(page.locator('#composition-start-run')).to_be_enabled()
     expect(page.locator('#composition-start-run')).to_have_text('Open the CG run')
 
@@ -97,7 +97,7 @@ def test_a_saved_composition_renders_its_derived_model_and_both_doors(dashboard,
 
 
 def test_open_in_bond_interactions_selects_the_saved_composition(dashboard, live_page):
-    """The other door: Bond Interactions reads the same catalog row, addressed as `composition:<id>`."""
+    """The other door: Bond interactions reads the same catalog row, addressed as `composition:<id>`."""
     page, errors = live_page
     open_panel(page, live_page.base_url)
     _save(page, 'GLC-C12')

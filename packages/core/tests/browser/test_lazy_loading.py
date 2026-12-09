@@ -43,7 +43,7 @@ def test_lazy_tabs_reuse_catalogues_and_preserve_edits(dashboard, browser, live_
     expect(page.locator('#run-parameterization')).to_contain_text('Draft mapping connectivity')
     # The panel used to offer a bonded-state select here, filled from a flat store that no longer exists. Fitting is
     # the AA-CG run type's own (D1), so the control is gone and the page asks nothing bonded-shaped at all: the only
-    # bonded question left in the dashboard is the CG Bond Interactions panel's, and it carries a mapping's content hash.
+    # bonded question left in the dashboard is the CG Bond interactions panel's, and it carries a mapping's content hash.
     expect(page.locator('#run-bonded-state')).to_have_count(0)
     expect(page.locator('#review-status')).not_to_have_text('Checking readiness…')
     # The molecule-scoped catalogue is fetched once, scoped to the molecule the editor is bound to.

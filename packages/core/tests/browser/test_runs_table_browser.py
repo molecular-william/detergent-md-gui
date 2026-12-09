@@ -109,7 +109,23 @@ def test_runs_views_checkpoints_and_stage_settings(dashboard, live_page):
     expect(active.locator('[aria-current=step]')).to_have_attribute('aria-label','CG simulation: running')
     expect(active.locator('.timeline-step[data-status=reused]')).to_have_count(1)
     expect(failed.locator('.timeline-step[data-status=failed]')).to_have_count(1)
-    assert active.locator('.workflow-timeline').bounding_box()['x'] > active.locator('.job-title').bounding_box()['x']
+    # The running run opens the page: one labelled rail, and one Open in its ledger row.
+    now = page.locator('#runs-now')
+    expect(now).to_be_visible()
+    expect(now.locator('.now-name')).to_have_text('Active screening')
+    expect(now.locator('.hero-rail li')).to_have_count(6)
+    expect(now.locator('.hero-rail .lab')).to_have_count(6)
+    expect(now.locator('.hero-rail li.current')).to_have_count(1)
+    expect(now.locator('.now-stage')).to_contain_text('CG simulation')
+    expect(now.locator('a.button')).to_have_attribute('href', '/detergent-validation/run-view?run=000000000002')
+    expect(active.locator('.run-actions .job-view-run')).to_be_visible()
+    expect(active.locator('.run-actions .job-view-run')).to_have_text('Open')
+    expect(active.locator('.run-table .timeline-label')).to_have_count(0)
+    expect(active.locator('.timeline-label').first).to_be_hidden()
+    title_box = active.locator('.job-title').bounding_box()
+    rail_box = active.locator('.workflow-timeline').bounding_box()
+    assert rail_box['y'] >= title_box['y'] + title_box['height'] - 2, 'the compact rail sits under the run name'
+    assert rail_box['width'] >= title_box['width'], 'and uses the width of the identity cell'
     # One list, no layout control: Dense is the table itself now, so there is nothing to switch to and nothing to
     # remember. The old storage key is simply ignored rather than migrated.
     expect(page.locator('[data-run-view]')).to_have_count(0)
@@ -357,12 +373,9 @@ def test_a_run_card_states_how_much_of_it_is_trajectory(dashboard, live_page):
     assert errors == [], errors
 
 
-def test_view_run_sits_with_the_run_sections_rather_than_beside_the_title(dashboard, live_page):
-    """The card's doors share one row: View run first, then the run's Stage settings.
-
-    The link used to sit in the summary cell beside the title, which read as an ornament on the heading rather than
-    as the door to the run's own panel; it keeps the deep link and the same card scope, so the handler needs no move.
-    """
+def test_open_is_the_run_rows_only_visible_door(dashboard, live_page):
+    """The ledger keeps one door per run. Clone, Rename, Delete and Restart move under the one Run actions
+    disclosure below the row; the row's Open link keeps the deep link the Run view already reads."""
     runs = dashboard.coordinator.RUNS
     job_id = '00000000000e'
     dashboard.coordinator.database().replace([{
@@ -375,14 +388,17 @@ def test_view_run_sits_with_the_run_sections_rather_than_beside_the_title(dashbo
     page.goto(f'{live_page.base_url}/detergent-validation/runs')
 
     card = page.locator(f'.job[data-id="{job_id}"]')
-    link = card.locator('.run-resources .job-view-run')
-    expect(link).to_have_text('View run')
+    link = card.locator('.run-actions .job-view-run')
+    expect(link).to_be_visible()
+    expect(link).to_have_text('Open')
     expect(link).to_have_attribute('href', f'/detergent-validation/run-view?run={job_id}')
-    assert card.locator('.run-summary .job-view-run').count() == 0, 'the link is still riding the title'
-    door = link.bounding_box()
-    settings = card.locator('.run-resources .job-stage-settings > summary').bounding_box()
-    assert abs(door['y'] - settings['y']) < 8, f'View run is not on the Stage settings row: {door} vs {settings}'
-    assert door['x'] < settings['x'], 'View run is the first door, left of the sections'
+    assert card.locator('.run-summary .job-view-run').count() == 0, 'the link is not riding the title'
+    assert card.locator('.run-actions .toolbar').count() == 0, 'the row has no second door'
+    assert card.locator('.run-actions-more').count() == 0, 'the run actions are not a row disclosure'
+    # The actions are the Run view's. The Open link is the row's one door, and it lands on them.
+    link.click()
+    expect(page.locator('#run-view-actions')).to_be_visible()
+    expect(page.locator('#run-view-actions')).to_contain_text('A run to open')
     assert errors == [], errors
 
 
@@ -470,7 +486,7 @@ def test_the_filter_boxes_narrow_the_request_and_the_poll_keeps_the_narrowing(da
     expect(page.locator('.job')).to_have_count(4)
     # The boxes come from the server's own vocabulary: a type a feature registers is offered without an engine edit.
     page.locator('#runs-filters > summary').click()
-    expect(page.locator('#run-type-filters label')).to_have_count(4)
+    expect(page.locator('#run-type-filters label')).to_have_count(5)
     expect(page.locator('#run-type-filters')).to_contain_text('Protein-detergent')
     expect(page.locator('#run-method-filters label')).to_have_count(3)
 
@@ -502,6 +518,44 @@ def test_the_filter_boxes_narrow_the_request_and_the_poll_keeps_the_narrowing(da
     expect(page.locator('.job')).to_have_count(1)
     expect(page.locator('#runs-filters')).to_have_attribute('open', '')
     expect(page.locator('#runs-filter-count')).to_have_text('3 active')
+    assert errors == [], errors
+
+
+def test_the_run_role_boxes_narrow_to_the_seeded_replica_protocol(dashboard, live_page):
+    """The fourth group is the seeded-replica protocol, and it asks the server like every other group.
+
+    "Single runs", "Seed checkpoints" and "Seeded replicas" are the three roles a run can play; the boxes are the
+    shell's fixed vocabulary, so they need no server answer, and a ticked box sends the same repeated-value request
+    the other groups do.
+    """
+    jobs = _filter_jobs()
+    for job in jobs:
+        job.update(started_at=job['created'], layout_version=2)
+    dashboard.coordinator.database().replace(jobs)
+    page, errors = live_page
+    requests = []
+    page.on('request', lambda request: requests.append(request.url) if '/api/jobs?' in request.url else None)
+    page.goto(f'{live_page.base_url}/detergent-validation/runs')
+    expect(page.locator('.job')).to_have_count(4)
+
+    page.locator('#runs-filters > summary').click()
+    page.locator('#runs-filters input[name=role][value=single]').check()
+    expect(page.locator('.job')).to_have_count(4)
+    assert 'role=single' in requests[-1], requests[-1]
+    expect(page.locator('#runs-filter-count')).to_have_text('1 active')
+    expect(page.locator('#runs-filter-summary')).to_contain_text('Run role: Single runs')
+
+    # No fixture run is a replica, so the replica box narrows to nothing -- and the sentence says why.
+    page.locator('#runs-filters input[name=role][value=single]').uncheck()
+    page.locator('#runs-filters input[name=role][value=replica]').check()
+    expect(page.locator('.job')).to_have_count(0)
+    assert 'role=replica' in requests[-1], requests[-1]
+    expect(page.locator('#empty-jobs')).to_contain_text('No runs match these filters')
+
+    # The saved narrowing survives a reload, as the other groups do.
+    page.reload()
+    expect(page.locator('.job')).to_have_count(0)
+    expect(page.locator('#runs-filter-count')).to_have_text('1 active')
     assert errors == [], errors
 
 
@@ -647,4 +701,30 @@ def test_the_diagnostics_disclosure_makes_the_traces_and_draws_them(dashboard, l
     card.locator('.job-diagnostics > summary').click()
     expect(card.locator('.run-equilibration-panel[data-term=Temperature] .run-equilibration-mean')).to_have_text(
         'mean 300.0 K', timeout=30000)
+    assert errors == [], errors
+
+
+def test_the_search_sits_in_the_page_head_and_the_filters_below(live_page):
+    """The search is the page's own control now; the Filters disclosure and the pager share the line under the
+    opening run. Opening the panel takes that line back; it never pushes into the page head."""
+    page, errors = live_page
+    page.goto(f'{live_page.base_url}/detergent-validation/runs')
+    search = page.locator('#run-search')
+    summary = page.locator('#runs-filters > summary')
+    pager = page.locator('.runs-toolbar')
+    expect(search).to_be_visible()
+    expect(summary).to_be_visible()
+    expect(pager).to_be_visible()
+
+    search_box, filter_box, pager_box = search.bounding_box(), summary.bounding_box(), pager.bounding_box()
+    assert search_box['y'] + search_box['height'] <= filter_box['y'] + 2, 'the search is above the filter bar'
+    assert abs(filter_box['y'] - pager_box['y']) < 12, 'the filters and the pager share one line'
+
+    page.locator('#runs-filters > summary').click()
+    opened = page.locator('#runs-filters').bounding_box()
+    below = pager.bounding_box()
+    head = search.bounding_box()
+    assert opened['width'] > filter_box['width'], 'the opened panel took the line back'
+    assert below['y'] > opened['y'] + opened['height'] - 1, 'the pager moved under the opened panel'
+    assert head['y'] <= search_box['y'] + 2, 'the page head did not move'
     assert errors == [], errors

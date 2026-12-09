@@ -30,17 +30,19 @@ function throughput(value) {
 const pollMilliseconds = () => Number(window.__runsPollMs) || 10000;
 const HIDDEN_WAKE_MS = 30000;
 
-export function createRuns({ onClone, onDeleted }) {
+export function createRuns() {
   // The narrowing the table is drawn under: one set per checkbox group. An empty set contributes no clause, which is
   // how "nothing ticked" means "everything in this group"; two values in one set are an OR; the sets are AND-ed by
   // the route. The group names are also the query parameter names, so the state reaches the request with no second
   // spelling. A tick applies at once -- there is no Apply button, because a list that disagrees with its boxes is
   // worse than no filter at all.
-  const FILTER_GROUPS = ['run_type', 'status', 'method'];
-  const GROUP_LABELS = {run_type: 'Run type', status: 'Status', method: 'Method'};
+  const FILTER_GROUPS = ['run_type', 'status', 'method', 'role'];
+  const GROUP_LABELS = {run_type: 'Run type', status: 'Status', method: 'Method', role: 'Run role'};
   const SAVED_FILTERS = 'runsFilters';
-  const filters = {run_type: new Set(), status: new Set(), method: new Set()};
+  const filters = {run_type: new Set(), status: new Set(), method: new Set(), role: new Set()};
   const runTypeLabels = new Map(), methodLabels = new Map();
+  //: The role boxes are a fixed vocabulary, so their words are here rather than in a server answer.
+  const ROLE_LABELS = {single: 'Single runs', seed: 'Seed checkpoints', replica: 'Seeded replicas'};
 
   const activeFilters = () => FILTER_GROUPS.reduce((count, group) => count + filters[group].size, 0);
   function saveFilters() {
@@ -57,7 +59,7 @@ export function createRuns({ onClone, onDeleted }) {
   // The words a narrowing is described in. A value with no label reads as its stored spelling rather than vanishing
   // from the summary, so the sentence and the request cannot say different things.
   const filterLabel = (group, value) => (group === 'run_type' ? runTypeLabels.get(value) : group === 'method'
-    ? methodLabels.get(value) : null) || value;
+    ? methodLabels.get(value) : group === 'role' ? ROLE_LABELS[value] : null) || value;
 
   function refreshFilterSummary() {
     const count = activeFilters(), badge = $('#runs-filter-count');
@@ -99,11 +101,13 @@ export function createRuns({ onClone, onDeleted }) {
     }));
   }
 
-  function syncStatusInputs() {
-    const inputs = $$('#runs-filters input[name=status]');
+  // The fixed-vocabulary groups the shell renders (status and run role): wire them from the saved narrowing and drop
+  // a value their own markup no longer offers.
+  function syncFixedInputs(group) {
+    const inputs = $$(`#runs-filters input[name=${group}]`);
     const available = new Set(inputs.map(input => input.value));
-    for (const value of [...filters.status]) if (!available.has(value)) filters.status.delete(value);
-    for (const input of inputs) input.checked = filters.status.has(input.value);
+    for (const value of [...filters[group]]) if (!available.has(value)) filters[group].delete(value);
+    for (const input of inputs) input.checked = filters[group].has(input.value);
   }
 
   function clearFilters() {
@@ -138,22 +142,27 @@ export function createRuns({ onClone, onDeleted }) {
         if (!available[group].some(option => option.name === value)) filters[group].delete(value);
     buildOptions($('#run-type-filters'), 'run_type', available.run_type);
     buildOptions($('#run-method-filters'), 'method', available.method);
-    syncStatusInputs();
+    syncFixedInputs('status'); syncFixedInputs('role');
     saveFilters(); refreshFilterSummary();
     if (activeFilters()) $('#runs-filters').open = true;
   }
 
-  // The status boxes are the record's own fixed vocabulary, so the shell renders them; this wires them and lets a
-  // saved narrowing survive a reload.
+  // The status and role boxes are the record's own fixed vocabularies, so the shell renders them; this wires them and
+  // lets a saved narrowing survive a reload.
   restoreFilters();
-  for (const input of $$('#runs-filters input[name=status]')) input.onchange = () => onFilterChange('status', input);
+  for (const group of ['status', 'role'])
+    for (const input of $$(`#runs-filters input[name=${group}]`)) input.onchange = () => onFilterChange(group, input);
   $('#runs-clear-filters').onclick = clearFilters;
   refreshFilterSummary();
 
   const cards = new Map();
   function duration(seconds) {
     if (seconds === null || seconds === undefined) return 'Not recorded';
-    const n = Math.floor(seconds); return `${Math.floor(n / 3600)}h ${Math.floor(n % 3600 / 60)}m ${n % 60}s`;
+    const n = Math.max(0, Math.floor(seconds));
+    const hours = Math.floor(n / 3600), minutes = Math.floor(n % 3600 / 60), rest = n % 60;
+    if (hours) return `${hours}h ${String(minutes).padStart(2, '0')}m ${String(rest).padStart(2, '0')}s`;
+    if (minutes) return `${minutes}m ${String(rest).padStart(2, '0')}s`;
+    return `${rest}s`;
   }
   function stageDurationSeconds(start,end) { if (!start || !end) return null; const a=Date.parse(start), b=Date.parse(end); return Number.isFinite(a)&&Number.isFinite(b)&&b>=a ? (b-a)/1000 : null; }
   // A bar a previous render drew as segments goes back to the one fill when this answer is not segmented (or not
@@ -192,7 +201,113 @@ export function createRuns({ onClone, onDeleted }) {
     if (!pending || typeof pending !== 'object' || !pending.name || pending.name === job.id) return null;
     return pending;
   }
+
+  // The running run is the page's opening: one stage rail, the stage names written once, and the same elapsed/ETA
+  // facts the row carries. Rebuilt from the same jobs answer as the ledger, so a poll cannot leave them disagreeing.
+  function renderNow(jobs) {
+    const host = $('#runs-now');
+    if (!host) return;
+    const running = jobs.filter(job => job.status === 'running');
+    if (!running.length) {
+      host.hidden = true; host.replaceChildren(); return;
+    }
+    const job = running[0];
+    const names = job.workflow_stages?.length ? job.workflow_stages : (job.stages || []).map(stage => stage.name);
+    const records = new Map((job.stages || []).map(stage => [stage.name, stage]));
+    const current = job.stage || job.progress?.stage || '';
+    const states = names.map(name => {
+      const record = records.get(name);
+      if (record?.status) return record.status;
+      if (job.workflow_skips?.[name]) return 'skipped';
+      if (name === current && job.status === 'running') return 'running';
+      return 'pending';
+    });
+    const count = state => states.filter(value => value === state).length;
+    const summary = `${count('completed') + count('reused')} completed, ${count('running')} running, ${count('pending')} pending, ${count('skipped')} skipped`;
+
+    const section = document.createElement('section');
+    section.className = 'now'; section.setAttribute('aria-labelledby', 'runs-now-title');
+    const head = document.createElement('div'); head.className = 'now-head';
+    const title = document.createElement('h2'); title.id = 'runs-now-title'; title.textContent = 'Running now';
+    const since = document.createElement('span'); since.className = 'since';
+    since.textContent = job.started_at || job.created ? `started ${new Date(job.started_at || job.created).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}` : '';
+    head.append(title, since);
+
+    const body = document.createElement('div'); body.className = 'now-body';
+    const identity = document.createElement('div'); identity.className = 'now-id';
+    const name = document.createElement('p'); name.className = 'now-name'; name.textContent = job.label || job.id;
+    const meta = document.createElement('p'); meta.className = 'now-meta';
+    meta.textContent = [job.molecule_name || job.detergent,
+                        methodLabels.get(job.method) || job.method,
+                        job.protocol_role ? `${job.protocol_role} run` : null,
+                        job.gpu_name ? `GPU ${job.gpu_name}` : null].filter(Boolean).join(', ');
+    const stageIndex = Math.max(0, names.indexOf(current));
+    const stage = document.createElement('p'); stage.className = 'now-stage';
+    const stageLabel = document.createElement('strong');
+    stageLabel.textContent = names.length ? `Stage ${stageIndex + 1} of ${names.length}: ${current || names[0]}` : 'Waiting for the first stage';
+    stage.append(stageLabel);
+
+    const readout = document.createElement('div'); readout.className = 'now-readout';
+    const timing = document.createElement('div');
+    const clock = document.createElement('p'); clock.className = 'clock'; clock.textContent = duration(job.elapsed_seconds);
+    const eta = document.createElement('p'); eta.className = 'eta';
+    eta.textContent = job.gromacs_eta ? `GROMACS: ${job.gromacs_eta}`
+      : job.gromacs_remaining_seconds !== undefined ? `GROMACS: ${duration(job.gromacs_remaining_seconds)} remaining`
+      : 'Waiting for a GROMACS estimate';
+    timing.append(clock, eta);
+    const workspace = document.body.dataset.workspace || location.pathname.split('/').filter(Boolean)[0] || 'detergent-validation';
+    const open = document.createElement('a'); open.className = 'button secondary'; open.href = `/${workspace}/run-view?run=${encodeURIComponent(job.id)}`; open.textContent = 'Open run';
+    readout.append(timing, open);
+
+    identity.append(name, meta, stage);
+    body.append(identity, readout);
+
+    const rail = document.createElement('ol'); rail.className = 'hero-rail'; rail.style.setProperty('--stages', String(Math.max(names.length, 1)));
+    rail.setAttribute('aria-label', `Protocol: ${summary || 'no stages recorded'}`);
+    const percent = Number(job.progress?.percent);
+    names.forEach((stageName, index) => {
+      const state = states[index];
+      const item = document.createElement('li');
+      item.className = state === 'running' ? 'running current' : state;
+      const seg = document.createElement('span'); seg.className = `seg ${state}`;
+      if (state === 'running' && Number.isFinite(percent)) {
+        const fill = document.createElement('span'); fill.className = 'fill'; fill.style.width = `${Math.max(2, Math.min(100, percent))}%`; seg.append(fill);
+      }
+      const label = document.createElement('span'); label.className = 'lab'; label.textContent = stageName;
+      const status = document.createElement('span'); status.className = 'sr-only'; status.textContent = state;
+      item.append(seg, label, status);
+      rail.append(item);
+    });
+
+    section.append(head, body, rail);
+    host.replaceChildren(section); host.hidden = false;
+  }
+
+  // Shared by the ledger row and the Run view: the one dialog owns the rename, and the server is the authority.
+  function openRename(current) {
+    if (!current) return;
+          renameTarget = current.id;
+    const input = $('#rename-run-name');
+    setText($('#rename-run-current'), current.id);
+    const pending = queuedRename(current);
+    input.value = pending ? pending.name : current.id;
+    const pendingLine = $('#rename-run-pending');
+    pendingLine.hidden = !pending;
+    setText(pendingLine, pending ? (pending.error
+      ? `Queued rename to ${pending.name} could not apply: ${pending.error}`
+      : `Queued rename to ${pending.name}: it applies when no run or analysis is working.`) : '');
+    $('#rename-run-cancel-pending').hidden = !pending;
+    input.setCustomValidity('');
+    setText($('#rename-run-status'), '');
+    renaming = false;
+    $('#rename-run-confirm').disabled = false;
+    $('#rename-run-confirm').textContent = 'Rename';
+    $('#rename-run-dialog').showModal();
+    input.select();
+  }
+
   function updateJobs(jobs) {
+    renderNow(jobs);
     showEmpty(jobs);
     const ids = new Set(jobs.map(job => job.id));
     for (const [id, card] of cards) if (!ids.has(id)) {
@@ -219,39 +334,6 @@ export function createRuns({ onClone, onDeleted }) {
           renderLincsDiagnostics(card, card.job).catch(error => notice(error.message));
         }
         });
-        for (const action of ['cancel','retry']) $('.job-'+action,card).onclick = async () => {
-          try { await post(action === 'cancel' ? `/control/${job.id}/cancel` : `/retry/${job.id}`, {}); await refreshJobs(); }
-          catch(error) { notice(error.message); }
-        };
-        $('.job-clone',card).onclick = async () => {
-          try {
-            const source = await api(`/api/jobs/${job.id}`);
-            await onClone(source);
-          } catch(error) { notice(error.message); }
-        };
-        // A rename moves the run's identity, not its files: the dialog opens on the current name and the server is
-        // the one authority on the rule. The input's pattern only catches the obvious typo before a round trip.
-        $('.job-rename', card).onclick = () => {
-          const current = card.job || job;
-          renameTarget = current.id;
-          const input = $('#rename-run-name');
-          setText($('#rename-run-current'), current.id);
-          const pending = queuedRename(current);
-          input.value = pending ? pending.name : current.id;
-          const pendingLine = $('#rename-run-pending');
-          pendingLine.hidden = !pending;
-          setText(pendingLine, pending ? (pending.error
-            ? `Queued rename to ${pending.name} could not apply: ${pending.error}`
-            : `Queued rename to ${pending.name}: it applies when no run or analysis is working.`) : '');
-          $('#rename-run-cancel-pending').hidden = !pending;
-          input.setCustomValidity('');
-          setText($('#rename-run-status'), '');
-          renaming = false;
-          $('#rename-run-confirm').disabled = false;
-          $('#rename-run-confirm').textContent = 'Rename';
-          $('#rename-run-dialog').showModal();
-          input.select();
-        };
         // The door from the table to the Run view panel (`D10`): a link, not a search. It names the run in the
         // query string, and the panel reads `?run=` at mount -- the same deep-link contract Complexes already
         // implements -- so a reader arrives on the run already drawn. The workspace segment comes from this
@@ -259,30 +341,6 @@ export function createRuns({ onClone, onDeleted }) {
         const viewRun = $('.job-view-run', card);
         const workspace = document.body.dataset.workspace || location.pathname.split('/').filter(Boolean)[0] || 'detergent-validation';
         if (viewRun) viewRun.href = `/${workspace}/run-view?run=${job.id}`;
-        // Two doors into the same route, and the body is what tells them apart: `{}` continues the stage that
-        // stopped from its own checkpoint and appends to its trajectory, while a stage name restarts from that
-        // stage's inputs. The template owns which is which; a page whose shell predates the Resume button simply
-        // does not offer it.
-        const continueButton = $('.job-continue',card);
-        if (continueButton) continueButton.onclick = async () => {
-          try { await post(`/api/jobs/${job.id}/resume`,{}); notice('Run continuing from its checkpoint; the trajectory appends to the same run.'); await refreshJobs(); }
-          catch(error) { notice(error.message); }
-        };
-        $('.job-resume',card).onclick = async () => {
-          try { await post(`/api/jobs/${job.id}/resume`,{stage:$('.resume-stage',card).value}); notice('Run resumed; current stage files will be executed.'); await refreshJobs(); }
-          catch(error) { notice(error.message); }
-        };
-        $('.job-delete', card).onclick = async event => {
-          if (!window.confirm('Delete this run, its console log, and all generated artifacts? This cannot be undone.')) return;
-          const button = event.currentTarget; button.disabled = true;
-          try {
-            await api(`/api/jobs/${job.id}`, {method: 'DELETE'});
-            invalidateResource('/api/references'); invalidateResource('/api/storage');
-            onDeleted(job.id);
-            cards.delete(job.id);
-            card.remove(); notice('Run deleted.'); await refreshJobs();
-          } catch (error) { notice(error.message); button.disabled = false; }
-        };
       }
       card.job=job;
       if (previousCard.nextElementSibling !== card) previousCard.after(card); previousCard = card;
@@ -299,7 +357,7 @@ export function createRuns({ onClone, onDeleted }) {
       // to it cannot spell it two ways. A method recorded after that answer arrived reads as its stored spelling
       // until the page's next load -- the same fallback the title line always had.
       setText($('.job-method', card), job.method ? methodLabels.get(job.method) || job.method : '—');
-      setText($('.job-created', card), job.created ? new Date(job.created).toLocaleString() : '—');
+      setText($('.job-created', card), job.created ? new Date(job.created).toLocaleString('en-GB', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}) : '—');
       setText($('.job-status', card), job.status === 'cancelling' ? 'Cancelling…' : job.status);
       $('.job-status', card).dataset.status = job.status;
       setText($('.job-stage', card), job.stage || 'Queued');
@@ -314,17 +372,7 @@ export function createRuns({ onClone, onDeleted }) {
       // The whole message, not its first line: a stage's failure now carries the tail of its own log, and the first
       // line names the stage while the tool's error block follows. `runs.css` keeps the line breaks.
       setText($('.job-error', card), job.error || '');
-      $('.job-cancel', card).hidden = !job.can_cancel;
-      $('.job-retry', card).hidden = !job.can_retry;
-      $('.job-delete', card).hidden = !job.can_delete;
-      // And again on every render, because a run becomes continuable (or stops being so) while the page is open.
-      // Absent `can_continue` is false: the view that gains the field may land after this page's script does.
-      const continueButton = $('.job-continue', card);
-      if (continueButton) continueButton.hidden = !job.can_continue;
-      $('.job-resume',card).hidden = !job.resume_stages?.length; $('.resume-control',card).hidden = !job.resume_stages?.length;
-      const resumeSelect = $('.resume-stage',card), previousStage = resumeSelect.value;
-      resumeSelect.replaceChildren(...(job.resume_stages || []).map(name=>new Option(name,name)));
-      if ((job.resume_stages || []).includes(previousStage)) resumeSelect.value = previousStage; else if (job.resume_stages?.length) resumeSelect.value = job.resume_stages.at(-1);
+      // Resume and Restart live in the Run view now; the ledger row carries no stateful control.
       // A polled update reaches an open Stage settings row too: the keyed fetch below is a no-op unless the run moved.
       if ($('.job-stage-settings', card)?.open) refreshStageSettings(card, job).catch(error => notice(error.message));
       // The same for Diagnostics: it is keyed on the run and the attempt, so an unchanged row re-renders nothing.
@@ -405,6 +453,10 @@ export function createRuns({ onClone, onDeleted }) {
         card.dataset.stages = stageKey;
       }
     }
+    // A feature may decorate this rendered list without the engine naming its runs: the event carries the same jobs
+    // the rows were built from, and a listener may group rows or add a summary row of its own. The core table is
+    // unchanged when no feature listens.
+    document.dispatchEvent(new CustomEvent('dashboard:runs', {detail: {jobs}}));
   }
   // The row's own full record, read only when its Stage settings disclosure is open. The list payload carries the
   // progress and the segments; the settings are not duplicated there, so this is the one read a row makes for itself.
@@ -445,6 +497,7 @@ export function createRuns({ onClone, onDeleted }) {
     if (payload === DROP || payload === null) return;
     jobsEtag = payload.etag; updateJobs(payload.result.jobs);
     setText($('#runs-page'),`Page ${payload.result.page} · ${payload.result.total} runs`);
+    setText($('#runs-summary'), `${payload.result.total} run${payload.result.total === 1 ? '' : 's'} in this workspace, newest first. Status updates in the background.`);
     $('#runs-prev').disabled = payload.result.page <= 1; $('#runs-next').disabled = payload.result.page*payload.result.limit >= payload.result.total;
   }
   $('#runs-prev').onclick = () => { runPage--; jobsEtag=''; refreshJobs().catch(e=>notice(e.message)); };
@@ -576,6 +629,7 @@ export function createRuns({ onClone, onDeleted }) {
         url.searchParams.set('run', result.id);
         history.replaceState(null, '', url);
       }
+      document.dispatchEvent(new CustomEvent('dashboard:run-renamed', {detail: {oldId, id: result.id}}));
       $('#rename-run-dialog').close();
       const failures = Array.isArray(result.verification) ? result.verification : [];
       notice(failures.length
@@ -623,7 +677,7 @@ export function createRuns({ onClone, onDeleted }) {
     }
   };
 
-  return { refreshJobs, refreshStorage, refreshUnregistered,
+  return { refreshJobs, refreshStorage, refreshUnregistered, openRename,
     // The panel's own first read, returned so the mount's busy state lasts until the table is filled: a mount that
     // resolves before `/api/jobs` answers would clear the loading line in the same tick it appeared. The filter
     // vocabulary is read first because the boxes are drawn from it, so the first table is already the one the saved

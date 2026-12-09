@@ -1,6 +1,6 @@
 """The right comparison pane renders every control the workspace controller addresses.
 
-The Bond Interactions panel is one Jinja macro rendered twice: the left pane keeps the bare ids the rest of the
+The Bond interactions panel is one Jinja macro rendered twice: the left pane keeps the bare ids the rest of the
 browser tier already uses, and the right pane carries the same ids with a `-B` suffix. Nothing in the panel's JS
 addresses those suffixed ids through a literal selector, so `test_dom_ids.py` cannot see them; this module is what
 keeps them honest. Without it a changed macro could drop a control from the right pane and no test would notice until

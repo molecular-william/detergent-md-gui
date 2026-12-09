@@ -44,27 +44,34 @@ export const BEAD_FAMILY_PALETTE = BEAD_FAMILY_ORDER.map(family => BEAD_FAMILY_C
 //: is the family's and never the frame's own spread of codes.
 export const BEAD_FAMILY_PARAMETERS = {colorScheme: 'bfactor', colorScale: BEAD_FAMILY_PALETTE, colorDomain: [0, 4]};
 
-export function renderBeadLegend(host) {
+export function renderBeadLegend(host, extras = []) {
   // The legend and the colouring are one table: the swatch a reader decodes a bead with is the colour the
   // representation above it resolved, because both come from `BEAD_FAMILY_COLOURS` and neither is written out by
   // hand. `host` is wherever a view draws its beads; the panels call this at mount, and the element it fills is the
   // one the tests read back.
+  //
+  // `extras` are one view's own added keys -- the run view gives a protein's backbone a grey of its own (`BB`), a
+  // colour no family states -- as `{family, label, colour}`. They come after the five families because a family is
+  // the model's axis and an extra key is how one panel draws one molecule; a view that adds none is unchanged.
   if (!host) return null;
   const list = document.createElement('ul');
   list.className = 'bead-legend-list';
-  for (const family of BEAD_FAMILY_ORDER) {
+  const entries = BEAD_FAMILY_ORDER.map(family => ({
+    family,
+    label: family === 'unstated' ? BEAD_FAMILY_LABELS[family] : `${BEAD_FAMILY_LABELS[family]} (${family})`,
+    colour: BEAD_FAMILY_COLOURS[family],
+  })).concat(extras);
+  for (const entry of entries) {
     const item = document.createElement('li');
     item.className = 'bead-legend-item';
-    item.dataset.family = family;
+    item.dataset.family = entry.family;
     const swatch = document.createElement('span');
     swatch.className = 'bead-legend-swatch';
-    swatch.dataset.colour = BEAD_FAMILY_COLOURS[family];
-    swatch.style.backgroundColor = BEAD_FAMILY_COLOURS[family];
+    swatch.dataset.colour = entry.colour;
+    swatch.style.backgroundColor = entry.colour;
     const label = document.createElement('span');
     label.className = 'bead-legend-label';
-    label.textContent = family === 'unstated'
-      ? BEAD_FAMILY_LABELS[family]
-      : `${BEAD_FAMILY_LABELS[family]} (${family})`;
+    label.textContent = entry.label;
     item.append(swatch, label);
     list.append(item);
   }

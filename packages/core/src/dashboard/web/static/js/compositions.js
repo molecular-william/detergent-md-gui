@@ -497,6 +497,8 @@ export function createCompositions({ openBondedModel, openCompositionRun }) {
     try {
       const result = await post('/api/compositions/preview', payload());
       if (token !== generation) return result;
+      // The card must be on screen before NGL measures its plots; an empty preview card is hidden, not drawn.
+      $('#composition-preview-panel').classList.remove('is-empty');
       lastPreview = result; syncEndpoints(); await paint(result); renderDiagnostics(result); updateActions();
       setText($('#composition-panel-status'), 'Preview ready. Review provenance before saving.'); return result;
     } catch (error) { setText($('#composition-panel-status'), error.message); renderDiagnostics(null); throw error; }
@@ -523,6 +525,7 @@ export function createCompositions({ openBondedModel, openCompositionRun }) {
   }
   function clearResult() {
     lastPreview = null; saved = null; updateActions();
+    const panel = $('#composition-preview-panel'); if (panel) panel.classList.add('is-empty');
     renderSaved(); clearTerms();
   }
   sugar?.addEventListener('change', () => {

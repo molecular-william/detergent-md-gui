@@ -986,6 +986,7 @@ export function setupBondedWorkspace(mappingData, {loadMapping}) {
         plot.render({beads: [], edges: [], terms: [], selectedBeads, selectedTermId, beadAliases: new Map()});
         setText(selectionStatus, geometryNotice || 'Select a bead to read its name.');
         syncSurface();
+        syncSameModel();
         return;
       }
       const geometry = beadGeometry(selectedMapping || {});
@@ -995,6 +996,7 @@ export function setupBondedWorkspace(mappingData, {loadMapping}) {
         ? `Selected beads: ${selectedBeads.join(' · ')}`
         : 'Select a bead to read its name.');
       syncSurface();
+      syncSameModel();
     }
 
     /** The molecule select: every all-atom molecule the catalogue offers, CG compositions, then published lipids. */
@@ -1345,6 +1347,25 @@ export function setupBondedWorkspace(mappingData, {loadMapping}) {
 
   for (const root of columns) panes.push(createPane(root, root.dataset.side));
   const paneA = panes.find(pane => pane.side === 'A');
+
+  /** When both panes show the same model, pane B's duplicate graph, terms and surface are hidden and named once. */
+  function syncSameModel() {
+    const b = bySide.get('B');
+    if (!b) return;
+    const moleculeA = $('#bonded-molecule-select', host), moleculeB = $('#bonded-molecule-select-B', host);
+    const shownA = $('#bonded-parameterization-display', host), shownB = $('#bonded-parameterization-display-B', host);
+    const same = Boolean(moleculeA?.value && moleculeB?.value && shownA?.value && shownB?.value
+      && moleculeA.value === moleculeB.value && shownA.value === shownB.value);
+    const changed = b.classList.contains('same-model') !== same;
+    b.classList.toggle('same-model', same);
+    const note = $('#bonded-same-model-B', host);
+    if (note) note.hidden = !same;
+    if (changed && !same) {
+      const pane = panes.find(candidate => candidate.side === 'B');
+      pane?.resize();
+      requestAnimationFrame(() => pane?.resize());
+    }
+  }
 
   /** Reload the panes that show the record that just changed; every other pane keeps its state and typed edits. */
   function reloadPanes(change, except, {refreshFit = true} = {}) {

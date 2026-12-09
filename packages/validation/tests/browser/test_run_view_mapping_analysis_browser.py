@@ -12,7 +12,7 @@ import re
 from playwright.sync_api import expect
 
 from tests.harness import browser
-from tests.harness.validation_fixtures import publish, publish_cross_check, publish_mapping, publish_overlap, publish_surfaces
+from tests.harness.validation_fixtures import publish, publish_cross_check, publish_ff, publish_mapping, publish_overlap, publish_surfaces
 
 CARD = '#run-view-analysis-A'
 SECOND = '#run-view-analysis-B'
@@ -82,18 +82,6 @@ FF_INTERACTIONS = {
     ],
     'scientifically_validated': False,
 }
-
-
-def publish_ff(dashboard, jid, record=None):
-    """Leave behind what `analysis.worker` leaves behind for a completed ff-interactions analysis."""
-    attempt = dashboard.coordinator.RUNS / jid / 'analyses/ff-interactions/0001-20261001'
-    output = attempt / 'output/abc123'
-    output.mkdir(parents=True)
-    published = record if record is not None else FF_INTERACTIONS
-    (output / 'ff-interactions.json').write_text(json.dumps(published))
-    (attempt / 'result.json').write_text(json.dumps(
-        {'result': published, 'output_directory': 'output/abc123', 'wall_seconds': 0.8}))
-    return attempt
 
 
 # -------------------------------------------------------------------------------------------------- the tabs
@@ -320,7 +308,7 @@ def test_a_run_with_no_cross_check_or_dihedral_fit_says_so_and_lists_nothing(das
 def test_clicking_a_bonded_term_shows_its_ff_distribution_and_both_metrics(dashboard, live_page):
     publish(dashboard, 'aa11bb22cc33', comparison=MAP_COMPARISON)
     publish_mapping(dashboard, 'aa11bb22cc33')
-    publish_ff(dashboard, 'aa11bb22cc33')
+    publish_ff(dashboard, 'aa11bb22cc33', FF_INTERACTIONS)
     page, errors = live_page
     pane = browser.open_run_section(page, live_page.base_url, 'aa11bb22cc33', 'mapping-bonded')
 
@@ -347,7 +335,7 @@ def test_clicking_a_bonded_term_shows_its_ff_distribution_and_both_metrics(dashb
 def test_the_map_term_line_selects_the_same_ff_distribution(dashboard, live_page):
     publish(dashboard, 'aa11bb22cc33', comparison=MAP_COMPARISON)
     publish_mapping(dashboard, 'aa11bb22cc33')
-    publish_ff(dashboard, 'aa11bb22cc33')
+    publish_ff(dashboard, 'aa11bb22cc33', FF_INTERACTIONS)
     page, errors = live_page
     page.goto(f'{live_page.base_url}/detergent-validation/run-view?run=aa11bb22cc33')
     root = page.locator(CARD)
@@ -388,7 +376,7 @@ def test_clicking_a_bonded_term_highlights_it_on_the_comparison_map(dashboard, l
     """
     publish(dashboard, 'aa11bb22cc33', comparison=MAP_COMPARISON)
     publish_mapping(dashboard, 'aa11bb22cc33')
-    publish_ff(dashboard, 'aa11bb22cc33')
+    publish_ff(dashboard, 'aa11bb22cc33', FF_INTERACTIONS)
     page, errors = live_page
     pane = browser.open_run_section(page, live_page.base_url, 'aa11bb22cc33', 'mapping-bonded')
     wait_for_map(page, meta='term')

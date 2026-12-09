@@ -24,6 +24,10 @@
 
 .run-view-viewer { height: clamp(520px, 58vh, 760px); min-height: 420px; border: 1px solid var(--line);
   border-radius: 8px; background: #f7f9fc }
+/* One reader option over the canvas, aligned under it. It is hidden until the structure has a backbone to fall back
+ * to, so a molecule-only picture does not offer to hide a side chain it does not have. */
+.run-view-stage-controls { display: flex; justify-content: flex-end; gap: 12px; margin: 8px 2px 0 }
+.run-view-stage-controls label { display: inline-flex; align-items: center; gap: 6px }
 
 .run-view-readout { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px;
   margin: 12px 0 0; padding: 10px; background: #f7f9fc; border: 1px solid var(--line); border-radius: 8px;

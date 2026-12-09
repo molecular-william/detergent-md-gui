@@ -2,6 +2,15 @@
 /* The page width is one measure for every tab, set in layout.css; Runs no longer widens it for itself. */
 /* One list, narrowed by checkboxes. The disclosure keeps the dense table high on the page, and the panel opens it
    itself when a saved narrowing is active: a table that hides runs must say why in words, not by colour alone. */
+/* The disclosure and the search/pager share one row: the filter bar is one line until a reader opens it, and an
+   opened filter panel takes the whole row back (the search moves under it) rather than squeezing four groups into a
+   narrow column. */
+.runs-controls { display:flex; flex-wrap:wrap; align-items:flex-start; gap:10px; margin:0 0 12px; }
+.runs-controls .runs-filters { flex:1 1 520px; min-width:0; margin:0; }
+.runs-controls:has(.runs-filters[open]) .runs-filters { flex-basis:100%; }
+.runs-controls .runs-toolbar { margin:0; }
+.runs-controls .runs-toolbar label { display:flex; align-items:center; gap:8px; margin:0; white-space:nowrap; }
+.runs-controls .runs-toolbar label > input { display:inline-block; width:220px; margin:0; }
 .runs-filters { border:1px solid var(--line); border-radius:10px; background:#fbfdff; margin:0 0 12px; }
 .runs-filters > summary { display:flex; align-items:center; gap:8px; padding:8px 12px; cursor:pointer; font-size:13px; font-weight:650; }
 .filter-count { font-size:10px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:#7a5b13; background:#fff3cf; border:1px solid #ecdca4; border-radius:999px; padding:1px 8px; }

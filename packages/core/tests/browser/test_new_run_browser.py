@@ -42,7 +42,7 @@ def test_the_workflow_is_named_for_single_molecules(dashboard, live_page):
     page.goto(live_page.base_url)
     expect(page.get_by_role('tab', name='New run', exact=True)).to_be_visible()
     page.get_by_role('tab', name='New run', exact=True).click()
-    expect(page.locator('#new h2')).to_have_text('Single Molecule Simulations')
+    expect(page.locator('#new h2')).to_have_text('New run')
     assert errors == []
 
 

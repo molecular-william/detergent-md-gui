@@ -132,6 +132,28 @@ def plant(dashboard, run_id, record, files):
         target.write_text(text)
 
 
+def protein_detergent_pdb():
+    """A run structure as the writer serves one: four protein beads (`PRO`, two backbone and two side chain) and four
+    detergent beads (`DET`).
+
+    The two residue names are the writer's own (`structures.py`'s `PROTEIN_RESIDUE`/`DETERGENT_RESIDUE`), and they
+    are the only thing that tells the picture which beads are the subject and which are the micelle; the backbone
+    bead's name (`BB`) is what tells it which protein beads are the fold's outline.
+    """
+    rows = ['REMARK 950 TEST PROTEIN-DETERGENT STRUCTURE']
+    serial = 1
+    for name in ('BB', 'SC1', 'BB', 'SC1'):
+        rows.append(bead_record(serial, name, (serial * 3.0, 0.0, 0.0), 'C', residue='PRO', family=FAMILY_CODE))
+        serial += 1
+    for _ in range(4):
+        rows.append(bead_record(serial, 'S1A', (serial * 3.0, 0.0, 0.0), 'C', residue='DET', family=FAMILY_CODE))
+        serial += 1
+    # The bonds a protein chain states between its backbone and side-chain beads: the ones a two-selection picture
+    # silently dropped, because a representation draws bonds only between its own selected atoms.
+    rows += [f'CONECT{first:5d}{second:5d}' for first, second in ((1, 2), (2, 3), (3, 4))]
+    return '\n'.join(rows + ['END']) + '\n'
+
+
 def job(run_id, run_type, label, created, **extra):
     return {'id': run_id, 'run_type': run_type, 'label': label, 'created': created, 'status': 'completed',
             'molecule_name': label.split()[0], 'detergent': 'Sucrose', 'method': 'fast_forward'} | extra
@@ -334,10 +356,10 @@ def test_the_panel_renders_in_both_workspaces_and_no_other_label_moved(dashboard
     page, errors = live_page
     open_panel(page, live_page)
 
-    expect(page.locator('#subtabs .subtab')).to_have_count(7)
+    expect(page.locator('#subtabs .subtab')).to_have_count(8)
     expect(page.locator('#subtabs .subtab[aria-selected=true]')).to_contain_text('Run view')
-    for label in ('Runs', 'New run', 'Bead Assignment', 'Bond Interactions', 'Combinations',
-                  'Osmotic Series', 'Run view'):
+    for label in ('Runs', 'New run', 'Bead assignment', 'Bond interactions', 'Combinations',
+                  'Osmotic series', 'Water-octanol transfer', 'Run view'):
         expect(page.locator(f'#subtabs .subtab:has-text("{label}")')).to_have_count(1)
     expect(page.locator('#subtabs .subtab:has-text("Mapping Validation")')).to_have_count(0)
 
@@ -369,7 +391,7 @@ def test_the_chooser_asks_for_this_workspaces_run_types_and_lists_none_of_the_ot
         'the panel must ask the route for a run type, not page every run and narrow it here'
     # Repeated `run_type` values are an *or* on the route, so one request carries the whole scope. Asking once per
     # type was three round trips for one list; the set below is what proves the values were appended, not replaced.
-    assert sorted(set(queries[-1]['run_type'])) == ['aa_only', 'cg', 'osmotic'], queries[-1]
+    assert sorted(set(queries[-1]['run_type'])) == ['aa_only', 'cg', 'osmotic', 'transfer'], queries[-1]
 
     offered = ' '.join(page.locator('#run-view-list-A button').all_inner_texts())
     assert PDC_RUN not in offered, f'a complex run is offered by the wrong workspace: {offered}'
@@ -726,6 +748,7 @@ def test_a_cg_run_colours_its_beads_by_family_and_only_then_shows_the_legend(das
     assert measured['hidden'] is False, 'a coarse picture with no legend under it'
     assert [entry['family'] for entry in measured['entries']] == ['unstated', 'C', 'N', 'P', 'Q']
     assert {entry['declared'] for entry in measured['entries']} == set(FAMILY_COLOURS.values())
+    expect(page.locator('#run-view-stage-controls-A')).to_be_hidden()
 
     # The all-atom sibling: no legend, because there is no family to decode.
     open_panel(page, live_page, run=AA_RUN)
@@ -738,6 +761,112 @@ def test_a_cg_run_colours_its_beads_by_family_and_only_then_shows_the_legend(das
     wait_for_component(page, atoms=5, drawn='stages/07_reference/lig.gro', fresh=True)
     atomistic = page.locator('#run-view-viewer-A').evaluate(MEASURE_FAMILY)
     assert atomistic['hidden'] is True, 'an all-atom structure got a bead legend'
+    assert errors == []
+
+
+def test_a_protein_detergent_structure_is_a_solid_protein_over_a_faded_micelle(dashboard, live_page):
+    """The protein is the subject, the detergent is context, and the backbone is a thinner, slightly transparent grey.
+
+    Measured on the DDM family: the protein's beads and the detergent's were drawn at the same intensity, so a
+    folded protein inside a micelle was hard to pick out, and a protein coloured only by polarity family read as a
+    pile of beads. NGL's opacity is one value per representation, not a field on a bead, so the backbone is its own
+    sphere layer at `BACKBONE_OPACITY` and the side chains are another; a third, cylinder-only layer over the whole
+    protein draws every bond -- a selection split into backbone/not-backbone would silently drop each bond that
+    crosses it. The detergent is a fourth layer at `DETERGENT_OPACITY`.
+    """
+    seed(dashboard)
+    page, errors = live_page
+    entries = {'id': PDC_RUN, 'artifacts': [{'path': 'stages/06_replica/prod/run.gro', 'size': 1}], 'total': 1}
+    page.route(re.compile(r'/api/jobs/[^/]+/artifacts'), lambda route: route.fulfill(json=entries))
+    page.route(re.compile(r'/api/jobs/[^/]+/structure'),
+               lambda route: route.fulfill(body=protein_detergent_pdb(), content_type='text/plain'))
+
+    open_panel(page, live_page, workspace='protein-detergent', run=PDC_RUN)
+    wait_for_component(page, atoms=8)
+    measured = page.locator('#run-view-viewer-A').evaluate("""el => {
+      const component = el.runViewStage.compList[0];
+      const structure = component.structure;
+      const layers = component.reprList.map(repr => {
+        const parameters = repr.repr.getParameters();
+        return {reprType: repr.repr.type, sele: parameters.sele, opacity: parameters.opacity,
+                scheme: repr.repr.getColorParams().scheme,
+                bonds: repr.repr.structureView.getBondData(repr.repr).position1.length / 3};
+      });
+      const protein = component.reprList[0].repr;
+      const scheme = NGL.ColormakerRegistry.getScheme(protein.getColorParams());
+      const store = structure.bondStore;
+      let proteinBonds = 0;
+      for (let index = 0; index < store.count; index += 1) {
+        const first = structure.getAtomProxy(store.atomIndex1[index]);
+        const second = structure.getAtomProxy(store.atomIndex2[index]);
+        if (first.resname === 'PRO' && second.resname === 'PRO') proteinBonds += 1;
+      }
+      const legend = document.querySelector('.run-view-stage .bead-legend');
+      return {layers: layers, proteinBonds: proteinBonds,
+              drawnBonds: layers.reduce((total, layer) => total + layer.bonds, 0),
+              backboneColour: scheme.atomColor(structure.getAtomProxy(0)),
+              sideColour: scheme.atomColor(structure.getAtomProxy(1)),
+              radii: {backbone: structure.getAtomProxy(0).radius, side: structure.getAtomProxy(1).radius},
+              legend: [...legend.querySelectorAll('.bead-legend-item')].map(item => ({
+                family: item.dataset.family,
+                label: item.querySelector('.bead-legend-label').textContent,
+                declared: item.querySelector('.bead-legend-swatch').dataset.colour,
+              }))};
+    }""")
+
+    layers = measured['layers']
+    assert [(layer['reprType'], layer['sele'], layer['opacity']) for layer in layers] == [
+        ('spacefill', 'PRO and .BB', 0.9),
+        ('spacefill', 'PRO and not .BB', 1),
+        ('ball+stick', 'PRO', 1),
+        ('ball+stick', 'DET', 0.35),
+    ], layers
+    assert layers[0]['scheme'] != 'bfactor' and layers[2]['scheme'] != 'bfactor', \
+        'the protein did not get its backbone scheme'
+    assert layers[3]['scheme'] == 'bfactor'
+    # The whole claim: the backbone is grey, the side chain keeps the family colour, and every bond between them is
+    # drawn by the bond layer that covers both -- the backbone spheres and the side-chain spheres draw none.
+    assert measured['backboneColour'] == 0x4d4d4d, measured['backboneColour']
+    assert measured['sideColour'] == 0x2f9e44, measured['sideColour']
+    assert (layers[0]['bonds'], layers[1]['bonds'], layers[2]['bonds']) == (0, 0, 3), layers
+    assert measured['proteinBonds'] == 3 and measured['drawnBonds'] == 3, measured
+    # The backbone is drawn smaller than a bead of its own class: 0.3x the model, then the backbone's own 0.7x.
+    side_radius = round(RADII_NM['R'] * 10 * DRAWN_BEAD_SCALE, 4)
+    assert round(measured['radii']['side'], 4) == side_radius, measured['radii']
+    assert round(measured['radii']['backbone'], 4) == round(side_radius * 0.7, 4), measured['radii']
+    assert measured['legend'][-1] == {'family': 'backbone', 'label': 'protein backbone (BB)', 'declared': '#4d4d4d'}, \
+        measured['legend']
+    assert len(measured['legend']) == 6, 'the family key lost a family when the backbone key was added'
+    expect(page.locator('#run-view-stage-controls-A')).to_be_visible()
+
+    # Hide side chains: the backbone spheres and its own bonds remain, and the side chains and their bonds go.
+    page.locator('#run-view-hide-side-chains-A').check()
+    page.wait_for_function("""() => {
+      const component = document.querySelector('#run-view-viewer-A').runViewStage.compList[0];
+      return component && component.reprList.length === 3;
+    }""")
+    hidden = page.locator('#run-view-viewer-A').evaluate("""el => {
+      const component = el.runViewStage.compList[0];
+      return component.reprList.map(repr => ({sele: repr.repr.getParameters().sele,
+        opacity: repr.repr.getParameters().opacity,
+        bonds: repr.repr.structureView.getBondData(repr.repr).position1.length / 3}));
+    }""")
+    assert [(layer['sele'], layer['opacity']) for layer in hidden] == [
+        ('PRO and .BB', 0.9), ('PRO and .BB', 1), ('DET', 0.35)], hidden
+    assert sum(layer['bonds'] for layer in hidden) == 0, hidden
+
+    page.locator('#run-view-hide-side-chains-A').uncheck()
+    page.wait_for_function("""() => {
+      const component = document.querySelector('#run-view-viewer-A').runViewStage.compList[0];
+      return component && component.reprList.length === 4;
+    }""")
+    restored = page.locator('#run-view-viewer-A').evaluate("""el => {
+      const component = el.runViewStage.compList[0];
+      return {layers: component.reprList.length,
+              drawnBonds: component.reprList.reduce((total, repr) =>
+                total + repr.repr.structureView.getBondData(repr.repr).position1.length / 3, 0)};
+    }""")
+    assert restored == {'layers': 4, 'drawnBonds': 3}, restored
     assert errors == []
 
 
@@ -1150,3 +1279,23 @@ def test_ngl_is_fetched_only_when_the_run_view_draws_a_stage(dashboard, live_pag
     }""")
     assert len([url for url in requests if src in url]) == 1, requests
     assert errors == []
+
+
+def test_the_selected_runs_actions_live_in_the_run_view(dashboard, live_page):
+    """The ledger row keeps one Open; the chosen run's Clone, Rename and state actions are here."""
+    seed(dashboard)
+    page, errors = live_page
+    open_panel(page, live_page, run=CG_RUN)
+
+    actions = page.locator('#run-view-actions')
+    expect(actions).to_be_visible()
+    expect(actions).to_contain_text('Maltose CG consistency')
+    for label in ('Clone', 'Rename…'):
+        expect(actions.locator('button', has_text=label)).to_be_visible(timeout=15000)
+    actions.locator('button', has_text='Rename…').click()
+    expect(page.locator('#rename-run-dialog')).to_be_visible()
+    expect(page.locator('#rename-run-current')).to_have_text(CG_RUN)
+    page.locator('#rename-run-cancel').click()
+    expect(page.locator('#rename-run-dialog')).to_be_hidden()
+    assert errors == [], errors
+

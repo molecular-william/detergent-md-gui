@@ -27,7 +27,7 @@ def test_tab_switch_preserves_form_and_mapping_edits(dashboard, live_page):
     expect(page.locator('[name=label]')).to_have_value('My unsent run')
     expect(page.locator('#run-type')).to_have_value('aa_only')
     expect(page.locator('.job').first.locator('.job-stage-settings')).to_have_attribute('open', '')
-    page.get_by_role('tab', name='Bead Assignment', exact=True).click()
+    page.get_by_role('tab', name='Bead assignment', exact=True).click()
     expect(page.locator('#mapping-editor-status')).to_contain_text('loaded')
     page.locator('#generate-automatic').click()
     page.locator('#mapping-bead-rows tr').first.wait_for(timeout=30000)
@@ -39,7 +39,7 @@ def test_tab_switch_preserves_form_and_mapping_edits(dashboard, live_page):
     expect(page.locator('#mapping-validation-issues')).to_contain_text('Repeated atom assignments')
     page.get_by_role('tab', name='Runs', exact=True).click()
     expect(page.locator('.job').first.locator('.job-stage-settings')).to_have_attribute('open', '')
-    page.get_by_role('tab', name='Bead Assignment', exact=True).click()
+    page.get_by_role('tab', name='Bead assignment', exact=True).click()
     expect(page.locator('#mapping-editor-name')).to_have_value('My edited mapping')
     assert errors == []
 
@@ -54,17 +54,17 @@ def test_clone_and_resume_controls(dashboard, live_page):
         (run/'result.gro').write_text('artifact')
     newest = jobs[-1]
     page, errors = live_page
-    page.goto(live_page.base_url)
-    first = page.locator('.job').first
-    # The analysis panel is no longer on this card: the figures, the controls that queue them and the task list all
-    # live in the Run view's Analysis card now.
-    expect(first.locator('.job-analysis')).to_have_count(0)
-    first.locator('.job-clone').click()
+    page.goto(f'{live_page.base_url}/detergent-validation/run-view?run={newest["id"]}')
+    # The analysis panel is not on the ledger card: the figures, the controls that queue them and the task list all
+    # live in the Run view's Analysis card now. The ledger's one door is Open.
+    expect(page.locator('.job-analysis')).to_have_count(0)
+    expect(page.locator('#run-view-actions')).to_be_visible()
+    page.locator('#run-view-actions button', has_text='Clone').click()
     expect(page.locator('#new')).to_be_visible()
     expect(page.locator('[name=temperature_k]')).to_have_value('310')
     expect(page.locator('[name=clone_of]')).to_have_value(newest['id'])
-    page.get_by_role('tab', name='Runs', exact=True).click()
-    expect(first.locator('.resume-stage')).to_have_value('AA reference')
+    page.get_by_role('tab', name='Run view', exact=True).click()
+    expect(page.locator('#run-view-actions .resume-stage')).to_have_value('AA reference')
     assert errors == []
 
 
@@ -83,7 +83,7 @@ def test_delete_mapping_removes_the_saved_candidate(dashboard, live_page):
     page, errors = live_page
     page.on('dialog', lambda dialog: dialog.accept())
     page.goto(f'{live_page.base_url}/detergent-validation/bead-assignment')
-    page.get_by_role('tab', name='Bead Assignment', exact=True).click()
+    page.get_by_role('tab', name='Bead assignment', exact=True).click()
     page.route('**/api/mappings/automatic/preview',
                lambda route: route.fulfill(status=200, content_type='application/json',
                                            body=json.dumps({'available': True,
@@ -135,7 +135,7 @@ def test_a_saved_mapping_offers_no_second_copy_of_itself(live_page):
     """
     page, errors = live_page
     page.goto(f'{live_page.base_url}/detergent-validation/bead-assignment')
-    page.get_by_role('tab', name='Bead Assignment', exact=True).click()
+    page.get_by_role('tab', name='Bead assignment', exact=True).click()
     page.route('**/api/mappings/automatic/preview',
                lambda route: route.fulfill(status=200, content_type='application/json',
                                            body=json.dumps({'available': True,
@@ -180,7 +180,7 @@ def test_deleting_a_mapping_states_the_rule_it_actually_implements(live_page):
                lambda route: (deletes.append(route.request.method + ' ' + route.request.url.split('/api')[1]),
                               route.fulfill(json={'deleted': 'x', 'parameterization': {}}))[-1])
     page.goto(f'{live_page.base_url}/detergent-validation/bead-assignment')
-    page.get_by_role('tab', name='Bead Assignment', exact=True).click()
+    page.get_by_role('tab', name='Bead assignment', exact=True).click()
     page.route('**/api/mappings/automatic/preview',
                lambda route: route.fulfill(status=200, content_type='application/json',
                                            body=json.dumps({'available': True,
@@ -228,7 +228,7 @@ def test_the_selectors_sit_above_the_diagram_side_by_side(live_page):
     """
     page, errors = live_page
     page.goto(f'{live_page.base_url}/detergent-validation/bead-assignment')
-    page.get_by_role('tab', name='Bead Assignment', exact=True).click()
+    page.get_by_role('tab', name='Bead assignment', exact=True).click()
     expect(page.locator('#mapping-editor-overlay3d')).to_be_visible()
     # The molecule select is filled after the panel paints, and its option widths decide whether the pair shares a
     # row. Measuring before they land fails intermittently under the parallel tier while passing alone; the panel's
@@ -259,7 +259,7 @@ def test_the_selectors_sit_above_the_diagram_side_by_side(live_page):
 def test_mapping_editor_clear_all_removes_local_assignments(live_page):
     page = live_page.page
     page.goto(f'{live_page.base_url}/detergent-validation/bead-assignment')
-    page.get_by_role('tab', name='Bead Assignment', exact=True).click()
+    page.get_by_role('tab', name='Bead assignment', exact=True).click()
     # The recogniser runs in the server and is this tier's only load-sensitive step: 60 s covered moderate
     # contention, and under two workers it still timed out while passing in 4 s in isolation. The comment that used
     # to sit here proposed answering the call from the test instead of waiting longer, and that is what this does --
@@ -287,7 +287,7 @@ def test_mapping_editor_clear_all_removes_local_assignments(live_page):
 def test_mapping_editor_disables_save_for_an_identical_saved_mapping(live_page):
     page = live_page.page
     page.goto(f'{live_page.base_url}/detergent-validation/bead-assignment')
-    page.get_by_role('tab', name='Bead Assignment', exact=True).click()
+    page.get_by_role('tab', name='Bead assignment', exact=True).click()
     expect(page.locator('#mapping-editor-status')).to_contain_text('loaded')
     page.locator('#generate-automatic').click()
     page.locator('#mapping-bead-rows tr').first.wait_for(timeout=30000)
