@@ -154,6 +154,27 @@ def protein_detergent_pdb():
     return '\n'.join(rows + ['END']) + '\n'
 
 
+def schematic_pdb():
+    """A protein-detergent frame with the two bead roles the schematic view has to tell apart: a head group, a
+    virtual site typed C, and an aliphatic tail."""
+    rows = ['REMARK 950 TEST SCHEMATIC STRUCTURE']
+    serial = 1
+    for name in ('BB', 'SC1', 'BB', 'SC1'):
+        rows.append(bead_record(serial, name, (serial * 3.0, 0.0, 0.0), 'C', residue='PRO', family=0))
+        serial += 1
+    # One detergent molecule: two head beads, a TC4 virtual site (C family, not a tail) and two tail beads.
+    for name, family in (('S1A', 3), ('S1B', 3), ('S1VS', 1), ('TL1', 1), ('TL2', 1)):
+        element = 'H' if name == 'S1VS' else 'C'
+        rows.append(bead_record(serial, name, (serial * 3.0, 0.0, 0.0), element, residue='DET', family=family))
+        serial += 1
+    # A backbone-backbone bond and the protein's backbone-to-side-chain bonds, then the detergent's head-head,
+    # head-site, head-tail and tail-tail bonds. The head-tail edge is the one a tail-only licorice selection would
+    # leave disconnected.
+    rows += [f'CONECT{first:5d}{second:5d}' for first, second in
+             ((1, 2), (1, 3), (2, 3), (3, 4), (5, 6), (6, 7), (6, 8), (8, 9))]
+    return '\n'.join(rows + ['END']) + '\n'
+
+
 def job(run_id, run_type, label, created, **extra):
     return {'id': run_id, 'run_type': run_type, 'label': label, 'created': created, 'status': 'completed',
             'molecule_name': label.split()[0], 'detergent': 'Sucrose', 'method': 'fast_forward'} | extra
@@ -838,35 +859,63 @@ def test_a_protein_detergent_structure_is_a_solid_protein_over_a_faded_micelle(d
         measured['legend']
     assert len(measured['legend']) == 6, 'the family key lost a family when the backbone key was added'
     expect(page.locator('#run-view-stage-controls-A')).to_be_visible()
+    assert errors == []
 
-    # Hide side chains: the backbone spheres and its own bonds remain, and the side chains and their bonds go.
-    page.locator('#run-view-hide-side-chains-A').check()
+
+def test_the_schematic_view_draws_tails_and_side_chains_as_bonds(dashboard, live_page):
+    """The paper's alternate picture: the head beads stay, the tail is a thick bond, and the protein is its backbone.
+
+    The fixture states the three roles the drawing has to distinguish -- a head bead (P family), a virtual site
+    typed TC4 (also C family, but it belongs to the head) and two tail beads (C family) -- so the assertion on
+    the drawn atom sets is the rule itself, not a count of representations. The head-tail bond is in the file too:
+    a tail-only licorice selection would leave the tail disconnected from the head, which is the trap this view
+    exists to avoid.
+    """
+    seed(dashboard)
+    page, errors = live_page
+    entries = {'id': PDC_RUN, 'artifacts': [{'path': 'stages/06_replica/prod/run.gro', 'size': 1}], 'total': 1}
+    page.route(re.compile(r'/api/jobs/[^/]+/artifacts'), lambda route: route.fulfill(json=entries))
+    page.route(re.compile(r'/api/jobs/[^/]+/structure'),
+               lambda route: route.fulfill(body=schematic_pdb(), content_type='text/plain'))
+
+    open_panel(page, live_page, workspace='protein-detergent', run=PDC_RUN)
+    wait_for_component(page, atoms=9)
+    expect(page.locator('#run-view-stage-controls-A')).to_be_visible()
+
+    page.locator('#run-view-schematic-A').check()
     page.wait_for_function("""() => {
       const component = document.querySelector('#run-view-viewer-A').runViewStage.compList[0];
       return component && component.reprList.length === 3;
     }""")
-    hidden = page.locator('#run-view-viewer-A').evaluate("""el => {
+    measured = page.locator('#run-view-viewer-A').evaluate("""el => {
       const component = el.runViewStage.compList[0];
-      return component.reprList.map(repr => ({sele: repr.repr.getParameters().sele,
-        opacity: repr.repr.getParameters().opacity,
-        bonds: repr.repr.structureView.getBondData(repr.repr).position1.length / 3}));
+      const structure = component.structure;
+      return {layers: component.reprList.map(repr => {
+        const parameters = repr.repr.getParameters();
+        return {type: repr.repr.type, sele: parameters.sele, radiusScale: parameters.radiusScale,
+                atoms: [...repr.repr.structureView.getAtomIndices()].map(index => structure.getAtomProxy(index).atomname),
+                bonds: repr.repr.structureView.getBondData(repr.repr).position1.length / 3};
+      })};
     }""")
-    assert [(layer['sele'], layer['opacity']) for layer in hidden] == [
-        ('PRO and .BB', 0.9), ('PRO and .BB', 1), ('DET', 0.35)], hidden
-    assert sum(layer['bonds'] for layer in hidden) == 0, hidden
+    layers = measured['layers']
+    assert [(layer['type'], layer['radiusScale']) for layer in layers] == [
+        ('licorice', 0.9), ('licorice', 0.6), ('spacefill', 1)], layers
+    assert layers[0]['sele'] == 'PRO and .BB' and layers[0]['atoms'] == ['BB', 'BB'], layers[0]
+    assert layers[1]['sele'] == 'DET' and layers[1]['atoms'] == [
+        'S1A', 'S1B', 'S1VS', 'TL1', 'TL2'], layers[1]
+    # The head beads keep their own size, the virtual site stays with the head, and the two tails are not spheres.
+    assert layers[2]['sele'] == 'DET and not .TL1 and not .TL2', layers[2]
+    assert layers[2]['atoms'] == ['S1A', 'S1B', 'S1VS'], layers[2]
+    # The backbone tube is bonded, and the detergent tube carries all four detergent bonds, including the
+    # head-tail edge that keeps the two tails attached to the head group.
+    assert layers[0]['bonds'] == 1 and layers[1]['bonds'] == 4, layers
 
-    page.locator('#run-view-hide-side-chains-A').uncheck()
+    # Unticking restores the layered ball-and-stick picture, side chains and tail beads included.
+    page.locator('#run-view-schematic-A').uncheck()
     page.wait_for_function("""() => {
       const component = document.querySelector('#run-view-viewer-A').runViewStage.compList[0];
       return component && component.reprList.length === 4;
     }""")
-    restored = page.locator('#run-view-viewer-A').evaluate("""el => {
-      const component = el.runViewStage.compList[0];
-      return {layers: component.reprList.length,
-              drawnBonds: component.reprList.reduce((total, repr) =>
-                total + repr.repr.structureView.getBondData(repr.repr).position1.length / 3, 0)};
-    }""")
-    assert restored == {'layers': 4, 'drawnBonds': 3}, restored
     assert errors == []
 
 

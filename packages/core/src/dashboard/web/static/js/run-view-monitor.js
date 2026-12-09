@@ -46,6 +46,18 @@ const BACKBONE_BEAD_SCALE = 0.7;
 //: its own sphere layer; the protein's bonds are drawn by a third layer that covers both, which is what keeps the
 //: backbone-to-side-chain bonds.
 const BACKBONE_OPACITY = 0.9;
+//: The alternate picture the published protein-detergent figures use: the detergent's head beads keep their beads,
+//: its aliphatic tail is a thick bond and the protein is its backbone, with the side chains gone. The tail rule is
+//: the run record's own (`pdc_placement.tail_bead`): the C family, and never a virtual site -- a carbohydrate ring
+//: site is typed TC4 (also the C family) but sits on the sugar head. A virtual site's atom name ends `VS` in every
+//: detergent model this repository writes (`S1VS`..`S4VS`) and the run's PDB writer keeps the moleculetype's names.
+const SCHEMATIC_TAIL_FAMILY = 'C';
+const VIRTUAL_SITE_NAME = /VS\d*$/i;
+//: NGL's `licorice` is the stick-only form of `ball+stick`: it takes the same explicit atom radius and draws only
+//: the cylinder at `radius x radiusScale`. The head bead is drawn at `BEAD_SCALE`'s 0.3x, so these fractions make
+//: the tail tube about six tenths of the bead and the protein tube a little thicker than the tail.
+const SCHEMATIC_TAIL_TUBE = 0.6;
+const SCHEMATIC_PROTEIN_TUBE = 0.9;
 //: The one custom colour scheme this panel registers: a protein bead's own family colour, or the backbone grey for
 //: the `BB` beads. One scheme and one representation keeps every protein bond -- a representation's selection is
 //: also the set its bonds are drawn within, so two selections (`BB` and not-`BB`) left the backbone-to-side-chain
@@ -72,14 +84,15 @@ export function createMonitor({root, side, runs, onPick}) {
   const readoutHost = $(id('run-view-readout'));
   const legend = $(id('run-view-legend'));
   const stageControls = $(id('run-view-stage-controls'));
-  const hideSideChainsBox = $(id('run-view-hide-side-chains'));
+  const schematicBox = $(id('run-view-schematic'));
 
   let selected = null;               // the run this monitor holds
   let structures = [];
   let sizeClasses = null;
-  //: A reader's choice to draw only a protein's backbone, and the component it applies to: the toggle redraws the
-  //: component already on the stage rather than reloading it.
-  let hideSideChains = false;
+  //: A reader's choice to draw the schematic picture -- head beads and a backbone, with tails and side chains as
+  //: thick bonds -- and the component it applies to: the toggle redraws the component already on the stage rather
+  //: than reloading it.
+  let schematic = false;
   let shownComponent = null;
   let shownCoarse = false;
 
@@ -87,11 +100,15 @@ export function createMonitor({root, side, runs, onPick}) {
   // returns on Expand; the observer makes the renderer follow that, without a page reload.
   new ResizeObserver(() => { viewer.runViewStage?.handleResize(); }).observe(viewer);
 
-  hideSideChainsBox.addEventListener('change', () => {
-    hideSideChains = hideSideChainsBox.checked;
-    if (!shownComponent || !shownCoarse) return;
-    shownComponent.removeAllRepresentations();
-    decorate(shownComponent, shownCoarse);
+  schematicBox.addEventListener('change', () => {
+    schematic = schematicBox.checked;
+    if (shownComponent && shownCoarse) {
+      shownComponent.removeAllRepresentations();
+      decorate(shownComponent, shownCoarse);
+    }
+    // A series hides the structure while it is on the stage, so it has to redraw too rather than leave the
+    // reader's new choice on a hidden component.
+    trajectory.redecorate();
   });
 
   // The counts in the two summaries are read off the panels themselves rather than tracked separately, so a
@@ -144,8 +161,8 @@ function monitorMarkup(side) {
       <div id="run-view-viewer-${side}" class="run-view-viewer" role="img"
            aria-label="Structure from the run this monitor holds"></div>
       <div id="run-view-stage-controls-${side}" class="run-view-stage-controls" hidden>
-        <label class="hint"><input type="checkbox" id="run-view-hide-side-chains-${side}">
-          Hide side chains</label>
+        <label class="hint" title="Head beads and the protein backbone stay; detergent tails and protein side chains are drawn as thick bonds.">
+          <input type="checkbox" id="run-view-schematic-${side}"> Schematic view</label>
       </div>
       <div id="run-view-legend-${side}" class="bead-legend" data-bead-legend hidden
            aria-label="Bead colour by Martini 3 polarity family"></div>
@@ -508,13 +525,56 @@ function chooser(root, side, runs, onPick) {
   }
 
   function beadLayers(structure) {
-    const layers = {split: false, backbone: hasBackbone(structure)};
+    const layers = {split: false, backbone: hasBackbone(structure), detergent: false};
     if (!structure) return layers;
     const names = new Set();
     structure.eachAtom(atom => names.add(String(atom.resname || '').trim().toUpperCase()));
-    layers.split = names.has(PROTEIN_RESIDUE) && names.has(DETERGENT_RESIDUE)
+    layers.detergent = names.has(DETERGENT_RESIDUE);
+    layers.split = layers.detergent && names.has(PROTEIN_RESIDUE)
       && [...names].every(residue => residue === PROTEIN_RESIDUE || residue === DETERGENT_RESIDUE);
     return layers;
+  }
+
+  //: A bead's Martini family, read from the same b-factor code `BEAD_FAMILY_PARAMETERS` colours by.
+  function familyOf(atom) {
+    return BEAD_FAMILY_ORDER[Math.round(Number(atom.bfactor) || 0)] || 'unstated';
+  }
+
+  //: The detergent's aliphatic tail: the C family, excluding a virtual site (a TC4 ring site is C too but sits on
+  //: the sugar head). This is the record's own tail rule without a round trip to the manifest, which the structure
+  //: text the panel already holds does not carry. ponytail: the role is inferred from the rendered file (family +
+  //: `VS` name); put the role in its own structure column if a detergent ever names a C-family head bead or a
+  //: virtual site that does not end `VS`.
+  function isTailBead(atom) {
+    return String(atom.resname || '').trim().toUpperCase() === DETERGENT_RESIDUE
+      && familyOf(atom) === SCHEMATIC_TAIL_FAMILY
+      && !VIRTUAL_SITE_NAME.test(String(atom.atomname || '').trim());
+  }
+
+  function detergentTailNames(structure) {
+    const names = new Set();
+    if (structure) structure.eachAtom(atom => {
+      if (isTailBead(atom)) names.add(String(atom.atomname || '').trim());
+    });
+    return [...names];
+  }
+
+  function hasDetergentBonds(structure) {
+    const store = structure && structure.bondStore;
+    if (!store) return false;
+    for (let index = 0; index < store.count; index += 1) {
+      const first = structure.getAtomProxy(store.atomIndex1[index]);
+      const second = structure.getAtomProxy(store.atomIndex2[index]);
+      if (String(first.resname || '').trim().toUpperCase() === DETERGENT_RESIDUE
+          || String(second.resname || '').trim().toUpperCase() === DETERGENT_RESIDUE) return true;
+    }
+    return false;
+  }
+
+  //: The head group is every detergent bead that is not a tail: the beads stay, the virtual sites stay, and the
+  //: selection is short because the moleculetype names a handful of tail beads rather than hundreds of atoms.
+  function headSelection(tails) {
+    return tails.length ? `${DETERGENT_RESIDUE} and not .${tails.join(' and not .')}` : DETERGENT_RESIDUE;
   }
 
   // How a file of this run is drawn. One function because two things are drawn through it -- the structure file and a
@@ -538,9 +598,40 @@ function chooser(root, side, runs, onPick) {
       // bead as family-not-stated rather than as the first family.
       const parameters = {...BEAD_RADIUS_PARAMETERS, ...BEAD_FAMILY_PARAMETERS};
       const layers = beadLayers(component.structure);
-      // The toggle exists for a picture that has a backbone to fall back to; a molecule-only run hides it.
-      if (stageControls) stageControls.hidden = !(layers.split && layers.backbone);
-      if (layers.split) {
+      const tails = layers.detergent ? detergentTailNames(component.structure) : [];
+      // The detergent is drawn schematically only when it has both a tail to hide and a bond to draw: a file whose
+      // route refused the topology keeps its ball-and-stick detergent rather than losing the tail beads into a
+      // tube that would have no bonds to draw.
+      const schematicTails = layers.detergent && tails.length > 0 && hasDetergentBonds(component.structure);
+      // The toggle exists for a picture that has something to draw schematically: a backbone, or a detergent
+      // with a bonded tail. A molecule-only run hides it.
+      const canSchematic = layers.backbone || schematicTails;
+      if (stageControls) stageControls.hidden = !canSchematic;
+      if (schematic && canSchematic) {
+        // The published figures' picture: the protein is its backbone tube, with no side-chain beads; the
+        // detergent keeps its head beads and draws the tail as a thick bond. The tube is a `licorice`
+        // representation -- the stick-only form of `ball+stick` -- so it takes the bead's explicit radius and
+        // the one scale below. The head beads are a second, solid sphere layer, so the picture has no side
+        // chains, no tail beads, and a tail that reads as one thick line.
+        if (layers.backbone) {
+          component.addRepresentation('licorice', {sele: `${PROTEIN_RESIDUE} and .${BACKBONE_ATOM}`,
+            radiusType: 'explicit', radiusScale: SCHEMATIC_PROTEIN_TUBE,
+            colorScheme: proteinColour(), opacity: BACKBONE_OPACITY});
+        }
+        if (schematicTails) {
+          component.addRepresentation('licorice', {sele: DETERGENT_RESIDUE, radiusType: 'explicit',
+            radiusScale: SCHEMATIC_TAIL_TUBE, ...BEAD_FAMILY_PARAMETERS});
+          component.addRepresentation('spacefill', {sele: headSelection(tails), radiusType: 'explicit',
+            radiusScale: 1, ...BEAD_FAMILY_PARAMETERS});
+        } else if (layers.detergent) {
+          component.addRepresentation('ball+stick', {...parameters, sele: DETERGENT_RESIDUE,
+                                                     opacity: DETERGENT_OPACITY});
+        }
+        if (legend && layers.backbone) {
+          renderBeadLegend(legend, [{family: 'backbone', label: 'protein backbone (BB)',
+                                    colour: BACKBONE_COLOUR}]);
+        }
+      } else if (layers.split) {
         // The protein is the subject and the detergent is context: the same family palette, the protein solid and
         // the micelle at `DETERGENT_OPACITY`. The backbone's own grey sits on top of the family key as a sixth
         // legend entry, so the fold is the dark line a reader follows and every other bead keeps its family.
@@ -548,21 +639,15 @@ function chooser(root, side, runs, onPick) {
           // NGL has one opacity per representation, so the backbone beads are their own sphere layer at
           // `BACKBONE_OPACITY`; the side chains are a second sphere layer, and one cylinder-only layer over the
           // whole protein draws the bonds -- including every backbone-to-side-chain bond, which a selection that
-          // leaves those atoms out would silently drop. Hiding side chains leaves the backbone spheres and its own
-          // bonds.
+          // leaves those atoms out would silently drop.
           const backbone = `${PROTEIN_RESIDUE} and .${BACKBONE_ATOM}`;
           component.addRepresentation('spacefill', {sele: backbone, radiusType: 'explicit', radiusScale: 1,
                                                     colorScheme: proteinColour(), opacity: BACKBONE_OPACITY});
-          if (hideSideChains) {
-            component.addRepresentation('ball+stick', {...BEAD_RADIUS_PARAMETERS, sele: backbone,
-                                                       cylinderOnly: true, colorScheme: proteinColour()});
-          } else {
-            component.addRepresentation('spacefill', {sele: `${PROTEIN_RESIDUE} and not .${BACKBONE_ATOM}`,
-                                                      radiusType: 'explicit', radiusScale: 1,
-                                                      colorScheme: proteinColour()});
-            component.addRepresentation('ball+stick', {...BEAD_RADIUS_PARAMETERS, sele: PROTEIN_RESIDUE,
-                                                       cylinderOnly: true, colorScheme: proteinColour()});
-          }
+          component.addRepresentation('spacefill', {sele: `${PROTEIN_RESIDUE} and not .${BACKBONE_ATOM}`,
+                                                    radiusType: 'explicit', radiusScale: 1,
+                                                    colorScheme: proteinColour()});
+          component.addRepresentation('ball+stick', {...BEAD_RADIUS_PARAMETERS, sele: PROTEIN_RESIDUE,
+                                                     cylinderOnly: true, colorScheme: proteinColour()});
         } else {
           component.addRepresentation('ball+stick', {...parameters, sele: PROTEIN_RESIDUE});
         }

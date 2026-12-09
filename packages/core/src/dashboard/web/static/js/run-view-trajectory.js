@@ -1203,5 +1203,13 @@ export function createTrajectory({root, side, stageOf, artifactText, decorate}) 
     structure(component) {
       structureComponent = component || null;
     },
+
+    // The reader changed how every coarse picture is drawn: the series on the stage is redrawn in place, with
+    // its own coarse/all-atom answer rather than the structure's (a run can hold both).
+    redecorate() {
+      if (!series) return;
+      series.component.removeAllRepresentations();
+      decorate(series.component, isCoarseGrained(series.entry.trajectory, job.run_type));
+    },
   };
 }

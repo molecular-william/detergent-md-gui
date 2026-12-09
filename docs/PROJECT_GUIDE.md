@@ -462,9 +462,18 @@ structure rather than the run type: the protein over the whole `PRO` residue in 
 dark line and the micelle as faded context. NGL's opacity is one uniform per representation, so the protein is three
 layers -- a `spacefill` layer for the backbone beads (0.9 alpha), one for the side chains (solid), and a
 `ball+stick` `cylinderOnly` layer over the whole `PRO` residue for the bonds, which keeps the
-backbone-to-side-chain bonds a two-selection split would drop. A **Hide side chains** checkbox
-(`#run-view-hide-side-chains-<side>`) is shown only for a two-layer picture and narrows the protein selection to
-`PRO and .BB` in place; a file with one residue, or a third one, keeps one layer.
+backbone-to-side-chain bonds a two-selection split would drop.
+
+A **Schematic view** checkbox (`#run-view-schematic-<side>`) is shown when the loaded structure has a protein
+backbone or a bonded detergent tail, and redraws the component in place. It is the picture the published
+protein-detergent figures use: the protein as one `licorice` backbone tube (no side-chain beads, 0.9 alpha) and the
+detergent as a thicker `licorice` tube over all of its own bonds, with a solid `spacefill` layer of head beads at
+the unchanged `BEAD_SCALE`. The tail is the C family (`pdc_placement.tail_bead`'s rule) excluding a virtual site,
+whose name ends `VS` because a TC4 ring site is also C; the head selection is therefore every `DET` bead that is not
+a tail, which keeps the virtual sites and the head-to-tail bond. The tube widths are NGL `licorice` radius scales
+(0.9 for the backbone, 0.6 for the detergent), and a trajectory series on the stage is redrawn with the same
+choice. A file with a third residue keeps the layered picture; a molecule-only run, and a detergent with no
+bonded tail, hides the checkbox.
 
 A file is drawn as a static structure until the reader asks for frames: the
 **Trajectory** block (`static/js/run-view-trajectory.js`) offers one segment at a time and plays the run's one
