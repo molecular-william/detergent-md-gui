@@ -27,11 +27,14 @@ graphify-out/
 # Surface-tension benchmark scratch (`docs/research/2026-11-09-performance-surfaces.md`), measured in the checkout.
 .bench-surfaces/
 
-# Working notes are local to the checkout, not repository history: plans state what was decided here, and design
-# drafts are the HTML review artifacts behind it. `docs/plans/README.md` states the convention and stays tracked.
-docs/plans/*
-!docs/plans/README.md
-docs/design/drafts/
+# Documentation is local to the checkout, except the project guide: state, plans, design records, drafts and
+# research stay beside the code but are not repository history.
+docs/*
+!docs/PROJECT_GUIDE.md
+
+# Generated source-tree indexes are local artifacts, not repository history.
+source-tree-python.md
+source-tree-python/
 
 # Large local/vendor trees are provisioned separately from the source repo.
 archive/

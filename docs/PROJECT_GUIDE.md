@@ -141,7 +141,7 @@ generated data by value in `inputs/`, and the repository scripts and helpers by 
 `stage_scripts`/`python_modules` (`run_scripts.CODE_VERSIONS`). `provenance.json` records the same names, may carry
 digests as evidence, and gates nothing.
 
-Scientific reports live under reports/dashboard/; acceptance evidence lives under reports/validation/. Historical prototypes are under docs/design/prototypes/. Plans live under docs/plans/, one directory for every plan; docs/design/ records intent at its date. Root-level runs/ retains unrelated standalone benchmark output. The archived development tree `archive/dashboard-development-20260917/` earlier notes named is gone from this checkout (it was gitignored).
+Scientific reports live under reports/dashboard/; acceptance evidence lives under reports/validation/. Historical prototypes are under docs/design/prototypes/. Working notes -- plans, design records and research -- live under `docs/`, which is local to the checkout and gitignored except this guide. Root-level runs/ retains unrelated standalone benchmark output. The archived development tree `archive/dashboard-development-20260917/` earlier notes named is gone from this checkout (it was gitignored).
 
 ## Run storage and lifecycle
 Every run type writes the same two trees beneath the configured workspace:
@@ -202,6 +202,15 @@ the stage that wrote the file and from each sibling it is copied forward to. Onl
 copied between stages: they are the writable working copies a leg edits, while the Martini libraries, the detergent
 topology and the `cg/` tree are read where they live.
 
+A `pdc` run's nonbonded interaction can be tuned without editing the shared force field: `protein_water_scale` (a
+`SETTING_SPECS` number, default 1) multiplies the Lennard-Jones epsilon of every protein-water pair. Martini 3 lists
+each cross term as an explicit `[ nonbond_params ]` row and gives water its own bead type `W`, so `pdc_build` writes
+only the protein chains' types against `W` as an override block inside `system.top` and `system_EMPTY.top`, between
+the force field's parameter include and its molecule-type includes -- the only position `grompp` accepts a later
+parameter section. A scale of 1 writes no block, and the pair count is in `prepare_report.json`'s `molecules`. The
+New run panel exposes it as **Protein–water ε scale** under Advanced settings (spec 0.5–1.5, default 1); a run with
+no protein hides the control and omits it from the payload.
+
 The layout before this one remains readable. Nine runs keep a byte copy of their prepared tree in `inputs/` and
 copied `.py`/`.sh` helpers in their stages (`layout_version: 2`, the old file-hash map as the snapshot digest);
 two `pdc` runs keep their stage directories at the run root. `analysis/runs/layout.stage_root` resolves both,
@@ -259,11 +268,19 @@ A caller that names no mapping still falls back to the run-local `mapping_candid
 
 The AA half runs at its standard durations (100 ps NVT, 1000 ps NPT, 10000 ps production) and the CG half at 10 ps equilibration and 10000 ps production, in pure water at 300 K. Durations only; the thread budget comes from the stage settings, whose defaults are one MPI rank and eight OpenMP threads. It runs AA → ff_map → the mapping's current parameterization or `ff_inter` → CG → ff_assess → SASA with checks at each handoff. Every run is new; retry preserves the original data.
 
+The SASA stage runs `-ndots 48` on both passes and copies the published Rowland–Taylor `vdwradii_AA.dat` into its AA directory before the AA call (`sasa.sh`; `CODE_VERSIONS['sasa']` is 3, so a run prepared under version 2 or earlier refuses its SASA stage rather than publish a series its record does not claim). The prepared run keeps no copy -- `sasa_radii_aa` is a layout-4 input read in place -- and the validation `surfaces` analysis keeps its own `NDOTS = 240`, so only the CG run's stage changed.
+
 Scripts live in dashboard/execution/scripts/. Scientific assets are read where they live and named in the run's input record: SwissParam and CHARMM36 from their resource folders, Martini from the workspace's installed `martini3/` set (never from a run's own stage directories); the solvent is placed by Insane 1.2.0 on the system's own box instead of a checked-in water box. The MDPs are written from the reviewed profiles rather than copied from the templates. `references/` is the vendored upstream of the Martini set -- the installation source and what the code parsers index -- and the install is digest-verified against it, so the two cannot disagree. No ENAP molecule or script is used. GROMACS 2026 TPRs are kept for simulation; analysis uses supported ligand GRO inputs with matching trajectories. Maintained `mdrun` launchers request CUDA offload on GPU 0 for nonbonded work with thread pinning; the AA stages put PME on the GPU as well, while a CG-family leg computes no PME at all -- its MDPs use `coulombtype = reaction-field` -- so its flags carry neither `-pme` nor `-pmefft` (`workflow._uses_pme` gives the atomistic stages the PME brackets, `aa.mdrun_command_flags(..., pme=False)` the CG ones, and a PME scheme that names a device is refused there). Verify the recorded command and GROMACS log when diagnosing hardware selection.
 
 ### Stage settings
 
 The stage settings decide the `mdrun` budget and the nonbonded and PME schemes. One helper renders them for a generated AA stage command and for the CG stage scripts, which receive three brackets as environment -- `MDRUN_FLAGS_AUTO` (the minimisation), `MDRUN_FLAGS` (equilibration and production for the CG-style scripts) and `MDRUN_FLAGS_PME` (the AA reference's dynamics) -- with `MDRUN_LAUNCHER`, so a script and a generated command cannot disagree. **The scheme choices and the checkpoint cadence apply to the equilibration and production legs only: an energy minimisation always runs with all five schemes at auto and writes no checkpoint flag.** A CG-family run has no PME to place (its legs are reaction-field): the New run form hides the PME scheme, the FFT scheme and the PME load tuning outside `aa_only`, the CG adapters retire those three keys so an old job or preset can be retried, and GROMACS refuses PME-on-GPU for a system that does not compute PME (run `6ed68979edf0` died that way). The thread, rank and device budget still applies to every stage, because it describes how the leg executes rather than what physics it runs.
+
+One **Nonbonded and constraints** section is shared by every dynamics leg: it exposes `rlist`, `rcoulomb`, `rvdw`,
+`rvdw_switch`, `vdwtype`, `vdw_modifier`, `nsttcouple`, `nstpcouple`, `lincs_order`, `lincs_warnangle`, the AA
+`lincs_iter`, and the CG `coulombtype`/`epsilon_r`/`epsilon_rf`. A value equal to the reviewed profile is dropped
+(`execution.nonbonded.overrides`), so an untouched run writes the reviewed MDP byte for byte, and
+`nonbonded.check` refuses at queue time with a 409 the combinations GROMACS itself rejects.
 
 The CPU levers are `mdrun_ntomp` (OpenMP threads per rank) and `mdrun_ranks` (MPI ranks). On this host the ranks are separate processes under `mpirun`; a thread-MPI build would take them inside one process with `-ntmpi`, which is why the adapter asks the binary for its configuration instead of assuming, and records the answer as `resource_usage.gromacs_flavour` in the stage manifest. The product of ranks and threads is checked against the machine's cores before a stage is prepared.
 
@@ -352,7 +369,7 @@ CG simulation stage over the composition's own topology and coordinates, plus a
 `CG assessment` stage that records `skipped` because there is no AA reference to
 score against. It never fabricates a score and never claims to be fitted. Composition artifacts and their hashes
 are immutable, so changing a choice creates another record.
-The web UI is the workspaces the installed features register -- `detergent-validation` and `protein-detergent` in a full install, and the engine's own `dashboard` workspace when no feature is installed (`dashboard/web/sections.py`) -- each a set of panels reachable at its own URL segment (`/<workspace-slug>/<panel>`). `DASHBOARD_TABS` narrows an instance's panels by comma-separated slug; each named slug must exist in every installed workspace, and a name that does not fails when the app is constructed rather than as a 400 on the first page. Validation carries Runs, Run view, Single Molecule Simulations, Bead Assignment, Bond Interactions, Combinations and Osmotic Series; protein-detergent carries Runs, Run view, Protein-Detergent Simulations and Complexes. A header **Modules** switch (`GET`/`PUT /api/modules`) saves `modules.json` in the workspace and filters the
+The web UI is the workspaces the installed features register -- `detergent-validation` and `protein-detergent` in a full install, and the engine's own `dashboard` workspace when no feature is installed (`dashboard/web/sections.py`) -- each a set of panels reachable at its own URL segment (`/<workspace-slug>/<panel>`). `DASHBOARD_TABS` narrows an instance's panels by comma-separated slug; each named slug must exist in every installed workspace, and a name that does not fails when the app is constructed rather than as a 400 on the first page. Validation carries Runs, Run view, Single Molecule Simulations, Bead Assignment, Bond Interactions, Combinations, Osmotic Series and Water–Octanol Transfer; protein-detergent carries Runs, Run view, Protein-Detergent Simulations, Complexes and Compare runs. A header **Modules** switch (`GET`/`PUT /api/modules`) saves `modules.json` in the workspace and filters the
 registry on the next page load: a hidden module's workspaces and New run types are not offered, while its APIs,
 its run types for existing runs and its recorded-code resolvers stay live, so old runs remain readable. A URL into a
 hidden workspace redirects to the Runs front door (an unknown workspace or panel is still a 404). With
@@ -375,13 +392,17 @@ its device is full the prepared run is held (queued, `gpu_queue`, no worker) unt
 Background polling updates individual status fields every ten seconds. Forms, expanded details, mapping edits, and scroll position are not rebuilt. Terminal runs can be manually deleted from their run card; active workers are protected. Tabs, form values, and mapping drafts are remembered in browser storage. Elapsed time is reported only when recorded; ETA is shown only when present in current GROMACS output. Legacy runs without timestamps show "Not recorded".
 
 The Runs panel is one dense table — the Table/Grouped layouts and their remembered choice are gone — narrowed by a
-**Filters** disclosure above it (`web/static/js/runs.js`) with three checkbox groups: run type, status and method.
+**Filters** disclosure above it (`web/static/js/runs.js`) with four checkbox groups: run type, status, run role and
+method. The run-role group is the seeded-replica protocol, read from the records rather than a separate table: a
+replica is a run whose `seed_run_id` names a seed, a seed is that named run (or a run whose own `protocol_role` says
+seed, so a family with no replica yet is still a seed checkpoint), and a single run is neither. The role boxes are a
+fixed vocabulary rendered by the shell like the status ones; the other two come from `GET /api/run-filters`.
 Values inside a group are an *or*, the groups are an *and*, and a group with nothing ticked contributes no clause, so
 "no box ticked" needs no special case. The boxes come from `GET /api/run-filters`: `types` is `protocol.RUN_TYPES`
 labelled by `protocol.RUN_TYPE_LABELS` overlaid by each feature's `Feature(run_type_labels=…)` (an unlabelled type
 reads as its slug), and `methods` is the distinct set runs actually record, labelled by `routes/runs.py`'s
 `METHOD_LABELS` — the same map the run card's Method column uses, so a card and the box that narrows to it cannot
-disagree. `/api/jobs` takes each of `run_type`, `status` and `method` repeated
+disagree. `/api/jobs` takes each of `run_type`, `status`, `role` and `method` repeated
 (`?run_type=cg&run_type=pdc`); one value answers exactly as it did before, which is why the Run view's one-type
 read and Complexes' `?run_type=pdc&limit=100` index are unchanged, and an unknown run type in a list is still a 400
 naming the vocabulary. A tick applies at once, returns to page 1, clears the remembered `ETag`, and is sent by the ten-second
@@ -398,18 +419,54 @@ states the run's **highest observed throughput**, parsed from the `Performance:`
 two runs' speed is comparable without opening either; a run whose logs record none states no number. Each run card
 shows the workflow stages from its manifest and, expanded, one **Stage settings** disclosure with the values the run recorded, grouped by stage (`web/stage_settings.py`; only recorded keys are shown). For an `aa_only` run the progress bar is four contiguous segments -- minimisation, NVT, NPT, production -- whose widths are each stage's step count over their total (`aa_minimization_steps`, then `ps * 1000 / dt_fs`); the current stage fills by its own log percent, earlier stages are full and later ones muted. CG, pdc and osmotic runs keep the single fill. The Artifacts, Commands and stage records, and Console disclosures are retired; the run directory remains the artifact record (`GET /api/jobs/<id>/artifacts`) and stage records remain in the manifest and the Analysis card. The default `snapshots` analysis stays retired: a run holds only the structures and trajectories its own stages wrote, and a frame series is on demand — `frame-series` samples a chosen segment into one multi-model PDB (`analysis/runs/frame_series.py`), never on a cadence.
 
+A run can be renamed from its Runs row. `POST /api/jobs/<jid>/rename` moves the directory, rewrites the references
+that name it and retires the old name with no alias; the row's and the manifest's `label` follow the name too. A
+busy workspace is not a refusal: the rename is queued on the row (`pending_rename`) and answers **202**, then
+`Coordinator.apply_pending_renames` applies it when nothing is running, and `DELETE /api/jobs/<jid>/rename`
+cancels it. An unchanged or invalid name is a 400 and a taken, retired or occupied one a 409 before anything is
+written.
+
+A seed's replicas are one row in the Runs table: `runs-pdc.js` listens for the engine's `dashboard:runs` event and
+folds a completed seed's replicas into one row whose strip links `r1`, `r2`, ... in index order, with the engine's
+per-replica rows hidden beneath it. **Show replicas** reveals those rows, so Clone/Rename/Delete/Restart stay the
+engine's own. A family with one replica is left alone.
+
+The Runs row's **Diagnostics** disclosure opens with LINCS warnings read by `analysis/runs/lincs.py` from the stage
+log and the `stepN[b|c].pdb` frames (`GET /api/jobs/<jid>/lincs-warnings`, `runs-lincs.js`): a warning table, the
+constrained-bond table, the neighbourhood of the worst pair, and **Show initial frame**/**Show after constraining**
+in one shared dialog. Not every warning has a written frame, and the card offers no nearest-frame fallback.
+
 ### Run view
 One run, its structures and its CG chain segments, registered in **both** workspaces and scoped per
-workspace by `web/sections.py`'s `run_types` (validation: `aa_only`, `cg`, `osmotic`;
+workspace by `web/sections.py`'s `run_types` (validation: `aa_only`, `cg`, `osmotic`, `transfer`;
 protein-detergent: `pdc`). The panel asks `/api/jobs` for each in-scope type by name (`?run_type=`), so it
 renders this workspace's runs rather than narrowing a page. The Analysis card has two modes -- **Figures** and
 **Stage settings** -- and reads the latter from `GET /api/jobs/<id>` the first time it is opened for a run; it is
 the same grouped record the Runs row shows. AA and CG structures come from the artifact route;
 a CG structure is sized from the model's own size classes and coloured by type family through
-`static/js/ngl-beads.js`, with the legend drawn from the same table. The bond rule is one helper
-(`static/js/run-view-structure.js`): a file carrying CONECT is drawn from those records and never guessed at,
+`static/js/ngl-beads.js`, with the legend drawn from the same table. `structures.structure_records` writes each
+protein bead's own `bead_element` and `bead_family` from its chain's `[ atoms ]` type column position by position
+(the same name match the bonds use); a bead whose name is not the chain's at that position keeps the `C`/unstated
+stand-in, never another bead's class. So a martinized protein is drawn at its own sizes and families rather than as
+one grey bead set, and a frame series carries the same columns because it shares the writer. The bond rule is one
+helper (`static/js/run-view-structure.js`): a file carrying CONECT is drawn from those records and never guessed at,
 a coarse-grained file is `inferBonds: 'none'` even without CONECT, and only an all-atom file with no CONECT is
-left to the viewer's inference. A file is drawn as a static structure until the reader asks for frames: the
+left to the viewer's inference. A seeded replica never runs the build stage: its `detergent_CG.itp` is copied into
+its own `inputs/`, so pdc's topology lookup falls back there (`layout.molecule_topology(..., when_empty=)` /
+`layout.staged_topology`) instead of drawing every detergent bead unbonded and grey.
+
+A structure carrying both writer residues (`PRO`, `DET`) and no third is drawn in two layers, decided by the loaded
+structure rather than the run type: the protein over the whole `PRO` residue in one representation, its `BB` beads in
+`BACKBONE_COLOUR` (0x4d4d4d) and its side chains in their family colour, at `BACKBONE_BEAD_SCALE` 0.7 and
+`BACKBONE_OPACITY` 0.9; the detergent in the family palette at `DETERGENT_OPACITY` 0.35, so the fold reads as the
+dark line and the micelle as faded context. NGL's opacity is one uniform per representation, so the protein is three
+layers -- a `spacefill` layer for the backbone beads (0.9 alpha), one for the side chains (solid), and a
+`ball+stick` `cylinderOnly` layer over the whole `PRO` residue for the bonds, which keeps the
+backbone-to-side-chain bonds a two-selection split would drop. A **Hide side chains** checkbox
+(`#run-view-hide-side-chains-<side>`) is shown only for a two-layer picture and narrows the protein selection to
+`PRO and .BB` in place; a file with one residue, or a third one, keeps one layer.
+
+A file is drawn as a static structure until the reader asks for frames: the
 **Trajectory** block (`static/js/run-view-trajectory.js`) offers one segment at a time and plays the run's one
 stored `frame-series`: `analyses/frame-series/run-frames.pdb` and `frames.json`, replaced in place by every build
 whatever arguments it was given (one record, `stable: true`, in `/api/jobs/<id>/analyses`). `run-frames.pdb` is
@@ -419,15 +476,16 @@ action: the one submit builds, its label says Build frames while the form names 
 build and Recompute frames when they match, and the block says so when the stored series was built with other
 arguments. A series built before this change, in `analyses/frame-series/<signature>/<attempt>/`, is still found by
 matching the form's arguments. The PDB writes its bonds once, in one `CONECT` block after the last `ENDMDL` (`structures.series_pdb`), measured on the vendored
-NGL to bind every model; a series with no resolvable topology says it carries no bonds rather than inventing them. The form
+NGL to bind every model; a series with no resolvable topology says it carries no bonds rather than inventing them.
+`structures.series_pdb` also writes one `CRYST1` from the sampled trajectory's box -- `None` when the run states no
+usable box -- and the player adds NGL's `unitcell` representation after the frame decorations. The form
 takes segment, atoms, **ns per frame** (the form opens at 0.1 ns per frame from 0 to 20 ns; a blank interval
 aims at about 120 models over the chosen window, and blank start/end is the whole file; one series holds at most
 400 models), start/end ns, **PBC**
 (`none|mol|res|atom|whole|nojump|cluster`), **Box centre** (`tric|rect|zero`), **Centre**, **Fit**
-(`none|trans|rot+trans`) and the **Group** the centre or fit acts on (`protein|solute|fragment:<letter>`). **Align trajectory** is
-the old snapshots panel's "fit the frames" control: checked, it sends `fit: rot+trans` on `solute` and disables the two picks, so the
-body cannot carry a fit the reader cannot see; unchecked, the picks govern exactly as before. The form states the arguments of the
-next build, so a stored series built with a fit is described by its own summary line rather than by leaving the box checked. The
+(`none|trans|rot+trans`) and the **Group** the centre or fit acts on (`protein|solute|fragment:<letter>`). The
+**Fit** and **Group** picks are the fit controls and are never disabled. The form states the arguments of the
+next build, so a stored series built with a fit is described by its own summary line. The
 producer converts the interval with the trajectory's own time step and records the cadence it actually got, so a
 request finer than one frame is reported as one frame, never as the wish. `pbc`/`centre`/`fit` are view
 modifications: `frames.json` records the `view`, `run-frames.pdb` carries a `VIEW MODIFICATIONS` REMARK, and the
@@ -527,6 +585,8 @@ The form offers two run types: **AA run** (`aa_only`) and **CG run** (`cg`; `osm
 
 Exposes the AA and CG stage editors, temperature, trajectory output interval, and SASA probe radius. Each numeric value has a Default button; the two random seeds have **Generate**, which draws an integer in `1..YYYYMMDD` (today in local time) rather than a fixed default. Defaults come from the packaged Fast_Forward/CHARMM/Martini MDPs at the profile the run type owns: a CG revision run starts at 10 ps equilibration and 10000 ps production, a composition run at the same preset, and an AA-only run at the standard durations. Submitted settings are range-checked, converted to stage-specific nsteps, recorded in the manifest, and applied only inside that run directory.
 
+The AA **NPT production** editor also carries five optional cadence boxes -- `aa_production_nstlog`, `_nstenergy`, `_nstxtcout`, `_xtc_precision` and `_nstcomm`. Blank keeps `aa.mdp_values`' own derivation (the trajectory stride from `output_interval_ps`, with energy and log capped at 500 steps); an explicit trajectory step count overrides the ps-derived stride for production only, and the precision and COM-removal lines are absent unless named. The equilibration legs keep their derivation.
+
 Visible **Constraints** is the AA half's only distance-constraint control: `constraints` is a `CHOICE_SPECS` entry (`none`, `h-bonds`, `all-bonds`) whose value goes into every AA MDP, defaulting to the force-field entry's own (`all-bonds`). A CG reference or composition run shows it disabled at `none`; the CG profiles state `none` themselves, so the control carries no CG value. It selects bond-to-constraint conversion only -- a topology's own `[ constraints ]` block is enforced by LINCS whatever it says.
 
 The AA leg's **Topology** group carries **Virtual sites** (`vsite`: `none`, `hydrogens`, `aromatics`). `none` consumes the
@@ -575,7 +635,7 @@ protein, the **model** the belt is built from — `GET /api/pdc/models` lists th
 build can reuse, joins each to its parameterization by content hash (a revision is keyed by content identity,
 and a record's `owners` list is inferred, so a name is not an address), puts fitted ones first and labels
 every entry with what it carries (`revision 2 · 11 beads · 26 terms · fitted 2026-10-22`, or `… · derived
-terms`) — the **initialisation** style (`lattice` or `self-assembly`), an aggregation number, salt, a positive
+terms`) — the **initialisation** style (`lattice`, `self-assembly` or `charmm-gui`), an aggregation number, salt, a positive
 integer seed, the protein **subunit** selection, whether the back-map runs, the back-map's **protein virtual sites**
 (`protein_vsite`: `none`, `hydrogens` or `aromatics`, passed as `gmx pdb2gmx -vsite` to every protein topology
 CG2AT2 builds; `none` adds no flag), and the **Prepare protein** toggle
@@ -615,6 +675,18 @@ the `mapping` it has selected, so a molecule holding drafts that disagree about 
 model the run will build from; with no mapping named, every saved mapping must agree. The panel's row is *Apolar
 area one detergent covers*. Structural import lands the file in the workspace's `proteins/` with a sidecar.
 
+The third initialisation is the CHARMM-GUI torus (`placement_mode: 'charmm-gui'`, labelled **Torus · CHARMM-GUI
+2013**; the belt is labelled **Pre-assembled micelle · belt**). It reproduces Cheng et al. (2013): `N` head sites
+are drawn at random on the outer half of a torus about the protein's hydrophobic band, separated by Metropolis
+Monte Carlo with a soft Gaussian core and a hard wall inside the protein (no clearance or body-gap gates), then
+replaced one for one by the selected conformation library's poses, head pinned and tail along the inward normal.
+The cell is the paper's `L = max(2(rm+rp), 2 max(rm, max|Z|)) + 2 tw`, where `rm` is a per-detergent constant in
+`config/micelle_radii.json` (measured once from a pure-micelle run with
+`python -m detergent_pdc.conformations radius <run> --workspace workspace/dashboard`) and `tw` is the **Water
+thickness (nm)** setting (0.5–5, default 1.5, `water_thickness_nm`, shown only for this style). The Monte Carlo is
+capped at 200 sweeps and a packing that cannot reach half a bead is refused rather than retried; one detergent per
+run, CG only. The paper's method is written up in `docs/research/2026-12-07-charmm-gui-micelle-builder.md`.
+
 Its **Stage settings** are one `fieldset.run-settings` inside the closed **Advanced settings** details, with four
 editors — minimisation, NVT, NPT and one **CG production** editor for the assessment and extension legs — and, below
 them, five sections that used to be a folded *Other run options* block: output cadence, neighbour search and
@@ -652,6 +724,21 @@ because it names the run rather than configuring it. A checkbox is stored as a b
 is one default the form applies on mount; the store answers the adapter's canonical names, so the panel
 translates them back to its own on load.
 
+**Single**, **Seed** and **Replicas** are the three protocol modes. A seed stops after `06_assessment` at
+`pdc_seed_ns` (default 10 ns): choosing **Seed run** disables `pdc_assessment_ns` and `pdc_extension_ns` with their
+Default buttons and derived step boxes, and `prepare` forces `assessment_ns = seed_ns` and records *CG extension MD*
+and *Final assessment* in `skipped_stages`. A seed's suggested name is
+`[detergent]_[protein|micelle]_[count]_[libconf|1conf]_seed` (the server's `generated_label` fallback does the same);
+a single run keeps the `[time]` token. A completed seed spawns `pdc_replica_count` (5) replicas of `pdc_replica_ns`
+(300 ns) through `POST /api/pdc/replicas`; each copies the seed's final `run.gro`, `system.top`, `02_system/cg/`,
+detergent itp/JSON and protein/template and runs one `06_replica/Replica production` leg from the `pdc-replica-v1`
+profile with its own `gen-seed`/`ld-seed`. Rows carry `protocol_role`, `seed_run_id`, `replica_index`,
+`replica_count`, `replica_seed` and `replica_ns`; deleting a seed with replicas is refused and a seed rename carries
+the links. A replica's readiness list is `['pdc-structure']`; when the last replica's structure settles,
+`AnalysisCoordinator.queue_family_when_settled` queues `pdc-convergence` on the seed, which reports per-replica
+traces, the ensemble mean +- SEM and RDF peaks and declares no convergence. The Runs table and the Compare rail fold
+a seed's replicas into one entry each.
+
 The **Membrane protein** card also shows the chosen protein's own x × y × z dimensions and the initial box the build
 would start from, read by `GET /api/pdc/proteins/<entry>/extent?margin_nm=&initial_z_nm=&initial_x_nm=&initial_y_nm=&chains=`. The route reads
 the heavy atoms with the same reader and chain selection the belt estimate uses, and calls `pdc_box`'s own
@@ -676,7 +763,10 @@ radial reach makes misleading). The labels are `Initial box x/y/z` and `Box marg
 the blank-field / exact-dimension rule in the info button. A membrane belt's radial reach
 (`2 x (radius_max_nm + detergent_length_nm) + 2 x margin`, `pdc_box.membrane_box`'s `belt_radius_nm`) is what a
 stated x/y must hold, and `pdc_build` records the growth as `box_widening_nm`; self-assembly samples inside its own
-initial box, so a stated x/y is the cell its cloud is drawn in.
+initial box, so a stated x/y is the cell its cloud is drawn in. **Placement margin (nm)** (`placement_margin_nm`,
+default 2.0) insets a self-assembly build's sampling region by that much per dimension without changing any cell
+value; an inset that leaves no room is refused by name, and the value is recorded beside `box_margin_nm` and
+forwarded to the preview, so the dry frame is the region the run will be built in.
 Both lines are hidden for an empty micelle, and the panel re-asks when the
 protein, its chain ticks, the box margin or any initial box value changes.
 
@@ -712,8 +802,73 @@ The submit sends `conformation_library` only for the two library modes; the prev
 as URL-encoded JSON (`conformation_library=`), and the System preview card prints the resolved key, size and
 source count, never coordinates.
 
+### Complexes (pdc analysis)
+
+The protein-detergent workspace's **Complexes** tab shows the published analyses of one pdc run (its label is `PDC
+analysis`). A completed pdc run queues its own `pdc-structure`, `pdc-interaction-energy` and core
+`trajectory-overview`; `pdc-convergence` follows on a seed and `pdc-comparison` on a pinned host. `pdc-structure`
+(schema 3) reads the run's own raw `prod/run.xtc` at `readers.MAX_FRAMES` (400) evenly strided frames. Protein
+contacts count **molecules** -- head-group centre of mass, the edge-most tail bead, minimum image, through
+`molecule_contacts` -- while the water rows stay bead-pair counts, and every group entry carries its `unit` so the
+page never mixes them. `rdf_pairs` holds only `protein->head` and `protein->tail`, each with `-ref "com of
+<protein> pbc"`, and reports the strongest shell (`peak_kind`), its `reference` and labels; a micelle-only run
+states "not measured for this run". The RDF pair samples the final `min(100 ns, half the leg)` window (recorded
+under `sampling.rdf`), `r_max` defaults to 8 nm and is cut to half the shortest box edge, and the figure draws the
+raw g(r) faint, a Savitzky–Golay curve over the 0.05 nm bins (`RDF_SMOOTH_NM` 0.25, display only), the smoothed
+peaks and the distance between them. Schema 3 also draws the protein SASA figure (Shrake–Rupley, probe 0.191 nm,
+1000 points, size-class radii, detergent beads occluding) and a spatial figure of the two most protein-adjacent
+detergent heads after a Kabsch fit. `pdc-interaction-energy` reads the leg's stage topology, geometry
+(`system.gro`, else a replica's `start.gro`) and MDP in one place, and publishes the receptor–detergent,
+receptor–receptor and receptor–water totals. **Recompute structure** is the changed-threshold door: it is disabled
+while the form's thresholds equal the newest completed or skipped attempt's payload, and it posts the changed
+payload without `refresh=1`; the overview and energy buttons are fallbacks for a missing attempt.
+
+### Compare runs
+
+The fifth protein-detergent tab compares several runs from the records they published. `GET /api/pdc/compare?runs=`
+is the one assembler (`web/compare.py`): per run it takes the newest published `pdc-structure` attempt -- the same
+record the Complexes tab shows -- and returns the two contact panels, a conditions table (detergent, N_agg, protein,
+leg, frames, cutoff, attempt id), the RDF curves, the interaction-energy pairs from the newest
+`pdc-interaction-energy`, and the recorded SASA, shape and aggregation summaries; never a per-frame series. A run
+measured differently (another cutoff, or a contact unit the others do not use) is hatched and flagged with its
+reason in the rail, the conditions row and the bar tooltip; it is not ranked. The page never recomputes anything.
+Charts are server-rendered matplotlib PNGs (`web/compare_figures.py`, `POST /api/pdc/compare/figure.png`) with a
+**Download PNG** button: contacts, radial distribution, energy vs measured (a typed value per run plus a
+least-squares line and R²), shape and surface (Rg, relative shape anisotropy, protein SASA with SEM whiskers), and
+distributions. The chart kind, RDF pair and selection controls re-request the image.
+
+Runs sharing a `seed_run_id` are one ensemble: `groups` folds them, the summary and density tables and the figures
+use the mean ± SD of the selected members (sample SD; n=1 is a dash), only the ensemble is drawn, and colours come
+from `palettes.DETERGENT_COLOURS` -- one colour per detergent -- with same-detergent ensembles told apart by
+line/marker/hatch. The rail folds a seed's completed replicas into one entry (ticking selects all, a partial
+selection reads indeterminate, a seed checkpoint stays its own); the **Runs** filter offers All runs, Single runs
+and Seeded runs, and the default selection prefers entries that hold a published structure, counting a family's
+members against the route's 12-run cap. **Pin this comparison** posts
+`{runs, palette, chart, colours, annotations}` to `POST /api/jobs/<host>/pdc-comparison`; the pin is an ordinary
+`pdc-comparison` analysis on the host run (the first selected), whose producer stages the pinned attempts as outside
+sources and writes the inputs verbatim plus each row's contact gap, RDF peak distance and the energy fit. **Pinned
+comparisons** lists the host's records and **Restore** re-applies one. Ceilings: a selected seed row is its own
+group of one, the density table has no member column, and a pinned record keeps the numbers it pinned even when a
+newer attempt is published.
+
 ### Osmotic Series
 A sugar concentration series is **one run owning N concentrations** (`settings.molalities`), gated to sugars and built by `execution/adapters/osmotic.py`; the old one-concentration `osmotic_molality` shape is removed rather than deprecated. Each concentration gets its own directory (`condition_directory`) and its own checkpoint, resumed with `gmx mdrun -cpi` up to `osmotic_attempts_max` attempts, and a failed condition either carries on or stops the series (`series_on_failure`). The panel reads `GET /api/osmotic/catalogue`, queues the series with `POST /api/osmotic/series`, and reads the series as it stands from `GET /api/osmotic/conditions`. The dividing area and the water/solute counts are recorded at build time so the analysis divides by the number the build agreed to.
+
+### Water–Octanol Transfer
+The validation workspace's **Water–Octanol Transfer** tab takes one saved parameterization revision, decouples it
+in water and in octanol (Martini 3 `W` and `OCO`), and publishes the two solvation free energies, `dG_transfer` and
+logP. The `transfer` run type owns both boxes and every lambda window in one stage (`Transfer windows`,
+`01_simulate/run.sh`): the windows, not the stage, carry the checkpoints, so a window is equilibrated and sampled at
+its own state and the driver retries a window three times and resumes from its own checkpoint. The default lambda
+list is 19 nonequally spaced windows from 0 to 1 (`transfer_mdp.LAMBDA_WINDOWS`, the panel's editable list, recorded
+with the run and validated by the analysis); the per-window defaults are 0.5 ns equilibration and 20 ns production
+at 300 K, and the box edge is `transfer_box_nm`. Settings are `transfer_temperature_k`,
+`transfer_production_ps`, `transfer_equilibration_ps`, `transfer_box_nm`, `transfer_lambdas` and the
+`transfer_mdrun_*` execution names (the bare `mdrun_*` names belong to the pdc form). The panel reads
+`GET /api/transfer/catalogue` and queues with `POST /api/transfer/runs`; the `transfer-free-energy` kind publishes
+the report. Measured facts: `couple-intramol` must be `yes` (reaction field refuses the `no` shape's excluded
+perturbed pairs), the dhdl file is `prod.xvg`, and a 6 nm octanol box ran at 2,477 ns/day. No timed live run exists
+yet.
 
 ### CG Bead Assignment
 Compare two candidates against the original DDM coordinates and bond graph. Drag or use arrow keys to rotate the atom view; edit bead names, sizes, and atom indices; add or remove beads; export JSON or save a new draft. The bead assignment is drawn in three dimensions only — the 3D NGL overlay, one translucent sphere per bead at the mean of its atoms (the 2D depiction went 2026-10-12, `aa318e0`); the server's RDKit depiction stays because the mapping export bundle embeds its SVG. A new draft never overwrites its parent and remains unvalidated.
@@ -773,15 +928,19 @@ it, and the revisions go with the last claim.
 
 ### Whole trajectory (pdc)
 
-A pdc run's analyses and frame series read a derived `prod/whole.xtc`, converted from the immutable `prod/run.xtc` by
-`gmx trjconv -pbc mol -center`. The Run view's pdc extension mounts a **Whole trajectory** card under the Trajectory
-block (the engine gives it an empty `nodes.extension` slot per monitor): it states the raw and derived sizes, frames and
-cadence, and rebuilds the derived file in place with `-dt` (Compact default 100 ps) and `-ndec` (Compact 2). The raw
-file is never written; the conversion lands in a temporary `*.xtc` and is `os.replace`d, so a failure leaves the previous
-file byte-identical, and the sidecar `prod/whole.xtc.json` plus `analyses/whole-trajectory/state.json` record the
+A pdc leg keeps exactly one trajectory: mdrun's `prod/run.xtc`. The stage scripts no longer write a converted
+`prod/whole.xtc` (2026-12-02); the analyses sample `run.xtc` at the frames they need, the trajectory overview stages
+it at sample size, the Run view's series gathers it in process, and the `/trajectory` route serves its URL. The Run
+view's pdc extension still mounts a **Whole trajectory** card under the Trajectory block (the engine gives it an
+empty `nodes.extension` slot per monitor): it states the raw file's size, frames and cadence and the size of an
+existing converted file, estimates a rebuild, and rebuilds one on demand with `-dt` (**Frame step**, default 100 ps)
+and `-ndec` (**Decimals**, default 2), for a reader who wants a smaller whole-molecule copy. The raw file is never
+written; the conversion lands in a temporary `*.xtc` and is `os.replace`d, so a failure leaves the previous file
+byte-identical, and the sidecar `prod/whole.xtc.json` plus `analyses/whole-trajectory/state.json` record the
 options, sizes, frames and GROMACS version. Routes: `GET`/`POST /api/pdc/<job_id>/whole-trajectory`; one rebuild per
-run at a time; a process restart reports a lost run as interrupted. Measured on `6c36b3c610f3`: 1.60 GB / 45,001 frames
-at 20 ps -> 0.24 GB / 9,001 frames at 100 ps, with the overview's aggregate unchanged (92) and Rg/RMSD within 0.3%.
+run at a time; a process restart reports a lost run as interrupted. Nothing reads the derived file, so deleting it
+changes no analysis. Measured on `6c36b3c610f3`: 1.60 GB / 45,001 frames at 20 ps -> 0.24 GB / 9,001 frames at
+100 ps, with the overview's aggregate unchanged (92) and Rg/RMSD within 0.3%.
 
 ### Run controls and persistence
 Delete is available only for completed, failed, or cancelled runs. The server checks that no current worker owns the run, removes its run directory and console log, then atomically removes its job record. If file cleanup fails, the record remains available for retry. Deletion is irreversible and confirmed in the browser.
@@ -881,10 +1040,10 @@ scripts/test_module.sh core|validation|pdc [fast|browser|slow]
 
 The selection is ownership, not isolation: every run uses the checkout's install with all three distributions present. Isolating a module's tests into an environment without the other features would be a different (and much larger) harness change. The suite checks commands, lifecycle and recovery, quota and dependency guards, parsing, API contracts, and browser interactions without long simulations. Browser tests use installed Playwright and Chrome, temporary databases, and loopback servers.
 
-The physical half landed on 2026-10-29 (`docs/plans/2026-10-29-modular-test-packages.md` is its plan and record):
+The physical half landed on 2026-10-29 (its plan and record are in git, `996990c`):
 every module's tests moved into its package, the ownership table became the tree, and each package's `pyproject.toml`
 carries a dev-only `test` extra. A built wheel carries no tests: `packages.find` scans `src/` only.
-Tiers answer "how expensive", areas answer "what about": `tests/harness/areas.py` holds one table of module patterns per area, applied as markers by `pytest_collection_modifyitems`, so `-m pdc` is the protein-detergent work, `-m 'mapping and not browser'` the bead editor without a browser, and `-m 'pdc and not browser and not slow'` that area's tool-free part. The areas are pdc, runs, bonded, analysis, infra, osmotic, mapping, carbohydrate, web, molecules and aa; they partition the suite exactly, which `packages/core/tests/unit/test_test_areas.py` enforces -- an unnamed module, a module two areas claim, or an area with no module fails that test. Order in the table decides an ambiguous name (a mapping test named `test_cg_mapping_script.py` is `mapping`, not `runs`), so a new file goes where its subject is, with the pattern that names it. Tier and area counts are measured in `pytest.ini`.
+Tiers answer "how expensive", areas answer "what about": `tests/harness/areas.py` holds one table of module patterns per area, applied as markers by `pytest_collection_modifyitems`, so `-m pdc` is the protein-detergent work, `-m 'mapping and not browser'` the bead editor without a browser, and `-m 'pdc and not browser and not slow'` that area's tool-free part. The areas are pdc, runs, bonded, analysis, infra, osmotic, transfer, mapping, carbohydrate, web, molecules and aa; they partition the suite exactly, which `packages/core/tests/unit/test_test_areas.py` enforces -- an unnamed module, a module two areas claim, or an area with no module fails that test. Order in the table decides an ambiguous name (a mapping test named `test_cg_mapping_script.py` is `mapping`, not `runs`), so a new file goes where its subject is, with the pattern that names it. Tier and area counts are measured in `pytest.ini`.
 
 Optional process parallelism is provided by `requirements-dashboard-tests.txt`. That file also carries the test-only imports `playwright` (browser tests), `vermouth` (sugar topology) and `mdtraj` (pdc secondary structure; see below), so install it before running the full suite:
 
@@ -963,7 +1122,10 @@ instead -- four segments in plan order whose widths are the stages' step counts 
 
 `coordinator.automatic_analyses` is the one resolver the queueing path asks: `kinds.default_for(run_type)`.
 The engine's own list is empty (the snapshot analysis is retired); `frame-series` is on demand only; a `cg` revision
-run still owes `dihedral-fit` and `bonded-cross-check`, which a reference or composition run records `skipped`.
+run still owes `dihedral-fit` and `bonded-cross-check`, which a reference or composition run records `skipped`. A
+`pdc` run owes its three Complexes-tab records -- `pdc-structure`, `pdc-interaction-energy` and the core
+`trajectory-overview` -- so a completed run queues them itself; the pdc panel's **Recompute structure** is only the
+changed-threshold door, and its overview/energy buttons are fallbacks for a missing attempt.
 
 The **energy-conservation** kind (`analysis/runs/energy_conservation.py`) is the paper's drift test on a run's own
 production leg (de Jong et al., Comput. Phys. Commun. 199 (2016) 1-7, section 2.4). It reads the leg's `.edr` through
@@ -1188,6 +1350,11 @@ concentration gets its own directory and its own checkpoint (resumed with `gmx m
 be rebuilt by accident.
 
 ### The detergent's own terms: a fitted mapping or the derivation
+
+A detergent's tail is the whole aliphatic carbon family -- `C*`, and Martini 3's small `SC1`-`SC6` and tiny
+`TC1`-`TC6` -- read once through `structures.bead_family` in `pdc_placement.tail_bead` and used by
+`pdc_build.stamp`, the body profile, the assessment's `tail_beads` and the encapsulation head estimate. A virtual
+site is never a tail: a ring interaction site is `TC4` and stays on the sugar head.
 
 A mapping that carries a **current parameterization revision** is what a pdc build simulates: `pdc.prepare` resolves
 the record by the content identity of the candidate it derived from (`parameterization.content_identity` /
