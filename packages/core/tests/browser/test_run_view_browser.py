@@ -724,6 +724,9 @@ def test_cg_beads_are_drawn_at_the_radius_their_own_size_class_has(dashboard, li
 #: Martini 3's polarity families as `ngl-beads.js` colours them. This fixture's moleculetype types every bead
 #: `SP1r`, which is polar, so the whole mapped model is one colour and the legend is what names it.
 FAMILY_COLOURS = {'unstated': '#cccccc', 'C': '#7048e8', 'N': '#e8590c', 'P': '#2f9e44', 'Q': '#2b6cb0'}
+#: The darker family palette the Run view's schematic picture uses, in `BEAD_FAMILY_ORDER`: half opacity washes the
+#: standard colours out, so the detergent is drawn from these and the legend is handed the same table.
+SCHEMATIC_COLOURS = ['#9e9e9e', '#4527a0', '#b23a00', '#1b6b2b', '#174e80']
 
 #: The colours the canvas resolved, and the legend under it read back from the page.
 MEASURE_FAMILY = """
@@ -893,14 +896,20 @@ def test_the_schematic_view_draws_tails_and_side_chains_as_bonds(dashboard, live
       return {layers: component.reprList.map(repr => {
         const parameters = repr.repr.getParameters();
         return {type: repr.repr.type, sele: parameters.sele, radiusScale: parameters.radiusScale,
-                opacity: parameters.opacity,
+                opacity: parameters.opacity, scale: repr.repr.getColorParams().scale,
                 atoms: [...repr.repr.structureView.getAtomIndices()].map(index => structure.getAtomProxy(index).atomname),
                 bonds: repr.repr.structureView.getBondData(repr.repr).position1.length / 3};
-      })};
+      }), legend: [...document.querySelector('.run-view-stage .bead-legend')
+        .querySelectorAll('.bead-legend-item')].map(item => ({
+          family: item.dataset.family, declared: item.querySelector('.bead-legend-swatch').dataset.colour}))};
     }""")
     layers = measured['layers']
     assert [(layer['type'], layer['radiusScale'], layer['opacity']) for layer in layers] == [
-        ('licorice', 0.9, 0.9), ('licorice', 0.6, 0.5), ('spacefill', 2, 0.5)], layers
+        ('licorice', 0.9, 0.9), ('licorice', 0.6, 0.5), ('spacefill', 2.4, 0.5)], layers
+    # The detergent is drawn from the darker palette, and the legend under it names those same swatches.
+    assert layers[1]['scale'] == SCHEMATIC_COLOURS and layers[2]['scale'] == SCHEMATIC_COLOURS, layers
+    legend = {entry['family']: entry['declared'] for entry in measured['legend']}
+    assert legend['C'] == SCHEMATIC_COLOURS[1] and legend['P'] == SCHEMATIC_COLOURS[3], legend
     assert layers[0]['sele'] == 'PRO and .BB' and layers[0]['atoms'] == ['BB', 'BB'], layers[0]
     assert layers[1]['sele'] == 'DET' and layers[1]['atoms'] == [
         'S1A', 'S1B', 'S1VS', 'TL1', 'TL2'], layers[1]

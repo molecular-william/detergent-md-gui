@@ -58,12 +58,18 @@ const VIRTUAL_SITE_NAME = /VS\d*$/i;
 //: the tail tube about six tenths of the bead and the protein tube a little thicker than the tail.
 const SCHEMATIC_TAIL_TUBE = 0.6;
 const SCHEMATIC_PROTEIN_TUBE = 0.9;
-//: The head-group beads are twice the default picture's, so a sugar head reads as a head rather than as the end
-//: of a tail. It multiplies the bead's own size-class radius; the model's size is unchanged.
-const SCHEMATIC_HEAD_SCALE = 2;
+//: The head-group beads are larger than the default picture's, so a sugar head reads as a head rather than as
+//: the end of a tail. It multiplies the bead's own size-class radius; the model's size is unchanged.
+const SCHEMATIC_HEAD_SCALE = 2.4;
 //: The schematic picture fades the whole detergent -- head beads and tail tube -- to half opacity, so the
 //: protein stays the subject while the micelle remains visible around it.
 const SCHEMATIC_DETERGENT_OPACITY = 0.5;
+//: A darker copy of the family palette for the schematic detergent: half opacity washes the standard colours
+//: out, so the same five families are drawn from deeper shades. The legend is handed this table while the
+//: schematic view is on, so its swatches stay the colours the picture actually used.
+const SCHEMATIC_FAMILY_COLOURS = {unstated: '#9e9e9e', C: '#4527a0', N: '#b23a00', P: '#1b6b2b', Q: '#174e80'};
+const SCHEMATIC_FAMILY_PALETTE = BEAD_FAMILY_ORDER.map(family => SCHEMATIC_FAMILY_COLOURS[family]);
+const SCHEMATIC_FAMILY_PARAMETERS = {...BEAD_FAMILY_PARAMETERS, colorScale: SCHEMATIC_FAMILY_PALETTE};
 //: The one custom colour scheme this panel registers: a protein bead's own family colour, or the backbone yellow for
 //: the `BB` beads. One scheme and one representation keeps every protein bond -- a representation's selection is
 //: also the set its bonds are drawn within, so two selections (`BB` and not-`BB`) left the backbone-to-side-chain
@@ -627,17 +633,18 @@ function chooser(root, side, runs, onPick) {
         if (schematicTails) {
           component.addRepresentation('licorice', {sele: DETERGENT_RESIDUE, radiusType: 'explicit',
             radiusScale: SCHEMATIC_TAIL_TUBE, opacity: SCHEMATIC_DETERGENT_OPACITY,
-            ...BEAD_FAMILY_PARAMETERS});
+            ...SCHEMATIC_FAMILY_PARAMETERS});
           component.addRepresentation('spacefill', {sele: headSelection(tails), radiusType: 'explicit',
             radiusScale: SCHEMATIC_HEAD_SCALE, opacity: SCHEMATIC_DETERGENT_OPACITY,
-            ...BEAD_FAMILY_PARAMETERS});
+            ...SCHEMATIC_FAMILY_PARAMETERS});
         } else if (layers.detergent) {
           component.addRepresentation('ball+stick', {...parameters, sele: DETERGENT_RESIDUE,
                                                      opacity: SCHEMATIC_DETERGENT_OPACITY});
         }
-        if (legend && layers.backbone) {
-          renderBeadLegend(legend, [{family: 'backbone', label: 'protein backbone (BB)',
-                                    colour: BACKBONE_COLOUR}]);
+        if (legend) {
+          renderBeadLegend(legend, layers.backbone
+            ? [{family: 'backbone', label: 'protein backbone (BB)', colour: BACKBONE_COLOUR}]
+            : [], SCHEMATIC_FAMILY_COLOURS);
         }
       } else if (layers.split) {
         // The protein is the subject and the detergent is context: the same family palette, the protein solid and
