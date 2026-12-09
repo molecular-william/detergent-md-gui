@@ -467,8 +467,9 @@ backbone-to-side-chain bonds a two-selection split would drop.
 A **Schematic view** checkbox (`#run-view-schematic-<side>`) is shown when the loaded structure has a protein
 backbone or a bonded detergent tail, and redraws the component in place. It is the picture the published
 protein-detergent figures use: the protein as one `licorice` backbone tube (no side-chain beads, 0.9 alpha) and the
-detergent as a thicker `licorice` tube over all of its own bonds, with a solid `spacefill` layer of head beads at
-`SCHEMATIC_HEAD_SCALE` 1.5 times the `BEAD_SCALE` radius, so a sugar head reads as a head. The tail is the C family (`pdc_placement.tail_bead`'s rule) excluding a virtual site,
+detergent as a thicker `licorice` tube over all of its own bonds, with a `spacefill` layer of head beads at
+`SCHEMATIC_HEAD_SCALE` 2 times the `BEAD_SCALE` radius, so a sugar head reads as a head. The whole detergent --
+head and tail -- is drawn at `SCHEMATIC_DETERGENT_OPACITY` 0.5, so the protein stays the subject. The tail is the C family (`pdc_placement.tail_bead`'s rule) excluding a virtual site,
 whose name ends `VS` because a TC4 ring site is also C; the head selection is therefore every `DET` bead that is not
 a tail, which keeps the virtual sites and the head-to-tail bond. The tube widths are NGL `licorice` radius scales
 (0.9 for the backbone, 0.6 for the detergent), and a trajectory series on the stage is redrawn with the same

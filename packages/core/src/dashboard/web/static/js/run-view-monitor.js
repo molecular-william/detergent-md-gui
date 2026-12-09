@@ -58,9 +58,12 @@ const VIRTUAL_SITE_NAME = /VS\d*$/i;
 //: the tail tube about six tenths of the bead and the protein tube a little thicker than the tail.
 const SCHEMATIC_TAIL_TUBE = 0.6;
 const SCHEMATIC_PROTEIN_TUBE = 0.9;
-//: The head-group beads are a little larger than the default picture's, so a sugar head reads as a head rather
-//: than as the end of a tail. It multiplies the bead's own size-class radius; the model's size is unchanged.
-const SCHEMATIC_HEAD_SCALE = 1.5;
+//: The head-group beads are twice the default picture's, so a sugar head reads as a head rather than as the end
+//: of a tail. It multiplies the bead's own size-class radius; the model's size is unchanged.
+const SCHEMATIC_HEAD_SCALE = 2;
+//: The schematic picture fades the whole detergent -- head beads and tail tube -- to half opacity, so the
+//: protein stays the subject while the micelle remains visible around it.
+const SCHEMATIC_DETERGENT_OPACITY = 0.5;
 //: The one custom colour scheme this panel registers: a protein bead's own family colour, or the backbone yellow for
 //: the `BB` beads. One scheme and one representation keeps every protein bond -- a representation's selection is
 //: also the set its bonds are drawn within, so two selections (`BB` and not-`BB`) left the backbone-to-side-chain
@@ -614,8 +617,8 @@ function chooser(root, side, runs, onPick) {
         // The published figures' picture: the protein is its backbone tube, with no side-chain beads; the
         // detergent keeps its head beads and draws the tail as a thick bond. The tube is a `licorice`
         // representation -- the stick-only form of `ball+stick` -- so it takes the bead's explicit radius and
-        // the one scale below. The head beads are a second, solid sphere layer, so the picture has no side
-        // chains, no tail beads, and a tail that reads as one thick line.
+        // the one scale below. The head beads are a second sphere layer at the detergent's half opacity, so the
+        // picture has no side chains, no tail beads, and a tail that reads as one thick line.
         if (layers.backbone) {
           component.addRepresentation('licorice', {sele: `${PROTEIN_RESIDUE} and .${BACKBONE_ATOM}`,
             radiusType: 'explicit', radiusScale: SCHEMATIC_PROTEIN_TUBE,
@@ -623,12 +626,14 @@ function chooser(root, side, runs, onPick) {
         }
         if (schematicTails) {
           component.addRepresentation('licorice', {sele: DETERGENT_RESIDUE, radiusType: 'explicit',
-            radiusScale: SCHEMATIC_TAIL_TUBE, ...BEAD_FAMILY_PARAMETERS});
+            radiusScale: SCHEMATIC_TAIL_TUBE, opacity: SCHEMATIC_DETERGENT_OPACITY,
+            ...BEAD_FAMILY_PARAMETERS});
           component.addRepresentation('spacefill', {sele: headSelection(tails), radiusType: 'explicit',
-            radiusScale: SCHEMATIC_HEAD_SCALE, ...BEAD_FAMILY_PARAMETERS});
+            radiusScale: SCHEMATIC_HEAD_SCALE, opacity: SCHEMATIC_DETERGENT_OPACITY,
+            ...BEAD_FAMILY_PARAMETERS});
         } else if (layers.detergent) {
           component.addRepresentation('ball+stick', {...parameters, sele: DETERGENT_RESIDUE,
-                                                     opacity: DETERGENT_OPACITY});
+                                                     opacity: SCHEMATIC_DETERGENT_OPACITY});
         }
         if (legend && layers.backbone) {
           renderBeadLegend(legend, [{family: 'backbone', label: 'protein backbone (BB)',

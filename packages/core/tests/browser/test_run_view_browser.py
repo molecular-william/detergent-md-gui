@@ -893,13 +893,14 @@ def test_the_schematic_view_draws_tails_and_side_chains_as_bonds(dashboard, live
       return {layers: component.reprList.map(repr => {
         const parameters = repr.repr.getParameters();
         return {type: repr.repr.type, sele: parameters.sele, radiusScale: parameters.radiusScale,
+                opacity: parameters.opacity,
                 atoms: [...repr.repr.structureView.getAtomIndices()].map(index => structure.getAtomProxy(index).atomname),
                 bonds: repr.repr.structureView.getBondData(repr.repr).position1.length / 3};
       })};
     }""")
     layers = measured['layers']
-    assert [(layer['type'], layer['radiusScale']) for layer in layers] == [
-        ('licorice', 0.9), ('licorice', 0.6), ('spacefill', 1.5)], layers
+    assert [(layer['type'], layer['radiusScale'], layer['opacity']) for layer in layers] == [
+        ('licorice', 0.9, 0.9), ('licorice', 0.6, 0.5), ('spacefill', 2, 0.5)], layers
     assert layers[0]['sele'] == 'PRO and .BB' and layers[0]['atoms'] == ['BB', 'BB'], layers[0]
     assert layers[1]['sele'] == 'DET' and layers[1]['atoms'] == [
         'S1A', 'S1B', 'S1VS', 'TL1', 'TL2'], layers[1]
