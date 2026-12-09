@@ -7,21 +7,28 @@
 // A run is read at the same attempt its PDC analysis panel last showed: the newest published `pdc-structure` attempt.
 // While a newer attempt is running both panels keep reading the previous published one, so they cannot disagree.
 //
-// Runs created from one seed are one **ensemble**. The rail still lists runs, so the reader selects members, but the
-// summary and every figure show one row/line per ensemble: the mean of its members and their sample standard
-// deviation (SD). A run with no seed is an ensemble of one and shows a dash for its SD, never zero.
+// Runs created from one seed are one **ensemble**. The rail folds a seed's completed replicas into one entry (its
+// checkbox selects all of them) and can be filtered to single runs or seeded runs; the summary and every figure show
+// one row/line per ensemble: the mean of its members and their sample standard deviation (SD). A run with no seed is
+// an ensemble of one and shows a dash for its SD, never zero. A seed checkpoint is its own entry, not a member of the
+// family it starts: it is a short unrestrained start, not another replica.
 //
 // The figures are static: the server renders them with matplotlib and `POST /api/pdc/compare/figure.png` answers the
-// PNG. Each chart kind, the RDF pair and the selection re-request it; Download PNG fetches the same POST again.
+// PNG. Each chart kind and the selection re-request it; Download PNG fetches the same POST again.
 // Colours are one per detergent from the answer's palette book (unknown -> the neutral `other` colour); the legend is
-// by ensemble, and the server owns each figure's own legend. The chart kind, the RDF pair and the typed measured
-// values survive a reload in `localStorage` under `pdc-compare`.
+// by ensemble, and the server owns each figure's own legend. The chart kind and the typed measured values survive a
+// reload in `localStorage` under `pdc-compare`. Nothing is selected on the first paint.
 import { $, $$, api, artifactText, cell, fixed, number, post } from '/static/js/shared.js';
 
 //: The run index pages at 100 rows, so the tab keeps asking while the answer says there is more. The cap keeps one
 //: tab from reading an unbounded list.
 const RUN_PAGE = 100;
 const MAX_RUNS = 500;
+//: The compare route's own bounds (`compare.MAX_ENSEMBLES` / `compare.MAX_SELECTION_RUNS`): the page draws one item
+//: per ensemble and carries every member's record, so the rail stops a tick that would exceed either. The two are
+//: hardcoded like the route's numbers: the rail is drawn before any answer arrives, so it cannot read them from one.
+const MAX_COMPARE_ENSEMBLES = 12;
+const MAX_COMPARE_RUNS = 60;
 
 //: A selection change debounces so ticking four runs asks the route once, not four times.
 const DEBOUNCE_MS = 150;
@@ -31,9 +38,6 @@ const CHART_KINDS = ['contacts', 'rdf', 'energy', 'shape', 'distributions'];
 const COLOUR_FALLBACK = '#8a94a6';
 //: The record a pinned comparison publishes; `readPinned` finds it under the attempt's own output directory.
 const RECORD_NAME = 'pdc-comparison.json';
-//: The metric's integration limit, in nm. Stated in the caption, never applied as a display threshold.
-const DENSITY_LIMIT_NM = 1;
-
 const KIND_LABELS = {contacts: 'Contacts', rdf: 'Radial distribution', energy: 'Energy and measured values',
                      shape: 'Shape and surface', distributions: 'Distributions'};
 
@@ -82,16 +86,13 @@ export function createPdcCompare() {
   }
   const stored = loadPrefs();
   let chartKind = CHART_KINDS.includes(stored?.chart) ? stored.chart : 'contacts';
-  //: The radial-distribution pair the reader chose, spelled `first|second`; '' means the default (protein→head when a
-  //: selected record carries it, otherwise the first pair any of them does).
-  let rdfPair = typeof stored?.rdfPair === 'string' ? stored.rdfPair : '';
   //: The measured value the reader typed per **ensemble** for the energy figure. It belongs to the comparison, never
   //: to a run, and it is only ever sent to the figure route.
   let measured = stored?.measured && typeof stored.measured === 'object' ? { ...stored.measured } : {};
 
   function savePrefs() {
     try {
-      localStorage.setItem(PREFS_KEY, JSON.stringify({chart: chartKind, rdfPair, measured}));
+      localStorage.setItem(PREFS_KEY, JSON.stringify({chart: chartKind, measured}));
     } catch {}
   }
 
@@ -179,20 +180,10 @@ export function createPdcCompare() {
 
   // ---- the radial distributions ----------------------------------------------------------------------------------
 
-  function rdfPairs(drawn) {
-    const pairs = new Map();
-    for (const entry of drawn) {
-      for (const curve of (Array.isArray(entry.rdf) ? entry.rdf : [])) {
-        if (!curve || curve.first == null || curve.second == null) continue;
-        const key = `${curve.first}|${curve.second}`;
-        if (!pairs.has(key)) {
-          pairs.set(key, {key,
-            label: `${curve.first_label || curve.first} → ${curve.second_label || curve.second}`});
-        }
-      }
-    }
-    return [...pairs.values()];
-  }
+  //: Whether a record publishes any radial distribution at all: the RDF figure draws the head and tail curves of
+  //: every ensemble, so the page only needs to know that one exists before asking for the figure.
+  const hasRdf = (entry) => (Array.isArray(entry?.rdf) ? entry.rdf : [])
+    .some(curve => curve && curve.first != null && curve.second != null);
 
   function rdfCurve(entry, key) {
     const [first, second] = key.split('|');
@@ -201,46 +192,42 @@ export function createPdcCompare() {
       && String(curve.second) === second) || null;
   }
 
-  function activePair() {
-    const pairs = rdfPairs(entries());
-    return pairs.find(option => option.key === rdfPair)
-      || pairs.find(option => option.key === 'protein|head') || pairs[0] || null;
-  }
-
-  //: Trapezoid integral of g(r) dr from 0 to `limit` nm. A curve that starts after zero integrates only its own span;
-  //: one that ends before `limit` stops there, and the last partial bin is cut linearly.
-  function curveArea(curve, limit) {
-    const radii = Array.isArray(curve?.r_nm) ? curve.r_nm : [];
-    const values = Array.isArray(curve?.g) ? curve.g : [];
-    let area = 0;
-    for (let index = 1; index < Math.min(radii.length, values.length); index += 1) {
-      const r0 = number(radii[index - 1]);
-      const r1 = number(radii[index]);
-      const g0 = number(values[index - 1]);
-      const g1 = number(values[index]);
-      if (r0 === null || r1 === null || g0 === null || g1 === null) continue;
-      if (r0 >= limit) break;
-      const end = Math.min(r1, limit);
-      const share = r1 > r0 ? (end - r0) / (r1 - r0) : 0;
-      area += ((g0 + (g1 - g0) * share) + g0) / 2 * (end - r0);
+  //: A curve's strongest-shell peak position, in nm: the record's own `first_peak_nm` when it states one, else the
+  //: highest positive g. A curve with no positive density has no peak, and gives no value.
+  function rdfPeak(entry, key) {
+    const curve = rdfCurve(entry, key);
+    if (!curve) return null;
+    const stated = number(curve.first_peak_nm);
+    if (stated !== null) return stated;
+    const radii = Array.isArray(curve.r_nm) ? curve.r_nm : [];
+    const values = Array.isArray(curve.g) ? curve.g : [];
+    let best = null;
+    let bestG = 0;
+    for (let index = 0; index < Math.min(radii.length, values.length); index += 1) {
+      const r = number(radii[index]);
+      const g = number(values[index]);
+      if (r === null || g === null || g <= bestG) continue;
+      best = r;
+      bestG = g;
     }
-    return area;
+    return best;
   }
 
-  //: The papers' single comparable number: tail minus head density inside 1 nm. A member missing either curve gives no
-  //: value and is skipped, never drawn as zero.
-  function rdfDensity(entry) {
-    const head = rdfCurve(entry, 'protein|head');
-    const tail = rdfCurve(entry, 'protein|tail');
-    if (!head || !tail) return null;
-    return curveArea(tail, DENSITY_LIMIT_NM) - curveArea(head, DENSITY_LIMIT_NM);
+  //: The single comparable width: how much farther from the receptor the tail's density peaks than the head's, in nm.
+  //: The raw horizontal distance between the two strongest-shell peaks, tail minus head. A member missing either peak
+  //: gives no value and is skipped, never drawn as zero.
+  function rdfPeakGap(entry) {
+    const head = rdfPeak(entry, 'protein|head');
+    const tail = rdfPeak(entry, 'protein|tail');
+    if (head === null || tail === null) return null;
+    return tail - head;
   }
 
-  function rdfAreas(ensembles) {
+  function rdfPeaks(ensembles) {
     const rows = [];
     const skipped = [];
     for (const ensemble of ensembles) {
-      const stat = statsOf(memberEntries(ensemble).map(rdfDensity));
+      const stat = statsOf(memberEntries(ensemble).map(rdfPeakGap));
       if (!stat) { skipped.push(ensemble); continue; }
       rows.push({ensemble, stat});
     }
@@ -250,6 +237,78 @@ export function createPdcCompare() {
   // ------------------------------------------------------------------------------------------------------------------
   // Rendering
 
+  //: The rail's entries: an ordinary run or seed checkpoint is one; every completed replica of one seed is one
+  //: family entry whose checkbox selects all its members. The server groups by the same `seed_run_id`, so the rail
+  //: and the summary cannot disagree about which runs form an ensemble.
+  function railEntries() {
+    const entries = [];
+    const families = new Map();
+    for (const job of runs) {
+      const seed = job.seed_run_id || job.settings?.seed_run_id || null;
+      const role = job.protocol_role || job.settings?.protocol_role;
+      if (!seed) {
+        entries.push({key: `run:${job.id}`, kind: role === 'seed' ? 'seeded' : 'single',
+                      seed_run_id: null, jobs: [job]});
+        continue;
+      }
+      let family = families.get(seed);
+      if (!family) {
+        family = {key: `seed:${seed}`, kind: 'seeded', seed_run_id: seed, jobs: [], seedLabel: seed};
+        families.set(seed, family);
+        entries.push(family);
+      }
+      family.jobs.push(job);
+    }
+    for (const family of families.values()) {
+      const seedJob = runs.find(job => job.id === family.seed_run_id);
+      family.seedLabel = seedJob?.label || family.seed_run_id;
+      family.label = `${family.jobs[0]?.detergent ? `${family.jobs[0].detergent} · ` : ''}seed ${family.seedLabel}`;
+    }
+    return entries;
+  }
+
+  const entryLabel = (entry) => entry.seed_run_id
+    ? entry.label : (entry.jobs[0]?.label || entry.jobs[0]?.id || '—');
+
+  //: The ensemble keys the current selection names, from the rail's own grouping rather than the last answer (which
+  //: is stale until the next fetch answers). A seed family is one key; a run without a seed is its own.
+  function selectedEnsembles() {
+    const keys = new Set();
+    for (const id of selected) {
+      const job = jobFor(id);
+      const seed = job?.seed_run_id || job?.settings?.seed_run_id || null;
+      keys.add(seed ? `seed:${seed}` : `run:${id}`);
+    }
+    return keys.size;
+  }
+
+  //: Whether ticking these run ids would take the selection past either of the route's bounds. A family none of whose
+  //: members is selected adds one ensemble; a partly selected one adds runs only. The constants are the route's own
+  //: (`compare.MAX_ENSEMBLES` / `compare.MAX_SELECTION_RUNS`), paired here because the rail is drawn before any answer
+  //: exists to read them from; `test_pdc_compare.py` pins the pairing on the route side.
+  function overLimitIds(ids) {
+    const adding = ids.filter(id => !selected.has(id));
+    if (!adding.length) return false;
+    // A family already in the selection (even partly) is already one drawn ensemble; anything else adds one -- a
+    // single run with no seed included.
+    const newEnsembles = ids.some(id => selected.has(id)) ? 0 : 1;
+    return selected.size + adding.length > MAX_COMPARE_RUNS
+      || selectedEnsembles() + newEnsembles > MAX_COMPARE_ENSEMBLES;
+  }
+
+  const overLimit = (entry) => overLimitIds(entry.jobs.map(job => job.id));
+
+  const proteinStem = (path) => String(path || '').split('/').pop().replace(/\.pdb$/i, '');
+
+  //: The structure attempt the run list itself records, for an entry the compare answer does not include. The answer
+  //: still owns the frames and thresholds; this only keeps an unselected row from claiming it has no published record.
+  function attemptFromJob(job) {
+    const task = (job?.analyses || []).filter(entry => entry && entry.kind === 'pdc-structure'
+      && entry.status === 'completed').at(-1);
+    const directory = String(task?.directory || '').replace(/\/+$/, '');
+    return directory ? directory.split('/').pop() : null;
+  }
+
   function rail() {
     const list = $('#pdc-compare-runs');
     if (!list) return;
@@ -258,38 +317,58 @@ export function createPdcCompare() {
       return;
     }
     const query = ($('#pdc-compare-filter')?.value || '').trim().toLowerCase();
-    const visible = runs.filter(job => {
+    const want = $('#pdc-compare-kind')?.value || 'all';
+    const visible = railEntries().filter(entry => {
+      if (want === 'single' && entry.kind !== 'single') return false;
+      if (want === 'seeded' && !entry.seed_run_id) return false;
       if (!query) return true;
-      return [job.label, job.id, job.detergent, job.protein]
+      return [entryLabel(entry), entry.seed_run_id, ...entry.jobs.flatMap(job =>
+        [job.label, job.id, job.detergent, job.protein])]
         .some(value => String(value ?? '').toLowerCase().includes(query));
     });
     list.innerHTML = visible.map(rowHtml).join('')
-      || '<li class="pdc-compare-empty">No run matches that search.</li>';
+      || '<li class="pdc-compare-empty">No run matches that search or filter.</li>';
+    // A family whose replicas are only partly selected reads as neither checked nor empty.
+    for (const input of list.querySelectorAll('input[data-runs]')) {
+      const ids = String(input.dataset.runs || '').split(',').filter(Boolean);
+      input.indeterminate = ids.some(id => selected.has(id)) && !ids.every(id => selected.has(id));
+    }
   }
 
-  function rowHtml(job) {
-    const entry = entryFor(job.id);
-    const checked = selected.has(job.id) ? ' checked' : '';
-    const detergent = entry?.detergent || job.detergent;
-    let meta = '';
-    if (entry) {
-      const seed = entry.seed_run_id || job.seed_run_id;
-      const second = entry.attempt == null
-        ? 'no published structure analysis'
-        : `${cell(entry.frames ?? '—')} frames · attempt ${cell(entry.attempt)}`;
-      meta = `${cell(detergent || '—')} · N ${cell(entry.aggregation_number ?? '—')}`
-        + ` · ${cell(entry.protein || '—')}${seed ? ` · seed ${cell(seed)}` : ''}<br>${second}`;
+  function rowHtml(entry) {
+    const members = entry.jobs.map(job => job.id);
+    const full = members.length > 0 && members.every(id => selected.has(id));
+    const checked = full ? ' checked' : '';
+    const first = entryFor(members[0]);
+    const job = entry.jobs[0];
+    const detergent = first?.detergent || job?.detergent;
+    const seeded = Boolean(entry.seed_run_id);
+    let meta;
+    const protein = first?.protein || proteinStem(job?.protein);
+    if (seeded) {
+      meta = `${cell(detergent || '—')} · ${cell(members.length)} replica${members.length === 1 ? '' : 's'}`
+        + `${protein ? ` · ${cell(protein)}` : ''}<br>seed ${cell(entry.seedLabel)}`;
     } else {
-      const seed = job.seed_run_id;
-      meta = `${cell(detergent || '—')}${seed ? ` · seed ${cell(seed)}` : ''}`;
+      const attempt = first?.attempt ?? attemptFromJob(job);
+      const second = attempt == null
+        ? 'no published structure analysis'
+        : `${first ? `${cell(first.frames ?? '—')} frames · ` : ''}attempt ${cell(attempt)}`;
+      meta = `${cell(detergent || '—')} · N ${cell(first?.aggregation_number ?? '—')}`
+        + ` · ${cell(protein || '—')}${entry.kind === 'seeded' ? ' · seed checkpoint' : ''}`
+        + `<br>${second}`;
     }
-    const flag = flagged(entry)
-      ? `<span class="pdc-compare-flag" title="${cell(reasonsOf(entry).join('; '))}">not comparable</span>`
+    const flag = flagged(first)
+      ? `<span class="pdc-compare-flag" title="${cell(reasonsOf(first).join('; '))}">not comparable</span>`
       : '';
-    return `<li><label class="pdc-compare-run">`
-      + `<input type="checkbox" data-run="${cell(job.id)}"${checked}>`
-      + `<span class="pdc-compare-swatch" data-swatch="${cell(job.id)}" style="background:${cell(colourOf(detergent))}"></span>`
-      + `<span class="pdc-compare-run-body"><span class="pdc-compare-run-name">${cell(job.label || job.id)}</span>`
+    const blocked = !full && overLimit(entry);
+    const disabled = blocked ? ' disabled' : '';
+    const title = blocked
+      ? ` title="A comparison holds at most ${MAX_COMPARE_ENSEMBLES} ensembles (${MAX_COMPARE_RUNS} runs)."`
+      : '';
+    return `<li><label class="pdc-compare-run${blocked ? ' is-disabled' : ''}"${title}>`
+      + `<input type="checkbox" data-runs="${cell(members.join(','))}"${checked}${disabled}>`
+      + `<span class="pdc-compare-swatch" data-swatch="${cell(members[0])}" style="background:${cell(colourOf(detergent))}"></span>`
+      + `<span class="pdc-compare-run-body"><span class="pdc-compare-run-name">${cell(entryLabel(entry))}</span>`
       + (meta ? `<span class="pdc-compare-run-meta">${meta}</span>` : '')
       + flag + '</span></label></li>';
   }
@@ -355,7 +434,7 @@ export function createPdcCompare() {
       const tail = statOf(ensemble, entry => contactOf(entry, 'protein', 'tail')?.mean);
       const waterHead = statOf(ensemble, entry => contactOf(entry, 'water', 'head')?.mean);
       const waterTail = statOf(ensemble, entry => contactOf(entry, 'water', 'tail')?.mean);
-      const density = statsOf(memberEntries(ensemble).map(rdfDensity));
+      const peakGap = statsOf(memberEntries(ensemble).map(rdfPeakGap));
       const water = statOf(ensemble, entry => energyPair(entry, 'protein', 'water')?.total_mean_kj_mol);
       const detergent = statOf(ensemble, entry => energyPair(entry, 'protein', 'detergent')?.total_mean_kj_mol);
       const protein = statOf(ensemble, entry => energyPair(entry, 'protein', 'protein')?.total_mean_kj_mol);
@@ -368,7 +447,7 @@ export function createPdcCompare() {
         + `<td class="pdc-compare-num">${cell(statText(tail, 1))}</td>`
         + `<td class="pdc-compare-num">${cell(statText(waterHead, 1))}</td>`
         + `<td class="pdc-compare-num">${cell(statText(waterTail, 1))}</td>`
-        + `<td class="pdc-compare-num">${cell(statText(density, 4))}</td>`
+        + `<td class="pdc-compare-num">${cell(statText(peakGap, 2))}</td>`
         + `<td class="pdc-compare-num">${cell(statText(water, 0))}</td>`
         + `<td class="pdc-compare-num">${cell(statText(detergent, 0))}</td>`
         + `<td class="pdc-compare-num">${cell(statText(protein, 0))}</td></tr>`;
@@ -403,15 +482,17 @@ export function createPdcCompare() {
   }
 
   function rdfNote() {
-    const {skipped} = rdfAreas(groupsOf());
+    const {skipped} = rdfPeaks(groupsOf());
     const limits = entries().filter(entry => entry.attempt != null)
       .map(entry => number(entry.thresholds?.rdf_rmax_nm)).filter(value => value !== null && value > 0);
     const common = limits.length ? Math.min(...limits) : null;
-    const base = "Each line is the ensemble's mean radial distribution with a ±1 SD band across its runs, clipped at"
+    const base = "One panel per ensemble: the receptor→head curve (solid) and the receptor→tail curve (dashed), each"
+      + " the ensemble's mean with a ±1 SD band across its runs, clipped at"
       + ` the selection's common r_max${common === null ? '' : ` of ${fixed(common, 2)} nm`} — the smallest limit any`
-      + ' selected record states, because a minimum-image distance beyond it is not unique. The table gives the raw'
-      + " integral of g(r) dr from 0 to 1 nm of the protein→tail curve minus the protein→head curve, in g·nm; 1 nm is"
-      + " the integral's upper limit, not a display threshold.";
+      + ' selected record states, because a minimum-image distance beyond it is not unique. The head point is the'
+      + ' terminal polar head bead the run names, or the head-group centre of mass when its model names none; the'
+      + ' legend states which. The table gives the raw horizontal distance between the two curves\' strongest-shell'
+      + ' peaks: the protein→tail peak r minus the protein→head peak r, in nm.';
     const names = skipped.map(groupLabel);
     return names.length ? `${base} Not in the table: ${names.join('; ')} (an ensemble needs both curves).` : base;
   }
@@ -433,8 +514,9 @@ export function createPdcCompare() {
 
   function distributionsNote() {
     const subject = (entries().find(entry => entry.shape && entry.shape.subject) || {}).shape?.subject;
-    return 'One point per ensemble at its mean radius of gyration and relative shape anisotropy, with the SD across its'
-      + ' runs as the cross-hair.' + (subject ? ` The radius of gyration is the record's own subject: ${subject}.` : '')
+    return 'Every ensemble on one pair of axes: one point at its mean radius of gyration and relative shape anisotropy,'
+      + ' with the SD across its runs as the cross-hair, so the ensembles can be read against each other.'
+      + (subject ? ` The radius of gyration is the record's own subject: ${subject}.` : '')
       + ' The per-frame population needs the per-frame series, which the distributions slice asks the route for;'
       + ' nothing here invents a cloud.';
   }
@@ -477,8 +559,6 @@ export function createPdcCompare() {
 
   function figurePayload() {
     const payload = {runs: drawableIds(), chart: chartKind};
-    const pair = activePair();
-    if (chartKind === 'rdf' && pair) payload.rdf_pair = pair.key;
     if (chartKind === 'energy') {
       const typed = {};
       for (const ensemble of groupsOf()) {
@@ -544,7 +624,7 @@ export function createPdcCompare() {
 
   async function requestFigure() {
     const ids = drawableIds();
-    if (!ids.length || (chartKind === 'rdf' && !activePair())) {
+    if (!ids.length || (chartKind === 'rdf' && !entries().some(hasRdf))) {
       figureError = '';
       setFigureStatus('');
       updateDownload();
@@ -595,21 +675,11 @@ export function createPdcCompare() {
   // ------------------------------------------------------------------------------------------------------------------
   // The chart scaffold
 
-  function pairControl() {
-    const pairs = rdfPairs(entries());
-    if (!pairs.length) return '';
-    const active = activePair();
-    return '<label class="pdc-compare-pair">Curve<select id="pdc-compare-rdf-pair" data-rdf-pair="1">'
-      + pairs.map(option => `<option value="${cell(option.key)}"${option.key === active?.key ? ' selected' : ''}>`
-        + `${cell(option.label)}</option>`).join('')
-      + '</select></label>';
-  }
-
-  //: The density table replaces the old length-as-value bar strip: the raw integral difference, four decimals, with
-  //: the ensemble and the number of members that contributed.
-  function densityHtml() {
-    const {rows, skipped} = rdfAreas(groupsOf());
-    const title = 'Tail minus head density within 1 nm · g·nm';
+  //: The peak table below the RDF figure: the raw horizontal distance between the two strongest-shell peaks, with the
+  //: ensemble and the number of members that contributed.
+  function peakHtml() {
+    const {rows, skipped} = rdfPeaks(groupsOf());
+    const title = 'Tail minus head peak · nm';
     if (!rows.length) {
       return `<div class="pdc-compare-density"><p class="pdc-compare-panel-title">${cell(title)}</p>`
         + '<p class="pdc-compare-empty">An ensemble needs both the protein→head and the protein→tail curve in at '
@@ -621,11 +691,11 @@ export function createPdcCompare() {
       + '<tbody>' + rows.map(row => '<tr>'
         + `<td><i class="pdc-compare-legend-dot" style="background:${cell(colourOf(row.ensemble.detergent))}"></i>`
         + `${cell(groupLabel(row.ensemble))}</td>`
-        + `<td class="pdc-compare-num">${cell(statText(row.stat, 4))}</td>`
+        + `<td class="pdc-compare-num">${cell(statText(row.stat, 2))}</td>`
         + `<td class="pdc-compare-num">${cell(row.stat.n)}</td>`
         + '</tr>').join('') + '</tbody></table></div>'
-      + `<p class="pdc-compare-density-note">The 1 nm is the integral's upper limit, not a display threshold. A member`
-      + ` without both curves is skipped, and n states how many contributed.`
+      + `<p class="pdc-compare-density-note">The value is the protein→tail peak r minus the protein→head peak r, in nm.`
+      + ` A member without both curves is skipped, and n states how many contributed.`
       + (skipped.length ? ` No number: ${skipped.map(ensemble => cell(groupLabel(ensemble))).join('; ')}.` : '')
       + '</p></div>';
   }
@@ -668,19 +738,18 @@ export function createPdcCompare() {
         + 'to draw yet. The PDC analysis tab computes one for a run.</p>';
       return;
     }
-    if (chartKind === 'rdf' && !rdfPairs(entries()).length) {
-      host.innerHTML = '<p class="pds-empty">No selected run publishes a radial distribution, so there is no pair to '
+    if (chartKind === 'rdf' && !entries().some(hasRdf)) {
+      host.innerHTML = '<p class="pds-empty">No selected run publishes a radial distribution, so there is nothing to '
         + 'plot.</p>';
       return;
     }
     const parts = [];
-    if (chartKind === 'rdf') parts.push(pairControl());
     parts.push('<figure class="pdc-compare-figure-card">'
       + `<img id="pdc-compare-image" class="pdc-compare-image" alt="${cell(figureAlt())}"`
       + `${figureUrl ? ` src="${cell(figureUrl)}"` : ' hidden'}>`
       + `<p class="pdc-compare-figure-placeholder"${figureUrl ? ' hidden' : ''}>`
       + 'The server is rendering this figure…</p></figure>');
-    if (chartKind === 'rdf') parts.push(densityHtml());
+    if (chartKind === 'rdf') parts.push(peakHtml());
     if (chartKind === 'energy') parts.push(measuredHtml());
     host.innerHTML = parts.join('');
   }
@@ -737,12 +806,8 @@ export function createPdcCompare() {
     runs = runs.filter(job => job && job.run_type === 'pdc' && job.status === 'completed');
     runs.sort((a, b) => String(b.created || '').localeCompare(String(a.created || ''))
       || String(b.id).localeCompare(String(a.id)));
-    // The first paint should show a comparison, not a page of "no published analysis": prefer the newest runs that
-    // already hold a completed `pdc-structure`, and fall back to the newest four when none of them does.
-    const analysed = runs.filter(job => (job.analyses || []).some(task => task && task.kind === 'pdc-structure'
-      && task.status === 'completed'));
-    const preferred = analysed.length ? analysed : runs;
-    if (!selected.size) selected = new Set(preferred.slice(0, 4).map(job => job.id));
+    // The first paint selects nothing: the reader picks the runs, and the empty state says so. A pinned comparison's
+    // Restore is the one thing that selects runs without the rail.
   }
 
   function scheduleFetch() {
@@ -789,6 +854,7 @@ export function createPdcCompare() {
     renderChart();
     note();
     updateDownload();
+    updateClear();
     requestFigure();
     updatePin();
     if (hostId() !== pinnedHost) loadPinned();
@@ -801,6 +867,11 @@ export function createPdcCompare() {
   function hostId() {
     const first = entries().find(entry => entry && selected.has(entry.run));
     return first ? first.run : ([...selected][0] || null);
+  }
+
+  function updateClear() {
+    const button = $('#pdc-compare-clear');
+    if (button) button.disabled = !selected.size;
   }
 
   function updatePin() {
@@ -994,14 +1065,6 @@ export function createPdcCompare() {
     //: The chart's own controls are the RDF pair and the typed measured values. Both are view state, and both
     //: re-request the static figure instead of drawing anything in the page.
     $('#pdc-compare-chart')?.addEventListener('change', event => {
-      const pair = event.target.closest('select[data-rdf-pair]');
-      if (pair) {
-        rdfPair = pair.value;
-        savePrefs();
-        requestFigure();
-        note();
-        return;
-      }
       const input = event.target.closest('input[data-measure]');
       if (!input) return;
       const value = input.value.trim() === '' ? null : number(input.value);
@@ -1012,23 +1075,48 @@ export function createPdcCompare() {
       note();
     });
     $('#pdc-compare-png')?.addEventListener('click', downloadFigure);
+    $('#pdc-compare-clear')?.addEventListener('click', () => {
+      selected.clear();
+      rail();
+      count();
+      updateClear();
+      fetchCompare();
+    });
     $('#pdc-compare-pin')?.addEventListener('click', pin);
     $('#pdc-compare-pinned')?.addEventListener('click', event => {
       const button = event.target.closest('button[data-directory]');
       if (button) restore(String(button.dataset.directory || ''));
     });
     $('#pdc-compare-filter')?.addEventListener('input', rail);
+    $('#pdc-compare-kind')?.addEventListener('change', rail);
     $('#pdc-compare-refresh')?.addEventListener('click', () => {
       errorNote = '';
       fetchCompare({cache: 'no-store'});
     });
     $('#pdc-compare-csv')?.addEventListener('click', exportCsv);
     $('#pdc-compare-runs')?.addEventListener('change', event => {
-      const input = event.target.closest('input[data-run]');
+      const input = event.target.closest('input[data-runs]');
       if (!input) return;
-      if (input.checked) selected.add(input.dataset.run);
-      else selected.delete(input.dataset.run);
+      const ids = String(input.dataset.runs || '').split(',').filter(Boolean);
+      if (input.checked && overLimitIds(ids)) {
+        // The rail disables such a row, so this is the guard behind it: a tick is never sent as a selection the route
+        // would refuse, and the note says which bound stopped it rather than replacing the chart with an error.
+        input.checked = false;
+        errorNote = `A comparison holds at most ${MAX_COMPARE_ENSEMBLES} ensembles and ${MAX_COMPARE_RUNS} runs; `
+          + 'deselect something before adding this.';
+        rail();
+        count();
+        note();
+        return;
+      }
+      errorNote = '';
+      if (input.checked) ids.forEach(id => selected.add(id));
+      else ids.forEach(id => selected.delete(id));
+      // Which rows are addable depends on what is selected, so the rail is redrawn with the new bounds state.
+      rail();
       count();
+      updateClear();
+      note();
       scheduleFetch();
     });
   }

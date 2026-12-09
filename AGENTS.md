@@ -30,7 +30,7 @@ behind a Flask dashboard over persisted manifests and logs. Reproducible; output
   find callers by search and pin them with tests.
 
 ## Run contract
-- Run types: `aa_only`, `cg`, `pdc`, `osmotic`; a `cg` run's `parameterization.kind` (revision, reference, composition)
+- Run types: `aa_only`, `cg`, `pdc`, `osmotic`, `transfer`; a `cg` run's `parameterization.kind` (revision, reference, composition)
   picks its adapter and `STAGES`; `pdc`'s ten directories are `01_prepare` … `10_backmap` in `pdc.STAGES`/`stage_by_name`,
   and `pdc.LEGS` names only the three equilibration legs (minimisation, NVT, NPT).
 - A prepared run reads shared inputs in place from `inputs/inputs.json` (layout 4); `stage_scripts`/`python_modules`
@@ -109,9 +109,10 @@ behind a Flask dashboard over persisted manifests and logs. Reproducible; output
 - A Python change is live only after the dashboard restarts; `static/` is read per request. Check active jobs and
   worker leases first, then restart the unit -- a live check can compare a new page against an old engine.
 - When a request is ambiguous, ask one round of numbered questions: the user decides the science; a UI change shows an
-  HTML draft and a cross-layer change a plan in `docs/plans/` before code.
-- `docs/plans/*` is gitignored but plan files are tracked: add a new one with `git add -f docs/plans/<file>.md`, or it
-  silently stays untracked while `HANDOFF.md` cites it.
+  HTML draft and a cross-layer change a plan under `docs/` before code.
+- `docs/` is local to the checkout except `docs/PROJECT_GUIDE.md`, which is the only tracked file there: a plan, a
+  draft or a research note stays in `docs/` and is never committed. Add a new tracked guide by editing
+  `docs/PROJECT_GUIDE.md`, not by adding a file beside it.
 - Trace inputs, state transitions, outputs and failure handling before editing; fix the cause, measure before and
   after, and report each check's command and result. Reproduce a suspected pre-existing failure at HEAD first.
 - Test against fixtures, never the developer's workspace, and build the record through the route the UI uses. Shared

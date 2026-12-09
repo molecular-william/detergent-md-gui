@@ -5,10 +5,12 @@
 // per plotted metric; the record's route hands back `figures: [{name, path}]` and each is fetched through the run's
 // artifact route, so the tab never guesses a sibling path.
 //
-// Nothing is computed unasked: **Compute structure** queues `pdc-structure` on a completed run, and **Compute
-// overview** queues the core `trajectory-overview` when the run has none. Both are ordinary cached attempts; the
-// overview's record is the same one the Run view's Analysis card reads. A 404 from the record route is the "not
-// computed yet" state, not a failure.
+// Nothing here is the first word: a completed run queues `pdc-structure`, `pdc-interaction-energy` and the core
+// `trajectory-overview` for itself when it stops. **Recompute structure** exists only for changed thresholds -- a
+// different payload is a different attempt -- and **Compute overview** / **Compute interaction energy** are fallbacks
+// for a run whose automatic attempt failed or whose tab was opened before it settled. The overview's record is the
+// same one the Run view's Analysis card reads. A 404 from the record route is the "not computed yet" state, not a
+// failure.
 //
 // The tab draws no verdict, no mild/harsh label and no trend. A v1 record answers "not measured" for the metrics it
 // predates; a run with no protein answers "not defined" for the protein interface; a failed attempt reports its own
@@ -266,6 +268,9 @@ export function createPdcAnalysis() {
   let interaction = null;
   let note = '';
   let busy = false;
+  //: Whether a threshold field has been edited since the run was chosen. A published structure whose payload still
+  //: equals the form is not a reason to recompute; an edit that differs from it is.
+  let optionsDirty = false;
   let token = 0;
   let timer = null;
   let objectUrls = [];
@@ -314,6 +319,26 @@ export function createPdcAnalysis() {
       chosen[spec.key] = value;
     }
     return chosen;
+  }
+
+  //: The requested thresholds an attempt recorded, with object key order ignored: the same options are the same
+  //: request, and a changed one is the only reason the structure button acts.
+  function sameOptions(left, right) {
+    const canonical = value => JSON.stringify(Object.keys(value || {}).sort()
+      .map(key => [key, value[key]]));
+    return canonical(left) === canonical(right);
+  }
+
+  function structureRecomputeAllowed() {
+    const latest = newestTask(attempts, KIND);
+    // No settled attempt (an automatic one still to come, or one that failed) is the fallback door, not a recompute.
+    if (!latest || !['completed', 'skipped'].includes(latest.status)) return true;
+    if (!optionsDirty) return false;
+    try {
+      return !sameOptions(latest.payload, options());
+    } catch {
+      return false;
+    }
   }
 
   function describe(job) {
@@ -492,6 +517,7 @@ export function createPdcAnalysis() {
     interaction = null;
     note = '';
     busy = false;
+    optionsDirty = false;
     updateControls();
     renderIdentity();
     renderStatus();
@@ -504,7 +530,7 @@ export function createPdcAnalysis() {
     }
     if (current.status !== 'completed') {
       body().replaceChildren(notice('This run is still running.',
-        'Analyses are queued on a stopped run. The tab will offer Compute when it completes.'));
+        'Analyses are queued on a stopped run. The structure, interaction energy and overview arrive once it completes.'));
       return;
     }
     body().replaceChildren(emptyState('Reading this run…', ''));
@@ -588,26 +614,28 @@ export function createPdcAnalysis() {
 
   function updateControls() {
     const ready = Boolean(current && current.status === 'completed');
-    const pending = attempts.some(task => task.kind === KIND && UNSETTLED.includes(task.status));
+    const latest = newestTask(attempts, KIND);
+    const pending = Boolean(latest && UNSETTLED.includes(latest.status));
+    const published = Boolean(attempts.some(task => task.kind === KIND && task.status === 'completed'));
+    // The structure arrives by itself; the button is the "these thresholds are different" door, so it is enabled
+    // only when the options differ from the attempt that last ran. A failed attempt is no baseline: it is retried.
+    const allowed = structureRecomputeAllowed();
     const button = compute();
     if (!button) return;
-    button.disabled = !ready || busy || pending;
-    const published = attempts.some(task => task.kind === KIND && task.status === 'completed');
+    button.disabled = !ready || busy || pending || !allowed;
+    button.title = !allowed ? 'Change an option to recompute the structure.' : '';
     button.textContent = busy ? 'Queueing…' : pending ? 'Computing…'
       : published ? 'Recompute structure' : 'Compute structure';
   }
 
-  async function queue(kind, payload, { force = false } = {}) {
+  async function queue(kind, payload) {
     if (!current || current.status !== 'completed' || busy) return;
     busy = true;
     note = '';
     updateControls();
     renderStatus();
     try {
-      // The structure button always asks for a fresh attempt: the queue otherwise answers the existing one when
-      // nothing about the request changed, which made a person's second press look like a dead button.
-      const suffix = force ? '?refresh=1' : '';
-      await api(`/api/jobs/${encodeURIComponent(current.id)}/${kind}${suffix}`, {
+      await api(`/api/jobs/${encodeURIComponent(current.id)}/${kind}`, {
         method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)});
     } catch (error) {
       busy = false;
@@ -630,7 +658,7 @@ export function createPdcAnalysis() {
       renderStatus();
       return;
     }
-    queue(KIND, payload, {force: true});
+    queue(KIND, payload);
   }
 
   // -------------------------------------------------------------------------------------------------- the view
@@ -702,6 +730,47 @@ export function createPdcAnalysis() {
     return row;
   }
 
+
+  /** One figure plate with a tab per view: shape, radial distribution, contacts, protein surface. */
+  function figureTabs(groups) {
+    const shown = groups.filter(group => group && group.node);
+    if (!shown.length) return null;
+    const wrap = document.createElement('div');
+    wrap.className = 'pdc-figure-tabs';
+    const list = document.createElement('div');
+    list.className = 'pdc-figure-tablist';
+    list.setAttribute('role', 'tablist');
+    const panels = document.createElement('div');
+    panels.className = 'pdc-figure-panels';
+    const tabs = [];
+    const select = index => {
+      tabs.forEach((tab, i) => tab.setAttribute('aria-selected', String(i === index)));
+      [...panels.children].forEach((panel, i) => { panel.hidden = i !== index; });
+    };
+    shown.forEach((group, index) => {
+      const tab = document.createElement('button');
+      tab.type = 'button'; tab.className = 'pdc-figure-tab';
+      tab.id = `pdc-figure-tab-${index}`;
+      tab.setAttribute('role', 'tab');
+      tab.setAttribute('aria-controls', `pdc-figure-panel-${index}`);
+      tab.setAttribute('aria-selected', String(index === 0));
+      tab.textContent = group.label;
+      tab.addEventListener('click', () => select(index));
+      const panel = document.createElement('div');
+      panel.className = 'pdc-figure-panel';
+      panel.id = `pdc-figure-panel-${index}`;
+      panel.setAttribute('role', 'tabpanel');
+      panel.setAttribute('aria-labelledby', tab.id);
+      panel.hidden = index !== 0;
+      panel.append(group.node);
+      tabs.push(tab);
+      list.append(tab);
+      panels.append(panel);
+    });
+    wrap.append(list, panels);
+    return wrap;
+  }
+
   function cellRow(columns, children) {
     const row = document.createElement('div');
     row.className = `pdc-analysis-row columns-${columns}`;
@@ -740,8 +809,8 @@ export function createPdcAnalysis() {
     const sub = document.createElement('div');
     sub.className = 'pds-sub pdc-micelle-stats';
     sub.append(subHead('Micelle', [['pdc-structure', 'kind']]));
-    sub.insertAdjacentHTML('beforeend', '<div class="pds-empty"><b>Not computed.</b> Compute structure to publish '
-      + 'the micelle shape and aggregation numbers.</div>');
+    sub.insertAdjacentHTML('beforeend', '<div class="pds-empty"><b>Not computed yet.</b> The structure attempt is queued when the run stops; '
+      + 'the micelle shape and aggregation numbers appear when it publishes.</div>');
     return sub;
   }
 
@@ -1026,7 +1095,8 @@ export function createPdcAnalysis() {
       }
       host.append(emptyState('Nothing computed yet.',
         'Shape, micelle size, radial distribution and bead contacts are read from one bounded sample of this run’s '
-        + 'production leg with gmx gyrate, gmx rdf and the bead-contact counts. Use Compute structure above.'));
+        + 'production leg with gmx gyrate, gmx rdf and the bead-contact counts. The attempt is queued '
+        + 'automatically when the run stops and publishes here when it settles.'));
       return;
     }
     const paths = figurePaths(record);
@@ -1060,25 +1130,26 @@ export function createPdcAnalysis() {
       · <span class="pds-chip gmx">scientifically_validated: ${cell(record.scientifically_validated === true)}</span>`;
     host.append(statusLine);
     // The micelle's two graphs span the card; the tables and the radial/contact graphs are separate rows of three.
-    const micelleFigures = figureRow(current, paths, [
-      [FIGURES.shape, 'Radius of gyration and the shape numbers over the sampled frames.'],
-      [FIGURES.aggregation, 'Largest cluster and free detergents per sampled frame.'],
+    const figureTabsNode = figureTabs([
+      {label: 'Shape', node: figureRow(current, paths, [
+        [FIGURES.shape, 'Radius of gyration and the shape numbers over the sampled frames.'],
+        [FIGURES.aggregation, 'Largest cluster and free detergents per sampled frame.'],
+      ])},
+      {label: 'Radial distribution', node: figureRow(current, paths, [
+        [FIGURES.rdf, 'The reported radial distribution curves on one axis.'],
+      ])},
+      {label: 'Protein contacts', node: figureRow(current, paths, [
+        [FIGURES.proteinContacts, 'Protein–head and protein–tail contacts per sampled frame.'],
+      ])},
+      {label: 'Protein surface', node: figureRow(current, paths, [
+        [FIGURES.sasa, 'Protein SASA population over the sampled frames: hydrophilic, hydrophobic and total '
+          + '(CG beads; detergent beads occlude the protein).'],
+        [FIGURES.spatial, 'Two representative detergents: the head-group centre of mass in each sampled frame, in '
+          + 'the protein frame.'],
+      ])},
     ]);
-    if (micelleFigures) host.append(micelleFigures);
+    if (figureTabsNode) host.append(figureTabsNode);
     host.append(cellRow(3, [rdfTable(record), contactsTable(record), interactionEnergyTable(current)]));
-    const analysisFigures = figureRow(current, paths, [
-      [FIGURES.rdf, 'The reported radial distribution curves on one axis.'],
-      [FIGURES.proteinContacts, 'Protein–head and protein–tail contacts per sampled frame.'],
-    ]);
-    if (analysisFigures) host.append(analysisFigures);
-    // The protein's own surface: a record that predates the metric simply has neither figure, so no row appears.
-    const surfaceFigures = figureRow(current, paths, [
-      [FIGURES.sasa, 'Protein SASA population over the sampled frames: hydrophilic, hydrophobic and total '
-        + '(CG beads; detergent beads occlude the protein).'],
-      [FIGURES.spatial, 'Two representative detergents: the head-group centre of mass in each sampled frame, in '
-        + 'the protein frame.'],
-    ]);
-    if (surfaceFigures) host.append(heading('Protein surface'), surfaceFigures);
     // The water-bead figure and the trajectory overview share one two-column row.
     const waterPath = paths.get(FIGURES.waterContacts);
     const waterCell = waterPath
@@ -1110,6 +1181,11 @@ export function createPdcAnalysis() {
   function wire() {
     select().addEventListener('change', () => choose(select().value || ''));
     compute().addEventListener('click', requestStructure);
+    // A changed threshold is what re-enables Recompute: the button proves the request differs from the last attempt.
+    for (const spec of THRESHOLDS) {
+      const input = $(spec.input);
+      if (input) input.addEventListener('input', () => { optionsDirty = true; updateControls(); });
+    }
     for (const element of [search(), proteinFilter(), detergentFilter()]) {
       if (element) element.addEventListener('input', () => { renderPicker(); renderCount(); });
     }

@@ -23,12 +23,15 @@ and opens nothing.
 import math
 import os
 import tempfile
+from collections import OrderedDict
 from pathlib import Path
 
 #: One process asks for the same segment repeatedly -- two Run view monitors, a segment switched back and forth --
 #: and the header does not change while a run's immutable trajectory sits on disk. The key carries each file's size
-#: and modification time, so a replaced file is a new entry rather than a stale answer.
-_CACHE: dict[tuple, dict | None] = {}
+#: and modification time, so a replaced file is a new entry rather than a stale answer. The oldest entry is evicted
+#: when the bound is reached, not the whole cache: a reader moving between active segments would otherwise pay a
+#: header read for every other segment on each request.
+_CACHE: OrderedDict[tuple, dict | None] = OrderedDict()
 _CACHE_LIMIT = 32
 
 
@@ -42,15 +45,17 @@ def read(structure, trajectory) -> dict | None:
     trajectory, structure = Path(trajectory), Path(structure) if structure else None
     key = _key(structure, trajectory)
     if key is not None and key in _CACHE:
+        _CACHE.move_to_end(key)
         return dict(_CACHE[key]) if _CACHE[key] is not None else None
     try:
         answer = _read(structure, trajectory)
     except Exception:  # a header read is best-effort: any failure is "not recorded", never a failed request
         answer = None
     if key is not None:
-        if len(_CACHE) >= _CACHE_LIMIT:
-            _CACHE.clear()
         _CACHE[key] = answer
+        _CACHE.move_to_end(key)
+        while len(_CACHE) > _CACHE_LIMIT:
+            _CACHE.popitem(last=False)
         return dict(answer) if answer is not None else None
     return answer
 

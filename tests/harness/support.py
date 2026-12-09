@@ -47,6 +47,30 @@ DDM_CLASSES = {'S1A': 'S', 'S1B': 'S', 'S1C': 'S', 'S1VS': 'T', 'S2A': 'S', 'S2B
 DDM_TYPES = {'R': 'C1', 'S': 'SP1r', 'T': 'TC4'}
 DDM_MASSES = {'R': 72, 'S': 54, 'T': 36}
 
+
+def sucrose_mapping():
+    """The four-bead Sucrose mapping the run-consistency tests read: three physical beads, one virtual site and the
+    ring scale the mapping states. The same construction feeds `consistency.cg_samples`, `consistency.displacement`
+    and `mapping_consistency`'s composition; each file binds its own copy and keeps what it asserts."""
+    return {
+        'beads': [
+            {'name': 'S1A', 'letter': 'A', 'residue': 1, 'size': 'S', 'type': 'SP1r', 'atoms': [1, 2]},
+            {'name': 'S1B', 'letter': 'B', 'residue': 1, 'size': 'S', 'type': 'SP4r', 'atoms': [3, 4]},
+            {'name': 'S1C', 'letter': 'C', 'residue': 1, 'size': 'S', 'type': 'SP1r', 'atoms': [5, 6]},
+            {'name': 'S1VS', 'letter': 'VS', 'residue': 1, 'size': 'T', 'type': 'TC4', 'atoms': [],
+             'virtual_site': {'parents': ['S1A', 'S1B', 'S1C'], 'function': 1}},
+        ],
+        'rings': [{'beads': ['S1A', 'S1B', 'S1C'], 'scale': 1.15}],
+    }
+
+
+def sucrose_positions():
+    """A at the origin, B 0.4 nm along x, C 0.4 nm along y; the virtual site sits on A. Two pairs are exactly 0.4 nm
+    and the third is sqrt(0.32) = 0.56569 nm, the arithmetic the tests assert against. Nanometres, as GROMACS writes
+    them."""
+    return [[0.0, 0.0, 0.0], [0.4, 0.0, 0.0], [0.0, 0.4, 0.0], [0.0, 0.0, 0.0]]
+
+
 #: A stored bonded revision's three-bead topology: one of each flexible section, in the shape a fit writes.
 PARAMETERIZATION_TOPOLOGY = ('[ moleculetype ]\nMOL 1\n\n[ atoms ]\n'
                              '1 C1 1 MOL B01 1 0 72\n2 C1 1 MOL B02 2 0 72\n3 C1 1 MOL B03 3 0 72\n\n'

@@ -178,6 +178,18 @@ def publish_overlap(dashboard, jid):
         {'result': OVERLAP, 'output_directory': 'output/abc123', 'wall_seconds': 3.0}))
     return attempt
 
+
+def publish_ff(dashboard, jid, record, wall_seconds=0.8):
+    """Leave behind what `analysis.worker` leaves behind for a completed ff-interactions analysis."""
+    attempt = dashboard.coordinator.RUNS / jid / 'analyses/ff-interactions/0001-20261001'
+    output = attempt / 'output/abc123'
+    output.mkdir(parents=True)
+    (output / 'ff-interactions.json').write_text(json.dumps(record))
+    (attempt / 'result.json').write_text(json.dumps(
+        {'result': record, 'output_directory': 'output/abc123', 'wall_seconds': wall_seconds}))
+    return attempt
+
+
 MAP_MODEL = {
     'name': 'Sucrose', 'status': 'candidate-unvalidated', 'martini_version': '3', 'mapping_mode': 'COG',
     'connections': [['S1A', 'S1B'], ['S1B', 'S2A'], ['S2A', 'S2B']],

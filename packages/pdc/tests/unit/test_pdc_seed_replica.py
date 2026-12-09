@@ -96,7 +96,10 @@ def test_the_replica_script_is_a_repository_file_of_this_workflow():
     assert script.is_file() and script.name == 'pdc_replica.sh'
     text = script.read_text()
     assert 'MDRUN_CONTINUE' in text, 'a resumed replica continues its own checkpoint'
-    assert 'grompp -f replica.mdp -p system.top -c start.gro -o prod/run.tpr -maxwarn 1' in text
+    # The two warnings the replica's own start prints, plus one per non-bonded override row the seed's topology
+    # states (the protein-water scale), so a scaled seed's replica is not refused for a deliberate override.
+    assert 'grompp -f replica.mdp -p system.top -c start.gro -o prod/run.tpr -maxwarn "$(maxwarn 2)"' in text
+    assert 'grompp_maxwarn' in text
     assert 'mdrun -deffnm prod/run' in text
 
 

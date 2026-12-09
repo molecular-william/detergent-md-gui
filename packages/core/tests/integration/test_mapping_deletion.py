@@ -2,7 +2,7 @@
 
 The owner's rule: "when a CG mapping is deleted, all its corresponding bond interactions are also
 deleted." The read side of that rule is `GET /api/bonded-parameterizations?name=`, which is what the
-CG Bond Interactions panel asks: after the mapping is deleted it must answer nothing for that name, and
+CG Bond interactions panel asks: after the mapping is deleted it must answer nothing for that name, and
 its recorded content identity is gone with it.
 
 These tests drive the real store and the real route -- no stubbed deletion -- in the workspace the

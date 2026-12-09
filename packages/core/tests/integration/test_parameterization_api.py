@@ -1,4 +1,4 @@
-"""The six routes the CG Bond Interactions panel calls, against the contract in the design record.
+"""The six routes the CG Bond interactions panel calls, against the contract in the design record.
 
 `docs/design/2026-10-16-parameterization-and-new-run.md` names each route, the body the panel sends and the model
 call behind it; these tests hold the route to that table rather than to the panel's rendering. One test per route,

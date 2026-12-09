@@ -303,7 +303,7 @@ def protein_topology(topology: Path, stage: Path) -> tuple[list[tuple[str, int]]
     return molecules, ''.join(includes), ''.join(rows)
 
 
-def _includes(stage: Path) -> str:
+def _includes(stage: Path, nonbonded: str = '') -> str:
     """What every topology this stage writes includes: the installed Martini 3 set.
 
     The bead types, the water molecule type and the ion molecule types all live there, and without them `grompp`
@@ -311,13 +311,44 @@ def _includes(stage: Path) -> str:
     apart, and the paths are relative to the stage directory they are read in, so no run copies the set and a moved
     workspace still resolves it. The detergent's own topology is the run's generated original in `inputs/`, which is
     the same path from every sibling stage.
+
+    `nonbonded` is a `[ nonbond_params ]` block that overrides a few of the force field's own rows. It goes after the
+    first include -- the file holding `[ atomtypes ]` and the parameter sections -- and before the files that define
+    molecule types: `grompp` refuses a parameter section after a molecule type ("Invalid order for directive").
     """
-    shared = ''.join(f'#include "{martini3.include(name, stage)}"\n' for name in pdc.FORCEFIELD_FILES)
-    return f'{shared}#include "../../inputs/{DETERGENT_TOPOLOGY}"\n'
+    files = pdc.FORCEFIELD_FILES
+    first = f'#include "{martini3.include(files[0], stage)}"\n'
+    rest = ''.join(f'#include "{martini3.include(name, stage)}"\n' for name in files[1:])
+    return f'{first}{nonbonded}{rest}#include "../../inputs/{DETERGENT_TOPOLOGY}"\n'
+
+
+def protein_water_block(protein_topology_path: Path | None, forcefield: Path, scale: float) -> tuple[str, int]:
+    """The `[ nonbond_params ]` block that scales every protein-water well, and how many pairs it states.
+
+    Martini 3 gives water its own bead type (`W`) and lists each cross interaction explicitly, so the scaling is a
+    row override rather than a second force field: only the protein's own bead types against `W` are written, and
+    every other row the set states -- protein-protein, protein-detergent, water-water -- is untouched. A scale of 1
+    and a run with no protein both answer `('', 0)`, so an untouched build writes the file it always wrote.
+    """
+    if protein_topology_path is None or abs(float(scale) - 1.0) < 1e-9:
+        return '', 0
+    types: set[str] = set()
+    for name, _ in topology_reader.molecule_rows(Path(protein_topology_path).read_text(), strict=True):
+        itp = Path(protein_topology_path).parent / f'{name}.itp'
+        if itp.is_file():
+            types.update(topology_reader.molecule_types(itp.read_text()))
+    if not types:
+        return '', 0
+    pairs = topology_reader.water_pairs(Path(forcefield).read_text(), types, water=pdc.WATER_TYPE)
+    rows = [f'{pdc.WATER_TYPE} {bead_type} 1 {sigma} {epsilon * float(scale):.6e}'
+            for bead_type, (sigma, epsilon) in sorted(pairs.items())]
+    if not rows:
+        return '', 0
+    return '\n[ nonbond_params ]\n' + '\n'.join(rows) + '\n\n', len(rows)
 
 
 def write_topologies(stage: Path, protein_topology_path: Path | None, detergent_itp: Path | None,
-                     detergents: int) -> dict:
+                     detergents: int, nonbonded: str = '') -> dict:
     """`system_EMPTY.top` (the protein alone, the stage's declared input) and `system.top` (the whole system).
 
     Both reproduce the protein's molecules **exactly as the tool that built them listed them**: the include lines name
@@ -328,7 +359,7 @@ def write_topologies(stage: Path, protein_topology_path: Path | None, detergent_
     A protein-free build (the empty micelle) writes the same two files with no protein row, so every reader
     downstream sees the shape it expects rather than a special case.
     """
-    includes_text = _includes(stage)
+    includes_text = _includes(stage, nonbonded)
     if protein_topology_path is None:
         (stage / 'system_EMPTY.top').write_text(
             '; the system before the detergent arrives, filled in by the system-preparation stage\n'
@@ -659,6 +690,8 @@ def build(stage: Path) -> int:
         'placement_mode': mode,
         'radius_nm': settings['radius_nm'],
         'box_margin_nm': settings['box_margin_nm'],
+        # The CHARMM-GUI torus's own margin; recorded for every build, read only by that mode.
+        'water_thickness_nm': settings.get('water_thickness_nm'),
         # The region the detergents were drawn in is this much smaller than the cell, per dimension. A run prepared
         # before the setting existed has no key and is built (and recorded) as 0.0: its own region, unchanged.
         'placement_margin_nm': float(settings.get('placement_margin_nm', 0.0)),
@@ -718,6 +751,17 @@ def build(stage: Path) -> int:
     # CG-only molecule's), and an explicit `None` for the centres-only build this stage stamps from just a template.
     # The packaged template's all-atom file is never what a model build puts in the system.
     body_profile = pdc_placement.detergent_profile_from_model(model, template) if model is not None else None
+    # The CHARMM-GUI torus's radius is a per-detergent constant, keyed by the residue the run actually builds --
+    # the mapping-derived model's residue, not the packaged template's skeleton -- and resolved before the placement.
+    from micelle import radii as micelle_radii
+    detergent_residue = str((model or {}).get('residue') or template.residue)
+    torus_radius, torus_reason = micelle_radii.radius(micelle_radii.load(settings['project_root']), detergent_residue)
+    report['torus_residue'] = detergent_residue
+    report['micelle_radius_nm'] = torus_radius
+    if mode == pdc_placement.CHARMM_GUI and torus_radius is None:
+        report.update({'valid': False, 'box_nm': None, 'protein_beads': 0, 'reasons': [torus_reason]})
+        write_report(stage, report)
+        return 2
     # A blank starting-box z states nothing: the insertion box keeps the reviewed 6.0 nm, and only a *stated* z is
     # a floor under the box the stage writes (the form's blank field posts no key).
     shape = settings.get('box_shape', pdc_box.DEFAULT_SHAPE)
@@ -755,7 +799,7 @@ def build(stage: Path) -> int:
                                                far_radial_nm=settings.get(
                                                    'belt_outlier_distance_nm',
                                                    pdc_placement.BELT_FAR_RADIAL_NM),
-                                               body_profile=body_profile)
+                                               body_profile=body_profile, torus_radius_nm=torus_radius)
     report.update({
         'cg_command': command,
         'secondary_structure': secondary,
@@ -768,6 +812,7 @@ def build(stage: Path) -> int:
         'membrane_frame': frame.as_record() if frame is not None else None,
         'placement_band': placement['band'],
         'placement_shell': placement.get('shell'),
+        'torus': placement.get('torus'),
         'orientation_policy': placement.get('orientation_policy'),
         'placement_belt_reason': placement['belt_reason'],
         'protein_clearance_nm': placement['protein_clearance_nm'],
@@ -787,10 +832,21 @@ def build(stage: Path) -> int:
     # The box is measured on whatever the system actually has: the protein's beads, or -- for an empty micelle --
     # the placed detergents, because a box around no coordinates is not a box. It is computed here rather than
     # before the placement so that a failed placement is reported as a placement failure and not as a box error.
+    torus = placement.get('torus')
     try:
-        initial = pdc_box.initial_box(points or placement['centers'], margin_nm=settings['box_margin_nm'],
-                                      initial_z_nm=insertion_z,
-                                      initial_x_nm=stated_x, initial_y_nm=stated_y)
+        if torus is not None:
+            # The paper's cell: `L = max(2(rm+rp), 2 max(rm, max|Z|)) + 2 tw`. `initial` is that rule before the
+            # reader's stated axes, so `box_widening_nm` still says what a stated number changed.
+            water = float(settings['water_thickness_nm'])
+            initial = pdc_box.torus_box(torus['rm_nm'], torus['rp_nm'], torus['max_abs_axial_nm'], water)
+            report['box_rule'] = 'charmm-gui-torus'
+            report['torus_box_nm'] = {'L_XY': round(2 * (torus['rm_nm'] + torus['rp_nm']), 6),
+                                      'L_Z': round(2 * max(torus['rm_nm'], torus['max_abs_axial_nm']), 6),
+                                      'water_thickness_nm': water, 'edge_nm': initial[0]}
+        else:
+            initial = pdc_box.initial_box(points or placement['centers'], margin_nm=settings['box_margin_nm'],
+                                          initial_z_nm=insertion_z,
+                                          initial_x_nm=stated_x, initial_y_nm=stated_y)
     except ValueError as error:
         # A stated box that cannot hold the protein is the form's own mistake, not a placement failure: it is reported
         # as a refusal with that sentence, and no frame is written.
@@ -810,7 +866,11 @@ def build(stage: Path) -> int:
     # initial x/y is a floor in both calls: `initial_box` and `membrane_box` take the larger of it and the derived
     # value, so a stated number can never put a face through the protein or the belt.
     try:
-        if frame is not None and placement['band'] is not None:
+        if torus is not None:
+            box = pdc_box.torus_box(torus['rm_nm'], torus['rp_nm'], torus['max_abs_axial_nm'],
+                                    float(settings['water_thickness_nm']),
+                                    initial_x_nm=stated_x, initial_y_nm=stated_y, initial_z_nm=stated_z)
+        elif frame is not None and placement['band'] is not None:
             band = placement['band']
             box = pdc_box.membrane_box(points, half_thickness_nm=frame.half_thickness_nm,
                                        margin_nm=settings['box_margin_nm'], initial_z_nm=stated_z,
@@ -895,8 +955,15 @@ def build(stage: Path) -> int:
                              title=f'protein-detergent complex ({template.name}, '
                                    f'AN={settings["aggregation_number"]}, {model["residue"]})',
                              box=vectors if shape != pdc_box.DEFAULT_SHAPE else box)
+    # The protein-water scale, when the run states one. The block is written into both topologies this stage
+    # writes, so the run's declared input and its simulated system state the same pairs.
+    scale = float(settings.get('protein_water_scale', 1.0) or 1.0)
+    nonbonded, scaled_pairs = protein_water_block(protein_topology_path,
+                                                  martini3.path(pdc.FORCEFIELD_FILES[0]), scale)
     topologies = write_topologies(stage, protein_topology_path, stage / DETERGENT_TOPOLOGY,
-                                  len(placement['centers']))
+                                  len(placement['centers']), nonbonded=nonbonded)
+    if scaled_pairs:
+        topologies['protein_water_scaling'] = {'scale': scale, 'pairs': scaled_pairs}
     report.update({'valid': True, 'box_nm': box, 'atoms': len(atoms),
                    'placed_detergents': len(placement['centers']),
                    'centring': {'anchor': anchor_kind, 'anchor_nm': anchor_nm, 'shift_nm': shift},

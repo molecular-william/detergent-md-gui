@@ -162,6 +162,62 @@ def test_a_run_that_states_no_topology_resolves_to_none_rather_than_guessing(tmp
     assert layout.recorded_topology(run, None, {}) is None
 
 
+#: One protein chain's moleculetype, written the way martinize2 writes a Martini 3 chain: the type column carries
+#: each bead's size class (`S`/`T` prefix) and polarity family (the letter after it), not just its name.
+PROTEIN_TOPOLOGY = ('[ moleculetype ]\nmolecule_0 1\n\n[ atoms ]\n'
+                    '1 Q5 1 PRO BB 1 1\n2 TP1 1 PRO SC1 2 0.0\n3 P2 1 PRO BB 3 0.0\n4 SP2 1 PRO SC1 4 0.0\n\n'
+                    '[ bonds ]\n1 3 1 0.35 4000\n')
+
+
+def protein_run(tmp_path, *, names=('BB', 'SC1', 'BB', 'SC1')):
+    """A run view's structure of one protein chain, shaped as a pdc run's leading beads are."""
+    stage = tmp_path / 'stages/06_replica/prod'
+    stage.mkdir(parents=True, exist_ok=True)
+    # One detergent bead after the chain, as a pdc trajectory has: it is what tells the writer where the protein
+    # ends, and the chain's beads stay the leading ones the columns below are read from.
+    lines = ['protein chain', f'{len(names) + 1:5d}']
+    for index, name in enumerate(names, start=1):
+        lines.append(gro_atom_line(1, 'PRO', name, index, (index * 0.3, 0.0, 0.0)))
+    lines.append(gro_atom_line(2, 'DDM', 'S1A', len(names) + 1, (9.0, 0.0, 0.0)))
+    lines.append('   4.00000   4.00000   4.00000')
+    (stage / 'run.gro').write_text('\n'.join(lines) + '\n')
+    return tmp_path / 'stages/06_replica/prod/run.gro'
+
+
+def test_the_proteins_own_types_size_and_colour_its_beads(tmp_path):
+    """The protein is drawn from its chains' moleculetypes, not as one-size grey `C` spheres.
+
+    Measured on `DDM_2ydo_160_libconf_seed-r1-3`: with the detergent's topology fixed, the protein's 736 beads were
+    still written one `C` each and family 0, so a Martini 3 protein of regular backbone and small side-chain beads
+    read as a uniform grey lump. The chain's own type column states `Q5`, `TP1`, `P2`, `SP2` -- regular, tiny,
+    regular, small -- and the writer now reads that column the same way it reads the detergent's.
+    """
+    topology = pdc_view.read_moleculetype_text(PROTEIN_TOPOLOGY, source='molecule_0.itp')
+    structure = protein_run(tmp_path)
+
+    text = pdc_view.structure_pdb(structure, protein_topologies=[topology], title='protein')
+
+    records = [line for line in text.splitlines() if line.startswith('HETATM')][:4]
+    assert [line[76:78].strip() for line in records] == ['C', 'H', 'C', 'N'], records
+    assert [int(round(float(line[60:66]))) for line in records] == [4, 3, 3, 3], records
+
+
+def test_a_protein_bead_that_is_not_the_moleculetypes_keeps_the_stand_in(tmp_path):
+    """A bead whose name is not the chain's own at that position takes no class from it -- never another's.
+
+    The columns are per bead, so one bead the chain does not name does not deny the beads around it their size; it
+    keeps the neutral `C`/unstated stand-in, which is the file's own rule for a bead no model sizes.
+    """
+    topology = pdc_view.read_moleculetype_text(PROTEIN_TOPOLOGY, source='molecule_0.itp')
+    structure = protein_run(tmp_path, names=('BB', 'SC9', 'BB', 'SC1'))
+
+    text = pdc_view.structure_pdb(structure, protein_topologies=[topology], title='protein')
+
+    records = [line for line in text.splitlines() if line.startswith('HETATM')][:4]
+    assert [line[76:78].strip() for line in records] == ['C', 'C', 'C', 'N'], records
+    assert [int(round(float(line[60:66]))) for line in records] == [4, 0, 3, 3], records
+
+
 def test_a_path_that_leaves_the_run_is_refused(tmp_path):
     """A run-relative path is relative to the run and to nothing else."""
     run = coarse_run(tmp_path)

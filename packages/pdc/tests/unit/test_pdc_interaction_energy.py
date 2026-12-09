@@ -39,3 +39,36 @@ def test_the_reported_terms_are_the_six_receptor_cross_terms():
         'LJ-SR:Protein-Detergent', 'Coul-SR:Protein-Detergent',
         'LJ-SR:Protein-Protein', 'Coul-SR:Protein-Protein',
         'LJ-SR:Protein-Water', 'Coul-SR:Protein-Water')
+
+
+def _stage(root, name, files):
+    stage = root / 'stages' / name
+    stage.mkdir(parents=True)
+    for filename in files:
+        (stage / filename).write_text('staged\n')
+    return stage
+
+
+def test_a_prepared_run_reads_its_stage_system_geometry(tmp_path):
+    stage = _stage(tmp_path, '06_assessment', ('system.top', 'system.gro', 'mdout.mdp'))
+
+    topology, geometry, mdp = interaction_energy._stage_files(tmp_path, '06_assessment')
+
+    assert (topology, geometry, mdp) == (stage / 'system.top', stage / 'system.gro', stage / 'mdout.mdp')
+
+
+def test_a_replica_reads_the_start_geometry_its_stage_keeps(tmp_path):
+    """A replica stage writes `start.gro`, not `system.gro`; the rerun must not refuse the run for that."""
+    stage = _stage(tmp_path, '06_replica', ('system.top', 'start.gro', 'mdout.mdp'))
+
+    topology, geometry, mdp = interaction_energy._stage_files(tmp_path, '06_replica')
+
+    assert (topology, geometry, mdp) == (stage / 'system.top', stage / 'start.gro', stage / 'mdout.mdp')
+
+
+def test_a_stage_missing_its_geometry_says_so_by_answering_none(tmp_path):
+    _stage(tmp_path, '06_replica', ('system.top', 'mdout.mdp'))
+
+    assert interaction_energy._stage_files(tmp_path, '06_replica') == (
+        tmp_path / 'stages' / '06_replica' / 'system.top', None,
+        tmp_path / 'stages' / '06_replica' / 'mdout.mdp')

@@ -26,6 +26,9 @@ from detergent_pdc.execution.adapters import pdc_box, pdc_import, pdc_placement,
 # every manifest.
 FORCEFIELD_FILES = martini3.REQUIRED
 FORCEFIELD_SOURCE = martini3.SOURCE
+#: The water bead type Martini 3 states its own way. Every protein-water cross term is an explicit row in the force
+#: field's `[ nonbond_params ]`, so a scale on those rows touches no other interaction.
+WATER_TYPE = 'W'
 
 # The two files the system-preparation stage reads and writes. The adapter owns their names because the stage
 # script, the entry point and the tests all have to agree on them.
@@ -62,6 +65,11 @@ DEFAULTS = {'salt_molar': 0.15, 'aggregation_number': 150, 'assessment_ns': 100,
             # No `initial_z_nm` entry: a blank starting-box z is "nothing stated" -- the build's insertion box keeps
             # its reviewed 6.0 nm, and the box the stage writes derives its own z. A stated z is a floor.
             'contact_nm': 0.6,
+            # The strength of every protein-water Lennard-Jones well, as a factor on the installed Martini 3 epsilon:
+            # 1.0 is the force field as installed (the build writes no override block at all), and a value below 1
+            # weakens the pair without touching protein-protein, protein-detergent or water-water terms. The
+            # literature's 0.9 was used to stop a detergent leaving its micelle for the protein surface instead.
+            'protein_water_scale': 1.0,
             # The belt's extra stand-off from the protein's measured transmembrane-cylinder surface, in nm. 0 is
             # exactly the geometry every belt had before this setting existed, and the sphere never reads it.
             'belt_gap_nm': 0.0,
@@ -106,6 +114,9 @@ DEFAULTS = {'salt_molar': 0.15, 'aggregation_number': 150, 'assessment_ns': 100,
             # validated in `validate_payload` instead; its presence here is what lets a caller's choice survive the
             # settings filter and reach the build. `lattice` is the default so no existing run's placement moves.
             'placement_mode': 'lattice',
+            # The CHARMM-GUI paper's water thickness, in nm: the only margin its cell formula adds. Read by the
+            # `charmm-gui` placement alone; a belt or self-assembly run records it and never uses it.
+            'water_thickness_nm': 1.5,
             # Which subunits go into the simulation, and whether the back-map runs. `protein_chains` is `None` for
             # every chain -- so an existing caller, which never sends it, keeps the whole file -- and a list of ids
             # when a caller chooses; `backmap` is `False` because converting to all-atom is the expensive half of CG2AT2
@@ -225,6 +236,11 @@ SETTING_SPECS = {
     'pdc_seed': ('Random seed', 1, 2147483646),
     'aggregation_number': ('Detergent aggregation number', 1, 1000),
     'salt_molar': ('Salt concentration (M)', 0.0, 5.0),
+    # A factor on the well depth, not a term of its own: 1.0 leaves the force field untouched.
+    'protein_water_scale': ('Protein-water interaction scale', 0.5, 1.5),
+    # The CHARMM-GUI torus's own margin: the water between the complex and the cell face, in nm. Shown only for that
+    # initialisation style; the other two keep their derived boxes.
+    'water_thickness_nm': ('Water thickness (nm)', 0.5, 5.0),
     'box_margin_nm': ('Box margin (nm)', 0.5, 10.0),
     # The region the detergents are placed in is this much smaller than the cell, in total per dimension (half
     # off each wall). 0 states the cell's own box; a run prepared before the setting has no key and builds 0.0.
@@ -1994,7 +2010,7 @@ def _protocol_prepare(run_dir, metadata):
 # `protein_chains` and `backmap` are choices with no enumerable domain here -- the first is the chains the chosen
 # protein happens to name, the second is a boolean -- so their options are declared empty or as the two booleans, and
 # their values are checked in `validate_payload` and `prepare` where the protein and the builder are known.
-CHOICE_SPECS = {'pdc_placement_mode': ('Initialisation', ('lattice', 'self-assembly')),
+CHOICE_SPECS = {'pdc_placement_mode': ('Initialisation', ('lattice', 'self-assembly', 'charmm-gui')),
                 'box_shape': ('Box shape', pdc_box.SHAPES),
                 # How a run behaves when its device already holds a run. Advertised so `runs.py:queue` keeps it;
                 # absent keeps the coordinator's historical refusal, and the two choices are its own admission

@@ -3,6 +3,11 @@
 A kind is one row of `dashboard.analysis.kinds.Kind`; registration is the table, so the worker, the descriptions and
 the analysis control read them through the engine's one vocabulary. `pdc-structure` is the first: it resolves the
 run's own production leg through its `source_hook`, so the chosen trajectory is part of the analysis identity.
+
+The three kinds every pdc run owes its reader -- structure, interaction energy and the core trajectory overview --
+declare `default_for_run_types=('pdc',)`, so a completed run queues them without anyone pressing a button. The
+panel's Recompute exists only to re-run the structure with changed thresholds, which is a different payload and so a
+different attempt.
 """
 from dashboard.analysis.kinds import Kind
 
@@ -20,6 +25,7 @@ KINDS = (
         "establishes no convergence.",
         "nm, molecules, nm², and bead counts",
         records_gmx_version=True,
+        default_for_run_types=('pdc',),
         source_hook=structure.sources),
     Kind(
         'pdc-interaction-energy',
@@ -31,6 +37,7 @@ KINDS = (
         "of the total potential and not a binding free energy.",
         "kJ/mol",
         records_gmx_version=True,
+        default_for_run_types=('pdc',),
         source_hook=interaction_energy.sources),
     Kind(
         'pdc-comparison',

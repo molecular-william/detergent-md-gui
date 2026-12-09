@@ -1,4 +1,4 @@
-"""Compare runs with seed ensembles: the summary, the raw density and the static matplotlib figure.
+"""Compare runs with seed ensembles: the summary, the tail-minus-head peak and the static matplotlib figure.
 
 The fixture states two DDM ensembles (one seed with two runs, one seed with one) and an OG run with no seed, so one
 detergent appears twice (one colour, two ensembles) and a run without a seed is an ensemble of one. Both routes are
@@ -41,22 +41,35 @@ PALETTES = {
     'detergent': {'DDM': '#2455b0', 'DM': '#c98a1f', 'OG': '#2f7d5b', 'NG': '#7a4fa0', 'other': '#8a94a6'},
 }
 
-#: One row per run. `tail` is the protein→tail g(r) endpoint over a 0.1 nm bin, so the integral from 0 to 1 nm is
-#: `tail * 0.05` g·nm: 0.082 -> 0.0041, 0.090 -> 0.0045 (mean 0.0043, sample SD 0.0003).
+#: One row per run. The two peaks are the strongest-shell positions the record states; the page reports the tail's
+#: minus the head's: a0 and a1 -0.5, b0 -0.4, c0 -0.5 nm.
 RUNS = {
-    'run-a0': {'detergent': 'DDM', 'seed': 'run-a0', 'rg': 4.70, 'aggregation': 192, 'tail': 0.082,
+    'run-a0': {'detergent': 'DDM', 'seed': 'run-a0', 'rg': 4.70, 'aggregation': 192,
+               'head_peak': 2.6, 'tail_peak': 2.1,
                'contacts': {'protein': 27.6, 'protein_tail': 30.9},
                'energy': {'water': -20.0, 'detergent': -340.0, 'protein': 5.0}},
-    'run-a1': {'detergent': 'DDM', 'seed': 'run-a0', 'rg': 4.90, 'aggregation': 190, 'tail': 0.090,
+    'run-a1': {'detergent': 'DDM', 'seed': 'run-a0', 'rg': 4.90, 'aggregation': 190,
+               'head_peak': 2.7, 'tail_peak': 2.2,
                'contacts': {'protein': 27.8, 'protein_tail': 31.1},
                'energy': {'water': -22.0, 'detergent': -320.0, 'protein': 7.0}},
-    'run-b0': {'detergent': 'DDM', 'seed': 'run-b0', 'rg': 4.60, 'aggregation': 144, 'tail': 0.070,
+    'run-b0': {'detergent': 'DDM', 'seed': 'run-b0', 'rg': 4.60, 'aggregation': 144,
+               'head_peak': 2.4, 'tail_peak': 2.0,
                'contacts': {'protein': 24.0, 'protein_tail': 25.0},
                'energy': {'water': -10.0, 'detergent': -200.0, 'protein': 3.0}},
-    'run-c0': {'detergent': 'OG', 'seed': None, 'rg': 3.95, 'aggregation': 123, 'tail': 0.100,
+    'run-c0': {'detergent': 'OG', 'seed': None, 'rg': 3.95, 'aggregation': 123,
+               'head_peak': 2.8, 'tail_peak': 2.3,
                'contacts': {'protein': 20.0, 'protein_tail': 21.0},
                'energy': {'water': -8.0, 'detergent': -150.0, 'protein': 2.0}},
 }
+
+
+def curve(second, label, peak, height):
+    """One RDF curve with a single strongest shell at `peak`, on the record's own 0.1 nm grid."""
+    radii = [round(index * 0.1, 2) for index in range(31)]
+    values = [0.0] * len(radii)
+    values[min(range(len(radii)), key=lambda index: abs(radii[index] - peak))] = height
+    return {'first': 'protein', 'second': second, 'first_label': 'receptor COM', 'second_label': label,
+            'r_nm': radii, 'g': values}
 
 
 def row(run_id):
@@ -85,12 +98,8 @@ def row(run_id):
             {'first': 'water', 'second': 'head', 'unit': 'bead pairs', 'mean': 5000.0, 'sem': 60.0},
             {'first': 'water', 'second': 'tail', 'unit': 'bead pairs', 'mean': 450.0, 'sem': 25.0},
         ]},
-        'rdf': [
-            {'first': 'protein', 'second': 'head', 'first_label': 'receptor COM', 'second_label': 'head COM',
-             'r_nm': [0.0, 0.1], 'g': [0.0, 0.0]},
-            {'first': 'protein', 'second': 'tail', 'first_label': 'receptor COM', 'second_label': 'tail (TAIL1)',
-             'r_nm': [0.0, 0.1], 'g': [0.0, spec['tail']]},
-        ],
+        'rdf': [curve('head', 'head COM', spec['head_peak'], 3.0),
+                curve('tail', 'tail (TAIL1)', spec['tail_peak'], 6.0)],
         'energy': {'attempt': '0003-20261205', 'pairs': pairs},
         'sasa': {'hydrophilic': {'mean': 75.6, 'sem': 0.5}, 'hydrophobic': {'mean': 41.4, 'sem': 1.0}},
         'shape': {'rg': {'mean': spec['rg'], 'sem': 0.15},
@@ -118,10 +127,11 @@ def groups_for(rows):
 
 def answer(ids):
     rows = [row(run_id) for run_id in ids if run_id in RUNS]
-    return {'runs': rows, 'groups': groups_for(rows), 'palettes': PALETTES, 'limits': {'runs': 12}}
+    return {'runs': rows, 'groups': groups_for(rows), 'palettes': PALETTES, 'limits': {'runs': 60, 'ensembles': 12}}
 
 
 def open_compare(live_page):
+    """Open the tab, then tick all three rail entries: the first paint selects nothing."""
     page, errors = live_page
     state = {'requested': [], 'figures': []}
 
@@ -140,8 +150,12 @@ def open_compare(live_page):
     page.route(re.compile(r'/api/pdc/compare/figure\.png(?:\?.*)?$'), figure_route)
     page.route(re.compile(r'/api/jobs/[^/]+/analyses(?:\?.*)?$'), lambda route: route.fulfill(json=[]))
     browser.open_panel(page, live_page.base_url, PANEL,
-                       ready=lambda opened: expect(opened.locator('#pdc-compare-conditions tr')).to_have_count(
-                           4, timeout=20000))
+                       ready=lambda opened: expect(opened.locator('#pdc-compare-runs li')).to_have_count(
+                           3, timeout=20000))
+    boxes = page.locator('#pdc-compare-runs input[type=checkbox]')
+    for index in range(boxes.count()):
+        boxes.nth(index).check()
+    expect(page.locator('#pdc-compare-conditions tr')).to_have_count(4, timeout=20000)
     return page, errors, state
 
 
@@ -173,31 +187,25 @@ def test_the_summary_has_one_row_per_ensemble_with_mean_and_sample_sd(dashboard,
     assert errors == [], errors
 
 
-def test_the_density_table_prints_the_raw_value_with_four_decimals(dashboard, live_page):
+def test_the_peak_table_prints_the_raw_tail_head_distance(dashboard, live_page):
     page, errors, state = open_compare(live_page)
     wait_for_figure(page)
 
     with page.expect_response(figure_response) as info:
         page.click('.pdc-compare-kind[data-chart="rdf"]')
     body = info.value.request.post_data_json
-    assert body['chart'] == 'rdf' and body['rdf_pair'] == 'protein|head', body
+    assert body['chart'] == 'rdf' and 'rdf_pair' not in body, body
 
     expect(page.locator('.pdc-compare-density-table tbody tr')).to_have_count(3)
-    density = page.locator('.pdc-compare-density-table').inner_text()
-    # 0.082 and 0.090 over a 0.1 nm bin -> 0.0041 and 0.0045 -> 0.0043 ± 0.0003, never rounded to 0.00.
-    assert '0.0043 ± 0.0003' in density, density
-    assert '0.0035 ± —' in density, density
-    assert '0.0050 ± —' in density, density
-    assert re.search(r'0\.\d{4} ± (?:0\.\d{4}|—)', density), density
+    peaks = page.locator('.pdc-compare-density-table').inner_text()
+    # Tail minus head, in nm: 2.1-2.6 and 2.2-2.7 -> -0.50 ± 0.00; 2.0-2.4 -> -0.40; 2.3-2.8 -> -0.50.
+    assert '-0.50 ± 0.00' in peaks, peaks
+    assert '-0.40 ± —' in peaks, peaks
+    assert re.search(r'-?\d+\.\d{2} ± (?:\d+\.\d{2}|—)', peaks), peaks
     note = page.locator('#pdc-compare-note').inner_text()
-    assert "integral's upper limit" in note and 'g·nm' in note, note
+    assert 'strongest-shell' in note and 'in nm' in note, note
     assert '6.30 nm' in note, note
-
-    # The pair selector is view state and re-requests the same chart for the other pair.
-    with page.expect_response(figure_response) as pair_info:
-        page.select_option('#pdc-compare-rdf-pair', 'protein|tail')
-    pair_body = pair_info.value.request.post_data_json
-    assert pair_body['chart'] == 'rdf' and pair_body['rdf_pair'] == 'protein|tail', pair_body
+    assert 'receptor→head' in note and 'receptor→tail' in note, note
     assert errors == [], errors
 
 

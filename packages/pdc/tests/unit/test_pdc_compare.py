@@ -280,3 +280,12 @@ def test_the_book_has_every_palette_the_page_lists_and_long_enough_to_colour_a_f
             continue
         assert len(colours) >= 10, f'{name} must cover at least the ten-colour presets it claims'
         assert all(colour.startswith('#') and len(colour) == 7 for colour in colours), name
+
+
+def test_a_damaged_record_is_absent_rather_than_an_error(tmp_path):
+    """The one shared reader: a record that is not JSON is "not recorded", not a failed comparison."""
+    stage = tmp_path / 'stages' / '06_assessment'
+    stage.mkdir(parents=True)
+    (stage / 'assessment.json').write_text('{not json')
+
+    assert compare.newest_assessment(tmp_path) is None

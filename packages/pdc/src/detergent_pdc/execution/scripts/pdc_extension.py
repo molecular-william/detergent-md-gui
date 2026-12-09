@@ -180,7 +180,7 @@ def ramp_mdp(text: str, dt_ps: float = RAMP_DT_PS, ps: float = RAMP_PS) -> str:
 
 
 def restart_plan(launcher: str = '', mdrun_flags: str = DEFAULT_MDRUN_FLAGS,
-                 min_mdrun_flags: str | None = None) -> list[list[str]]:
+                 min_mdrun_flags: str | None = None, maxwarn: int = 1) -> list[list[str]]:
     """The commands that restart the phase, in order: minimise, equilibrate, ramp, produce.
 
     Each segment continues from the checkpoint of the one before it, which is what makes the ramp work at all -- the
@@ -192,7 +192,7 @@ def restart_plan(launcher: str = '', mdrun_flags: str = DEFAULT_MDRUN_FLAGS,
         command = ['gmx', 'grompp', '-f', mdp, '-p', 'system.top', '-c', structure]
         if checkpoint:
             command += ['-t', checkpoint]
-        return command + ['-o', tpr, '-maxwarn', '1']
+        return command + ['-o', tpr, '-maxwarn', str(maxwarn)]
 
     def mdrun(name: str, flags: str | None = None) -> list[str]:
         return [f'{launcher}gmx', 'mdrun', '-deffnm', name, *(flags or mdrun_flags).split(), '-v']
@@ -285,7 +285,8 @@ def main(argv=None) -> int:
         (stage / RESTART_MDP).write_text(restart_mdp((stage / 'extension.mdp').read_text(), seed,
                                                      length_ps=extension_ps))
         (stage / RAMP_MDP).write_text(ramp_mdp((stage / RESTART_MDP).read_text()))
-        for command in restart_plan(launcher, mdrun_flags, min_mdrun_flags):
+        for command in restart_plan(launcher, mdrun_flags, min_mdrun_flags,
+                                    maxwarn=topology_reader.grompp_maxwarn(stage / 'system.top', 1)):
             run(command)
         record = {'attempt': len(history) + 1, 'removed': len(removed), 'mode': 'restarted',
                   'ramp': {'dt_ps': RAMP_DT_PS, 'ps': RAMP_PS},

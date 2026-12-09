@@ -185,13 +185,6 @@ def sources(run_dir, payload=None):
 # The record
 
 
-def _read(path):
-    try:
-        return json.loads(Path(path).read_text())
-    except (OSError, ValueError):
-        return None
-
-
 def _peak(entries, first, second):
     """One radial-distribution row's strongest shell from the record's own entries, or None when it is absent.
 
@@ -258,12 +251,12 @@ def run(work, payload=None):
     for entry in pinned['runs']:
         run_id = entry['run']
         base = Path(work) / 'compare' / run_id
-        structure = _read(base / 'structure.json')
+        structure = files.read_json(base / 'structure.json')
         if structure is None:
             raise ValueError(f'{run_id} structure record is not staged; the comparison cannot be pinned')
-        manifest = _read(base / 'manifest.json') or {}
-        assessment = _read(base / 'assessment.json')
-        energy = _read(base / 'energy.json')
+        manifest = files.read_json(base / 'manifest.json') or {}
+        assessment = files.read_json(base / 'assessment.json')
+        energy = files.read_json(base / 'energy.json')
         # The page pins the energy attempt it drew. A payload that omits it pinned whatever was newest at staging, and
         # the record then states only the structure attempt it can know -- never a guess at the energy one.
         row = compare.row(run_id, manifest.get('label') or run_id, manifest, assessment, structure,

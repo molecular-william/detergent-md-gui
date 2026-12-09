@@ -99,9 +99,16 @@ def test_the_kind_that_needs_a_cg_trajectory_defaults_to_no_run_type():
 
 
 def test_a_run_type_nobody_defaulted_a_kind_for_gets_an_empty_list():
-    """Every run type but `aa_cg`: the ones that consume a pre-parameterized molecule fit nothing to check."""
-    for run_type in ('aa_only', 'composition', 'pdc', 'not-a-run-type'):
+    """A run type that owes no analysis gets an empty list rather than an error."""
+    for run_type in ('aa_only', 'composition', 'osmotic', 'not-a-run-type'):
         assert kinds.default_for(run_type) == [], run_type
+
+
+def test_default_for_pdc_is_its_structure_its_energy_and_the_overview():
+    """The Complexes tab reads three records; a completed pdc run queues all three without being asked."""
+    assert set(kinds.default_for('pdc')) == {'pdc-structure', 'pdc-interaction-energy', 'trajectory-overview'}
+    for name in ('pdc-structure', 'pdc-interaction-energy', 'trajectory-overview'):
+        assert kinds.TABLE[name].default_for_run_types == ('pdc',), name
 
 
 def test_the_mapped_trajectory_kinds_skip_a_non_revision_cg_run(tmp_path):

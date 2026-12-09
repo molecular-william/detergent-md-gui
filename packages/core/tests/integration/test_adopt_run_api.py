@@ -2,7 +2,7 @@
 
 A pasted `runs/<id>/` has no job row, so the Runs list cannot see it. `GET /api/runs/unregistered` names such
 directories, `POST /api/runs/adopt` builds the row from the manifest, and `GET /api/references` offers the adopted
-AA run -- or names the reason it cannot -- so Bond Interactions can use a reference that was published elsewhere.
+AA run -- or names the reason it cannot -- so Bond interactions can use a reference that was published elsewhere.
 """
 import json
 

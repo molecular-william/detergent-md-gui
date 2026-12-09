@@ -84,16 +84,15 @@ def test_an_unknown_section_is_refused_rather_than_defaulted():
     assert section_by_slug('protein-detergent') is SECTIONS['simulations']
 
 
-def test_the_two_workspaces_label_their_new_run_panel_differently():
-    """The rail's word for a panel is shared; the heading above it is where a workspace says what it runs.
+def test_the_new_run_panel_is_named_the_same_in_both_workspaces():
+    """The rail, the page heading and the workspace's own lede say what this panel is.
 
-    `New run` fits a 200 px rail and is right in both workspaces, so it stays the panel's label. The heading is not
-    the same thing: the two workspaces queue different pipelines, and "Single Molecule Simulations" against
-    "Protein-Detergent Simulations" is where a reader learns which one they are in.
+    `New run` fits a 200 px rail and names the same job in both workspaces. Which pipeline a workspace queues is the
+    heading's line and the form's own inputs, not a second, workspace-specific page title.
     """
     assert PANELS['new-run'][0] == 'New run'
-    assert SECTIONS['validation']['panel_labels']['new-run'] == 'Single Molecule Simulations'
-    assert SECTIONS['simulations']['panel_labels']['new-run'] == 'Protein-Detergent Simulations'
+    assert SECTIONS['validation']['panel_labels']['new-run'] == 'New run'
+    assert SECTIONS['simulations']['panel_labels']['new-run'] == 'New run'
 
 
 def test_no_other_panel_label_moves_when_one_workspace_names_a_panel():

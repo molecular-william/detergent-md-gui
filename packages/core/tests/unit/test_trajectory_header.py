@@ -4,6 +4,8 @@ The measured cost is the point of the module: 0.045 s to open a 1.7 GB, 45,001-f
 its last frame, against about 43 s to walk the file. The fixture writes one frame per 100 ps, so four frames span
 0.3 ns -- last frame time minus the first, which is what GROMACS' own total time reports.
 """
+from collections import OrderedDict
+
 import pytest
 from dashboard.analysis.runs import trajectory_header
 
@@ -50,3 +52,29 @@ def test_a_replaced_file_is_a_new_key_not_a_stale_answer(tmp_path):
     _structure, trajectory = written(tmp_path, frames=5)
 
     assert trajectory_header.read(structure, trajectory)['frames'] == 5
+
+
+def test_the_cache_evicts_only_the_oldest_entry(tmp_path, monkeypatch):
+    """A full cache does not throw away the segments a reader is still switching between."""
+    monkeypatch.setattr(trajectory_header, '_CACHE', OrderedDict())
+    reads = []
+
+    def fake_read(structure, trajectory):
+        reads.append(trajectory.name)
+        return {'frames': len(reads)}
+
+    monkeypatch.setattr(trajectory_header, '_read', fake_read)
+    structure = tmp_path / 'system.tpr'
+    structure.write_text('')
+    paths = []
+    for index in range(trajectory_header._CACHE_LIMIT + 1):
+        path = tmp_path / f'run-{index}.xtc'
+        path.write_text('')
+        paths.append(path)
+        trajectory_header.read(structure, path)
+
+    assert len(trajectory_header._CACHE) == trajectory_header._CACHE_LIMIT
+    assert len(reads) == trajectory_header._CACHE_LIMIT + 1, 'the first entry was the one evicted'
+    assert trajectory_header.read(structure, paths[1]) == {'frames': 2}, 'the second entry is still cached'
+    assert len(reads) == trajectory_header._CACHE_LIMIT + 1
+    assert trajectory_header.read(structure, paths[0]) == {'frames': trajectory_header._CACHE_LIMIT + 2}

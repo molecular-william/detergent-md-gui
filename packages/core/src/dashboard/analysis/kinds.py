@@ -147,8 +147,9 @@ TABLE: dict[str, Kind] = {row.name: row for row in (
         "establish convergence.",
         "nm and ns; frames sampled over the trajectory's own time",
         source_hook=frame_series.sources, stable_directory='analyses/frame-series'),
-    # On demand: the first look at a completed trajectory. It samples one segment, so it is queued by a person
-    # rather than owed by every run; the source hook picks the run's latest playable segment and stages exactly it.
+    # A protein-detergent run owes the first look at its own production leg: the PDC analysis tab shows it beside
+    # `pdc-structure`, and the source hook picks the run's latest playable segment and stages exactly it. Every
+    # other run type still queues it by hand; a type that names none owes nothing.
     Kind(
         'trajectory-overview',
         (),
@@ -157,7 +158,7 @@ TABLE: dict[str, Kind] = {row.name: row for row in (
         "A first look at one segment: RMSD, radius of gyration, the largest aggregate, production energy, and the "
         "equilibration stage traces (minimisation potential, NVT temperature, NPT pressure).",
         "nm and ns; the sampled series and their block-averaged means",
-        source_hook=trajectory_overview.sources),
+        source_hook=trajectory_overview.sources, default_for_run_types=('pdc',)),
     # On demand: one stack of three traces per equilibration leg, read from that leg's own `.edr` through the same
     # reader the trajectory overview uses. It is a diagnostic view, not a validation: it draws what each leg recorded,
     # and a leg the run never wrote is absent rather than borrowed from another file.

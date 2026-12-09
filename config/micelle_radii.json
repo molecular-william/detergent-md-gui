@@ -1,0 +1,38 @@
+{
+  "DDM": {
+    "radius_nm": 3.4329,
+    "run_id": "DDM_micelle_192_1conf_500ns-4",
+    "measured": "2026-12-07",
+    "source": "run DDM_micelle_192_1conf_500ns-4: mean head-anchor distance from the micelle COM, 38592 molecule samples in 201 frames, `python -m detergent_pdc.conformations radius`"
+  },
+  "DM": {
+    "radius_nm": 3.0776,
+    "run_id": "DM_micelle_144_1conf_500ns-4",
+    "measured": "2026-12-07",
+    "source": "run DM_micelle_144_1conf_500ns-4: mean head-anchor distance from the micelle COM, 28944 molecule samples in 201 frames, `python -m detergent_pdc.conformations radius`"
+  },
+  "LMNG": {
+    "radius_nm": 4.1024,
+    "run_id": "LMNG_micelle_96_1conf_500ns-2",
+    "measured": "2026-12-07",
+    "source": "run LMNG_micelle_96_1conf_500ns-2: mean head-anchor distance from the micelle COM, 19296 molecule samples in 201 frames, `python -m detergent_pdc.conformations radius`"
+  },
+  "NG": {
+    "radius_nm": 2.968,
+    "run_id": "NG_micelle_155_1conf_500ns",
+    "measured": "2026-12-07",
+    "source": "run NG_micelle_155_1conf_500ns: mean head-anchor distance from the micelle COM, 31620 molecule samples in 204 frames, `python -m detergent_pdc.conformations radius`"
+  },
+  "NM": {
+    "radius_nm": 2.867,
+    "run_id": "NM_micelle_130_1conf_500ns",
+    "measured": "2026-12-07",
+    "source": "run NM_micelle_130_1conf_500ns: mean head-anchor distance from the micelle COM, 26130 molecule samples in 201 frames, `python -m detergent_pdc.conformations radius`"
+  },
+  "OG": {
+    "radius_nm": 2.8253,
+    "run_id": "OG_micelle_123_1conf_500ns-3",
+    "measured": "2026-12-07",
+    "source": "run OG_micelle_123_1conf_500ns-3: mean head-anchor distance from the micelle COM, 25092 molecule samples in 204 frames, `python -m detergent_pdc.conformations radius`"
+  }
+}

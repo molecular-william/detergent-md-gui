@@ -812,7 +812,11 @@ contacts count **molecules** -- head-group centre of mass, the edge-most tail be
 `molecule_contacts` -- while the water rows stay bead-pair counts, and every group entry carries its `unit` so the
 page never mixes them. `rdf_pairs` holds only `protein->head` and `protein->tail`, each with `-ref "com of
 <protein> pbc"`, and reports the strongest shell (`peak_kind`), its `reference` and labels; a micelle-only run
-states "not measured for this run". The RDF pair samples the final `min(100 ns, half the leg)` window (recorded
+states "not measured for this run". The head point is one bead, not a centre of mass: `terminal_head_bead` picks the
+non-virtual head bead whose Martini type names a polar family (N/P/Q) and which sits farthest from the tail-group
+centre of mass in the run's model -- the terminal end of the head group -- and the selection is
+`resname <detergent> and name <bead>`; a run whose model names none keeps the head-group centre of mass and says so.
+The RDF pair samples the final `min(100 ns, half the leg)` window (recorded
 under `sampling.rdf`), `r_max` defaults to 8 nm and is cut to half the shortest box edge, and the figure draws the
 raw g(r) faint, a Savitzky–Golay curve over the 0.05 nm bins (`RDF_SMOOTH_NM` 0.25, display only), the smoothed
 peaks and the distance between them. Schema 3 also draws the protein SASA figure (Shrake–Rupley, probe 0.191 nm,
@@ -835,20 +839,28 @@ reason in the rail, the conditions row and the bar tooltip; it is not ranked. Th
 Charts are server-rendered matplotlib PNGs (`web/compare_figures.py`, `POST /api/pdc/compare/figure.png`) with a
 **Download PNG** button: contacts, radial distribution, energy vs measured (a typed value per run plus a
 least-squares line and R²), shape and surface (Rg, relative shape anisotropy, protein SASA with SEM whiskers), and
-distributions. The chart kind, RDF pair and selection controls re-request the image.
+distributions. The radial figure is one panel per ensemble, each drawing the receptor→head (solid) and
+receptor→tail (dashed) curves together; the distributions figure puts every ensemble's Rg/κ² point on one pair of
+axes. The summary's **Tail − head peak** is the raw horizontal distance between the two curves' strongest-shell
+peaks (protein→tail peak r minus protein→head peak r, in nm) -- the same number a pinned record states as
+`tail_minus_head_nm`; a member that lacks either peak is skipped, never drawn as zero. The chart kind and the
+selection re-request the image. Nothing is selected on the first paint.
 
-Runs sharing a `seed_run_id` are one ensemble: `groups` folds them, the summary and density tables and the figures
+Runs sharing a `seed_run_id` are one ensemble: `groups` folds them, the summary and peak tables and the figures
 use the mean ± SD of the selected members (sample SD; n=1 is a dash), only the ensemble is drawn, and colours come
 from `palettes.DETERGENT_COLOURS` -- one colour per detergent -- with same-detergent ensembles told apart by
 line/marker/hatch. The rail folds a seed's completed replicas into one entry (ticking selects all, a partial
 selection reads indeterminate, a seed checkpoint stays its own); the **Runs** filter offers All runs, Single runs
-and Seeded runs, and the default selection prefers entries that hold a published structure, counting a family's
-members against the route's 12-run cap. **Pin this comparison** posts
+and Seeded runs, and the first paint selects nothing (the rail's checkboxes are the only selection). The page draws
+one item per ensemble, so the route's readability bound is ensembles: `compare.MAX_ENSEMBLES` 12 and
+`compare.MAX_SELECTION_RUNS` 60 member runs (three seed families of five are three ensembles and fifteen records --
+the old 12-run cap refused them). The rail disables a tick that would exceed either bound and says which, so a tick
+never starts a comparison the route refuses; the pinned `pdc-comparison` keeps its own 12-run cap (`MAX_RUNS`). **Pin this comparison** posts
 `{runs, palette, chart, colours, annotations}` to `POST /api/jobs/<host>/pdc-comparison`; the pin is an ordinary
 `pdc-comparison` analysis on the host run (the first selected), whose producer stages the pinned attempts as outside
 sources and writes the inputs verbatim plus each row's contact gap, RDF peak distance and the energy fit. **Pinned
 comparisons** lists the host's records and **Restore** re-applies one. Ceilings: a selected seed row is its own
-group of one, the density table has no member column, and a pinned record keeps the numbers it pinned even when a
+group of one, the peak table has no member column, and a pinned record keeps the numbers it pinned even when a
 newer attempt is published.
 
 ### Osmotic Series

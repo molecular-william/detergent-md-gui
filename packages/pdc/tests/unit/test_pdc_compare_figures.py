@@ -132,7 +132,7 @@ def test_one_value_has_no_sd_rather_than_a_fabricated_zero():
 
 @pytest.mark.parametrize('chart', compare_figures.CHART_KINDS)
 def test_each_chart_kind_returns_a_non_trivial_png(chart):
-    png = compare_figures.render(chart, selected_runs(), selected_groups(), rdf_pair='protein|head',
+    png = compare_figures.render(chart, selected_runs(), selected_groups(),
                                  measured={'seed:seed-1': 40.0, 'run:og': 55.0})
 
     assert isinstance(png, bytes)
@@ -172,9 +172,46 @@ def test_the_energy_scatter_places_only_ensembles_with_a_typed_measured_value():
                                          {'seed:seed-1': True, 'run:og': '55', 'nope': 2.0}) == []
 
 
-def test_a_radial_pair_no_selected_run_publishes_is_refused_in_words():
-    with pytest.raises(ValueError, match='protein\\|water'):
-        compare_figures.render('rdf', selected_runs(), selected_groups(), rdf_pair='protein|water')
+def test_the_radial_figure_is_one_panel_per_ensemble_with_both_the_head_and_tail_curves():
+    """The reader asked for subplots: each ensemble's panel draws its head and tail curves together."""
+    figure = compare_figures._rdf(compare_figures._prepared(selected_runs(), selected_groups()))
+
+    assert len(figure.axes) == 3, [group['key'] for group in selected_groups()]
+    for axis in figure.axes:
+        labels = [line.get_label() for line in axis.lines]
+        assert any(label.startswith('head') for label in labels), labels
+        assert any(label.startswith('tail') for label in labels), labels
+
+
+def test_two_head_definitions_in_one_ensemble_are_separate_lines():
+    """An older `head COM` record beside a newer `head (S2B)` one: each is drawn with its own members and label,
+    because averaging the two would draw a measurement neither record made."""
+    newer = structure()
+    newer['rdf'][0]['second_label'] = 'head (S2B)'
+    rows = [compare.row('r1', 'r1 label', manifest(), None, newer, '0001-20260101', seed_run_id='seed-1'),
+            compare.row('r2', 'r2 label', manifest(), None, structure(), '0001-20260101', seed_run_id='seed-1')]
+
+    figure = compare_figures._rdf(compare_figures._prepared(rows, compare.groups(rows)))
+
+    labels = [line.get_label() for line in figure.axes[0].lines]
+    assert labels.count('head (S2B)') == 1 and labels.count('head COM') == 1, labels
+
+
+def test_the_distributions_are_one_plot_of_every_ensemble():
+    """Every ensemble's Rg/anisotropy point sits on the same axes, not one subplot each."""
+    figure = compare_figures._distributions(compare_figures._prepared(selected_runs(), selected_groups()))
+
+    assert len(figure.axes) == 1
+    # Three ensembles and no fourth panel: one errorbar container per ensemble, on the one axis.
+    assert len(figure.axes[0].containers) == 3
+
+
+def test_a_radial_selection_no_run_publishes_is_refused_in_words():
+    record = {**structure(), 'rdf': []}
+    rows = [compare.row('bare', 'bare run', manifest(), None, record, '0001-20260101')]
+
+    with pytest.raises(ValueError, match='protein–head'):
+        compare_figures.render('rdf', rows, compare.groups(rows))
 
 
 def test_an_unknown_chart_is_refused():

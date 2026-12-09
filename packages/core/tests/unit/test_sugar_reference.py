@@ -86,7 +86,7 @@ def test_a_virtual_sites_residue_comes_from_its_parents_and_not_the_published_co
 
     The site belongs to the ring that builds it. Reading the column put two sites in residue 1 and none in
     residue 2, which made the chemically correct trehalose candidate fail `conform` and kept a correct reference
-    model out of CG Bond Interactions.
+    model out of CG Bond interactions.
     """
     entry = reference.entry('TREH')
     assert entry['atoms'][7]['residue'] == 1, 'the published column this test pins; the parents say residue 2'

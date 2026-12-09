@@ -118,6 +118,10 @@ def panel_view(section, panel):
 #: map, so a card and the box that narrows to it cannot disagree. A method with no entry reads as its stored spelling.
 METHOD_LABELS = {'fast_forward': 'Fast_Forward', 'bartender': 'Bartender', 'gromacs': 'GROMACS'}
 
+#: The seeded-replica protocol a run can play: a single run, a seed checkpoint, or one replica of a seed. Closed, so
+#: the Runs panel's boxes and the route agree on the whole vocabulary.
+RUN_ROLES = ('single', 'seed', 'replica')
+
 
 def _requested(name):
     """The repeated values of one query parameter, blanks dropped and repeats collapsed, in the caller's order."""
@@ -214,11 +218,12 @@ def jobs_api():
     registry of run types rather than accepted as free text, so a typo is a 400 that names the vocabulary instead
     of an empty page that reads as "none of those exist".
 
-    **A type, a status and a method may each be named more than once** (`?run_type=aa_cg&run_type=pdc`). Values
-    within one name are an *or*, and the three names are an *and* -- the Runs panel's checkbox groups. The single
+    **A type, a status, a method and a role may each be named more than once** (`?run_type=aa_cg&run_type=pdc`).
+    Values within one name are an *or*, and the names are an *and* -- the Runs panel's checkbox groups. The single
     value form is what the other panels send, and it answers as it always did. `method` is the run's recorded
     fitting method, not validated against a list because it is not a closed vocabulary: a method no run records
-    simply matches nothing.
+    simply matches nothing. `role` is the seeded-replica protocol -- `single`, `seed` or `replica` -- and is a closed
+    vocabulary, so a typo is a 400 naming it rather than an empty page.
     """
     c = coordinator()
     # The list answers with the summary unless a caller asks for the whole record. Measured before this: 100 runs were
@@ -230,12 +235,16 @@ def jobs_api():
     for name in run_types:
         if name not in protocol.RUN_TYPES:
             abort(400, 'Unknown run type; one of: ' + ', '.join(protocol.RUN_TYPES))
+    roles = _requested('role')
+    for name in roles:
+        if name not in RUN_ROLES:
+            abort(400, 'Unknown run role; one of: ' + ', '.join(RUN_ROLES))
     # The narrowing clauses live in `Store.page`: the caller's groups pass through unchanged, so the filtered answer is
     # the unfiltered one narrowed. Each parameter is a sequence -- several values in one group are an *or* and the groups
     # are an *and*, one placeholder per value -- and a group with no values contributes no clause. The route is what
     # checks a run type against the registry.
     rows, total = c.database().page(page, limit, _requested('status'), request.args.get('search', '')[:160],
-                                    run_types, _requested('method'))
+                                    run_types, _requested('method'), roles)
     payload = {'jobs': [view_of(c, j, summary=summary) | {'revision': revision} for j, revision in rows],
                'total': total, 'page': page, 'limit': limit}
     etag = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()

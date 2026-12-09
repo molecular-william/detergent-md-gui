@@ -19,10 +19,14 @@ def main(argv=None) -> None:
     parser.add_argument('--features', default=os.environ.get('DASHBOARD_FEATURES', ''),
                         help='comma-separated feature names to load; default every installed feature')
     arguments = parser.parse_args(argv)
-    # Before the app module is imported: it builds one application at import time.
+    # Before the app module is imported: it builds one application at import time, and that is the one served.
+    # Building a second here put two coordinators in one process -- two completion hooks and two analysis queues
+    # over one database, each blind to the other's workers -- so a finished run was analysed twice: two attempts
+    # were minted with the same directory, the slower worker then lost the run's lock, its failure was written over
+    # the winner's record, and the kinds behind it were never queued.
     os.environ['DASHBOARD_FEATURES'] = arguments.features
-    from ..app import create_app
-    create_app().run(host=arguments.host, port=arguments.port, debug=False)
+    from ..app import app
+    app.run(host=arguments.host, port=arguments.port, debug=False)
 
 
 if __name__ == '__main__':

@@ -32,6 +32,14 @@ PYTHON="${PYTHON:-python}"
 REPO_ROOT="${PROJECT_ROOT:-$("$PYTHON" -c 'from dashboard import paths; print(paths.PROJECT_ROOT)')}"
 export PYTHONPATH="$REPO_ROOT${PYTHONPATH:+:$PYTHONPATH}"
 
+# One grompp warning per non-bonded pair row the run's topology overrides over the force field (the protein-water
+# scale); the production grompp's own budget grows by that many rows.
+maxwarn() {
+  "$PYTHON" -c 'import sys
+from detergent_pdc.execution.scripts import topology
+print(topology.grompp_maxwarn(sys.argv[1], int(sys.argv[2])))' system.top "$1"
+}
+
 # The NPT leg's system is the one this stage samples; it is copied in rather than read where it lies, because the
 # phase before this one is immutable.
 cp -f ../05_npt/system.gro ../05_npt/system.top .
@@ -41,7 +49,8 @@ cp -f ../../inputs/assessment.mdp .
 # The velocities the NPT leg equilibrated are in its checkpoint, and a leg the run asked none of leaves none: the
 # file is read when it is there rather than declared as an input no skip path could satisfy.
 if [ -f ../05_npt/system.cpt ]; then CHECKPOINT="-t ../05_npt/system.cpt"; else CHECKPOINT=""; fi
-gmx grompp -f assessment.mdp -p system.top -c system.gro $CHECKPOINT -o prod/run.tpr -maxwarn 1
+gmx grompp -f assessment.mdp -p system.top -c system.gro $CHECKPOINT -o prod/run.tpr \
+  -maxwarn "$(maxwarn 1)"
 ${MDRUN_LAUNCHER:-}gmx mdrun -deffnm prod/run ${MDRUN_FLAGS:--ntomp 8} -v
 
 # The trajectory is `prod/run.xtc`, mdrun's own output. Nothing converts it here: every reader takes the frames it

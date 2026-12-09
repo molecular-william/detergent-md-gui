@@ -1,5 +1,5 @@
 <section id="pdc" class="panel" role="tabpanel" aria-labelledby="tab-pdc"{% if panel != 'complexes' %} hidden{% endif %}>
-  <div class="section-heading"><div><h2>PDC analysis</h2><p>Read one completed protein-detergent run's structural data: the micelle's shape and size, the radial distributions and bead contacts measured by <code>pdc-structure</code>, and the run's own trajectory overview. Nothing is computed automatically, and nothing here is a conclusion about the model.</p></div></div>
+  <div class="section-heading"><div><h2>PDC analysis</h2><p>One completed protein-detergent run, read from the files it wrote: the micelle's shape and size, the radial distributions and bead contacts measured by <code>pdc-structure</code>, and the run's own trajectory overview.</p></div></div>
   <section class="card pdc-analysis" role="group" aria-labelledby="pdc-analysis-title">
     <div class="panel-head">
       <div>
@@ -27,7 +27,7 @@
     <p class="pdc-analysis-count" id="pdc-analysis-count" role="status"></p>
     <div class="pdc-analysis-top">
       <div id="pdc-analysis-stats" class="pdc-analysis-stats"></div>
-      <details class="analysis-options" open>
+      <details class="analysis-options">
         <summary>Options — thresholds (blank = default)</summary>
         <div class="opt-grid">
           <label for="pdc-opt-bin">RDF bin (nm)
@@ -43,7 +43,7 @@
             <input id="pdc-opt-water" type="number" min="0.2" max="1.5" step="0.05" placeholder="0.60">
           </label>
         </div>
-        <p class="hint">A blank field means the server default. The contact cutoff defaults to the run's own micelle contact distance, not a free-floating choice; the effective values are recorded in the report and shown with the data. Changing an option and pressing Compute starts a new attempt.</p>
+        <p class="hint">A blank field means the server default. The contact cutoff defaults to the run's own micelle contact distance, not a free-floating choice; the effective values are recorded in the report and shown with the data. The run queues its own structure when it stops; Recompute structure is enabled only when a field differs from the last attempt's thresholds, and starts a new attempt.</p>
       </details>
     </div>
     <p class="statusline" id="pdc-analysis-status" role="status"></p>

@@ -23,6 +23,8 @@ given, so its box is the placement's own and this module does not widen it.
 """
 import math
 
+from micelle import torus as micelle_torus
+
 #: How far a stated dimension may sit below the derived one and still count as equal, covering the rounding both
 #: sides apply (six places) without accepting a box that genuinely cuts the system.
 TOLERANCE_NM = 1e-6
@@ -32,6 +34,7 @@ TOLERANCE_NM = 1e-6
 #: gets the same cut-off room with less solvent. The values are `aabase.SHAPES`' spelling on purpose: one vocabulary
 #: for a cell in both workspaces.
 SHAPES = ('rectangular', 'cubic', 'dodecahedron', 'dodecahedron-hexagon', 'octahedron')
+
 DEFAULT_SHAPE = 'rectangular'
 
 
@@ -228,3 +231,18 @@ def centre_nm(box):
     if len(box) == 3 and all(hasattr(value, '__len__') for value in box):
         return [round(sum(float(vector[index]) for vector in box) / 2.0, 6) for index in range(3)]
     return [round(float(box[index]) / 2.0, 6) for index in range(3)]
+
+
+
+def torus_box(rm, rp, max_abs_axial_nm, water_thickness_nm, initial_x_nm=None, initial_y_nm=None,
+              initial_z_nm=None):
+    """The CHARMM-GUI paper's cell: one edge from `rm`, `rp`, the protein's reach and `tw`.
+
+    `micelle.torus.box` is the rule; this adds the stated-axis floor every pdc box has (a stated dimension is the
+    cell's when it can hold the system, and is widened with a note when it cannot). Unlike the belt's
+    `membrane_box`, `box_margin_nm` does not act here: the paper's margin *is* the water thickness.
+    """
+    length = micelle_torus.box(rm, rp, max_abs_axial_nm, water_thickness_nm)
+    return [cell_axis(initial_x_nm, length, 'x'),
+            cell_axis(initial_y_nm, length, 'y'),
+            cell_axis(initial_z_nm, length, 'z')]

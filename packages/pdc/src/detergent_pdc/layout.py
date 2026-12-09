@@ -56,11 +56,25 @@ def topology(root, name=None):
 
     The directory also holds the template's atomistic copy and the Martini libraries the stage copies in, so "the
     only `.itp` here" does not select on a real run; the build's own filename does.
+
+    A replica never runs the build stage: it copies the seed's detergent topology into its own `inputs/`, the file
+    its `system.top` includes, so with no `02_system/` copy that staged file answers. Without this, a replica's
+    structure was drawn with its detergent left unbonded -- measured on `DDM_2ydo_160_libconf_seed-r1-3`.
     """
     from dashboard.analysis.runs import layout
 
+    def staged(root, name):
+        # The recorded name first, then the build's own filename: a replica's staged copy keeps the build's name
+        # (`inputs/detergent_CG.itp`) even though its manifest records the molecule's (`FINAL_ITP: DDM.itp`).
+        for wanted in (name, DETERGENT_TOPOLOGY):
+            path = layout.staged_topology(root, wanted) if wanted else None
+            if path is not None:
+                return path
+        return None
+
     return layout.molecule_topology(root, STAGE_DIRECTORIES['system'], DETERGENT_TOPOLOGY,
-                                    'detergent topology', 'candidate detergent topology', name)
+                                    'detergent topology', 'candidate detergent topology', name,
+                                    when_empty=staged)
 
 
 def register():

@@ -2,6 +2,7 @@
 
     python -m detergent_pdc.conformations build --workspace <ws> --runs <id>[,<id>...] --size 2000 [--seed 0]
     python -m detergent_pdc.conformations show  <library.json|key> --workspace <ws>
+    python -m detergent_pdc.conformations radius <run-id> --workspace <ws>
 
 `build` prints the operator's record -- key, path, digest, size, pool, per-source counts, seconds and the producer
 versions -- because the counts belong to the build and not to `library.json`, whose bytes a rebuild must reproduce.
@@ -15,6 +16,7 @@ import json
 from pathlib import Path
 
 from .library import DEFAULT_SIZE, MAX_SIZE, available, build, load, normalise_spec, verify
+from .radius import measure
 
 
 def main(argv=None):
@@ -26,6 +28,9 @@ def main(argv=None):
     builder.add_argument('--runs', required=True, help='one or more run ids, comma separated')
     builder.add_argument('--size', type=int, default=DEFAULT_SIZE, help=f'the number of entries (1..{MAX_SIZE})')
     builder.add_argument('--seed', type=int, default=0, help='the selection seed, recorded in the library key')
+    radius = commands.add_parser('radius', help='measure the CHARMM-GUI torus radius (rm) from a micelle-only run')
+    radius.add_argument('run', help='the completed, protein-free pdc run id')
+    radius.add_argument('--workspace', required=True, help='the workspace directory the runs live under')
     shower = commands.add_parser('show', help="print a stored library's summary")
     shower.add_argument('target', help='a library.json path, or a stored key')
     shower.add_argument('--workspace', required=True, help='the workspace directory the store lives under')
@@ -36,6 +41,9 @@ def main(argv=None):
                                    'size': arguments.size, 'seed': arguments.seed})
             _library, record = build(arguments.workspace, spec)
             print(json.dumps(record, indent=2, sort_keys=True))
+            return 0
+        if arguments.command == 'radius':
+            print(json.dumps(measure(arguments.workspace, arguments.run), indent=2, sort_keys=True))
             return 0
         print(json.dumps(_summary(_shown(arguments.target, arguments.workspace)), indent=2, sort_keys=True))
         return 0

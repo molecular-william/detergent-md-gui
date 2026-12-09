@@ -24,6 +24,7 @@ from dashboard.analysis.runs.statistics import series_summary
 from dashboard.analysis.runs.trajectory_overview import read_energy
 from dashboard.execution import tools
 from detergent_pdc.analysis.runs import structure
+from detergent_pdc.execution.scripts import topology as topology_reader
 
 RECORD = 'pdc-interaction-energy.json'
 SAMPLE = 'sample.xtc'
@@ -50,12 +51,34 @@ TERMS = tuple(f'{kind}:{suffix}' for _first, _second, _label, suffix in PAIRS fo
 
 # ------------------------------------------------------------------------------------------------------------ sources
 
+#: The stage geometry the rerun reads: the prepared system, or the replica's copied start state. A replica stage
+#: has no `system.gro` -- it deliberately keeps `start.gro`, the seed's final state it copied -- and refusing it
+#: made every replica's interaction energy fail even though its topology and MDP were there.
+GEOMETRY_NAMES = ('system.gro', 'start.gro')
+
+
+def _stage_files(run_dir, stage):
+    """The rerun's `(topology, geometry, mdp)` from the leg's stage, then the assessment and preparation fallbacks.
+
+    One reader for the source hook and the producer: the two used to look for the same three files separately, and
+    only one of them knew a replica spells its geometry `start.gro`.
+    """
+    candidates = [Path(run_dir) / 'stages' / str(stage), Path(run_dir) / 'stages' / '06_assessment',
+                  Path(run_dir) / 'stages' / '02_system']
+    topology = next((base / 'system.top' for base in candidates if (base / 'system.top').is_file()), None)
+    geometry = next((base / name for base in candidates for name in GEOMETRY_NAMES
+                     if (base / name).is_file()), None)
+    mdp = next((base / 'mdout.mdp' for base in candidates if (base / 'mdout.mdp').is_file()), None)
+    return topology, geometry, mdp
+
+
 def sources(run_dir, payload=None):
-    """The structural sources plus the leg's topology and MDP, which the rerun needs.
+    """The structural sources plus the leg's topology, geometry and MDP, which the rerun needs.
 
     `structure.sources` stages the chosen leg's trajectory, structure, run input and assessment. The rerun also reads
-    the leg's `system.top`, `system.gro` and `mdout.mdp`; the topology's own `#include`s are read in place beside the
-    real file, so the staged paths are symlinks to the run's files and the producer resolves them before `grompp`.
+    the leg's `system.top`, `system.gro` (or a replica's `start.gro`) and `mdout.mdp`; the topology's own `#include`s
+    are read in place beside the real file, so the staged paths are symlinks to the run's files and the producer
+    resolves them before `grompp`.
     """
     run_dir = Path(run_dir)
     entries = structure.sources(run_dir, payload)
@@ -63,16 +86,9 @@ def sources(run_dir, payload=None):
     if trajectory is None:
         return entries
     stage = structure._stage_directory(trajectory)
-    candidates = [run_dir / 'stages' / str(stage), run_dir / 'stages' / '06_assessment',
-                  run_dir / 'stages' / '02_system']
-    build = next((base for base in candidates
-                  if (base / 'system.top').is_file() and (base / 'system.gro').is_file()), None)
-    if build is not None:
-        for name in ('system.top', 'system.gro'):
-            entries[str((build / name).relative_to(run_dir))] = build / name
-    mdp = next((base / 'mdout.mdp' for base in candidates if (base / 'mdout.mdp').is_file()), None)
-    if mdp is not None:
-        entries[str(mdp.relative_to(run_dir))] = mdp
+    for path in _stage_files(run_dir, stage):
+        if path is not None:
+            entries[str(path.relative_to(run_dir))] = path
     return entries
 
 
@@ -223,14 +239,15 @@ def run(work, payload=None):
 
     relative_trajectory = structure._work_name(work, trajectory)
     stage = structure._stage_directory(relative_trajectory)
-    candidates = [work / 'stages' / str(stage), work / 'stages' / '06_assessment', work / 'stages' / '02_system']
-    topology = next((base / 'system.top' for base in candidates if (base / 'system.top').is_file()), None)
-    geometry = next((base / 'system.gro' for base in candidates if (base / 'system.gro').is_file()), None)
-    mdp = next((base / 'mdout.mdp' for base in candidates if (base / 'mdout.mdp').is_file()), None)
+    topology, geometry, mdp = _stage_files(work, stage)
     if topology is None or geometry is None or mdp is None:
-        raise ValueError('the run stages no system.top/system.gro/mdout.mdp, so an energy rerun cannot be built')
+        raise ValueError('the run stages no system.top, system.gro (or start.gro) and mdout.mdp, so an energy '
+                         'rerun cannot be built')
     # The staged files are symlinks; resolving them lets the topology's own #include paths keep working in place.
     topology, geometry, mdp = topology.resolve(), geometry.resolve(), mdp.resolve()
+    # grompp prints one warning per non-bonded row the run's topology overrides over the force field (the
+    # protein-water scale), so the two this command already tolerates grow by that many rows.
+    maxwarn = topology_reader.grompp_maxwarn(topology, 2)
 
     run_input = structure._run_input(work, trajectory) or structure_file
     header = trajectory_header.read(structure_file, trajectory)
@@ -247,7 +264,7 @@ def run(work, payload=None):
                               '-on', INDEX]))
     commands.append(_command('build rerun input',
                              ['grompp', '-f', MDP, '-c', str(geometry), '-p', str(topology), '-n', INDEX,
-                              '-o', TPR, '-maxwarn', '2']))
+                              '-o', TPR, '-maxwarn', str(maxwarn)]))
     structure.write_sample(work, trajectory, structure_file, sample_indices, structure.RAW_SAMPLE)
     # The leg's raw trajectory writes a molecule across a box face as two pieces; the rerun would compute its bonds
     # from that. Making the sample whole costs a second here and removes the need for the leg's 2.8 GB whole.xtc.
@@ -262,7 +279,7 @@ def run(work, payload=None):
     _rename_index(work / INDEX)
     _mdp_with_groups(mdp, work / MDP)
     _gmx(gmx, ['grompp', '-f', MDP, '-c', str(geometry), '-p', str(topology), '-n', INDEX, '-o', TPR,
-               '-maxwarn', '2'], work)
+               '-maxwarn', str(maxwarn)], work)
     frames = len(sample_indices)
     chunk_size = max(1, math.ceil(frames / CHUNKS))
     chunks = [list(range(start, min(start + chunk_size, frames))) for start in range(0, frames, chunk_size)]

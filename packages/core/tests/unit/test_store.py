@@ -130,3 +130,35 @@ def test_artifacts_writes_under_the_write_lock_and_reads_deferred(tmp_path):
     stored, updated = store.artifacts(JOB, entries=[{'path': 'a.log'}])
     assert stored == [{'path': 'a.log'}] and updated > 0
     assert store.artifacts(JOB) == (stored, updated)
+
+
+def test_the_run_role_narrowing_finds_replicas_seeds_and_singles(tmp_path):
+    """A replica names its seed, the seed is the run that name points at, and a single run is neither.
+
+    The role is read from the records, not a separate table: an old seed that states no `protocol_role` is still a
+    seed because a replica names it, and a run that names no seed is a single rather than a fourth case.
+    """
+    store = Store(tmp_path / 'jobs.sqlite3')
+    seed = {'id': 'seed00000001', 'status': 'completed', 'created': '2026-01-01T00:00:00+00:00'}
+    replica_a = {'id': 'repl00000001', 'status': 'running', 'created': '2026-01-02T00:00:00+00:00',
+                 'seed_run_id': seed['id']}
+    replica_b = {'id': 'repl00000002', 'status': 'completed', 'created': '2026-01-03T00:00:00+00:00',
+                 'settings': {'seed_run_id': seed['id']}}
+    single = {'id': 'sing00000001', 'status': 'completed', 'created': '2026-01-04T00:00:00+00:00'}
+    # A seed whose family has no replica yet is still a seed: its own role says so, and there is no child to ask.
+    lonely_seed = {'id': 'seed00000002', 'status': 'completed', 'protocol_role': 'seed',
+                   'created': '2026-01-05T00:00:00+00:00'}
+    for job in (seed, replica_a, replica_b, single, lonely_seed):
+        store.insert(job)
+
+    def ids(roles):
+        rows, _count = store.page(1, 20, roles=roles)
+        return sorted(row['id'] for row, _revision in rows)
+
+    assert ids(['replica']) == ['repl00000001', 'repl00000002']
+    assert ids(['seed']) == ['seed00000001', 'seed00000002']
+    assert ids(['single']) == ['sing00000001']
+    assert ids(['seed', 'replica']) == ['repl00000001', 'repl00000002', 'seed00000001', 'seed00000002']
+    assert ids(['single', 'seed', 'replica']) == ['repl00000001', 'repl00000002', 'seed00000001',
+                                                   'seed00000002', 'sing00000001']
+    assert ids([]) == ['repl00000001', 'repl00000002', 'seed00000001', 'seed00000002', 'sing00000001']

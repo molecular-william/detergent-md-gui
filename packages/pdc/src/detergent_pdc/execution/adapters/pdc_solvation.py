@@ -14,7 +14,7 @@ SOLVENT_RESIDUES = (WATER_BEADS, 'ION', *ION_NAMES)
 
 
 def solvation_commands(topology, structure, tpr, *, salt_molar=0.15, water_group=WATER_BEADS,
-                       intermediate='solvated.gro'):
+                       intermediate='solvated.gro', maxwarn=1):
     """Add NaCl to the requested concentration after the water is in place.
 
     Returns the two commands in order: the `grompp` that makes the ions topology and `genion`. The concentration is
@@ -26,7 +26,8 @@ def solvation_commands(topology, structure, tpr, *, salt_molar=0.15, water_group
     if not topology or not structure:
         raise ValueError('solvation needs a topology and a structure')
     return [
-        ['gmx', 'grompp', '-f', 'ions.mdp', '-c', intermediate, '-p', topology, '-o', tpr, '-maxwarn', '1'],
+        ['gmx', 'grompp', '-f', 'ions.mdp', '-c', intermediate, '-p', topology, '-o', tpr,
+         '-maxwarn', str(maxwarn)],
         # The group is piped in by the stage: genion asks which solvent to replace, and an unanswered prompt is a
         # hung stage rather than a failed one.
         # No `-g`: the genion of this GROMACS (2026.3) has no such option and aborts before reading anything, which

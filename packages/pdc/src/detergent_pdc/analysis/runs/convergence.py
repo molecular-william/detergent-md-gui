@@ -18,7 +18,6 @@ these series, and a pass/fail field would be that judgement pretending to be a m
 """
 from __future__ import annotations
 
-import json
 import math
 from pathlib import Path
 
@@ -83,13 +82,6 @@ def validate_payload(payload):
 # Sources: the seed's family, resolved from the manifests
 
 
-def _read(path):
-    try:
-        return json.loads(Path(path).read_text())
-    except (OSError, ValueError):
-        return None
-
-
 def _field(manifest, key):
     """One family field: the manifest's top level first, then the run's `settings`.
 
@@ -109,7 +101,7 @@ def _text(value):
 
 def _seed_id(run_dir):
     """The seed's own row id: its manifest's `id`, else the directory name the run is stored under."""
-    manifest = _read(Path(run_dir) / 'manifest.json') or {}
+    manifest = files.read_json(Path(run_dir) / 'manifest.json') or {}
     return str(manifest.get('id') or Path(run_dir).name)
 
 
@@ -117,7 +109,7 @@ def _family(run_dir, seed_id):
     """The sibling manifests that name this seed as their `seed_run_id`, completed or not."""
     family = []
     for path in sorted(Path(run_dir).parent.glob('*/manifest.json')):
-        manifest = _read(path)
+        manifest = files.read_json(path)
         if not isinstance(manifest, dict):
             continue
         if _text(_field(manifest, 'seed_run_id')) != seed_id:
@@ -337,11 +329,11 @@ def _staged_replicas(work):
     for directory in sorted(root.iterdir()) if root.is_dir() else ():
         if not directory.is_dir():
             continue
-        manifest = _read(directory / 'manifest.json') or {}
+        manifest = files.read_json(directory / 'manifest.json') or {}
         records = sorted(directory.glob('*/structure.json'))
         if not records:
             raise ValueError(f'replica {directory.name} has no staged structure record; convergence cannot read it')
-        record = _read(records[-1])
+        record = files.read_json(records[-1])
         if not isinstance(record, dict):
             raise ValueError(f'replica {directory.name} structure record is not readable; convergence cannot read it')
         rows.append({'id': str(manifest.get('id') or directory.name), 'manifest': manifest, 'record': record,
@@ -529,7 +521,7 @@ def run(work, payload=None):
     replicas = _staged_replicas(work)
     if len(replicas) < 2:
         raise ValueError(f'{len(replicas)} replica(s) are staged; convergence needs at least 2 completed replicas')
-    seed_manifest = _read(work / 'manifest.json') or {}
+    seed_manifest = files.read_json(work / 'manifest.json') or {}
     seed_id = str(seed_manifest.get('id') or next((row['seed_run_id'] for row in replicas
                                                    if row['seed_run_id']), ''))
     replica_rows = [_replica_row(row) for row in replicas]

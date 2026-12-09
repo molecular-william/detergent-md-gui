@@ -52,6 +52,10 @@ _EXTENSION_NS = ('the CG extension duration (dashboard text, not GROMACS): the l
                  'after the out-of-micelle detergents are removed. A run with removal off has no extension stage')
 _SALT = ('the salt concentration the system is solvated at (dashboard text, not GROMACS): the build adds NA and CL '
          'ions to this molarity and neutralises the net charge; 0 is no added salt')
+_PROTEIN_WATER = ('a factor on the Lennard-Jones well depth (epsilon) of every protein-water bead pair (dashboard text, '
+                  'not GROMACS): the build writes the scaled pair rows over the installed Martini 3 set, and a factor '
+                  'of 1 leaves the force field untouched. Only protein-water pairs scale; protein-protein, '
+                  'protein-detergent and water-water terms keep the values the set states')
 _SEED = ('the seed the run draws from (dashboard text, not GROMACS): the placement is deterministic in it, and the '
          'NVT leg writes it as gen-seed, so the same number repeats a run')
 _BOX_MARGIN = ('the clearance between a box face and the system (dashboard text, not GROMACS), in nm: x and y are '
@@ -63,6 +67,11 @@ _RADIUS = ('the radius of the sphere the detergent head sites are placed on (das
            'radius gives a larger box. The count is independent, and the placement refuses an arrangement that cannot '
            'fit. 3 nm is the default and the run records the value it used. With a protein the shell is measured from '
            'the protein and this number is only a floor, so the field is shown only for an empty micelle.')
+_WATER = ('the water between the CHARMM-GUI torus complex and each cell face (dashboard text, not GROMACS), in nm. '
+          'The torus method computes one cubic edge from the measured micelle radius, the protein radius, the '
+          "protein's reach and this thickness, so it replaces the derived box rather than widening it. 1.5 nm is the "
+          'default, and the field is shown only for that initialisation style. The other two styles keep their own '
+          'derived boxes and never read it.')
 _PLACEMENT_MARGIN = ('the detergent cloud is placed inside a box this much smaller than the unit cell, in total, '
                      'in each dimension -- half of it comes off each wall in x, y and z. The cell itself is unchanged: '
                      'only the region the detergents are drawn in shrinks. 0 is the cell\'s own box; 2 nm is the '
@@ -173,9 +182,11 @@ HELP = {
     'rvdw': CORE_HELP['rvdw'],
     # The dashboard's own rules, and the choices the back-map and the scheduler carry.
     'salt_molar': _SALT,
+    'protein_water_scale': _PROTEIN_WATER,
     'pdc_seed': _SEED,
     'box_margin_nm': _BOX_MARGIN,
     'radius_nm': _RADIUS,
+    'water_thickness_nm': _WATER,
     'placement_margin_nm': _PLACEMENT_MARGIN,
     'box_shape': _BOX_SHAPE,
     'initial_x_nm': _INITIAL_XY.format(axis='x'),

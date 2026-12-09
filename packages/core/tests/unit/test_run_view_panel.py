@@ -46,7 +46,7 @@ def test_each_workspace_scopes_the_run_view_to_its_own_run_types():
     Protein-detergent simulations reads the complexes it queues, and nothing else: an AA-only run is not that
     workspace's to show.
     """
-    assert run_types_for('validation') == ('aa_only', 'cg', 'osmotic')
+    assert run_types_for('validation') == ('aa_only', 'cg', 'osmotic', 'transfer')
     assert run_types_for('protein-detergent') == ('pdc',)
     assert 'pdc' not in run_types_for('validation')
     assert not set(run_types_for('simulations')) & set(run_types_for('validation'))
@@ -66,7 +66,7 @@ def test_every_run_type_the_workspace_owns_is_offered():
     The retired types are not listed: a record that still names one is refused with the migration message, not
     scoped into a panel whose `/api/jobs` would reject the filter.
     """
-    assert set(run_types_for('validation')) == {'aa_only', 'cg', 'osmotic'}
+    assert set(run_types_for('validation')) == {'aa_only', 'cg', 'osmotic', 'transfer'}
     assert not {'aa_cg', 'sugar_cg', 'cg_composition'} & set(run_types_for('validation'))
 
 

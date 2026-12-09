@@ -264,3 +264,39 @@ def test_a_method_no_run_recorded_is_not_offered(dashboard):
         body = client.get('/api/run-filters').get_json()
 
     assert [row['name'] for row in body['methods']] == ['fast_forward']
+
+
+def test_the_role_filter_narrows_to_the_seeded_replica_protocol(dashboard):
+    """`role=replica|seed|single` reads the records' own seed links, not a separate table.
+
+    A replica names the seed it started from; the seed is the run that name points at; a run that names no seed and
+    is named by none is a single. Repeated values are an *or*, as every other group is.
+    """
+    owner = dashboard.coordinator
+    rows = {
+        'seed00000001': {'status': 'completed', 'protocol_role': 'seed', 'created': '2026-10-01T00:00:01+00:00'},
+        'repl00000001': {'status': 'running', 'seed_run_id': 'seed00000001', 'protocol_role': 'replica',
+                         'created': '2026-10-01T00:00:02+00:00'},
+        'repl00000002': {'status': 'completed', 'settings': {'seed_run_id': 'seed00000001'},
+                         'created': '2026-10-01T00:00:03+00:00'},
+        'sing00000001': {'status': 'completed', 'created': '2026-10-01T00:00:04+00:00'},
+    }
+    for run_id, extra in rows.items():
+        owner.database().insert({'id': run_id, 'label': run_id, 'detergent': 'DDM', 'method': 'gromacs',
+                                 'stage': 'complete', 'run_type': 'pdc', **extra})
+
+    def ids(query):
+        return [job['id'] for job in _get(dashboard, query).get_json()['jobs']]
+
+    assert ids('?limit=100&role=replica') == ['repl00000002', 'repl00000001']
+    assert ids('?limit=100&role=seed') == ['seed00000001']
+    assert ids('?limit=100&role=single') == ['sing00000001']
+    assert ids('?limit=100&role=seed&role=replica') == ['repl00000002', 'repl00000001', 'seed00000001']
+    assert ids('?limit=100') == ['sing00000001', 'repl00000002', 'repl00000001', 'seed00000001']
+
+
+def test_an_unknown_role_is_a_400_that_names_the_vocabulary(dashboard):
+    response = _get(dashboard, '?role=grandchild')
+
+    assert response.status_code == 400
+    assert 'single, seed, replica' in response.get_data(as_text=True)

@@ -1,9 +1,11 @@
 """The PDC analysis tab over a completed protein-detergent run.
 
 The tab replaces the old Complexes panel: one completed run at a time, its newest published `pdc-structure` record and
-the run's own `trajectory-overview`, with the two Compute buttons that queue those kinds. The routes are intercepted
-here because a published attempt is an immutable directory the worker writes; what the tab owes a reader is the
-render, the states and the requests it makes, and those are what these cases pin.
+the run's own `trajectory-overview` and `pdc-interaction-energy`. Those three are queued by the run itself when it
+stops; Recompute structure applies changed thresholds, and the two overview/energy buttons are the fallback for a
+missing attempt. The routes are intercepted here because a published attempt is an immutable directory the worker
+writes; what the tab owes a reader is the render, the states and the requests it makes, and those are what these cases
+pin.
 
 The contract the mocks hold is the real one: `GET /api/jobs/<id>/pdc-structure` answers the record plus
 `figures: [{name, path}]`, each figure fetched through `/api/jobs/<id>/artifacts/<path>?inline=1`, and the overview is
@@ -211,9 +213,9 @@ OVERVIEW = {
 }
 
 
-def task(kind, status, *, error=None, directory=None, created='2026-11-24T10:00:00+00:00'):
+def task(kind, status, *, error=None, directory=None, payload=None, created='2026-11-24T10:00:00+00:00'):
     return {'id': f'{kind}-{status}', 'kind': kind, 'status': status, 'error': error,
-            'directory': directory, 'created_at': created}
+            'directory': directory, 'payload': payload or {}, 'created_at': created}
 
 
 class Stub:
@@ -257,10 +259,10 @@ class Stub:
 
     def structure(self, route):
         if route.request.method == 'POST':
-            self.posts.append(('pdc-structure', route.request.post_data_json or {},
-                               'refresh=1' in route.request.url))
+            payload = route.request.post_data_json or {}
+            self.posts.append(('pdc-structure', payload))
             if self.after_post:
-                self.after_post('pdc-structure')
+                self.after_post('pdc-structure', payload)
             route.fulfill(status=202, json={'id': 'queued-1', 'kind': 'pdc-structure',
                                             'status': 'queued'})
             return
@@ -312,10 +314,10 @@ class Stub:
 
 def publish(stub, record, *, overview_data=None):
     """The callback a POST causes: one completed attempt, exactly what the worker leaves behind."""
-    def answered(kind):
+    def answered(kind, payload=None):
         if kind == 'pdc-structure':
             stub.record = record
-            stub.tasks = [task('pdc-structure', 'completed', directory=ATTEMPT)]
+            stub.tasks = [task('pdc-structure', 'completed', directory=ATTEMPT, payload=payload)]
         else:
             stub.tasks = [task('trajectory-overview', 'completed', directory=OVERVIEW_DIRECTORY)]
             if overview_data is not None:
@@ -544,7 +546,12 @@ def test_a_url_names_a_run_and_the_engine_hook_selects_one(dashboard, live_page)
     assert errors == [], errors
 
 
-def test_compute_structure_posts_the_thresholds_and_draws_the_published_record(dashboard, live_page):
+def test_recompute_structure_is_for_changed_thresholds_only(dashboard, live_page):
+    """The run queues its own structure; the button is the "these thresholds are different" door.
+
+    A published attempt whose payload equals the blank form leaves it disabled, and a changed field is what enables
+    it. The request carries the changed payload and no `refresh` flag: the changed payload is already a new identity.
+    """
     browser.seed_pdc_run(dashboard, JOB, created='2026-11-20T00:00:00+00:00')
     page, errors = live_page
     stub = Stub(page)
@@ -553,19 +560,22 @@ def test_compute_structure_posts_the_thresholds_and_draws_the_published_record(d
     expect(page.locator('#pdc-analysis-body')).to_contain_text('Nothing computed yet', timeout=30000)
 
     compute = page.locator('#pdc-analysis-compute')
+    # No attempt yet -- an automatic one that has not landed, or one that failed before it recorded -- is offered.
+    expect(compute).to_be_enabled()
     compute.click()
-    expect(compute).to_be_enabled(timeout=30000)
-    # The button asks for a fresh attempt (`refresh=1`): the queue otherwise answers the existing one when nothing
-    # about the request changed, which made a second press look dead.
-    assert stub.posts == [('pdc-structure', {}, True)], stub.posts
+    assert stub.posts == [('pdc-structure', {})], stub.posts
     expect(page.locator('#pdc-analysis-stats')).to_contain_text('Radius of gyration', timeout=30000)
     expect(compute).to_have_text('Recompute structure')
+    expect(compute).to_be_disabled()
+    assert compute.get_attribute('title') == 'Change an option to recompute the structure.'
 
     # A stated threshold travels alone; the blank fields stay absent, which is what "the default" means.
+    page.locator('.analysis-options > summary').click()
     page.locator('#pdc-opt-bin').fill('0.1')
+    expect(compute).to_be_enabled()
     compute.click()
-    expect(compute).to_be_enabled(timeout=30000)
-    assert stub.posts[1] == ('pdc-structure', {'rdf_bin_nm': 0.1}, True), stub.posts[1]
+    assert stub.posts[1] == ('pdc-structure', {'rdf_bin_nm': 0.1}), stub.posts[1]
+    expect(compute).to_be_disabled(timeout=30000)
     assert errors == [], errors
 
 
@@ -706,9 +716,8 @@ def test_the_table_info_tips_open_and_close(dashboard, live_page):
 
 
 def test_the_layout_separates_statistics_tables_and_figures(dashboard, live_page):
-    """Statistics left of a narrower Options; the micelle graphs full width; three tables in a row; RDF + protein
-    contacts in a row; the two protein-surface figures in a row; water contacts + trajectory overview in a row;
-    method and downloads together."""
+    """Statistics left of a narrower Options; the figures on one plate with a tab per view; three tables in a row;
+    water contacts + trajectory overview in a row; method and downloads together."""
     browser.seed_pdc_run(dashboard, JOB, created='2026-11-20T00:00:00+00:00')
     page, errors = live_page
     # A fallback leg so the record also carries a notice, which must span the body like the status line and caveat.
@@ -725,20 +734,28 @@ def test_the_layout_separates_statistics_tables_and_figures(dashboard, live_page
     protein = stats.locator('.pds-sub', has_text=re.compile(r'^Protein shape and energy'))
     expect(micelle).to_have_count(1)
     expect(protein).to_have_count(1)
+    page.locator('.analysis-options > summary').click()
     options = page.locator('.pdc-analysis-top > .analysis-options')
     # Both statistics blocks sit left of the options; the protein block is one row below the micelle block. The
     # options table itself is capped at 700 px -- narrower than the 794 px right-hand column at this window.
     assert_right_of(micelle, options)
     assert_right_of(protein, options)
     assert protein.bounding_box()['y'] >= micelle.bounding_box()['y'] + micelle.bounding_box()['height'] - 1
-    assert abs(options.bounding_box()['width'] - 700) <= 1, options.bounding_box()
+    width = options.bounding_box()['width']
+    assert 520 <= width <= 700, options.bounding_box()
 
-    figure_rows = body.locator('.pdc-analysis-row.pdc-figure-row')
-    expect(figure_rows).to_have_count(3)
-    micelle_row = figure_rows.nth(0)
-    assert grid_columns(micelle_row) == 2
-    expect(micelle_row.locator('figure.analysis-figure')).to_have_count(2)
-    assert abs(micelle_row.bounding_box()['width'] - body.bounding_box()['width']) <= 1
+    # One figure plate, four tabs; the first view is drawn and the other three wait behind their tabs.
+    tabs = body.locator('.pdc-figure-tab')
+    expect(tabs).to_have_count(4)
+    expect(tabs.nth(0)).to_have_attribute('aria-selected', 'true')
+    panels = body.locator('.pdc-figure-panel')
+    expect(panels).to_have_count(4)
+    expect(panels.nth(0)).to_be_visible()
+    for index in (1, 2, 3):
+        expect(panels.nth(index)).to_be_hidden()
+    shape_figures = panels.nth(0).locator('figure.analysis-figure')
+    expect(shape_figures).to_have_count(2)
+    assert shares_a_row(shape_figures.nth(0), shape_figures.nth(1))
 
     # The table row: one cell each for radial distribution, contacts and receptor interaction energy, with no figure
     # among them.
@@ -755,35 +772,25 @@ def test_the_layout_separates_statistics_tables_and_figures(dashboard, live_page
     assert max(box['y'] for box in table_boxes) - min(box['y'] for box in table_boxes) <= 1
     assert max(box['width'] for box in table_boxes) - min(box['width'] for box in table_boxes) <= 1
 
-    # The graph row: RDF and protein contacts, two equal columns and no table among them.
-    analysis_row = figure_rows.nth(1)
-    assert grid_columns(analysis_row) == 2
-    figures = analysis_row.locator('figure.analysis-figure')
-    expect(figures).to_have_count(2)
-    assert shares_a_row(figures.nth(0), figures.nth(1))
-    assert_right_of(figures.nth(0), figures.nth(1))
-    figure_boxes = [figures.nth(index).bounding_box() for index in range(2)]
-    assert max(box['width'] for box in figure_boxes) - min(box['width'] for box in figure_boxes) <= 1
-    expect(analysis_row.locator('table')).to_have_count(0)
-
-    # The protein-surface row: the two new figures, two equal columns under their own heading, and each fetched
-    # through the artifact route the record named.
-    expect(body.locator('h4.pds-heading', has_text='Protein surface')).to_have_count(1)
-    surface_row = figure_rows.nth(2)
-    assert grid_columns(surface_row) == 2
-    surface_figures = surface_row.locator('figure.analysis-figure')
+    # Each tab brings its own view, and only that view.
+    rdf_figure = panels.nth(1).locator('figure.analysis-figure')
+    tabs.nth(1).click()
+    expect(panels.nth(1)).to_be_visible()
+    expect(panels.nth(0)).to_be_hidden()
+    expect(rdf_figure).to_have_count(1)
+    tabs.nth(2).click()
+    expect(panels.nth(2).locator('figure.analysis-figure')).to_have_count(1)
+    tabs.nth(3).click()
+    surface_figures = panels.nth(3).locator('figure.analysis-figure')
     expect(surface_figures).to_have_count(2)
     assert shares_a_row(surface_figures.nth(0), surface_figures.nth(1))
-    assert_right_of(surface_figures.nth(0), surface_figures.nth(1))
-    surface_boxes = [surface_figures.nth(index).bounding_box() for index in range(2)]
-    assert max(box['width'] for box in surface_boxes) - min(box['width'] for box in surface_boxes) <= 1
     expect(surface_figures.nth(0).locator('figcaption')).to_contain_text('Protein SASA population')
     expect(surface_figures.nth(1).locator('figcaption')).to_contain_text('Two representative detergents')
     for index, name in enumerate(SURFACE_FIGURES):
         expect(surface_figures.nth(index).locator('img')).to_have_attribute(
             'src', re.compile(rf'/api/jobs/{JOB}/artifacts/{ATTEMPT}/output/abc123/{re.escape(name)}'
                               r'\?inline=1$'))
-    expect(surface_row.locator('table')).to_have_count(0)
+    assert errors == [], errors
 
     # The water-bead graph and the trajectory overview share one two-column row.
     overview_row = body.locator('.pdc-analysis-row.pdc-overview-row')
@@ -810,30 +817,35 @@ def test_the_layout_separates_statistics_tables_and_figures(dashboard, live_page
     assert errors == [], errors
 
 
-def test_each_figure_row_is_equal_and_each_figure_is_separate_from_the_tables(dashboard, live_page):
+def test_each_figure_view_is_equal_and_each_figure_is_separate_from_the_tables(dashboard, live_page):
     browser.seed_pdc_run(dashboard, JOB, created='2026-11-20T00:00:00+00:00')
     page, errors = live_page
     Stub(page, record=V2, tasks=[overview_task()], overview_data=OVERVIEW)
     page.goto(f'{live_page.base_url}{PANEL}?run={JOB}')
     body = page.locator('#pdc-analysis-body')
-    expect(body.locator('.pdc-analysis-row.pdc-figure-row')).to_have_count(3, timeout=30000)
+    expect(body.locator('.pdc-figure-tab')).to_have_count(4, timeout=30000)
+    panels = body.locator('.pdc-figure-panel')
 
-    micelle = body.locator('.pdc-analysis-row.pdc-figure-row').nth(0).locator('figure.analysis-figure')
-    expect(micelle).to_have_count(2)
-    assert shares_a_row(micelle.nth(0), micelle.nth(1))
-    expect(micelle.nth(0).locator('img')).to_have_attribute('loading', 'lazy')
-    expect(micelle.nth(0).locator('figcaption')).to_contain_text('Radius of gyration')
-    expect(micelle.nth(1).locator('figcaption')).to_contain_text('Largest cluster')
+    shape = panels.nth(0).locator('figure.analysis-figure')
+    expect(shape).to_have_count(2)
+    assert shares_a_row(shape.nth(0), shape.nth(1))
+    expect(shape.nth(0).locator('img')).to_have_attribute('loading', 'lazy')
+    expect(shape.nth(0).locator('figcaption')).to_contain_text('Radius of gyration')
+    expect(shape.nth(1).locator('figcaption')).to_contain_text('Largest cluster')
 
-    analysis = body.locator('.pdc-analysis-row.pdc-figure-row').nth(1).locator('figure.analysis-figure')
-    expect(analysis).to_have_count(2)
-    assert shares_a_row(analysis.nth(0), analysis.nth(1))
-    for index in range(2):
-        expect(analysis.nth(index).locator('img')).to_have_attribute('loading', 'lazy')
-    expect(analysis.nth(0).locator('figcaption')).to_contain_text('radial distribution')
-    expect(analysis.nth(1).locator('figcaption')).to_contain_text('Protein–head')
+    body.locator('.pdc-figure-tab').nth(1).click()
+    rdf = panels.nth(1).locator('figure.analysis-figure')
+    expect(rdf).to_have_count(1)
+    expect(rdf.locator('img')).to_have_attribute('loading', 'lazy')
+    expect(rdf.locator('figcaption')).to_contain_text('radial distribution')
 
-    surface = body.locator('.pdc-analysis-row.pdc-figure-row').nth(2).locator('figure.analysis-figure')
+    body.locator('.pdc-figure-tab').nth(2).click()
+    contacts = panels.nth(2).locator('figure.analysis-figure')
+    expect(contacts).to_have_count(1)
+    expect(contacts.locator('figcaption')).to_contain_text('Protein–head')
+
+    body.locator('.pdc-figure-tab').nth(3).click()
+    surface = panels.nth(3).locator('figure.analysis-figure')
     expect(surface).to_have_count(2)
     assert shares_a_row(surface.nth(0), surface.nth(1))
     for index in range(2):
@@ -850,10 +862,11 @@ def test_each_figure_row_is_equal_and_each_figure_is_separate_from_the_tables(da
     expect(overview_figures.nth(1).locator('img')).to_have_attribute('loading', 'lazy')
     expect(overview_row).to_contain_text('Trajectory overview')
 
-    # Tables and figures are different blocks: no table row carries a figure, and every figure is in a figure row.
+    # Tables and figures are different blocks: no table row carries a figure, and every figure is in a figure panel
+    # or the overview row.
     expect(body.locator('.pdc-analysis-row.columns-3:not(.pdc-figure-row) figure.analysis-figure')).to_have_count(0)
     assert body.locator('figure.analysis-figure').count() == body.locator(
-        '.pdc-analysis-row.pdc-figure-row figure.analysis-figure, '
+        '.pdc-figure-panel figure.analysis-figure, '
         '.pdc-analysis-row.pdc-overview-row figure.analysis-figure').count()
     assert errors == [], errors
 
@@ -869,9 +882,10 @@ def test_a_narrow_window_stacks_every_row(dashboard, live_page):
     top = page.locator('.pdc-analysis-top')
     assert grid_columns(top) == 1, top.evaluate('el => getComputedStyle(el).gridTemplateColumns')
     stats = page.locator('#pdc-analysis-stats')
+    page.locator('.analysis-options > summary').click()
     options = page.locator('.pdc-analysis-top > .analysis-options')
     assert options.bounding_box()['y'] >= stats.bounding_box()['y'] + stats.bounding_box()['height'] - 1
-    for row in page.locator('.pdc-analysis-row').all():
+    for row in page.locator('.pdc-analysis-row:visible').all():
         assert grid_columns(row) == 1, row.evaluate('el => getComputedStyle(el).gridTemplateColumns')
 
     # The existing 640 px behaviour is untouched: the four threshold fields become one per row.
@@ -944,8 +958,8 @@ def test_a_record_without_the_surface_figures_has_no_protein_surface_row(dashboa
     page.goto(f'{live_page.base_url}{PANEL}?run={JOB}')
     body = page.locator('#pdc-analysis-body')
     expect(page.locator('#pdc-analysis-stats')).to_contain_text('Radius of gyration', timeout=30000)
-    expect(body.locator('h4.pds-heading', has_text='Protein surface')).to_have_count(0)
-    expect(body.locator('.pdc-analysis-row.pdc-figure-row')).to_have_count(2)
+    expect(body.locator('.pdc-figure-tab', has_text='Protein surface')).to_have_count(0)
+    expect(body.locator('.pdc-figure-tab')).to_have_count(3)
     for name in SURFACE_FIGURES:
         assert page.locator(f'img[src*="{name}"]').count() == 0
     expect(body.locator('.downloads a', has_text='pdc-structure-sasa.png')).to_have_count(0)

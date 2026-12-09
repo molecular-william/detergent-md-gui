@@ -13,11 +13,15 @@ from dashboard.analysis.runs import layout, structures
 BUILD_STAGE = 'system'
 
 
-def _order(path):
-    # Chain order is the trajectory's leading-atom order, so `molecule_10` follows `molecule_9`; a name sort would
-    # put it before `molecule_2` and bond the wrong block.
-    suffix = path.stem.rsplit('_', 1)[-1]
-    return (0, int(suffix), path.name) if suffix.isdigit() else (1, 0, path.name)
+def molecule_order(path):
+    """The natural sort key for `molecule_*.itp`: `molecule_10` after `molecule_9`.
+
+    Chain order is the trajectory's leading-atom order, so a name sort -- which would put `molecule_10` before
+    `molecule_2` and bond the wrong block -- is not it. One comparator, used by every reader that has to put the
+    moleculetypes back into the order the build wrote them.
+    """
+    suffix = Path(path).stem.rsplit('_', 1)[-1]
+    return (0, int(suffix), Path(path).name) if suffix.isdigit() else (1, 0, Path(path).name)
 
 
 def protein_topology_paths(run_dir) -> list[Path]:
@@ -26,7 +30,7 @@ def protein_topology_paths(run_dir) -> list[Path]:
     directory = layout.stage_dir(root, BUILD_STAGE)
     if directory is None or not (directory / 'cg').is_dir():
         return []
-    return sorted((directory / 'cg').glob('molecule_*.itp'), key=_order)
+    return sorted((directory / 'cg').glob('molecule_*.itp'), key=molecule_order)
 
 
 def read_protein_topologies(run_dir) -> list[dict]:

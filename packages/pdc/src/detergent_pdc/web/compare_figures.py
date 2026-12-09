@@ -282,55 +282,39 @@ def _rdf_limit(row):
     return value if value is not None and value > 0 else None
 
 
-def _rdf_pairs(groups):
-    found = {}
-    for group in groups:
-        for row in group['members']:
-            for curve in row.get('rdf') or []:
-                if not isinstance(curve, dict) or curve.get('first') is None or curve.get('second') is None:
-                    continue
-                found.setdefault(f'{curve["first"]}|{curve["second"]}', (str(curve['first']), str(curve['second'])))
-    return found
+def _rdf_second_label(curve, second):
+    """The record's own name for the second member: `head (S2B)`, `tail (TAIL1)`, or the bare pair id."""
+    return str(curve.get('second_label') or second)
 
 
-def _rdf_pair(groups, requested):
-    pairs = _rdf_pairs(groups)
-    if requested:
-        return pairs.get(requested)
-    for key in ('protein|head', *pairs):
-        if key in pairs:
-            return pairs[key]
-    return None
+def _rdf(groups):
+    """One panel per ensemble, each drawing the receptor→head and receptor→tail curves together.
 
-
-def _rdf_label(groups, pair):
-    for group in groups:
-        for row in group['members']:
-            curve = _rdf_curve(row, *pair)
-            if curve:
-                return f'{curve.get("first_label") or pair[0]} → {curve.get("second_label") or pair[1]}'
-    return f'{pair[0]} → {pair[1]}'
-
-
-def _rdf(groups, requested):
-    pair = _rdf_pair(groups, requested)
-    if pair is None:
-        raise ValueError(f'no selected run publishes the {requested!r} radial distribution'
-                         if requested else 'no selected run publishes a radial distribution')
+    A panel is the ensemble's own mean ± sample SD across its members, so the two sides of the detergent are read
+    side by side at the same radius grid. The grid is the radius range every selected curve shares, clipped to the
+    selection's common r_max, so the panels can be compared directly. Curves whose records name a different second
+    member -- an older `head COM` record beside a newer `head (S2B)` one -- are separate lines with their own means,
+    because averaging two definitions would draw a measurement neither record made.
+    """
     series = []
+    every = []
     for group in groups:
-        curves = []
+        by_name = {}
         for row in group['members']:
-            curve = _rdf_curve(row, *pair)
-            if not curve:
-                continue
-            radii, values = _curve_arrays(curve)
-            if len(radii) >= 2:
-                curves.append((radii, values, _rdf_limit(row)))
-        series.append((group, curves))
-    every = [curve for _group, curves in series for curve in curves]
+            for first, second in (('protein', 'head'), ('protein', 'tail')):
+                curve = _rdf_curve(row, first, second)
+                if not curve:
+                    continue
+                radii, values = _curve_arrays(curve)
+                if len(radii) < 2:
+                    continue
+                name = _rdf_second_label(curve, second)
+                by_name.setdefault((first, second, name), []).append((radii, values, _rdf_limit(row)))
+                every.append((radii, values, _rdf_limit(row), name))
+        if by_name:
+            series.append((group, list(by_name.items())))
     if not every:
-        raise ValueError(f'no selected run publishes {_rdf_label(groups, pair)}')
+        raise ValueError('no selected run publishes a protein–head or protein–tail radial distribution')
     lower = max(float(curve[0][0]) for curve in every)
     upper = min(float(curve[0][-1]) for curve in every)
     limits = [curve[2] for curve in every if curve[2] is not None]
@@ -344,30 +328,28 @@ def _rdf(groups, requested):
         grid = list(np.linspace(lower, upper, 200))
     grid = np.asarray(grid)
 
-    figure = _figure(height=5.2)
-    axis = figure.subplots()
-    _axis(axis, title=f'Radial distribution · {_rdf_label(groups, pair)} · mean ± SD (clipped at {upper:g} nm)',
-          ylabel='g(r)', xlabel='r (nm)')
-    drawn = 0
-    for group, curves in series:
-        if not curves:
-            continue
-        sampled = [np.interp(grid, radii, values) for radii, values, _limit in curves]
-        mean = np.mean(np.vstack(sampled), axis=0)
+    columns = min(3, len(series))
+    rows = math.ceil(len(series) / columns)
+    figure = _figure(height=max(3.0, 2.6 * rows))
+    axes = figure.subplots(rows, columns, squeeze=False, sharex=True, sharey=True)
+    flat = [axis for row in axes for axis in row]
+    for axis, (group, entries) in zip(flat, series):
+        _axis(axis, title=_tick(group), ylabel='g(r)', xlabel='r (nm)')
         style = group['style']
-        axis.plot(grid, mean, color=style['color'], linestyle=style['linestyle'], linewidth=1.8,
-                  marker=style['marker'], markevery=max(1, len(grid) // 12), markersize=3,
-                  label=style['legend'])
-        if len(sampled) > 1:
-            sd = np.std(np.vstack(sampled), axis=0, ddof=1)
-            axis.fill_between(grid, mean - sd, mean + sd, color=style['color'], alpha=0.18, linewidth=0)
-        drawn += 1
-    if not drawn:
-        figure.clear()
-        return _empty(f'No selected ensemble publishes {_rdf_label(groups, pair)}.', height=4.0)
-    axis.set_xlim(left=0, right=upper)
-    axis.set_ylim(bottom=0)
-    axis.legend(fontsize=7.5, frameon=False, loc='upper right')
+        for (first, second, name), curves in entries:
+            sampled = [np.interp(grid, radii, values) for radii, values, _limit in curves]
+            mean = np.mean(np.vstack(sampled), axis=0)
+            dashed = second == 'tail'
+            axis.plot(grid, mean, color=style['color'], linestyle=(0, (4, 2)) if dashed else '-',
+                      linewidth=1.7, label=name)
+            if len(sampled) > 1:
+                sd = np.std(np.vstack(sampled), axis=0, ddof=1)
+                axis.fill_between(grid, mean - sd, mean + sd, color=style['color'], alpha=0.15, linewidth=0)
+        axis.set_xlim(left=0, right=upper)
+        axis.set_ylim(bottom=0)
+        axis.legend(fontsize=7, frameon=False, loc='upper right')
+    for axis in flat[len(series):]:
+        axis.axis('off')
     return figure
 
 
@@ -510,14 +492,19 @@ def _shape_chart(groups):
 
 
 def _distributions(groups):
+    """Every ensemble's mean radius of gyration and shape anisotropy as one point, on one pair of axes.
+
+    One plot rather than one panel each, so the ensembles sit in the same frame and their positions can be compared:
+    the point is the mean, the cross-hair the sample SD across the ensemble's runs, and the colour/legend the same
+    detergent book the other figures use.
+    """
     points = []
     for group in groups:
         rg = _group_value(group, lambda row: _shape(row, 'rg'))
         anisotropy = _group_value(group, lambda row: _shape(row, 'relative_shape_anisotropy'))
-        surface = _group_value(group, _sasa_total)
-        if rg['mean'] is None and anisotropy['mean'] is None:
+        if rg['mean'] is None or anisotropy['mean'] is None:
             continue
-        points.append((group, rg, anisotropy, surface))
+        points.append((group, rg, anisotropy))
     if not points:
         return _empty('No selected ensemble records both a radius of gyration and a relative shape anisotropy.')
 
@@ -532,31 +519,22 @@ def _distributions(groups):
         pad = span * 0.15 if span else max(abs(low) * 0.1, 0.02)
         return low - pad, high + pad
 
-    x_low, x_high = extent([(rg['mean'], rg['sd']) for _g, rg, _a, _s in points])
-    y_low, y_high = extent([(a['mean'], a['sd']) for _g, _r, a, _s in points])
-    columns = min(2, len(points))
-    rows = math.ceil(len(points) / columns)
-    figure = _figure(height=max(2.6, 2.2 * rows), width=9.0)
-    axes = figure.subplots(rows, columns, squeeze=False)
-    flat = [axis for row in axes for axis in row]
-    for axis, (group, rg, anisotropy, surface) in zip(flat, points):
-        _axis(axis, title=group['style']['legend'], xlabel='Rg (nm)', ylabel='κ² (dimensionless)')
-        axis.set_xlim(x_low, x_high)
-        axis.set_ylim(y_low, y_high)
-        if rg['mean'] is None or anisotropy['mean'] is None:
-            axis.text(0.5, 0.5, 'Rg or anisotropy not recorded', transform=axis.transAxes, ha='center',
-                      va='center', fontsize=8, color=MUTED)
-            continue
+    x_low, x_high = extent([(rg['mean'], rg['sd']) for _g, rg, _a in points])
+    y_low, y_high = extent([(a['mean'], a['sd']) for _g, _r, a in points])
+    figure = _figure(height=4.8)
+    axis = figure.subplots()
+    _axis(axis, title='Radius of gyration against relative shape anisotropy · mean ± SD',
+          xlabel='Rg (nm)', ylabel='κ² (dimensionless)')
+    axis.set_xlim(x_low, x_high)
+    axis.set_ylim(y_low, y_high)
+    for group, rg, anisotropy in points:
+        style = group['style']
         axis.errorbar(rg['mean'], anisotropy['mean'],
-                      xerr=rg['sd'] if rg['sd'] else None, yerr=anisotropy['sd'] if anisotropy['sd'] else None,
-                      fmt='o', color=group['style']['color'], ecolor=group['style']['color'], elinewidth=1.2,
-                      capsize=3, markersize=6)
-        text = (f'SASA {surface["mean"]:.1f} ± {surface["sd"]:.1f} nm²' if surface['mean'] is not None
-                and surface['sd'] is not None else
-                f'SASA {surface["mean"]:.1f} nm²' if surface['mean'] is not None else 'SASA not recorded')
-        axis.text(0.02, 0.02, text, transform=axis.transAxes, ha='left', va='bottom', fontsize=7.5, color=MUTED)
-    for axis in flat[len(points):]:
-        axis.axis('off')
+                      xerr=rg['sd'] if rg['sd'] else None,
+                      yerr=anisotropy['sd'] if anisotropy['sd'] else None,
+                      fmt=style['marker'], color=style['color'], ecolor=style['color'], elinewidth=1.2,
+                      capsize=3, markersize=7, label=style['legend'])
+    axis.legend(fontsize=7.5, frameon=False, loc='best')
     return figure
 
 
@@ -577,19 +555,19 @@ def _measured(measured):
     return result
 
 
-def render(chart, rows, groups, *, rdf_pair=None, measured=None):
+def render(chart, rows, groups, *, measured=None):
     """One PNG of `chart` for the ensemble grouping of `rows`, as bytes.
 
-    `rows` is the compare route's row contract, `groups` its ensemble grouping. `rdf_pair` is `first|second` (the
-    protein→head pair when omitted); `measured` is `{group key: number}` and matters only to the energy scatter.
-    A chart that no selected record can draw raises `ValueError` with the sentence the route returns as a 400.
+    `rows` is the compare route's row contract, `groups` its ensemble grouping. `measured` is `{group key: number}`
+    and matters only to the energy scatter. A chart that no selected record can draw raises `ValueError` with the
+    sentence the route returns as a 400.
     """
     if chart not in CHART_KINDS:
         raise ValueError(f'chart must be one of {", ".join(CHART_KINDS)}, not {chart!r}')
     prepared = _prepared(rows, groups)
     values = _measured(measured)
     if chart == 'rdf':
-        figure = _rdf(prepared, rdf_pair)
+        figure = _rdf(prepared)
     elif not prepared:
         figure = _empty('No selected run is in the comparison, so there is nothing to draw.')
     elif chart == 'contacts':

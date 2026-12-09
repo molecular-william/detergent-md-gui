@@ -31,14 +31,15 @@ def test_the_endpoint_asks_the_same_registry_the_module_does(dashboard):
         [record['id'] for record in detergent_registry.select(records, dashboard.coordinator.ROOT)]
 
 
-def test_each_workspace_renders_its_own_panel_heading(dashboard):
-    """The registry's per-workspace label is what the page shows, in both workspaces."""
+def test_each_workspace_renders_its_own_new_run_form(dashboard):
+    """Both pages say New run; the lede and the form below it say which pipeline this workspace queues."""
     with dashboard.client as c:
         validation = c.get('/detergent-validation/new-run').get_data(as_text=True)
         simulations = c.get('/protein-detergent/new-run').get_data(as_text=True)
-    assert '<h2>Single Molecule Simulations</h2>' in validation
-    assert '<h2>Protein-Detergent Simulations</h2>' in simulations
-    assert 'Protein-Detergent Simulations' not in validation.split('<form id="run-form"')[0]
+    assert '<h2>New run</h2>' in validation
+    assert '<h2>New run</h2>' in simulations
+    assert 'One detergent in water.' in validation
+    assert 'Self-assemble a detergent belt' in simulations
 
 
 def test_a_panels_heading_does_not_follow_whichever_panel_is_open(dashboard):
@@ -51,8 +52,8 @@ def test_a_panels_heading_does_not_follow_whichever_panel_is_open(dashboard):
     with dashboard.client as c:
         runs = c.get('/detergent-validation/runs').get_data(as_text=True)
         complexes = c.get('/protein-detergent/complexes').get_data(as_text=True)
-    assert '<h2>Single Molecule Simulations</h2>' in runs
-    assert '<h2>Protein-Detergent Simulations</h2>' in complexes
+    assert '<h2>New run</h2>' in runs
+    assert '<h2>New run</h2>' in complexes
 
 
 def test_the_readiness_route_answers_for_the_panel_the_pdc_payload_names(dashboard):

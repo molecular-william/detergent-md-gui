@@ -9,6 +9,8 @@ in the model's 0.264/0.230/0.191 nm proportion and beads drawn all at one size.
 The fixtures are formatted rather than hand-typed: a .gro is fixed-width, and a hand-typed line that looks right
 shifts every float by a character.
 """
+from pathlib import Path
+
 import pytest
 from dashboard.analysis.runs import structures as pdc_view
 from detergent_pdc import topologies as pdc_topologies
@@ -419,3 +421,11 @@ def test_the_runs_generic_ion_residue_is_omitted_with_water(tmp_path):
     atoms = pdc_view.read_gro(_gro(tmp_path, ATOMS + (('ION', 'NA', (8.0, 1.0, 1.0)),)))
     pdb = pdc_view.system_pdb(atoms)
     assert 'ION' not in [line[17:20].strip() for line in pdb.splitlines() if line.startswith('HETATM')]
+
+
+def test_the_moleculetype_order_is_natural_not_lexicographic():
+    """`molecule_10` follows `molecule_9`: the order is the trajectory's leading-atom order, not a name sort."""
+    names = ['molecule_10.itp', 'molecule_2.itp', 'molecule_scaffold.itp', 'molecule_1.itp']
+
+    assert sorted(names, key=lambda name: pdc_topologies.molecule_order(Path(name))) == [
+        'molecule_1.itp', 'molecule_2.itp', 'molecule_10.itp', 'molecule_scaffold.itp']

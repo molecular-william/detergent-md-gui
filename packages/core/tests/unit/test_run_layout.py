@@ -153,6 +153,31 @@ def test_a_detergent_topology_is_found_in_a_staged_directory_holding_only_it(tmp
         'without a run type, the layout the run wrote answers'
 
 
+def test_a_replica_reads_the_detergent_topology_it_staged_in_inputs(tmp_path):
+    """A replica never runs the build stage: it copies the seed's topology to `inputs/`, the file its `system.top`
+    includes, and records the molecule's name (`FINAL_ITP: DDM.itp`) rather than the copy's (`detergent_CG.itp`)."""
+    write(tmp_path, 'inputs/detergent_CG.itp', 'stages/06_replica/prod/run.gro')
+    (tmp_path / 'manifest.json').write_text(json.dumps({'stages': [{'environment': {'FINAL_ITP': 'DDM.itp'}}]}))
+
+    assert pdc_layout.topology(tmp_path, 'DDM.itp') == tmp_path / 'inputs' / 'detergent_CG.itp'
+    assert layout.recorded_topology(tmp_path, 'pdc') == tmp_path / 'inputs' / 'detergent_CG.itp'
+
+
+def test_a_build_topology_still_answers_before_a_staged_copy_of_it(tmp_path):
+    """The staged file is the fallback for a build stage that did not run, not a competitor with one that did."""
+    write(tmp_path, 'stages/02_system/detergent_CG.itp', 'inputs/detergent_CG.itp')
+
+    assert pdc_layout.topology(tmp_path, 'DDM.itp') == tmp_path / 'stages' / '02_system' / 'detergent_CG.itp'
+
+
+def test_a_staged_copy_does_not_excuse_a_recorded_name_the_build_directory_misses(tmp_path):
+    """A build directory holding other candidates is an ambiguity or a wrong record, never a reason to read `inputs/`."""
+    write(tmp_path, 'stages/1_system/DDM_initial.itp', 'inputs/detergent_CG.itp')
+
+    with pytest.raises(ValueError, match='has no DDM.itp'):
+        pdc_layout.topology(tmp_path, 'DDM.itp')
+
+
 def test_two_detergent_candidate_topologies_are_refused_rather_than_ranked(tmp_path):
     """No build-name file and more than one other: refused, naming what it found, for `cg_topology`'s reason."""
     write(tmp_path, 'stages/1_system/DDM.itp', 'stages/1_system/DDM_v2.itp')

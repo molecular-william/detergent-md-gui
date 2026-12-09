@@ -39,6 +39,7 @@ from .library import (
                       store_root,
                       verify,
 )
+from .radius import measure as measure_radius
 from .select import stratified
 from .sources import sources
 
@@ -46,5 +47,6 @@ __all__ = [
     'FORMAT', 'METHOD', 'DESCRIPTORS', 'DEFAULT_SIZE', 'MAX_SIZE',
     'Conformations', 'Library',
     'normalise_spec', 'sources', 'key_for', 'key_of_document', 'resolve', 'build', 'available', 'load', 'verify',
+    'measure_radius',
     'store', 'store_dir', 'store_root', 'canonical_bytes', 'candidates', 'producer', 'stratified',
 ]

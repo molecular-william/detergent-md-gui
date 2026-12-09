@@ -160,10 +160,24 @@ def stat_snapshot(root):
 
 
 def sha256(path):
+    """The hex digest of a file's bytes."""
     digest = hashlib.sha256()
-    with Path(path).open('rb') as fp:
-        for block in iter(lambda: fp.read(1024*1024), b''): digest.update(block)
+    with Path(path).open('rb') as stream:
+        for block in iter(lambda: stream.read(1 << 20), b''):
+            digest.update(block)
     return digest.hexdigest()
+
+
+def read_json(path):
+    """A JSON file's value, or `None` when it is absent or unreadable.
+
+    A missing or malformed record is a state a reader has to answer with "not recorded", so this reader returns
+    `None` rather than raising; a caller that needs to tell absence from damage reads the file itself.
+    """
+    try:
+        return json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return None
 
 
 def hashes(root):

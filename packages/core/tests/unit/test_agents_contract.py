@@ -1,7 +1,7 @@
 """What AGENTS.md may contain, enforced rather than trusted.
 
 The file had grown to 181 lines by restating what `PROJECT_GUIDE.md` and `HANDOFF.md` already carry, and the
-restatement had gone stale in a way nobody noticed: two bullets said the CG Bond Interactions panel deletes the
+restatement had gone stale in a way nobody noticed: two bullets said the CG Bond interactions panel deletes the
 mapping, one said in bold that it deletes the parameterization. A budget alone would not have caught that, but a
 budget plus "invariants name code or a pointer" catches both -- prose that belongs in a guide has nowhere to point.
 """

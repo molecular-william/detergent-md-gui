@@ -47,6 +47,31 @@ JOBS = [
      'molecule_id': 'DDM', 'created': '2026-11-24T00:00:00+00:00'},
 ]
 
+#: A seed checkpoint, two replicas of it and an ordinary single run: the rail folds the two replicas into one entry
+#: while the seed and the single stay their own. Four runs, three entries.
+SEEDED_JOBS = [
+    {'id': 'seed-a', 'run_type': 'pdc', 'status': 'completed', 'label': 'DDM_2ydo_192_seedA',
+     'molecule_id': 'DDM', 'detergent': 'DDM', 'protocol_role': 'seed',
+     'protein': 'workspace/dashboard/proteins/2ydo.pdb', 'created': '2026-12-02T00:00:00+00:00',
+     'analyses': [{'kind': 'pdc-structure', 'status': 'completed',
+                           'directory': 'analyses/pdc-structure/0007-20261201'}]},
+    {'id': 'rep-a2', 'run_type': 'pdc', 'status': 'completed', 'label': 'DDM_2ydo_192_seedA r2',
+     'molecule_id': 'DDM', 'detergent': 'DDM', 'protocol_role': 'replica', 'seed_run_id': 'seed-a',
+     'protein': 'workspace/dashboard/proteins/2ydo.pdb', 'created': '2026-12-01T00:00:00+00:00',
+     'analyses': [{'kind': 'pdc-structure', 'status': 'completed',
+                           'directory': 'analyses/pdc-structure/0007-20261201'}]},
+    {'id': 'rep-a1', 'run_type': 'pdc', 'status': 'completed', 'label': 'DDM_2ydo_192_seedA r1',
+     'molecule_id': 'DDM', 'detergent': 'DDM', 'protocol_role': 'replica', 'seed_run_id': 'seed-a',
+     'protein': 'workspace/dashboard/proteins/2ydo.pdb', 'created': '2026-11-30T00:00:00+00:00',
+     'analyses': [{'kind': 'pdc-structure', 'status': 'completed',
+                           'directory': 'analyses/pdc-structure/0007-20261201'}]},
+    {'id': 'single-1', 'run_type': 'pdc', 'status': 'completed', 'label': 'OG_2ydo_123_libconf_500ns-1',
+     'molecule_id': 'OG', 'detergent': 'OG',
+     'protein': 'workspace/dashboard/proteins/2ydo.pdb', 'created': '2026-11-29T00:00:00+00:00',
+     'analyses': [{'kind': 'pdc-structure', 'status': 'completed',
+                           'directory': 'analyses/pdc-structure/0007-20261201'}]},
+]
+
 PALETTES = {
     'detergent': {'DDM': '#2455b0', 'DM': '#c98a1f', 'OG': '#2f7d5b', 'NG': '#7a4fa0', 'other': '#8a94a6'},
     'tab10': ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd', '#8c564b', '#e377c2', '#7f7f7f', '#bcbd22',
@@ -79,7 +104,7 @@ def row(run_id, *, jobs=None, contact=0.6, reasons=None, attempt='0007-20261130'
             {'first': 'protein', 'second': 'head', 'first_label': 'receptor COM', 'second_label': 'head COM',
              'r_nm': [0.05, 0.10, 0.15], 'g': [0.0, 0.4, 1.2]},
             {'first': 'protein', 'second': 'tail', 'first_label': 'receptor COM', 'second_label': 'tail (TAIL1)',
-             'r_nm': [0.05, 0.10, 0.15], 'g': [0.0, 0.3, 0.9]},
+             'r_nm': [0.05, 0.10, 0.15], 'g': [0.0, 1.0, 0.2]},
         ],
         'energy': None if not energy else {'attempt': '0003-20261126', 'pairs': [
             {'label': 'Receptor – water', 'first': 'protein', 'second': 'water',
@@ -116,17 +141,40 @@ def groups_for(rows):
 
 def answer(ids, jobs=None):
     rows = []
+    catalogue = list(jobs if jobs is not None else JOBS)
     for index, run_id in enumerate(ids):
+        job = next(entry for entry in catalogue if entry['id'] == run_id)
+        seed = job.get('seed_run_id')
         if run_id == FLAGGED:
-            rows.append(row(run_id, jobs=jobs, contact=0.7, micelle=True, energy=False,
+            rows.append(row(run_id, jobs=jobs, contact=0.7, micelle=True, energy=False, seed=seed,
                             reasons=['contact cutoff 0.7 nm differs from 0.6 nm']))
         else:
-            rows.append(row(run_id, jobs=jobs, energy=index != 2, rmax=6.3186 if index == 0 else 6.3927,
+            rows.append(row(run_id, jobs=jobs, energy=index != 2, seed=seed,
+                            rmax=6.3186 if index == 0 else 6.3927,
                             energy_total=-1930.0 - 40.0 * index))
-    return {'runs': rows, 'groups': groups_for(rows), 'palettes': PALETTES, 'limits': {'runs': 12}}
+    return {'runs': rows, 'groups': groups_for(rows), 'palettes': PALETTES,
+            'limits': {'runs': 60, 'ensembles': 12}}
 
 
-def open_compare(live_page, *, jobs=None, pinned=None, record=None, figure_error=None):
+#: The page's run bound (`compare.MAX_SELECTION_RUNS`): one tick is judged against it and the ensemble bound.
+MAX_COMPARE_RUNS = 60
+
+
+def rail_count(jobs):
+    """How many rail rows a job list makes: replicas fold into their seed's family, everything else is its own."""
+    catalogue = [job for job in (JOBS if jobs is None else jobs)
+                 if job.get('run_type') == 'pdc' and job.get('status') == 'completed']
+    seeds = {(job.get('seed_run_id') or (job.get('settings') or {}).get('seed_run_id'))
+             for job in catalogue} - {None}
+    return sum(1 for job in catalogue
+               if not (job.get('seed_run_id') or (job.get('settings') or {}).get('seed_run_id'))) + len(seeds)
+
+
+def open_compare(live_page, *, jobs=None, pinned=None, record=None, figure_error=None, select=4):
+    """Open the tab, then tick `select` rail rows: the first paint selects nothing, so each test picks its runs.
+
+    `select=0` leaves the page as it opens, which is the state the default-empty test reads.
+    """
     page, errors = live_page
     state = {'requested': [], 'figures': [], 'pinned': list(pinned or []), 'pinned_body': None,
              'pinned_record': record}
@@ -166,8 +214,16 @@ def open_compare(live_page, *, jobs=None, pinned=None, record=None, figure_error
     page.route(re.compile(r'/api/jobs/[^/]+/artifacts/.*/pdc-comparison\.json(?:\?.*)?$'),
                lambda route: route.fulfill(json=state['pinned_record'] or {}))
     browser.open_panel(page, live_page.base_url, PANEL,
-                       ready=lambda opened: expect(opened.locator('#pdc-compare-conditions tr')).to_have_count(
-                           min(4, len(jobs if jobs is not None else JOBS)), timeout=20000))
+                       ready=lambda opened: expect(opened.locator('#pdc-compare-runs li')).to_have_count(
+                           rail_count(jobs), timeout=20000))
+    if select:
+        boxes = page.locator('#pdc-compare-runs input[type=checkbox]')
+        total = 0
+        for index in range(min(select, boxes.count())):
+            total += len((boxes.nth(index).get_attribute('data-runs') or '').split(','))
+            boxes.nth(index).check()
+        expect(page.locator('#pdc-compare-conditions tr')).to_have_count(
+            min(total, MAX_COMPARE_RUNS), timeout=20000)
     return page, errors, state
 
 
@@ -203,7 +259,7 @@ def test_the_rail_offers_only_completed_protein_detergent_runs(dashboard, live_p
     assert errors == [], errors
 
 
-def test_the_default_selection_draws_one_server_figure_and_one_summary_row_per_ensemble(dashboard, live_page):
+def test_a_selection_draws_one_server_figure_and_one_summary_row_per_ensemble(dashboard, live_page):
     page, errors, state = open_compare(live_page)
 
     expect(page.locator('#pdc-compare-conditions tr')).to_have_count(4)
@@ -257,44 +313,36 @@ def test_each_detergent_keeps_the_palette_books_colour(dashboard, live_page):
     assert errors == [], errors
 
 
-def test_the_default_selection_prefers_runs_that_already_hold_a_published_analysis(dashboard, live_page):
-    """The first paint shows a comparison, not three "no published analysis" rows: the newest two runs have no
-    completed pdc-structure, so the older four that do are selected instead."""
-    jobs = [
-        {**JOBS[0], 'id': 'run-new-1', 'label': 'newest run, no analysis', 'created': '2026-12-02T00:00:00+00:00',
-         'analyses': []},
-        {**JOBS[0], 'id': 'run-new-2', 'label': 'second newest, no analysis',
-         'created': '2026-12-01T00:00:00+00:00', 'analyses': [{'kind': 'pdc-structure', 'status': 'failed'}]},
-        {**JOBS[1], 'id': 'run-old-1', 'label': 'analysed one', 'created': '2026-11-30T00:00:00+00:00',
-         'analyses': [{'kind': 'pdc-structure', 'status': 'completed'}]},
-        {**JOBS[2], 'id': 'run-old-2', 'label': 'analysed two', 'created': '2026-11-29T00:00:00+00:00',
-         'analyses': [{'kind': 'pdc-structure', 'status': 'completed'}]},
-        {**JOBS[3], 'id': 'run-old-3', 'label': 'analysed three', 'created': '2026-11-28T00:00:00+00:00',
-         'analyses': [{'kind': 'pdc-structure', 'status': 'completed'}]},
-        {**JOBS[4], 'id': 'run-old-4', 'label': 'analysed four', 'created': '2026-11-27T00:00:00+00:00',
-         'analyses': [{'kind': 'pdc-structure', 'status': 'completed'}]},
-    ]
-    page, errors, state = open_compare(live_page, jobs=jobs)
+def test_the_first_paint_selects_nothing(dashboard, live_page):
+    """The reader picks the runs: the tab opens empty rather than starting a comparison nobody asked for."""
+    page, errors, state = open_compare(live_page, select=0)
 
-    assert sorted(state['requested'][-1]) == ['run-old-1', 'run-old-2', 'run-old-3', 'run-old-4'], state['requested']
+    expect(page.locator('#pdc-compare-runs input[type=checkbox]:checked')).to_have_count(0)
+    expect(page.locator('#pdc-compare-conditions')).to_contain_text('No run selected')
+    expect(page.locator('#pdc-compare-note')).to_contain_text('Select at least one completed run')
+    assert state['requested'] == [], 'the page asked the compare route before a run was selected'
+    assert state['figures'] == [], 'the page asked the figure route before a run was selected'
     assert errors == [], errors
 
 
-def test_the_radial_distribution_tab_requests_the_pair_and_shows_the_raw_density(dashboard, live_page):
-    """The RDF pair re-requests the server figure; the page's density table keeps four decimals and says n."""
+def test_the_radial_distribution_tab_draws_both_curves_and_shows_the_peak_gap(dashboard, live_page):
+    """The RDF figure is one request for the whole chart; the page's table states the tail-minus-head peak distance."""
     page, errors, state = open_compare(live_page)
     wait_for_figure(page)
 
     with page.expect_response(figure_response) as info:
         page.click('.pdc-compare-kind[data-chart="rdf"]')
     body = info.value.request.post_data_json
-    assert body['chart'] == 'rdf' and body['rdf_pair'] == 'protein|head', body
-    expect(page.locator('#pdc-compare-rdf-pair option')).to_have_count(2)
+    assert body['chart'] == 'rdf' and 'rdf_pair' not in body, body
     expect(page.locator('.pdc-compare-density-table tbody tr')).to_have_count(4)
-    density = page.locator('.pdc-compare-density-table').inner_text()
-    assert re.search(r'-?\d+\.\d{4}', density), density
     note = page.locator('#pdc-compare-note').inner_text()
-    assert 'g·nm' in note and "integral's upper limit" in note, note
+    assert 'receptor→head' in note and 'receptor→tail' in note, note
+    peaks = page.locator('.pdc-compare-density-table').inner_text()
+    # The tail peaks at 0.10 nm and the head at 0.15 nm: 0.10 - 0.15 = -0.05 nm.
+    assert re.search(r'-?\d+\.\d{2}', peaks), peaks
+    assert '-0.05' in peaks, peaks
+    note = page.locator('#pdc-compare-note').inner_text()
+    assert 'strongest-shell' in note and 'in nm' in note, note
     assert '6.32 nm' in note, note
     assert errors == [], errors
 
@@ -402,4 +450,117 @@ def test_the_filter_narrows_the_rail(dashboard, live_page):
     page.fill('#pdc-compare-filter', 'OG')
 
     expect(rail_rows(page)).to_have_count(2)
+    assert errors == [], errors
+
+
+def test_the_rail_folds_replicas_of_one_seed_into_one_entry_that_selects_them_all(dashboard, live_page):
+    """Two replicas are one row, and ticking it sends both runs to the comparable route."""
+    page, errors, state = open_compare(live_page, jobs=SEEDED_JOBS)
+
+    expect(rail_rows(page)).to_have_count(3)
+    text = page.locator('#pdc-compare-runs').inner_text()
+    assert 'seed DDM_2ydo_192_seedA' in text and '2 replicas' in text, text
+    assert 'DDM_2ydo_192_seedA r1' not in text, 'a replica is not a rail row of its own'
+    expected = sorted(['seed-a', 'rep-a1', 'rep-a2', 'single-1'])
+    assert sorted(state['requested'][-1]) == expected, state['requested']
+
+    family = page.locator('#pdc-compare-runs input[data-runs*="rep-a1"]')
+    expect(family).to_be_checked()
+    family.uncheck()
+
+    expect(page.locator('#pdc-compare-conditions tr')).to_have_count(2)
+    assert sorted(state['requested'][-1]) == ['seed-a', 'single-1'], state['requested']
+    assert errors == [], errors
+
+
+def test_three_seed_families_of_five_are_one_comparison(dashboard, live_page):
+    """The rail folds replicas into a family, so three seeded runs are fifteen runs and three ensembles.
+
+    The route's bound is ensembles, not runs: this is the selection the old twelve-run cap refused with "runs must
+    name 1–12 protein-detergent run ids".
+    """
+    jobs = [{'id': f'seed-{family}-r{index}', 'run_type': 'pdc', 'status': 'completed',
+             'label': f'DDM seed {family} r{index}', 'molecule_id': 'DDM', 'detergent': 'DDM',
+             'protocol_role': 'replica', 'seed_run_id': f'seed-{family}',
+             'protein': 'workspace/dashboard/proteins/2ydo.pdb',
+             'created': f'2026-11-{20 + index:02d}T00:00:00+00:00'}
+            for family in 'abc' for index in range(5)]
+    page, errors, state = open_compare(live_page, jobs=jobs, select=3)
+
+    expect(page.locator('#pdc-compare-runs input[type=checkbox]:checked')).to_have_count(3)
+    expect(page.locator('#pdc-compare-count')).to_contain_text('3 ensembles · 15 selected')
+    expect(page.locator('#pdc-compare-conditions tr')).to_have_count(15)
+    assert sorted(state['requested'][-1]) == sorted(job['id'] for job in jobs), state['requested'][-1]
+    assert errors == [], errors
+
+
+def test_a_tick_that_would_draw_a_thirteenth_ensemble_is_stopped(dashboard, live_page):
+    """The rail stops the tick rather than sending a selection the route would refuse.
+
+    Twelve one-run ensembles fill the ensemble bound; the thirteenth row is disabled, so the note replaces the chart
+    only when a reader asks for something the route cannot draw.
+    """
+    jobs = [{'id': f'run-s{index}', 'run_type': 'pdc', 'status': 'completed', 'label': f'run {index}',
+             'molecule_id': 'DDM', 'detergent': 'DDM',
+             'protein': 'workspace/dashboard/proteins/2ydo.pdb',
+             'created': f'2026-11-{10 + index:02d}T00:00:00+00:00'} for index in range(13)]
+    page, errors, state = open_compare(live_page, jobs=jobs, select=12)
+
+    thirteenth = page.locator('#pdc-compare-runs input[type=checkbox]').nth(12)
+    expect(thirteenth).to_be_disabled()
+    expect(page.locator('#pdc-compare-count')).to_contain_text('12 selected')
+    assert all(len(ids) <= 12 for ids in state['requested']), state['requested']
+    assert errors == [], errors
+
+
+def test_the_run_kind_filter_shows_single_or_seeded_runs(dashboard, live_page):
+    page, errors, state = open_compare(live_page, jobs=SEEDED_JOBS)
+
+    expect(rail_rows(page)).to_have_count(3)
+    page.select_option('#pdc-compare-kind', 'single')
+    expect(rail_rows(page)).to_have_count(1)
+    assert 'OG_2ydo_123_libconf_500ns-1' in page.locator('#pdc-compare-runs').inner_text()
+
+    page.select_option('#pdc-compare-kind', 'seeded')
+    expect(rail_rows(page)).to_have_count(1)
+    text = page.locator('#pdc-compare-runs').inner_text()
+    assert 'seed DDM_2ydo_192_seedA' in text and '2 replicas' in text, text
+    assert 'seed checkpoint' not in text, 'a seed checkpoint is not a seeded family'
+
+    page.select_option('#pdc-compare-kind', 'all')
+    expect(rail_rows(page)).to_have_count(3)
+    assert errors == [], errors
+
+def test_the_choose_runs_controls_share_one_row(dashboard, live_page):
+    """Search, the Runs filter and the four action buttons sit on one line: the row is vertical space saved."""
+    page, errors, state = open_compare(live_page)
+
+    selectors = ('#pdc-compare-filter', '#pdc-compare-kind', '#pdc-compare-refresh',
+                 '#pdc-compare-csv', '#pdc-compare-pin', '#pdc-compare-clear')
+    bottoms = []
+    for selector in selectors:
+        box = page.locator(selector).bounding_box()
+        assert box, selector
+        bottoms.append(round(box['y'] + box['height']))
+    assert max(bottoms) - min(bottoms) <= 2, bottoms
+    assert errors == [], errors
+
+
+def test_deselect_all_clears_every_tick_and_the_comparison(dashboard, live_page):
+    page, errors, state = open_compare(live_page, jobs=SEEDED_JOBS)
+
+    clear = page.locator('#pdc-compare-clear')
+    expect(clear).to_be_enabled()
+    expect(page.locator('#pdc-compare-runs input[type=checkbox]:checked')).to_have_count(3)
+
+    clear.click()
+
+    expect(page.locator('#pdc-compare-runs input[type=checkbox]:checked')).to_have_count(0)
+    expect(clear).to_be_disabled()
+    expect(page.locator('#pdc-compare-conditions')).to_contain_text('No run selected')
+    expect(page.locator('#pdc-compare-chart')).to_contain_text('Select at least one completed run')
+    # An unselected row still names the attempt the run list records; it must not claim it has none.
+    rail = page.locator('#pdc-compare-runs').inner_text()
+    assert 'attempt 0007-20261201' in rail, rail
+    assert 'no published structure analysis' not in rail, rail
     assert errors == [], errors

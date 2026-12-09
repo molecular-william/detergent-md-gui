@@ -61,6 +61,73 @@ def molecule_name(text: str) -> str:
     raise SystemExit('a topology without a [ moleculetype ] name cannot be listed in [ molecules ]')
 
 
+def molecule_types(text: str) -> list[str]:
+    """Every bead type a moleculetype declares in its `[ atoms ]` type column, in file order.
+
+    The type column is the second field of an `[ atoms ]` row; the name in the fifth is what a structure is matched
+    against, and the type is what the force field's cross terms are keyed by.
+    """
+    return [line.split()[1] for line in sections(text).get('atoms', []) if len(line.split()) > 1]
+
+
+def water_pairs(text: str, types, *, water: str = 'W') -> dict[str, tuple[str, float]]:
+    """The force field's own `(sigma, epsilon)` for each of `types` against water, by bead type.
+
+    Martini 3 states every cross interaction as one explicit `[ nonbond_params ]` row (`i j func sigma epsilon`), so
+    the water pairs are read out of the installed set rather than re-derived from a mixing rule it does not use. A
+    pair is listed once, in either order, and the first row for a bead type wins.
+    """
+    wanted = {str(name) for name in types}
+    pairs: dict[str, tuple[str, float]] = {}
+    for line in sections(text).get('nonbond_params', []):
+        fields = line.split()
+        if len(fields) < 5:
+            continue
+        try:
+            function = float(fields[2])
+            epsilon = float(fields[4])
+        except ValueError:
+            continue
+        if function != 1.0:
+            continue
+        first, second = fields[0], fields[1]
+        other = second if first == water else first if second == water else None
+        if other is None or other not in wanted or other in pairs:
+            continue
+        pairs[other] = (fields[3], epsilon)
+    return pairs
+
+
+def override_rows(text: str) -> int:
+    """How many `[ nonbond_params ]` rows a topology restates over the force field it includes.
+
+    A run that scales protein-water interaction writes such a block; `grompp` accepts the override but reports one
+    warning per row, so every command that runs `grompp` on that topology has to allow them on top of its own budget.
+    The force field's own rows are not in this file -- they are in the include -- so every real row here is an
+    override. `#include` lines are preprocessor directives, not rows, and `sections` keeps them beside the data, so
+    a row is counted only when it has the five columns a nonbonded pair states.
+    """
+    rows = 0
+    for line in sections(text).get('nonbond_params', []):
+        fields = line.split()
+        if len(fields) >= 5 and fields[2].replace('.', '', 1).isdigit():
+            rows += 1
+    return rows
+
+
+def grompp_maxwarn(topology, base: int = 1) -> int:
+    """`base` plus one warning per overridden row, for a `grompp` a stage runs on `topology`.
+
+    A topology that cannot be read adds nothing: the command then fails with its own message, rather than the stage
+    failing earlier with a budget it could not compute.
+    """
+    try:
+        rows = override_rows(Path(topology).read_text())
+    except OSError:
+        rows = 0
+    return int(base) + rows
+
+
 def read_settings(path, *, description: str = 'its decisions') -> dict:
     """A stage's pdc-settings.json, refused rather than defaulted when the run left none."""
     path = Path(path)

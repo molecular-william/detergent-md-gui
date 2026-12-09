@@ -245,7 +245,7 @@ def _itps(root, directory):
             if not path.name.startswith(CG_TOPOLOGY_EXCLUDED)]
 
 
-def molecule_topology(root, directory, default_name, label, ambiguous_label, name=None):
+def molecule_topology(root, directory, default_name, label, ambiguous_label, name=None, *, when_empty=None):
     """One stage directory's molecule topology, selected by recorded name, default name, then uniqueness.
 
     The two run types differ only in the directory their build writes, whether a default filename answers when
@@ -253,10 +253,18 @@ def molecule_topology(root, directory, default_name, label, ambiguous_label, nam
     refused naming what it does hold; a recorded name it holds twice is itself the refusal when there is no
     default name to fall back to, which is the CG consumer's case. Only a directory with one candidate and no
     recorded answer is selected by count.
+
+    `when_empty(root, name)` is consulted only when the stage directory holds no topology at all: a run whose build
+    stage never ran keeps its moleculetype elsewhere. It is not consulted when the directory holds candidates the
+    recorded name misses, because that is an ambiguity or a wrong record, never a reason to read another file.
     """
     root = Path(root)
     pattern = ' or '.join(f'{name}/{CG_TOPOLOGY_PATTERN}' for name in _directories(directory))
     found = _itps(root, directory)
+    if not found and when_empty is not None:
+        answer = when_empty(root, name)
+        if answer is not None:
+            return answer
     duplicate = None
     for wanted in (name, default_name):
         if not wanted:
@@ -280,12 +288,15 @@ def molecule_topology(root, directory, default_name, label, ambiguous_label, nam
                      + ', '.join(path.name for path in found))
 
 
-def _staged_topology(root, name):
+def staged_topology(root, name):
     """The run's own file called `name` under `inputs/`, when exactly one is there.
 
     The name is the run's record rather than a guess, and it is looked for only after the build directory has nothing
     to offer, so a fitted run's `3_initial_CG/` copy still answers first. A name the run holds twice is refused here
     as everywhere: the topology is what decides which beads exist.
+
+    Public because two run types stage a topology in `inputs/`: a reference or derived CG run its published entry,
+    and a replica the detergent topology its own `system.top` includes. Both ask through this one lookup.
     """
     found = [path for spelling in _spellings(root, CG_TOPOLOGY_INPUTS)
              for path in (spelling / name,) if path.is_file()]
@@ -314,7 +325,7 @@ def cg_topology(root, name=None):
     try:
         return molecule_topology(root, CG_TOPOLOGY_DIR, None, 'CG molecule topology', 'CG molecule topology', name)
     except ValueError:
-        staged = _staged_topology(root, name) if name is not None else None
+        staged = staged_topology(root, name) if name is not None else None
         if staged is None:
             raise
         return staged

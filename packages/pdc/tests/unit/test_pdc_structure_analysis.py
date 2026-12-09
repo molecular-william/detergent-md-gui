@@ -201,7 +201,8 @@ def test_the_rdf_pairs_are_the_receptors_head_and_tail_rows():
     assert pairs[0][2].startswith('com of ') and pairs[1][2].startswith('com of ')
     assert pairs[0][3] == 'res_com of (resname NG and not name T1 T2)'
     assert 'name T1 T2' in pairs[1][3]
-    edge = structure.rdf_pairs(criterion, head_present=True, edge_tail='T2')
+    edge = structure.rdf_pairs(criterion, head_present=True, edge_tail='T2', edge_head='S2B')
+    assert edge[0][3] == 'resname NG and name S2B', 'the head point is the model\'s terminal polar bead'
     assert edge[1][3] == 'resname NG and name T2'
 
 
@@ -540,10 +541,13 @@ def test_the_rdf_entries_include_protein_tail_and_use_the_payload_interval(tmp_p
     source = tmp_path / 'run.tpr'
     source.write_text('')
 
-    entries = structure._rdf_entries(tmp_path, 'gmx', [], source, criterion, thresholds, head_present=True)
+    entries = structure._rdf_entries(tmp_path, 'gmx', [], source, criterion, thresholds, head_present=True,
+                                     edge_head='S1C')
 
     assert [(entry['first'], entry['second']) for entry in entries] == [
         ('protein', 'head'), ('protein', 'tail')]
+    assert [entry['first_label'] for entry in entries] == ['receptor COM', 'receptor COM']
+    assert [entry['second_label'] for entry in entries] == ['head (S1C)', 'tail']
     assert [entry['reference'] for entry in entries] == ['com', 'com']
     assert [entry['peak_kind'] for entry in entries] == ['strongest_shell', 'strongest_shell']
     assert {entry['bin_width_nm'] for entry in entries} == {0.1}
@@ -554,6 +558,7 @@ def test_the_rdf_entries_include_protein_tail_and_use_the_payload_interval(tmp_p
     assert calls[0]['arguments'][calls[0]['arguments'].index('-ref') + 1].startswith('com of ')
     rdf_calls = [call for call in calls if call['arguments'][0] == 'rdf']
     assert len(rdf_calls) == 2
+    assert rdf_calls[0]['arguments'][rdf_calls[0]['arguments'].index('-sel') + 1] == 'resname NG and name S1C'
     assert all('-excl' not in call['arguments'] and '-cut' not in call['arguments'] for call in rdf_calls)
 
 
@@ -591,6 +596,37 @@ def test_the_edge_tail_is_the_recorded_tail_farthest_from_the_head_centre(tmp_pa
     assert head == ['H1', 'H2']
     assert structure.edge_tail_bead(tmp_path / 'missing', ['T1']) == (
         None, 'the run stages no detergent model, so the tail keeps every recorded tail bead', [])
+
+
+def test_the_terminal_head_is_the_polar_head_bead_farthest_from_the_tail_centre(tmp_path):
+    """The head point is one real polar bead at the head group's outer end, not the head-group centre of mass."""
+    (tmp_path / 'inputs').mkdir()
+    (tmp_path / 'inputs' / 'detergent_CG.json').write_text(json.dumps({'beads': [
+        {'name': 'H1', 'type': 'SP1r', 'position': [0.0, 0.0, 0.0]},
+        {'name': 'H2', 'type': 'SP4r', 'position': [1.0, 0.0, 0.0]},
+        {'name': 'C1', 'type': 'C1', 'position': [1.6, 0.0, 0.0]},
+        {'name': 'V1', 'type': 'TP1', 'virtual_site': True, 'position': [2.0, 0.0, 0.0]},
+        {'name': 'T1', 'type': 'C1', 'position': [-0.5, 0.0, 0.0]},
+    ]}))
+
+    bead, source = structure.terminal_head_bead(tmp_path, ['T1'])
+
+    assert bead == 'H2', 'H2 is the farthest polar head bead; C1 and the virtual TP1 are not polar beads'
+    assert 'farthest from the tail-group centre of mass' in source
+    assert structure.terminal_head_bead(tmp_path / 'missing', ['T1']) == (
+        None, 'the run stages no detergent model, so the head keeps the head-group centre of mass')
+
+
+def test_a_model_with_no_polar_bead_keeps_the_head_group_centre_of_mass(tmp_path):
+    (tmp_path / 'inputs').mkdir()
+    (tmp_path / 'inputs' / 'detergent_CG.json').write_text(json.dumps({'beads': [
+        {'name': 'H1', 'type': 'C1', 'position': [0.0, 0.0, 0.0]},
+        {'name': 'T1', 'type': 'C1', 'position': [-0.5, 0.0, 0.0]},
+    ]}))
+
+    bead, source = structure.terminal_head_bead(tmp_path, ['T1'])
+
+    assert bead is None and 'names no polar head bead' in source
 
 
 def test_the_sample_is_clustered_on_the_detergent_before_any_tool_reads_it():

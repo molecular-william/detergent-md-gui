@@ -64,6 +64,7 @@ The measurements and the packing rule the module owns, and records:
 """
 import numpy as np
 from dashboard.analysis.runs import structures
+from micelle import torus as micelle_torus
 from micelle.frame import unit_axis
 from micelle.packing import golden_angle_directions, pack_micelle
 from micelle.validation import validate_positions
@@ -83,11 +84,15 @@ DEFAULT_RADIUS_NM = 3.0
 # whether a shell of sites about the centroid was a decision or the absence of a membrane to place them in.
 SHAPE_CYLINDER = 'belt-cylinder'
 SHAPE_SPHERE = 'sphere'
+#: The CHARMM-GUI paper's shape: a torus about the protein's hydrophobic band. Named so a reader of the record can
+#: tell it from the sphere and the belt without inspecting coordinates.
+SHAPE_TORUS = 'torus'
 # How each mode came by its orientations, recorded so a report can tell them apart without inspecting vectors. A
 # cylinder belt's body is the outward normal tilted by `TILT_DEGREES`; the sphere's lattice body is its radial.
 ORIENTATION_CYLINDER_TILTED = 'cylinder-outward-tilted'
 ORIENTATION_RADIAL = 'radial'
 ORIENTATION_RANDOM_OUTWARD = 'random-outward'
+ORIENTATION_TORUS_OUTWARD = 'torus-outward-normal'
 # The cylinder's axis is the membrane frame's normal; the record states it so a reader needs no vector inspection.
 CYLINDER_AXIS_FRAME = 'frame-normal'
 # The belt's vertical half-height, as a multiple of the half-height it had as a torus -- the detergent's own length,
@@ -180,8 +185,11 @@ MIN_DISTANCE_NM = 0.25
 # selected, so a placement with no library had to stay the placement it has always been, draw for draw.
 CONFORMATION_SEED = 0xC0FF
 
-PLACEMENT_MODES = ('lattice', 'self-assembly')
+PLACEMENT_MODES = ('lattice', 'self-assembly', 'charmm-gui')
 DEFAULT_PLACEMENT_MODE = 'lattice'
+#: The third mode's own name, spelled once. The paper's method: heads on a torus around the protein band, separated by
+#: Monte Carlo, replaced by the pose library, and a cell computed from `rm`, `rp` and `tw`.
+CHARMM_GUI = 'charmm-gui'
 
 
 # The sentinel that says "the caller named no body profile": `place_detergents` then measures the template's own
@@ -191,7 +199,7 @@ _UNSET = object()
 
 
 def canonical_mode(mode) -> str:
-    """The mode's own spelling: the two a build offers, and nothing else.
+    """The mode's own spelling: the three a build offers, and nothing else.
 
     A mode is a choice, so an unrecognised one is refused here rather than silently falling back to the lattice --
     a build that quietly placed the belt the caller did not ask for is worse than one that stops.
@@ -660,7 +668,8 @@ def place_detergents(protein_points, template, aggregation_number, seed, *, radi
                      min_body_gap_nm=DEFAULT_MIN_BODY_GAP_NM,
                      belt_axial_window_nm=DEFAULT_BELT_AXIAL_WINDOW_NM, body_profile=_UNSET,
                      vertical_spread=VERTICAL_SPREAD, vertical_half_nm=None,
-                     belt_offset_nm=DEFAULT_BELT_OFFSET_NM, far_radial_nm=BELT_FAR_RADIAL_NM):
+                     belt_offset_nm=DEFAULT_BELT_OFFSET_NM, far_radial_nm=BELT_FAR_RADIAL_NM,
+                     torus_radius_nm=None):
     """Place `aggregation_number` detergents around the protein (or around nothing, for an empty micelle).
 
     Deterministic in the seed through whichever generator the mode names, and gated before anything runs: the
@@ -762,6 +771,7 @@ def place_detergents(protein_points, template, aggregation_number, seed, *, radi
         unplaced = int(len(points) - int(np.isfinite(points).all(axis=1).sum()))
 
     band, belt_reason, shell = None, None, None
+    torus_record, torus_issue = None, None
     if unplaced:
         # Nothing is drawn against a protein whose beads have no position: the sampler's own box is centred on the
         # beads' mean -- a `nan` -- and `numpy` refuses to draw from it (`OverflowError`), and the belt's ladder
@@ -779,6 +789,9 @@ def place_detergents(protein_points, template, aggregation_number, seed, *, radi
                                                radius=shell['radius_nm'])
         else:
             centers, directions = band['centers'], band['directions']
+    elif mode == CHARMM_GUI:
+        centers, directions, torus_record, torus_issue = _torus_placement(
+            points, torus_radius_nm, aggregation_number, seed, frame)
     else:
         centers, directions = _self_assemble(points, aggregation_number, seed, radius_nm=radius_nm,
                                              min_clearance_nm=min_clearance_nm, margin_nm=margin_nm,
@@ -818,11 +831,13 @@ def place_detergents(protein_points, template, aggregation_number, seed, *, radi
         total = 0 if points is None else len(points)
         issues.append(f'the protein has {unplaced} coarse-grained bead(s) without a position, of {total}, so '
                       f'no detergent can be placed clear of it')
+    if torus_issue is not None:
+        issues.append(torus_issue)
     clearance = None
     head_issue = None
     if not unplaced and points is not None and len(points) and len(centers):
         clearance = min(float(np.linalg.norm(center - points, axis=1).min()) for center in centers)
-        if clearance < min_clearance_nm:
+        if clearance < min_clearance_nm and mode != CHARMM_GUI:
             head_issue = f'detergent too close to the protein: {clearance:.3f} nm < {min_clearance_nm} nm'
             issues.append(head_issue)
     body = None
@@ -845,7 +860,7 @@ def place_detergents(protein_points, template, aggregation_number, seed, *, radi
 
     body_issue = None
     body_sites = []
-    if drawn is not None and body is not None and body < BEAD_CLEARANCE_NM:
+    if drawn is not None and body is not None and body < BEAD_CLEARANCE_NM and mode != CHARMM_GUI:
         body_issue = (f'a drawn detergent body reaches within {body:.3f} nm of the protein: the body gate is '
                       f'{BEAD_CLEARANCE_NM} nm')
         issues.append(body_issue)
@@ -863,6 +878,8 @@ def place_detergents(protein_points, template, aggregation_number, seed, *, radi
     elif band is not None:
         radius, radius_source = band['record']['radius_nm'], band['record']['radius_source']
         _with_density(band['record'], len(centers), band['record']['volume_nm3'])
+    elif torus_record is not None:
+        radius, radius_source = torus_record['rm_nm'], 'config/micelle_radii.json'
     else:
         # A self-assembled cloud is not a shape with a radius: `radius_nm` sizes the region an empty micelle is drawn
         # in and nothing else, so nothing was measured and nothing is claimed.
@@ -880,9 +897,11 @@ def place_detergents(protein_points, template, aggregation_number, seed, *, radi
     problems_truncated = max(0, len(problems) - MAX_PROBLEMS)
     if problems_truncated:
         problems = problems[:MAX_PROBLEMS]
-    return {'centers': centers.tolist(), 'directions': directions.tolist(), 'mode': mode,
+    result = {'centers': centers.tolist(), 'directions': directions.tolist(), 'mode': mode,
             # Nothing was drawn against a protein no measurement could be made of, so there is no shape to name.
-            'placement_shape': None if unplaced else (SHAPE_CYLINDER if band is not None else SHAPE_SPHERE),
+            'placement_shape': None if unplaced else (
+                SHAPE_TORUS if torus_record is not None
+                else SHAPE_CYLINDER if band is not None else SHAPE_SPHERE),
             'band': band['record'] if band is not None else None,
             'shell': shell,
             'belt_reason': belt_reason,
@@ -892,7 +911,8 @@ def place_detergents(protein_points, template, aggregation_number, seed, *, radi
             # Which generator's orientations these are: the lattice's are its shape's own normals, and a
             # self-assembled cloud's are drawn from the seed and flipped so each head faces away from the protein.
             'orientation_policy': None if unplaced else (
-                ORIENTATION_CYLINDER_TILTED if band is not None
+                ORIENTATION_TORUS_OUTWARD if torus_record is not None
+                else ORIENTATION_CYLINDER_TILTED if band is not None
                 else ORIENTATION_RADIAL if mode == 'lattice' else ORIENTATION_RANDOM_OUTWARD),
             # The detergent's own shape, as the gate read it, and why it could not when it could not. A number here is
             # a measurement; `None` with a reason is the honest answer for a molecule that states no coordinates.
@@ -915,6 +935,37 @@ def place_detergents(protein_points, template, aggregation_number, seed, *, radi
             # ring sits at the slot's own base point, a bead mark at the offending bead. They are display data only;
             # nothing in a run reads them.
             'problems': problems, 'problems_truncated': problems_truncated}
+    if torus_record is not None:
+        # Only a torus names a torus: a belt or sphere record is byte-identical to the one it always was.
+        result['torus'] = torus_record
+    return result
+
+
+def _torus_placement(points, radius_nm, count, seed, frame):
+    """The CHARMM-GUI paper's STEP 3: head sites on the torus, separated by Monte Carlo.
+
+    `radius_nm` is the per-detergent constant `config/micelle_radii.json` states (`micelle.radii`), resolved by the
+    caller from the residue the run actually builds; the axis and plane come from the membrane frame when the
+    protein states one, and the paper's `rp` is measured from the protein. The Monte Carlo is the only separation: a
+    packing that cannot reach half a head bead is the mode's one refusal, and its sentence names the distance it
+    reached. No clearance, body-gap or belt repair applies here (the user's decision, 2026-12-07).
+    """
+    if radius_nm is None or float(radius_nm) <= 0:
+        return np.empty((0, 3)), np.empty((0, 3)), None, (
+            'the CHARMM-GUI torus needs a measured micelle radius, and none was resolved for this detergent')
+    axis = getattr(frame, 'axis', (0.0, 0.0, 1.0)) if frame is not None else (0.0, 0.0, 1.0)
+    centre = float(getattr(frame, 'centre_nm', 0.0)) if frame is not None else 0.0
+    result = micelle_torus.sites(points, float(radius_nm), count, seed, axis=axis, centre_nm=centre)
+    record = {key: result[key] for key in
+              ('rm_nm', 'rp_nm', 'max_abs_axial_nm', 'centre_nm', 'axis', 'band_beads', 'outer_radius_nm',
+               'head_separation_nm', 'clearance_nm', 'sweeps', 'minimum_distance_nm', 'protein_free')}
+    issue = None
+    minimum = result['minimum_distance_nm']
+    if minimum is not None and minimum < micelle_torus.SEPARATION_FLOOR_NM:
+        issue = (f'the Monte Carlo could not pack {count} heads on the torus: the closest pair is '
+                 f'{minimum:.3f} nm, below half a head bead ({micelle_torus.SEPARATION_FLOOR_NM:.2f} nm). '
+                 f'Lower the aggregation number or state a larger micelle radius for this molecule.')
+    return result['centers'], result['directions'], record, issue
 
 
 def _sphere_shell(points, template, profile, radius_nm, min_clearance_nm) -> dict:

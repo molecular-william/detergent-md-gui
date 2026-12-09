@@ -32,10 +32,26 @@ PYTHON="${PYTHON:-python}"
 REPO_ROOT="${PROJECT_ROOT:-$("$PYTHON" -c 'from dashboard import paths; print(paths.PROJECT_ROOT)')}"
 export PYTHONPATH="$REPO_ROOT${PYTHONPATH:+:$PYTHONPATH}"
 
+# One grompp warning per non-bonded pair row the seed's topology overrides over the force field (the protein-water
+# scale); this replica's own two-warning budget grows by that many rows.
+maxwarn() {
+  "$PYTHON" -c 'import sys
+from detergent_pdc.execution.scripts import topology
+print(topology.grompp_maxwarn(sys.argv[1], int(sys.argv[2])))' system.top "$1"
+}
+
 # No `-t`: the velocities are this replica's own, drawn by `gen-vel = yes` from the recorded `gen-seed`, so a state
 # file's velocities would replace exactly the thing that differs between replicas.
+#
+# Two warnings are tolerated, and both come from the production physics the replica inherits. One is the
+# Parrinello-Rahman tau-p/nstpcouple warning every production grompp prints (the seed's assessment leg allows that
+# one too). The other is grompp's "generating velocities with Parrinello-Rahman" warning, which `gen-vel = yes` adds
+# and which is about an equilibration start -- a replica starts from the seed's equilibrated state, so GROMACS'
+# "you can probably ignore this warning" applies. `-maxwarn 1` was enough only for the seed's continuation start; a
+# fresh-velocity start prints two, and GROMACS treats the second as fatal at that budget. A third warning still stops
+# the stage.
 mkdir -p prod
-gmx grompp -f replica.mdp -p system.top -c start.gro -o prod/run.tpr -maxwarn 1
+gmx grompp -f replica.mdp -p system.top -c start.gro -o prod/run.tpr -maxwarn "$(maxwarn 2)"
 ${MDRUN_LAUNCHER:-}gmx mdrun -deffnm prod/run ${MDRUN_FLAGS:--ntomp 8} -v
 
 # The trajectory is `prod/run.xtc`, mdrun's own output. Nothing converts it here: every reader takes the frames it

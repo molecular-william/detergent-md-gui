@@ -26,3 +26,36 @@ def test_the_factory_accepts_config_for_the_application(tmp_path):
     built = factory.build(tmp_path, MAX_CONTENT_LENGTH=2048)
     assert built.app.config['MAX_CONTENT_LENGTH'] == 2048
     assert built.app.config['DISABLE_COORDINATOR'] is True, 'config defaults still apply'
+
+
+def test_the_launcher_serves_the_application_the_module_imported(monkeypatch):
+    """One process, one coordinator.
+
+    `dashboard.app` builds its application at import time. The launcher used to call the factory a second time,
+    so the server ran with two coordinators over one database. Each registered its own completion hook, so a
+    finished run queued two analyses that could mint the same attempt directory: the worker that lost the run's
+    lock recorded a failure over the winner's record, and the kinds behind it were never queued.
+    """
+    import os
+
+    from dashboard import app as app_module
+    from dashboard.cli import serve
+    from dashboard.constants import HOST
+
+    served = []
+    monkeypatch.setattr(app_module.app, 'run', lambda **kwargs: served.append(kwargs))
+
+    def refuse_a_second_application(*_args, **_kwargs):
+        raise AssertionError('the launcher built a second application over the same workspace')
+
+    monkeypatch.setattr(app_module, 'create_app', refuse_a_second_application)
+    previous = os.environ.get('DASHBOARD_FEATURES')
+    try:
+        serve.main(['--port', '5999'])
+    finally:
+        if previous is None:
+            os.environ.pop('DASHBOARD_FEATURES', None)
+        else:
+            os.environ['DASHBOARD_FEATURES'] = previous
+
+    assert served == [{'host': HOST, 'port': 5999, 'debug': False}]

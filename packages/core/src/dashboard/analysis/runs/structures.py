@@ -162,8 +162,8 @@ def atom_element(name) -> str:
 #: Martini 3's polarity families, in the order the code written into the file's b-factor column numbers them. A
 #: bead's *type* states its family the way it states its size class: `SP1r` is small *and* polar, `TC4` tiny *and*
 #: apolar, `Q5` charged, `N...` nonpolar. Code 0 is not a family -- it is a bead whose type states none of the four,
-#: which is every protein bead this writer is handed and every bead when there is no topology at all. Putting it at
-#: zero means a file that carries no family column reads as unstated rather than as whichever family came first.
+#: such as a Martini 2 protein type (`BB`) or every bead when there is no topology at all. Putting it at zero means
+#: a file that carries no family column reads as unstated rather than as whichever family came first.
 BEAD_FAMILIES = ('unstated', 'C', 'N', 'P', 'Q')
 FAMILY_UNSTATED = BEAD_FAMILIES[0]
 
@@ -173,8 +173,8 @@ def bead_family(bead_type) -> str:
 
     It is read the way `size_class` reads the class and from the same column: the first letter after a one-letter
     `S`/`T` class prefix, if that letter is one of `Q`/`P`/`N`/`C`. A type that is empty, or that leads with
-    anything else (`W` water, `I` an ion, a protein bead's own name), states no family and is reported as such
-    rather than being guessed into an apolar bead.
+    anything else (`W` water, `I` an ion, a Martini 2 protein type such as `BB`), states no family and is reported
+    as such rather than being guessed into an apolar bead.
     """
     code = str(bead_type or '').strip().upper()
     rest = code[1:] if code[:1] in ('S', 'T') else code
@@ -474,15 +474,18 @@ def system_pdb(atoms, *, detergent_residue='DDM', include_water=False, title='PD
     leading atoms; without either topology the file carries no bonds for that molecule and says so, which is the one
     answer a viewer cannot turn into invented chemistry.
 
-    The element column is the stand-in for each detergent bead's own size class (`bead_elements`), because that is
-    the one column a viewer resolves a radius from: written uniformly, every bead is drawn at the model's R however
-    the model sizes it. The classes are the moleculetype's, so they belong to the detergent; a protein bead, and a
-    bead the moleculetype does not name, are written with the `C` stand-in the file's REMARK states.
+    The element column is the stand-in for each bead's own size class (`bead_elements`), because that is the one
+    column a viewer resolves a radius from: written uniformly, every bead is drawn at the model's R however the model
+    sizes it. The detergent's classes come from its moleculetype; the protein's come from each chain's moleculetype,
+    position by position over its leading beads, so a protein body's backbone and side-chain beads are drawn at the
+    sizes the model states. A bead no moleculetype names -- or a protein block whose beads are not that chain's --
+    is written the `C` stand-in the file's REMARK states.
 
     The b-factor column carries each bead's Martini 3 *polarity family* (`bead_families`), because the family is the
     one thing a bead's size cannot say and a viewer colours from a column rather than from a per-atom colour. It is
-    a code, not a temperature factor, and the file's own REMARK says so; a bead whose type states no family -- a
-    protein bead, or any bead when there is no topology -- is written the code for `unstated`.
+    a code, not a temperature factor, and the file's own REMARK says so; the protein's families are read from its
+    chains' types too, and a bead whose type states no family -- a Martini 2 protein type, or any bead when there is
+    no topology -- is written the code for `unstated`.
     """
     records, conect, counts = structure_records(atoms, detergent_residue=detergent_residue,
                                                include_water=include_water, topology=topology, subunits=subunits,
@@ -569,6 +572,14 @@ def _series_layout(atoms, *, detergent_residue, include_water=False, topology=No
     """
     elements = bead_elements(topology)
     families = bead_families(topology)
+    # The protein chains' own moleculetypes state each bead's type too, and their beads are the leading atoms in
+    # chain order -- the same block the bonds are matched against. Their types are read position by position so a
+    # structure whose beads are not that chain's cannot take another chain's class.
+    protein_names, protein_types = [], []
+    for protein in protein_topologies or ():
+        names = [str(name) for name in protein['atoms']]
+        protein_names.extend(names)
+        protein_types.extend(protein.get('types') or [''] * len(names))
     prefixes, suffixes, sources, kept = [], [], [], []
     molecules, molecule_of, serials = [], {}, []
     for source, atom in enumerate(atoms):
@@ -590,14 +601,20 @@ def _series_layout(atoms, *, detergent_residue, include_water=False, topology=No
         solvent = is_solvent(atom)
         residue = (DETERGENT_RESIDUE if detergent
                    else str(atom['residue']).upper()[:3] if solvent else PROTEIN_RESIDUE)
+        position = len(kept) - 1
+        protein_type = (protein_types[position] if not atomistic and position < len(protein_names)
+                        and protein_names[position] == name else None)
         # An all-atom file states its atoms' own elements and no Martini family: the size-class stand-in and the
         # family code are a coarse-grained file's readings of a bead, and applying them to atoms painted a whole
         # all-atom trajectory as carbon. The caller says which kind of system it is writing. Water is oxygen and an
         # ion states its own element, so a viewer's element colours do not paint the solvent as protein carbon.
         element = ('O' if residue == 'W' else residue if solvent
                    else atom_element(name) if atomistic
-                   else elements.get(name.strip().upper()) if detergent else None)
-        family = None if atomistic or solvent else (families.get(name.strip().upper()) if detergent else None)
+                   else elements.get(name.strip().upper()) if detergent
+                   else bead_element(protein_type) if protein_type else None)
+        family = None if atomistic or solvent else (
+            families.get(name.strip().upper()) if detergent
+            else bead_family(protein_type) if protein_type else None)
         # One character, because that is the column: the model's own letter where it fits, its first character
         # otherwise, and the file's REMARK says so rather than leaving a truncated label to be discovered.
         chain = str((subunits or {}).get(name.strip().upper(), CHAIN_UNSTATED))[:1]

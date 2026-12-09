@@ -47,17 +47,27 @@ CODE_VERSIONS: dict[str, dict] = {
     'composition_assessment': {'path': 'dashboard/execution/scripts/composition_assessment.sh', 'version': 1},
     'sugar_cg_simulation': {'path': 'dashboard/execution/scripts/sugar_cg_simulation.sh', 'version': 1},
     'osmotic_simulation': {'path': 'dashboard/execution/scripts/osmotic_simulation.sh', 'version': 1},
+    'transfer_simulation': {'path': 'dashboard/execution/scripts/transfer_simulation.sh', 'version': 1},
+    'transfer_windows': {'path': 'dashboard/execution/scripts/transfer_windows.py', 'version': 1},
     'pdc_prepare': {'path': 'dashboard/execution/scripts/pdc_prepare.sh', 'version': 1},
     # Version 2: the build this stage runs now asks martinize2 for the backbone position-restraint block
     # (`pdc_protein.POSITION_RESTRAINTS`), so a run prepared under version 1 would not produce the file its own
     # POSRES window expects. The shell is unchanged; the module it imports is not.
     'pdc_system': {'path': 'dashboard/execution/scripts/pdc_system.sh', 'version': 2},
-    'pdc_leg': {'path': 'dashboard/execution/scripts/pdc_leg.sh', 'version': 2},
-    'pdc_assessment': {'path': 'dashboard/execution/scripts/pdc_assessment.sh', 'version': 1},
+    # Version 3: the protein-water scale prints one grompp warning per overridden pair row, and the leg's `-maxwarn`
+    # now grows by those rows (the helper reads the topology it is about to run). A run prepared under version 2
+    # would refuse a scaled topology's grompp with "Too many warnings".
+    'pdc_leg': {'path': 'dashboard/execution/scripts/pdc_leg.sh', 'version': 3},
+    # Version 2: the same override budget for the production grompp.
+    'pdc_assessment': {'path': 'dashboard/execution/scripts/pdc_assessment.sh', 'version': 2},
     # A replica's whole plan: copy the seed's start files, draw fresh velocities and run the production leg.
-    'pdc_replica': {'path': 'dashboard/execution/scripts/pdc_replica.sh', 'version': 1},
+    # Version 2: `grompp -maxwarn 2`, because the fresh-velocity start prints the inherited Parrinello-Rahman warning
+    # plus the gen-vel one. Under version 1 every replica died at grompp with "Too many warnings (2)".
+    # Version 3: two plus one per overridden pair row a scaled seed's topology states (the protein-water scale).
+    'pdc_replica': {'path': 'dashboard/execution/scripts/pdc_replica.sh', 'version': 3},
     'pdc_assess': {'path': 'dashboard/execution/scripts/pdc_assess.sh', 'version': 1},
-    'pdc_extension': {'path': 'dashboard/execution/scripts/pdc_extension.sh', 'version': 1},
+    # Version 2: its restart plan's grompp budget grows by the overridden pair rows (the protein-water scale).
+    'pdc_extension': {'path': 'dashboard/execution/scripts/pdc_extension.sh', 'version': 2},
     'pdc_backmap': {'path': 'dashboard/execution/scripts/pdc_backmap.sh', 'version': 1},
     'references': {'path': 'dashboard/analysis/runs/references.py', 'version': 1},
     'molecules_aa': {'path': 'dashboard/models/molecules/aa.py', 'version': 1},
@@ -72,6 +82,9 @@ CODE_VERSIONS: dict[str, dict] = {
     'bonded_models': {'path': 'dashboard/models/bonded/__init__.py', 'version': 1},
     'osmotic_adapter': {'path': 'dashboard/execution/adapters/osmotic.py', 'version': 1},
     'osmotic_mdp': {'path': 'dashboard/execution/adapters/osmotic_mdp.py', 'version': 1},
+    'transfer_adapter': {'path': 'dashboard/execution/adapters/transfer.py', 'version': 1},
+    'transfer_box': {'path': 'dashboard/execution/adapters/transfer_box.py', 'version': 1},
+    'transfer_mdp': {'path': 'dashboard/execution/adapters/transfer_mdp.py', 'version': 1},
     'execution_tools': {'path': 'dashboard/execution/tools.py', 'version': 1},
 }
 

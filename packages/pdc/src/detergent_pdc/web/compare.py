@@ -13,15 +13,25 @@ Two kinds of mismatch matter, and both are stated in words rather than dropped:
 """
 from __future__ import annotations
 
-import json
 import math
 from pathlib import Path
 
+from dashboard import files
 from detergent_pdc.analysis.runs import structure
 
-#: The most runs one comparison accepts: the page draws grouped bars, so a larger selection is unreadable before it
-#: is slow. The route and the page read it from here so the two cannot disagree.
+#: The most runs one pinned comparison accepts: it stages each selected run's own record, so its bound is runs. The
+#: Compare page draws per **ensemble**, and its bounds are the two below.
 MAX_RUNS = 12
+
+#: The most ensembles the Compare page draws: one summary row, one bar group, one RDF panel and one point per
+#: ensemble, so a larger selection is unreadable before it is slow. The page and the route pair this with the run
+#: bound below, so neither a tick nor a request can name a selection the other would refuse.
+MAX_ENSEMBLES = 12
+
+#: The most member runs one Compare page selection accepts: every member's record travels in the answer (each carries
+#: its curves), so twelve seed families of five -- the default replica count -- fit, and a family of twenty at the
+#: ensemble bound does not.
+MAX_SELECTION_RUNS = 60
 
 #: The threshold fields compared across runs, in the order a reason sentence names them: `(key, label)`.
 THRESHOLDS = (
@@ -47,18 +57,10 @@ LEGACY_UNIT = 'bead pairs'
 THRESHOLD_SCOPE = {'contact_nm': 'protein', 'water_cutoff_nm': 'water', 'rdf_bin_nm': None}
 
 
-def read_json(path):
-    """A JSON file beside the run, or `None` when it is absent or unreadable: a missing record is a state, not an error."""
-    try:
-        return json.loads(Path(path).read_text())
-    except (OSError, ValueError):
-        return None
-
-
 def newest_assessment(run_dir):
     """The run's own newest `stages/*/assessment.json`, or `None` for a run that wrote none."""
     found = sorted(Path(run_dir).glob('stages/*/assessment.json'), key=lambda path: path.stat().st_mtime)
-    return read_json(found[-1]) if found else None
+    return files.read_json(found[-1]) if found else None
 
 
 # ------------------------------------------------------------------------------------------------------------------

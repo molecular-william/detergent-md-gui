@@ -92,7 +92,7 @@ def test_an_in_place_save_overwrites_its_candidate(dashboard):
 
 
 def test_dashboard_no_longer_carries_the_validation_controls(dashboard):
-    """The carbohydrate validation section was removed from CG Bead Assignment.
+    """The carbohydrate validation section was removed from CG Bead assignment.
 
     The analysis itself is unchanged -- the endpoints and the worker tests above still exercise it --
     so this pins the UI removal rather than the feature: no control, and no placeholder left behind.

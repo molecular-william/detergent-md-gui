@@ -97,6 +97,7 @@ def _box_warnings(payload):
         initial_y_nm=number('initial_y_nm'),
         box_shape=(payload.get('box_shape') or defaults['box_shape']),
         radius_nm=number('radius_nm', float(defaults['radius_nm'])),
+        water_thickness_nm=number('water_thickness_nm', float(defaults['water_thickness_nm'])),
         executable=executable, prepare_protein=choices['prepare_protein'],
         prepare_executable=tools.tool_path(pdc_preparation.TOOL), workspace=state.workspace,
         belt_gap_nm=number('belt_gap_nm', float(defaults['belt_gap_nm'])),
@@ -200,7 +201,8 @@ FEATURE = features.Feature(
     # The shared panels' pdc behaviour: the protein-detergent New run form (`new-run-pdc.js`), which run-view
     # structures are beads (`run-view-pdc.js`), and the Structure and interactions section
     # (`run-view-pdc-analysis.js`), registered onto the engine panels as they load.
-    extension_modules=('js/new-run-pdc.js', 'js/run-view-pdc.js', 'js/run-view-pdc-analysis.js'),
+    extension_modules=('js/new-run-pdc.js', 'js/run-view-pdc.js', 'js/run-view-pdc-analysis.js',
+                       'js/runs-pdc.js'),
     planned_skips=pdc_view.planned_skips,
     protein_topologies=pdc_topologies.read_protein_topologies,
     # A stored detergent-shape library records the mapping it was built from, so deleting that mapping (or the
@@ -211,7 +213,7 @@ FEATURE = features.Feature(
         'label': 'Protein-detergent simulations',
         'blurb': 'Set up and run a protein with its detergent, and read the results.',
         'tabs': ('runs', 'run-view', 'new-run', 'complexes', 'compare'),
-        'panel_labels': {'new-run': 'Protein-Detergent Simulations'},
+        'panel_labels': {'new-run': 'New run'},
         'run_types': ('pdc',),
         # This workspace's New run form and its heading sentence are this feature's fragments: the shell renders what
         # the record names, with no feature vocabulary of its own.

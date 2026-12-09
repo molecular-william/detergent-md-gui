@@ -14,14 +14,14 @@ def test_the_adapter_advertises_the_placement_choice():
     assert 'pdc_placement_mode' in choices
     label, options = choices['pdc_placement_mode']
     assert label, 'a choice with no label would render as nothing'
-    assert tuple(options) == ('lattice', 'self-assembly')
+    assert tuple(options) == ('lattice', 'self-assembly', 'charmm-gui')
 
 
 def test_the_keys_the_queue_route_keeps_are_the_keys_the_panel_sends():
     """The route's own filter, spelled the way the route spells it."""
     kept = set(pdc.PROTOCOL.settings_specs()) | set(pdc.PROTOCOL.choice_specs())
     for key in ('pdc_placement_mode', 'pdc_seed', 'aggregation_number', 'pdc_assessment_ns', 'pdc_extension_ns',
-                'placement_margin_nm'):
+                'placement_margin_nm', 'water_thickness_nm'):
         assert key in kept, f'{key} would be dropped before the job was created'
 
 
@@ -40,4 +40,4 @@ def test_every_option_is_a_mode_the_placement_accepts():
     """An option the builder refuses would be a control that lies."""
     for mode in pdc.CHOICE_SPECS['pdc_placement_mode'][1]:
         assert pdc_placement.canonical_mode(mode) == mode
-    assert set(pdc.CHOICE_SPECS['pdc_placement_mode'][1]) == {'lattice', 'self-assembly'}
+    assert set(pdc.CHOICE_SPECS['pdc_placement_mode'][1]) == {'lattice', 'self-assembly', 'charmm-gui'}

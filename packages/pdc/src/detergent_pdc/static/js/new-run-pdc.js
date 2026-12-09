@@ -26,8 +26,9 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
   const saved = () => storage.get('pdc-form', {}) || {};
   // The adapter's own names, so a field left empty is omitted and the adapter's default stands rather than a 0.
   const NUMBERS = ['aggregation_number', 'pdc_nvt_ps', 'pdc_npt_ps', 'pdc_assessment_ns', 'pdc_extension_ns', 'pdc_seed', 'salt_molar',
+                   'protein_water_scale',
                    'box_margin_nm', 'initial_z_nm', 'initial_x_nm', 'initial_y_nm', 'contact_nm', 'selection_threshold_fraction', 'belt_gap_nm',
-                   'radius_nm',
+                   'radius_nm', 'water_thickness_nm',
                    'min_body_gap_nm', 'belt_axial_window_nm', 'belt_vertical_spread_nm', 'belt_offset_nm',
                    'belt_outlier_distance_nm',
                    'nstlog', 'nstenergy', 'nstxtcout', 'xtc_precision', 'nstcomm', 'placement_margin_nm',
@@ -903,12 +904,22 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
   function syncBeltGap() {
     const hasProtein = !!field('protein').value;
     for (const label of form.querySelectorAll('.new-pdc-belt-grid [data-belt-only]')) {
-      label.hidden = !hasProtein || placementMode() === 'self-assembly';
+      label.hidden = !hasProtein || placementMode() === 'self-assembly'
+        || placementMode() === 'charmm-gui';
     }
     // The empty micelle's sphere, shown only where it acts: a protein run measures its own shell and self-assembly
     // settles its own cloud, and the value must not travel from a hidden control (the module omits it there).
     for (const label of form.querySelectorAll('.new-pdc-belt-grid [data-micelle-only]')) {
       label.hidden = !micelleOnly();
+    }
+    // The protein-water scale has no meaning without a protein to scale, so its group is hidden there; the payload
+    // omits it in the same state rather than recording a factor no pair used.
+    for (const block of form.querySelectorAll('[data-protein-only]')) {
+      block.hidden = !hasProtein;
+    }
+    // The torus's water thickness, shown only where it acts; the belt and self-assembly keep their own boxes.
+    for (const label of form.querySelectorAll('[data-torus-only]')) {
+      label.hidden = placementMode() !== 'charmm-gui';
     }
   }
 
@@ -966,7 +977,9 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
 
     // The choice has to mean something on the screen, so the strip and the review both say which style is in force.
     const pre = preassembled();
-    setText(summary('placement'), pre ? 'Pre-assembled micelle · CHARMM-GUI' : 'Self-assembly · MemProtMD');
+    const style = placementMode();
+    setText(summary('placement'), style === 'self-assembly' ? 'Self-assembly · MemProtMD'
+      : style === 'charmm-gui' ? 'Torus · CHARMM-GUI 2013' : 'Pre-assembled micelle · belt');
     setText(summary('seed'), field('pdc_seed').value || 'not set — the run cannot start');
     // What the run will and will not produce, stated in the review so a reader cannot mistake a run without
     // back-mapping for one with it. The workflow strip's own step says the same.
@@ -1566,6 +1579,8 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
             offset: field('belt_offset_nm').value || '',
             // Sent only from the state it acts in, so a hidden number cannot decide a frame the reader cannot see.
             radius: micelleOnly() ? (field('radius_nm').value || '') : '',
+            // The torus's own cell margin, sent only from the state it acts in.
+            water: placementMode() === 'charmm-gui' ? (field('water_thickness_nm').value || '') : '',
             prepare: preparing(), shape: shape ? JSON.stringify(shape) : ''};
   }
   // What would be coarse-grained, or drawn from another mapping: a change to one of these is a different question,
@@ -1577,7 +1592,7 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
                                   inputs.initial_z,
                                   inputs.initial_x, inputs.initial_y, inputs.boxShape,
                                   inputs.offset, inputs.gap, inputs.bodyGap, inputs.axialWindow, inputs.verticalSpread,
-                                  inputs.outlierDistance, inputs.radius,
+                                  inputs.outlierDistance, inputs.radius, inputs.water,
                                   inputs.template].join('|');
 
   function seconds(value) {
@@ -1592,7 +1607,8 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
     const protein = basis?.protein
       ? `${basis.protein}${(basis.chains || []).length ? ` chains ${basis.chains.join('+')}` : ''}`
       : 'no protein (empty micelle)';
-    const style = basis?.placement_mode === 'self-assembly' ? 'self-assembly' : 'pre-assembled micelle';
+    const style = basis?.placement_mode === 'self-assembly' ? 'self-assembly'
+      : basis?.placement_mode === 'charmm-gui' ? 'CHARMM-GUI torus' : 'pre-assembled micelle';
     const cell = basis?.box_shape && basis.box_shape !== 'rectangular'
       ? ` · ${basis.box_shape} cell · d ${Number(basis.box_minimum_image_nm).toFixed(2)} nm` : '';
     return `${protein} · ${style} · ${basis?.aggregation_number} detergents · seed ${basis?.seed}${cell}`;
@@ -1717,6 +1733,7 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
     if (inputs.outlierDistance !== '') query.set('belt_outlier_distance_nm', inputs.outlierDistance);
     // The empty micelle's sphere, from the state it acts in only; a hidden value must not reach the query.
     if (inputs.radius !== '') query.set('radius_nm', inputs.radius);
+    if (inputs.water !== '') query.set('water_thickness_nm', inputs.water);
     // The shape spec travels as JSON, URL-encoded by `URLSearchParams`: `single` has no spec and sends nothing,
     // exactly as the submit payload does not.
     if (inputs.shape) query.set('conformation_library', inputs.shape);
@@ -2532,7 +2549,7 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
   field('aggregation_number').addEventListener('input', previewMoved);
   for (const name of ['pdc_seed', 'box_margin_nm', 'initial_z_nm', 'initial_x_nm', 'initial_y_nm', 'belt_gap_nm',
                       'min_body_gap_nm', 'belt_axial_window_nm', 'belt_vertical_spread_nm', 'belt_offset_nm',
-                      'belt_outlier_distance_nm', 'radius_nm']) field(name)?.addEventListener('input', previewMoved);
+                      'belt_outlier_distance_nm', 'radius_nm', 'water_thickness_nm']) field(name)?.addEventListener('input', previewMoved);
   // The box's own four inputs also move the estimate of the initial box, which is measured from them.
   for (const name of ['box_margin_nm', 'initial_z_nm', 'initial_x_nm', 'initial_y_nm']) field(name)?.addEventListener('input', scheduleExtent);
   // One Auto for the starting box: it derives the preview and writes the box that preview draws, into the three
@@ -2647,6 +2664,8 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
         // The micelle radius acts only for an empty pre-assembled micelle; a hidden value is not sent, so it cannot
         // decide a run the form does not show it for.
         if (key === 'radius_nm' && !micelleOnly()) continue;
+        if (key === 'water_thickness_nm' && placementMode() !== 'charmm-gui') continue;
+        if (key === 'protein_water_scale' && !field('protein').value) continue;
         const value = field(key)?.value;
         if (value !== '' && value != null) payload[key] = Number(value);
       }

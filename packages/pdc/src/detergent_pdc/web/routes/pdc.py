@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote
 
-from dashboard import paths
+from dashboard import files, paths
 from dashboard.execution.coordination import errors
 from dashboard.web.routes.analyses import newest_published
 from dashboard.web.routes.common import coordinator, json_object
@@ -91,7 +91,7 @@ def compare_runs_api():
     ids = [part.strip() for part in (request.args.get('runs') or '').split(',') if part.strip()]
     rows, groups = _compare_rows(ids)
     return jsonify({'runs': rows, 'groups': groups, 'palettes': palettes.book(),
-                    'limits': {'runs': compare.MAX_RUNS}})
+                    'limits': {'runs': compare.MAX_SELECTION_RUNS, 'ensembles': compare.MAX_ENSEMBLES}})
 
 
 def _compare_rows(ids):
@@ -99,10 +99,11 @@ def _compare_rows(ids):
 
     One builder for the page and the figure route, so the two cannot group a family differently. `labels` is the
     coordinator's own name for each seed, looked up where the seed job still exists; a deleted seed falls back to its
-    id in the group label.
+    id in the group label. The page draws one item per **ensemble**, so that is the readability bound; the run cap
+    only bounds the answer, which carries every member's record.
     """
-    if not 1 <= len(ids) <= compare.MAX_RUNS:
-        raise ValueError(f'runs must name 1–{compare.MAX_RUNS} protein-detergent run ids')
+    if not 1 <= len(ids) <= compare.MAX_SELECTION_RUNS:
+        raise ValueError(f'runs must name 1–{compare.MAX_SELECTION_RUNS} protein-detergent run ids')
     if len(set(ids)) != len(ids):
         raise ValueError('a run is selected twice')
     c = coordinator()
@@ -126,26 +127,29 @@ def _compare_rows(ids):
             except (errors.RunNotFound, KeyError, OSError):
                 labels[seed_run_id] = str(seed_run_id)
         rows.append(compare.row(run_id, job.get('label') or run_id,
-                                compare.read_json(run_dir / 'manifest.json') or {},
+                                files.read_json(run_dir / 'manifest.json') or {},
                                 compare.newest_assessment(run_dir), record, attempt, energy, energy_attempt,
                                 seed_run_id=seed_run_id))
     compare.comparability(rows)
-    return rows, compare.groups(rows, labels)
+    groups = compare.groups(rows, labels)
+    if len(groups) > compare.MAX_ENSEMBLES:
+        raise ValueError(f'a comparison draws at most {compare.MAX_ENSEMBLES} ensembles, not {len(groups)}')
+    return rows, groups
 
 
 @blueprint.post('/api/pdc/compare/figure.png')
 def compare_figure_api():
     """One chart of the selected ensembles as a PNG, rendered per request and never stored.
 
-    The body names the runs, the chart and (for the radial distribution) the pair; `measured` carries the typed values
-    the energy scatter places a point for, keyed by the ensemble key `groups` answers. It is a POST because the typed
-    values and a dozen run ids are a body, not a query string, and the figure itself is not cacheable: the same URL
-    renders a different picture as soon as a run publishes a newer attempt.
+    The body names the runs and the chart; `measured` carries the typed values the energy scatter places a point for,
+    keyed by the ensemble key `groups` answers. It is a POST because the typed values and a dozen run ids are a body,
+    not a query string, and the figure itself is not cacheable: the same URL renders a different picture as soon as a
+    run publishes a newer attempt.
     """
     payload = json_object()
     runs = payload.get('runs')
-    if not isinstance(runs, list) or not 1 <= len(runs) <= compare.MAX_RUNS:
-        raise ValueError(f'runs must name 1–{compare.MAX_RUNS} protein-detergent run ids')
+    if not isinstance(runs, list) or not 1 <= len(runs) <= compare.MAX_SELECTION_RUNS:
+        raise ValueError(f'runs must name 1–{compare.MAX_SELECTION_RUNS} protein-detergent run ids')
     ids = []
     for run in runs:
         if not isinstance(run, str) or not run.strip():
@@ -154,9 +158,6 @@ def compare_figure_api():
     chart = payload.get('chart')
     if chart not in compare_figures.CHART_KINDS:
         raise ValueError(f'chart must be one of {", ".join(compare_figures.CHART_KINDS)}, not {chart!r}')
-    rdf_pair = payload.get('rdf_pair')
-    if rdf_pair is not None and (not isinstance(rdf_pair, str) or '|' not in rdf_pair):
-        raise ValueError(f'rdf_pair must look like protein|head, not {rdf_pair!r}')
     measured = payload.get('measured')
     if measured is not None:
         if not isinstance(measured, dict):
@@ -165,7 +166,7 @@ def compare_figure_api():
             if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
                 raise ValueError(f'the measured value for {key!r} must be a number or null, not {value!r}')
     rows, groups = _compare_rows(ids)
-    png = compare_figures.render(chart, rows, groups, rdf_pair=rdf_pair, measured=measured)
+    png = compare_figures.render(chart, rows, groups, measured=measured)
     return Response(png, mimetype='image/png', headers={'Cache-Control': 'no-store'})
 
 
@@ -580,8 +581,9 @@ def pdc_replicas():
     try:
         created = coordinator().create_replicas(
             seed.strip(), count, ns,
-            # A replica owes the structure record its family's convergence reads; the seed names the analysis its
-            # completed family owes. Both are this feature's names, never the engine's.
+            # `automatic_analyses` here is the readiness list the family convergence waits on -- the structure
+            # record it reads -- not the whole set the replica queues: the run type's own defaults add the
+            # interaction energy and trajectory overview, and the seed names the analysis its completed family owes.
             automatic_analyses=['pdc-structure'], family_analyses=['pdc-convergence'])
     except OSError as error:
         # A disk that cannot hold the family is a conflict with the workspace, not a malformed request.
@@ -1130,6 +1132,10 @@ def preview_choices(source):
     # The sphere the empty micelle is placed on. A protein build measures its own shell, where this is only a floor,
     # so the preview reads it exactly as the run does: a stated value bounded by the adapter, absent the default.
     choices['radius_nm'] = bounded('radius_nm', float(pdc.DEFAULTS['radius_nm']))
+    # The CHARMM-GUI torus's own cell margin. Bounded by the adapter like every other number, so the preview and a
+    # queued run refuse the same value; the other two modes carry it and never read it.
+    choices['water_thickness_nm'] = bounded('water_thickness_nm',
+                                            float(pdc.DEFAULTS['water_thickness_nm']))
     choices['belt_gap_nm'] = number('belt_gap_nm', float(pdc.DEFAULTS['belt_gap_nm']))
     # The belt's packing and local-surface settings. Read with the adapter's defaults, like the gap: they are
     # belt-only, so a preview of a sphere carries them and the placement never reads them.
@@ -1255,7 +1261,7 @@ def pdc_preview_placement():
             aggregation_number=choices['aggregation_number'], placement_mode=choices['placement_mode'],
             seed=choices['seed'], box_margin_nm=choices['box_margin_nm'], initial_z_nm=choices['initial_z_nm'],
             initial_x_nm=choices['initial_x_nm'], initial_y_nm=choices['initial_y_nm'],
-            radius_nm=choices['radius_nm'],
+            radius_nm=choices['radius_nm'], water_thickness_nm=choices['water_thickness_nm'],
             placement_margin_nm=choices['placement_margin_nm'],
             box_shape=choices['box_shape'],
             belt_gap_nm=choices['belt_gap_nm'],

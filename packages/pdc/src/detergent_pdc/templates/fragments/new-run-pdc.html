@@ -111,7 +111,15 @@
         deposited, rather than failing the run.</p>
     </section>
     <div class="new-pdc-system-row new-pdc-placement">
-      <label>Initialisation style<select name="pdc_placement_mode" id="new-placement"><option value="lattice">Pre-assembled micelle · CHARMM-GUI</option><option value="self-assembly">Self-assembly · MemProtMD</option></select></label>
+      <label>Initialisation style<select name="pdc_placement_mode" id="new-placement"><option value="lattice">Pre-assembled micelle · belt</option><option value="self-assembly">Self-assembly · MemProtMD</option><option value="charmm-gui">Torus · CHARMM-GUI 2013</option></select></label>
+      {# The CHARMM-GUI paper's cell margin: the only number its box formula adds. Shown only for the torus, and sent
+         only from that state, so a hidden value cannot decide a cell. #}
+      <label data-torus-only>Water thickness <span class="hint">nm</span>
+        <span class="setting-control">
+          <input name="water_thickness_nm" type="number" min="0.5" max="5" step="0.1">
+          <button type="button" class="secondary pdc-default" data-field="water_thickness_nm">Default</button>
+        </span>
+      </label>
     </div>
     {# The detergent shape: how the build gets the conformations it stamps. `single` is today's build (one rigid
        template molecule); `build` selects micelle-only runs the server lists; `stored` selects a library already in
@@ -152,7 +160,7 @@
        `new-pdc-stage-facts` is a class rather than an id because the id contract forbids naming a pdc-only id in a
        selector (test_dom_ids); each carries `data-stage` for the facts writer in new-run-pdc.js. #}
     <details class="card new-pdc-advanced">
-      <summary><span class="new-pdc-step"><b>3</b> Advanced settings</span><span class="hint">Stages · timesteps · belt · cutoffs · salt, seed and box · back-map · execution</span></summary>
+      <summary><span class="new-pdc-step"><b>3</b> Advanced settings</span><span class="hint">Stages · timesteps · belt · cutoffs · salt, seed and box · scaling · back-map · execution</span></summary>
     <fieldset class="run-settings new-pdc-stages">
       <legend>Run and stage settings</legend>
       {# A preset bar at the top of the settings it applies: Load fills every named control it stores (the run
@@ -536,6 +544,17 @@
           <label>Micelle contact distance (nm)<span class="setting-control"><input name="contact_nm" type="number" min="0.1" max="2" step="0.1"><button type="button" class="secondary pdc-default" data-field="contact_nm">Default</button></span></label>
           <label>Removal threshold (fraction)<span class="setting-control"><input name="selection_threshold_fraction" type="number" min="0" max="1" step="0.01"><button type="button" class="secondary pdc-default" data-field="selection_threshold_fraction">Default</button></span></label>
         </div>
+      </section>
+      <section class="new-option-group" data-protein-only>
+        <h4 class="new-option-title">Protein–water interaction</h4>
+        <div class="settings-grid">
+          <label>Protein–water ε scale<span class="setting-control"><input name="protein_water_scale" type="number" min="0.5" max="1.5" step="0.05"><button type="button" class="secondary pdc-default" data-field="protein_water_scale">Default</button></span></label>
+        </div>
+        <p class="hint">Multiplies the Lennard-Jones well depth (<strong>ε</strong>) of every <strong>protein–water
+          bead pair</strong> and nothing else: 1 leaves the installed Martini 3 force field untouched, and 0.9 makes
+          each protein–water well 10% shallower. The build writes those scaled rows into the run's topology; the run
+          records the factor it used. Protein–protein, protein–detergent and water–water terms keep their stock
+          values.</p>
       </section>
       <section class="new-option-group">
         <h4 class="new-option-title">Back-map</h4>

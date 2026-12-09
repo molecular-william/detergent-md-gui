@@ -46,6 +46,14 @@ for key in sys.argv[2].split("."):
     value = value[key]
 print(value)' ../../inputs/pdc-settings.json "$1"
 }
+# grompp prints one warning for each non-bonded pair row the run's topology overrides over the force field (the
+# protein-water scale), and -maxwarn is the only switch that lets a deliberate override through; the leg's own budget
+# grows by that many rows.
+maxwarn() {
+  "$PYTHON" -c 'import sys
+from detergent_pdc.execution.scripts import topology
+print(topology.grompp_maxwarn(sys.argv[1], int(sys.argv[2])))' system.top "$1"
+}
 
 MDP=$(field mdp)
 FROM=$(field from)
@@ -75,5 +83,6 @@ fi
 # minimisation and NPT legs of a restrained protein carry one, and grompp refuses to guess the reference
 # coordinates. The leg's own input structure is the reference, so a leg with no restraints passes the same file
 # harmlessly.
-gmx grompp -f "$MDP" -p system.top -c system.gro -r system.gro $CHECKPOINT -o system.tpr -maxwarn 1
+gmx grompp -f "$MDP" -p system.top -c system.gro -r system.gro $CHECKPOINT -o system.tpr \
+  -maxwarn "$(maxwarn 1)"
 ${MDRUN_LAUNCHER:-}gmx mdrun -deffnm system ${LEG_FLAGS} -v

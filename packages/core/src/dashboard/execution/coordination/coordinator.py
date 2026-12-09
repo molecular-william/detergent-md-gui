@@ -1121,8 +1121,10 @@ class Coordinator:
 
         The list is a facet of the kind table rather than a list kept here. `kinds.default_for(run_type)` is the run
         type's own, which is where an AA-to-CG run's `dihedral-fit` and `bonded-cross-check` come from (D5): they
-        read stages 2 and 3 only, so they are available the moment the fit is. A run type with no defaults of its
-        own still runs its stages; it simply owes no analysis.
+        read stages 2 and 3 only, so they are available the moment the fit is. A `pdc` run owes its structure, its
+        interaction energy and the core trajectory overview, so the Complexes tab has its three records without
+        anyone pressing a button. A run type with no defaults of its own still runs its stages; it simply owes no
+        analysis.
 
         A record that names no run type gets nothing: this run type's defaults are not every run's, and a record
         that cannot say what it is does not get to claim them.
@@ -1131,8 +1133,8 @@ class Coordinator:
         run_type = job.get('run_type')
         wanted = list(kinds.default_for(run_type)) if run_type else []
         # A row may name analyses its own kind does not default to: a replica owes the structure record the
-        # convergence analysis over its family reads. The list is the feature's; this only merges it, so a pdc
-        # run created by the form (no list) still owes nothing automatically.
+        # convergence analysis over its family reads. The list is the feature's; this only merges it, so a row that
+        # names none still gets its run type's defaults.
         for name in job.get('automatic_analyses') or []:
             if name not in wanted:
                 wanted.append(name)

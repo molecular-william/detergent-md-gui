@@ -365,7 +365,7 @@ def _wrap(atoms, origin, box):
 
 
 def _box(points, placement, frame, margin_nm, initial_z_nm, initial_x_nm=None, initial_y_nm=None,
-         shape=pdc_box.DEFAULT_SHAPE):
+         shape=pdc_box.DEFAULT_SHAPE, water_thickness_nm=None):
     """The box the build writes, by the build's own rule (`pdc_build.build`), and no second rule here.
 
     A band is the one case where the box is built in the membrane frame: z clears the protein and the slab it sits
@@ -378,6 +378,16 @@ def _box(points, placement, frame, margin_nm, initial_z_nm, initial_x_nm=None, i
     the requirement, and `basis['box_notes']` carries the sentence the panel shows under the box. `None` is the
     derived value exactly; the insertion box's own z keeps the reviewed default when nothing is stated.
     """
+    if placement.get('torus') is not None:
+        # The paper's cell replaces the derived one: one edge from `rm`, `rp`, the protein's reach and `tw`.
+        torus = placement['torus']
+        if water_thickness_nm is None:
+            raise ValueError('a CHARMM-GUI torus cell needs the water thickness')
+        lengths = pdc_box.torus_box(torus['rm_nm'], torus['rp_nm'], torus['max_abs_axial_nm'],
+                                    float(water_thickness_nm),
+                                    initial_x_nm=initial_x_nm, initial_y_nm=initial_y_nm,
+                                    initial_z_nm=initial_z_nm)
+        return pdc_box.cell(shape, lengths)
     insertion_z = 6.0 if initial_z_nm is None else initial_z_nm
     if shape != pdc_box.DEFAULT_SHAPE:
         # A shaped cell's one edge is derived; the three stated insertion numbers describe the rectangular cell.
@@ -566,7 +576,8 @@ def preview(*, project_root, cache_root, template, seed, protein=None, chains=No
             box_margin_nm=pdc_placement.DEFAULT_MARGIN_NM, initial_z_nm=None,
             initial_x_nm=None, initial_y_nm=None,
             placement_margin_nm=pdc_placement.DEFAULT_PLACEMENT_MARGIN_NM, box_shape=pdc_box.DEFAULT_SHAPE,
-            radius_nm=pdc_placement.DEFAULT_RADIUS_NM, executable=None, prepare_protein=False,
+            radius_nm=pdc_placement.DEFAULT_RADIUS_NM, water_thickness_nm=None, executable=None,
+            prepare_protein=False,
             prepare_executable=None, conformation_library=None, workspace=None, belt_gap_nm=0.0,
             min_body_gap_nm=pdc_placement.DEFAULT_MIN_BODY_GAP_NM,
             belt_axial_window_nm=pdc_placement.DEFAULT_BELT_AXIAL_WINDOW_NM,
@@ -657,6 +668,10 @@ def preview(*, project_root, cache_root, template, seed, protein=None, chains=No
         # A shaped cell derives its one edge; the stated insertion numbers describe the rectangular cell.
         stated_z = initial_x = initial_y = None
     radius = float(radius_nm)
+    water = (pdc_adapter.DEFAULTS['water_thickness_nm'] if water_thickness_nm is None
+             else float(water_thickness_nm))
+    if water <= 0:
+        raise ValueError('the water thickness must be positive')
     mode = pdc_placement.canonical_mode(placement_mode)
 
     root = Path(project_root)
@@ -682,6 +697,7 @@ def preview(*, project_root, cache_root, template, seed, protein=None, chains=No
              'beads': None, 'protein_beads': 0, 'box_nm': None, 'box_vectors_nm': None,
              'box_minimum_image_nm': None, 'box_shape': None, 'clearance_nm': None,
              'solvent': None, 'solvent_reason': None, 'centring': None,
+             'water_thickness_nm': None, 'torus': None, 'box_rule': None,
              'box_origin_nm': [0.0, 0.0, 0.0], 'belt_offset_nm': None,
              'placement_shape': None, 'band_radius_nm': None, 'band_radius_min_nm': None,
              'band_radius_max_nm': None, 'slab_radius_nm': None,
@@ -833,6 +849,14 @@ def preview(*, project_root, cache_root, template, seed, protein=None, chains=No
     # The membrane the belt is placed in is the protein file's own statement of it, read through `micelle.frame` --
     # the same reader the build uses, so the two cannot disagree about which shape this placement takes.
     points = [list(bead['position']) for bead in beads]
+    from micelle import radii as micelle_radii
+    detergent_residue = str((model or {}).get('residue') or record.residue)
+    torus_radius, torus_reason = micelle_radii.radius(micelle_radii.load(root), detergent_residue)
+    basis['torus_residue'] = detergent_residue
+    basis['micelle_radius_nm'] = torus_radius
+    if mode == pdc_placement.CHARMM_GUI and torus_radius is None:
+        cost['seconds'] = time.perf_counter() - started
+        return _refusal('micelle radius', [torus_reason], basis, cost, subject=template_path)
     started_placement = time.perf_counter()
     placement = pdc_placement.place_detergents(points, record, aggregation_number, seed, radius_nm=radius, mode=mode,
                                               margin_nm=margin, initial_z_nm=stated_z,
@@ -846,7 +870,7 @@ def preview(*, project_root, cache_root, template, seed, protein=None, chains=No
                                               vertical_half_nm=belt_vertical_half_nm,
                                               belt_offset_nm=float(belt_offset_nm),
                                               far_radial_nm=float(far_radial_nm),
-                                              body_profile=body_profile)
+                                              body_profile=body_profile, torus_radius_nm=torus_radius)
     cost['placement_seconds'] = round(time.perf_counter() - started_placement, 3)
     # The belt's own radius, and the numbers it was derived from. A belt's surface follows the protein locally, so
     # `band_radius_nm` is the mean local surface and `band_radius_min_nm`/`band_radius_max_nm` are its range; the
@@ -857,7 +881,7 @@ def preview(*, project_root, cache_root, template, seed, protein=None, chains=No
     # The shell's own numbers, and the density they and the count make. `shell`/`band` are never both set: a belt's
     # volume is the torus's (Pappus) and a sphere's is the ball's, so the panel reads one pair of fields for either
     # shape and the shape's name says which geometry produced them.
-    shape_record = shell or band
+    shape_record = placement.get('torus') or shell or band
     basis.update({'placement_shape': placement['placement_shape'], 'clearance_nm': placement['protein_clearance_nm'],
                   'band_radius_nm': band.get('radius_nm'),
                   'band_radius_min_nm': band.get('radius_min_nm'),
@@ -897,7 +921,10 @@ def preview(*, project_root, cache_root, template, seed, protein=None, chains=No
                   # measurement as a sentence; this is the number behind it, for the panel's "Use N" control.
                   'estimated_density_per_nm3': shape_record.get('estimated_density_per_nm3'),
                   'capacity_nm3_per_detergent': shape_record.get('capacity_nm3_per_detergent'),
-                  'volume_nm3': shape_record.get('volume_nm3')})
+                  'volume_nm3': shape_record.get('volume_nm3'),
+                  'torus': placement.get('torus'),
+                  'water_thickness_nm': None if placement.get('torus') is None else water_thickness_nm,
+                  'box_rule': 'charmm-gui-torus' if placement.get('torus') is not None else None})
     if not placement['valid']:
         # A placement the gates refused is still drawn when it produced a geometry: its own frame, built by the same
         # machinery a valid derive uses, with the marks the gates recorded. The run still refuses -- the preview is
@@ -905,7 +932,8 @@ def preview(*, project_root, cache_root, template, seed, protein=None, chains=No
         # text-only answer.
         if placement['centers']:
             try:
-                box = _box(points, placement, frame, margin, stated_z, initial_x, initial_y, shape=box_shape)
+                box = _box(points, placement, frame, margin, stated_z, initial_x, initial_y, shape=box_shape,
+                           water_thickness_nm=water)
             except ValueError as error:
                 cost['seconds'] = time.perf_counter() - started
                 return _refusal('box', [str(error)], basis, cost, subject='the starting box')
@@ -929,7 +957,8 @@ def preview(*, project_root, cache_root, template, seed, protein=None, chains=No
         return _refusal('placement', placement['issues'], basis, cost, subject=protein_path or f'{mode} placement')
 
     try:
-        box = _box(points, placement, frame, margin, stated_z, initial_x, initial_y, shape=box_shape)
+        box = _box(points, placement, frame, margin, stated_z, initial_x, initial_y, shape=box_shape,
+                           water_thickness_nm=water)
     except ValueError as error:
         cost['seconds'] = time.perf_counter() - started
         return _refusal('box', [str(error)], basis, cost, subject='the starting box')

@@ -31,7 +31,7 @@ CATALOG = {
                   'source': 'packaged', 'half_thickness_nm': 1.35}],
     'defaults': {'aggregation_number': 150, 'assessment_ns': 100, 'extension_ns': 900, 'salt_molar': 0.15,
                  'box_margin_nm': 2.0, 'contact_nm': 0.6, 'belt_gap_nm': 0.0,
-                 'radius_nm': 3.0,
+                 'radius_nm': 3.0, 'water_thickness_nm': 1.5,
                  'min_body_gap_nm': 0.3, 'belt_axial_window_nm': 0.75, 'belt_vertical_spread_nm': 4.0,
                  'belt_vertical_spread': 2.0, 'belt_offset_nm': 0.0,
                  'belt_outlier_distance_nm': 0.75,
@@ -48,6 +48,7 @@ CATALOG = {
                  'pdc_minimisation_emtol': 100, 'pdc_minimisation_emstep': 0.001,
                  'pdc_npt_pcoupl': 'c-rescale', 'pdc_npt_pcoupltype': 'isotropic', 'pdc_npt_ref_p': 1.0,
                  'pdc_npt_tau_p': 4.0, 'pdc_npt_compressibility': 4.5e-5,
+                 'protein_water_scale': 1.0,
                  'mdrun_ntomp': 8, 'mdrun_ranks': 1, 'mdrun_nb': 'auto', 'mdrun_update': 'auto'},
 }
 
@@ -116,7 +117,7 @@ def test_the_panel_asks_for_the_pdc_inputs_and_for_nothing_else(dashboard, live_
     page, errors = live_page
     open_panel(page, live_page.base_url)
 
-    expect(page.locator('#new h2')).to_have_text('Protein-Detergent Simulations')
+    expect(page.locator('#new h2')).to_have_text('New run')
     panel_text = page.locator('#new').inner_text()
     for label in DROPPED:
         assert label not in panel_text, f'{label} is still offered on the protein-detergent panel'
@@ -148,7 +149,7 @@ def test_the_panel_asks_for_the_pdc_inputs_and_for_nothing_else(dashboard, live_
     # There is no separate fold or Run configuration card any more: the run configuration and the starting box are
     # groups of the same Run and stage settings fieldset.
     assert page.locator('#new-advanced').count() == 0, 'the Other run options fold is still in the document'
-    assert page.locator('#run-form fieldset.new-pdc-stages .new-option-group').count() == 7
+    assert page.locator('#run-form fieldset.new-pdc-stages .new-option-group').count() == 8
     fieldset = page.locator('#run-form fieldset.new-pdc-stages')
     for name in ('box_margin_nm', 'initial_z_nm', 'initial_x_nm', 'initial_y_nm',
                  'aggregation_number', 'remove_out_of_micelle', 'backmap'):
@@ -266,7 +267,7 @@ def test_the_validation_workspace_still_gets_the_single_molecule_panel(dashboard
     page, errors = live_page
     page.goto(f'{live_page.base_url}/detergent-validation/new-run')
     page.get_by_role('tab', name='New run', exact=True).click()
-    expect(page.locator('#new h2')).to_have_text('Single Molecule Simulations')
+    expect(page.locator('#new h2')).to_have_text('New run')
     panel_text = page.locator('#new').inner_text()
     for label in ('Run type', 'Parameterization', 'AA source'):
         assert label in panel_text, f'{label} is missing from the single-molecule panel'
@@ -357,18 +358,24 @@ def test_the_groups_are_sections_inside_the_run_and_stage_settings(dashboard, li
     fieldset = page.locator('#run-form fieldset.new-pdc-stages')
     assert page.locator('#new-advanced').count() == 0, 'the Other run options fold is still in the document'
     groups = fieldset.locator(':scope > section.new-option-group')
-    # Seven: the run configuration and the starting box were folded in on 2026-11-24, and joined by the five groups
-    # the retired Other run options fold used to hold.
-    assert groups.count() == 7, 'the option groups are not sections of the fieldset'
-    # 36: the empty micelle's radius joined on 2026-12-04 (38), and the placement mode moved to the System row
-    # on 2026-12-07 (37, then 36 in the groups). Every other control is the one the fold carried out.
-    assert page.locator('#run-form .new-option-group [name]').count() == 36, 'a control was lost with the fold'
-    for index in range(7):
+    # Eight: the run configuration and the starting box were folded in on 2026-11-24, joined by the five groups
+    # the retired Other run options fold used to hold, and the protein-water scale's own group (2026-12-08).
+    assert groups.count() == 8, 'the option groups are not sections of the fieldset'
+    # 37: the empty micelle's radius joined on 2026-12-04 (38), the placement mode moved to the System row on
+    # 2026-12-07 (37, then 36 in the groups), and the protein-water scale is the 37th on 2026-12-08.
+    assert page.locator('#run-form .new-option-group [name]').count() == 37, 'a control was lost with the fold'
+    for index in range(8):
         group = groups.nth(index)
-        expect(group.locator(':scope > h4.new-option-title')).to_be_visible()
-    # The five grid groups keep their grid; the two merged ones state their own grids (the pair, the belt grid, the box
+        title = group.locator(':scope > h4.new-option-title')
+        # The protein-water scale has no meaning until a protein is chosen, so its group is hidden on this panel;
+        # every other group is on screen with the form.
+        if group.evaluate('el => el.hidden'):
+            expect(title).to_have_text('Protein–water interaction')
+        else:
+            expect(title).to_be_visible()
+    # The six grid groups keep their grid; the two merged ones state their own grids (the pair, the belt grid, the box
     # grid) because those have to pair controls the pairing tests measure.
-    assert fieldset.locator(':scope > section.new-option-group > div.settings-grid').count() == 5
+    assert fieldset.locator(':scope > section.new-option-group > div.settings-grid').count() == 6
     # The order reads as the run is configured: the merged run configuration and starting box first, then the five
     # stage-setting groups after the last (production) stage editor.
     titles = page.evaluate("""() => [...document.querySelectorAll(
@@ -377,14 +384,14 @@ def test_the_groups_are_sections_inside_the_run_and_stage_settings(dashboard, li
     assert titles[0] in ('Detergent belt and sampling', 'Micelle and sampling'), titles
     assert titles[1:] == ['Starting box',
                       'Output cadence', 'Neighbour search and cutoffs', 'Salt, seed and box',
-                      'Back-map', 'Execution'], titles
+                      'Protein–water interaction', 'Back-map', 'Execution'], titles
     after_stages = page.evaluate("""() => {
         const last = [...document.querySelectorAll('#run-form details.stage-editor')].pop();
         return [...document.querySelectorAll('#run-form fieldset.new-pdc-stages > section.new-option-group')]
             .filter(group => last.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING)
             .map(group => group.querySelector(':scope > h4').textContent.trim()); }""")
     assert after_stages == ['Output cadence', 'Neighbour search and cutoffs', 'Salt, seed and box',
-                            'Back-map', 'Execution'], after_stages
+                            'Protein–water interaction', 'Back-map', 'Execution'], after_stages
 
     page.set_viewport_size({'width': 390, 'height': 900})
     browser.assert_no_horizontal_scroll(page)
@@ -490,8 +497,8 @@ def test_each_stage_editor_states_what_it_holds_even_while_closed(dashboard, liv
 
 
 def test_the_initialisation_style_is_offered_with_the_pre_assembled_micelle_as_default(dashboard, live_page):
-    """Two styles, named for the papers behind them: CHARMM-GUI's pre-assembled micelle (the default, the builder's
-    tested path) and MemProtMD's self-assembly."""
+    """Three styles, named for what they are: the belt (the default, the builder's tested path), MemProtMD's
+    self-assembly, and the CHARMM-GUI paper's torus."""
     page, errors = live_page
     serve_catalogue(page, proteins=CATALOG['proteins'])
     open_panel(page, live_page.base_url)
@@ -500,8 +507,8 @@ def test_the_initialisation_style_is_offered_with_the_pre_assembled_micelle_as_d
     expect(style).to_be_visible()
     assert style.input_value() == 'lattice', 'the builder’s established lattice path is the default'
     options = page.evaluate("Array.from(document.querySelectorAll('#new-placement option')).map(o => o.value)")
-    assert options == ['lattice', 'self-assembly'], options
-    expect(page.locator('[data-new-summary=placement]')).to_have_text('Pre-assembled micelle · CHARMM-GUI')
+    assert options == ['lattice', 'self-assembly', 'charmm-gui'], options
+    expect(page.locator('[data-new-summary=placement]')).to_have_text('Pre-assembled micelle · belt')
     assert errors == [], errors
 
 
@@ -513,12 +520,30 @@ def test_the_style_decides_whether_the_belt_is_the_count_or_settles_from_it(dash
     open_panel(page, live_page.base_url)
     page.locator('#new-protein').select_option('molecules/1qj8/1qj8.pdb')
 
-    expect(page.locator('[data-new-summary=placement]')).to_have_text('Pre-assembled micelle · CHARMM-GUI')
+    expect(page.locator('[data-new-summary=placement]')).to_have_text('Pre-assembled micelle · belt')
     expect(page.locator('.new-pdc-placed-node text.title')).to_have_text('3 · Place the belt')
 
     page.locator('#new-placement').select_option('self-assembly')
     expect(page.locator('[data-new-summary=placement]')).to_have_text('Self-assembly · MemProtMD')
     expect(page.locator('.new-pdc-placed-node text.title')).to_have_text('3 · Self-assemble')
+    assert errors == [], errors
+
+
+def test_the_torus_style_shows_its_water_thickness_and_hides_the_belt(dashboard, live_page):
+    """The paper's cell margin acts only in the torus, and the belt's own numbers do not: both follow the style."""
+    page, errors = live_page
+    serve_catalogue(page, proteins=CATALOG['proteins'])
+    open_panel(page, live_page.base_url)
+
+    water = page.locator('[data-torus-only]')
+    expect(water).to_be_hidden()
+    page.locator('#new-placement').select_option('charmm-gui')
+    expect(water).to_be_visible()
+    expect(page.locator('[data-new-summary=placement]')).to_have_text('Torus · CHARMM-GUI 2013')
+    expect(page.locator('.new-pdc-belt-grid [data-belt-only]').first).to_be_hidden()
+
+    page.locator('#new-placement').select_option('lattice')
+    expect(water).to_be_hidden()
     assert errors == [], errors
 
 
@@ -708,6 +733,59 @@ def test_the_panel_sends_the_initialisation_style_it_shows(dashboard, live_page)
     assert errors == [], errors
 
 
+def test_the_protein_water_scale_hides_without_a_protein_and_travels_with_one(dashboard, live_page):
+    """The advanced scale acts only on a protein: its group is hidden without one, and 0.9 posts when one is chosen.
+
+    The control is the build's own factor -- 1 leaves Martini 3 as installed, 0.9 makes every protein-water well 10%
+    shallower -- so a run that sets it must record the number it used rather than a default standing in for it.
+    """
+    page, errors = live_page
+    posted = {}
+    serve_catalogue(page, proteins=CATALOG['proteins'])
+    page.route(re.compile(r'/api/readiness\?'),
+               lambda route: route.fulfill(json={'ready': True, 'checks': [], 'blockers': []}))
+    page.route('**/api/run/devices', lambda route: route.fulfill(json={
+        'devices': [{'index': 0, 'name': 'NVIDIA GeForce RTX 4090', 'memory_mib': 24564, 'uuid': 'GPU-aaaa'}],
+        'in_use': {}}))
+
+    def queue(route):
+        if route.request.method != 'POST':
+            route.fallback()
+            return
+        posted.update(route.request.post_data_json or {})
+        route.fulfill(status=201, json={'id': 'pdcqueued1', 'run_type': 'pdc'})
+
+    page.route(re.compile(r'^http://127\.0\.0\.1:\d+/$'), queue)
+    open_panel(page, live_page.base_url)
+    page.locator('#run-form details.new-pdc-advanced').evaluate('el => { el.open = true; }')
+    group = page.locator('#run-form section[data-protein-only]')
+
+    # No protein: there is no pair to scale, so the group is not on screen.
+    page.wait_for_timeout(300)
+    expect(group).to_be_hidden()
+    page.locator('#new-protein').select_option('molecules/1qj8/1qj8.pdb')
+    expect(group).to_be_visible()
+    # The catalogue's default is the installed force field, and the Default button restores it.
+    scale = page.locator('[name=protein_water_scale]')
+    expect(scale).to_have_value('1')
+    scale.fill('0.9')
+    scale.press('Tab')
+    page.locator('.pdc-default[data-field=protein_water_scale]').click()
+    expect(scale).to_have_value('1')
+    scale.fill('0.9')
+    scale.press('Tab')
+
+    enter_seed(page, '20260928')
+    page.locator('[name=label]').fill('pdc scale test')
+    page.locator('[name=label]').press('Tab')
+    expect(page.locator('#start-run')).to_be_enabled()
+    page.locator('#start-run').click()
+
+    expect(page.locator('#notice')).to_contain_text('Run queued.', timeout=30000)
+    assert posted.get('protein_water_scale') == 0.9, posted
+    assert errors == [], errors
+
+
 def test_the_panel_queues_the_payload_the_pdc_adapter_reads(dashboard, live_page):
     """The payload is the adapter's own vocabulary, and nothing else is on it.
 
@@ -790,7 +868,7 @@ def test_the_panel_queues_the_payload_the_pdc_adapter_reads(dashboard, live_page
         'prepare_protein': True,
         'aggregation_number': 220, 'pdc_nvt_ps': 100, 'pdc_npt_ps': 200,
         'pdc_assessment_ns': 100, 'pdc_extension_ns': 900, 'pdc_seed': 20260928,
-        'salt_molar': 0.15, 'box_margin_nm': 2.0, 'contact_nm': 0.6,
+        'salt_molar': 0.15, 'protein_water_scale': 1.0, 'box_margin_nm': 2.0, 'contact_nm': 0.6,
         'belt_gap_nm': 0.0,
         # The form opens on the belt's stated defaults now, so all five numbers post: the vertical spread is the 4 nm
         # default and the offset is 0.

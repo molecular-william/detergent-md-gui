@@ -226,6 +226,20 @@ def test_the_moving_average_uses_only_the_points_it_has_at_the_ends():
     assert averaged[3] == pytest.approx(5)
 
 
+@pytest.mark.parametrize('window', [1, 2, 3, 25])
+def test_the_moving_average_matches_a_window_sum_reference(window):
+    """The vectorised window is the same arithmetic as summing each visible window."""
+    values = [3.0, 1.0, 4.0, 1.0, 5.0, 9.0, 2.0, 6.0]
+    half = max(0, (max(1, min(window, len(values))) - 1) // 2)
+    expected = [
+        sum(values[max(0, index - half):min(len(values), index + half + 1)])
+        / (min(len(values), index + half + 1) - max(0, index - half))
+        for index in range(len(values))
+    ]
+
+    assert list(trajectory_overview._moving_average(values, window)) == pytest.approx(expected)
+
+
 def test_a_micelle_across_the_box_face_is_one_aggregate(tmp_path):
     """The same two touching molecules, with one of them on the far face of a 10 nm box, are still one aggregate."""
     write_run(tmp_path, positions=[[1, 2, 0], [3, 2, 0], [99, 2, 0], [97, 2, 0], [50, 90, 50], [50.3, 90, 50]])

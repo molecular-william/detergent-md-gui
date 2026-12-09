@@ -389,14 +389,9 @@ def _work_name(work, path):
     return Path(path).relative_to(Path(work)).as_posix()
 
 
-def _molecule_order(path):
-    suffix = Path(path).stem.rsplit('_', 1)[-1]
-    return (0, int(suffix), Path(path).name) if suffix.isdigit() else (1, 0, Path(path).name)
-
-
 def _staged_protein_models(work):
     """The protein's moleculetypes from the staged martinize output, in chain order; `[]` when none is usable."""
-    paths = sorted(Path(work).glob('stages/*/cg/molecule_*.itp'), key=_molecule_order)
+    paths = sorted(Path(work).glob('stages/*/cg/molecule_*.itp'), key=pdc_topologies.molecule_order)
     models = []
     for path in paths:
         try:
@@ -567,9 +562,34 @@ def _head_com_selection(residue, tails):
     return f'res_com of ({_head_selection(residue, tails)})'
 
 
+def _head_point_selection(residue, tails, head_bead):
+    """The one terminal polar head bead per detergent molecule, or the head-group centre of mass.
+
+    The bead is the model's own point (one atom per molecule); the centre of mass is the fallback for a run whose
+    model names no usable polar head bead.
+    """
+    return f'resname {residue} and name {head_bead}' if head_bead else _head_com_selection(residue, tails)
+
+
 def _tail_edge_selection(residue, edge_tail):
     """The one edge-most tail bead per detergent molecule, or the whole tail group when the edge is unknown."""
     return _tail_selection(residue, [edge_tail] if edge_tail else [])
+
+
+def _model_beads(path):
+    """`(beads, positions)` from a staged detergent model, or `(None, None)` when it is unreadable.
+
+    `positions` is keyed by bead name. The caller checks the file exists first, so it can state the different
+    fallback its own measurement needs for a run that stages no model at all.
+    """
+    try:
+        data = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return None, None
+    beads = [bead for bead in data.get('beads') or [] if bead.get('name')]
+    positions = {str(bead.get('name')): np.asarray(bead.get('position'), dtype=float)
+                 for bead in beads if bead.get('position') is not None}
+    return beads, positions
 
 
 def edge_tail_bead(work, tails):
@@ -583,15 +603,11 @@ def edge_tail_bead(work, tails):
     path = Path(work) / 'inputs' / 'detergent_CG.json'
     if not path.is_file():
         return None, 'the run stages no detergent model, so the tail keeps every recorded tail bead', []
-    try:
-        data = json.loads(path.read_text())
-    except (OSError, ValueError):
+    beads, positions = _model_beads(path)
+    if beads is None:
         return None, 'the run stages an unreadable detergent model, so the tail keeps every recorded tail bead', []
-    beads = [bead for bead in data.get('beads') or [] if bead.get('name')]
     head = [bead for bead in beads if bead.get('name') not in tails]
     tail = [bead for bead in beads if bead.get('name') in tails]
-    positions = {str(bead.get('name')): np.asarray(bead.get('position'), dtype=float)
-                 for bead in beads if bead.get('position') is not None}
     if not head or not tail or any(str(bead.get('name')) not in positions for bead in head + tail):
         return None, 'the detergent model has no usable head/tail geometry, so the tail keeps every recorded tail bead', []
     centre = np.mean([positions[str(bead['name'])] for bead in head], axis=0)
@@ -600,6 +616,42 @@ def edge_tail_bead(work, tails):
             'the tail bead farthest from the head-group centre of mass in the run\'s own detergent model',
             [str(bead['name']) for bead in head])
 
+
+#: The Martini 3 polarity families a head bead may name to be a *polar* bead. `C` is apolar and `unstated` names no
+#: family at all, so neither is a polar head bead.
+POLAR_FAMILIES = ('N', 'P', 'Q')
+
+
+def terminal_head_bead(work, tails):
+    """`(bead name, source sentence)` for the receptor→head RDF's head point, from the run's model geometry.
+
+    The head point is one real (non-virtual) head bead whose Martini type names a polar family, chosen as the polar
+    bead farthest from the tail-group centre of mass inside the run's own detergent model -- the terminal end of the
+    head group, opposite the tails. A single bead is the head's location, so the curve measures the receptor to the
+    outer bead rather than to the (often buried) centre of mass of a multi-bead head. `None` when the model is absent,
+    unreadable, or names no usable polar head bead: the caller then keeps the head-group centre of mass and says so.
+    """
+    path = Path(work) / 'inputs' / 'detergent_CG.json'
+    if not path.is_file():
+        return None, 'the run stages no detergent model, so the head keeps the head-group centre of mass'
+    beads, positions = _model_beads(path)
+    if beads is None:
+        return None, 'the run stages an unreadable detergent model, so the head keeps the head-group centre of mass'
+    head = [bead for bead in beads if bead.get('name') not in tails]
+    tail = [bead for bead in beads if bead.get('name') in tails]
+    if not head or not tail or any(str(bead.get('name')) not in positions for bead in head + tail):
+        return None, ('the detergent model has no usable head/tail geometry, so the head keeps the head-group '
+                      'centre of mass')
+    polar = [bead for bead in head
+             if not bead.get('virtual_site')
+             and structures.bead_family(bead.get('type')) in POLAR_FAMILIES]
+    if not polar:
+        return None, ('the detergent model names no polar head bead, so the head keeps the head-group centre of '
+                      'mass')
+    centre = np.mean([positions[str(bead['name'])] for bead in tail], axis=0)
+    bead = max(polar, key=lambda bead: float(np.linalg.norm(positions[str(bead['name'])] - centre)))
+    return (str(bead['name']),
+            "the polar head bead farthest from the tail-group centre of mass in the run's own detergent model")
 
 
 def _water_selection():
@@ -1448,8 +1500,8 @@ def build_report(*, leg, sampling, thresholds, micelle, shape, aggregation, rdf,
                    'tensor and the aggregation numbers read the whole-leg file, gmx rdf reads the final-window file. '
                    'The two '
                    "protein RDF rows use the receptor's centre of mass as one reference point and report the "
-                   'strongest shell; the head row samples the head-group centre of mass and the tail row the '
-                   'edge-most tail bead. '
+                   'strongest shell; the head row samples the terminal polar head bead (or the head-group '
+                   'centre of mass when the model names none) and the tail row the edge-most tail bead. '
                    'The two protein contact rows count detergents, one point per molecule: a detergent is in '
                    'contact when its head-group centre of mass (head row) or its edge-most tail bead (tail row) is '
                    'within the cutoff of any protein bead. The water rows are bead-pair counts from the same '
@@ -1465,16 +1517,17 @@ def build_report(*, leg, sampling, thresholds, micelle, shape, aggregation, rdf,
     }
 
 
-def rdf_pairs(criterion, head_present, edge_tail=None):
+def rdf_pairs(criterion, head_present, edge_tail=None, edge_head=None):
     """The RDF pairs this report states, in report order, as `(first, second, reference, selection)`.
 
     Protein→head and protein→tail use the receptor's **center of mass** as one reference point, the literature-style
-    measurement of detergent organization around the receptor. The head is the per-molecule centre of mass of the
-    head beads; the tail is the single edge-most tail bead when the model identifies one (`edge_tail`), else the
-    whole recorded tail group. The detergent–detergent curves (head–head, tail–tail) are not reported.
+    measurement of detergent organization around the receptor. The head is the single terminal polar head bead the
+    model names (`edge_head`), else the per-molecule centre of mass of the head beads; the tail is the single
+    edge-most tail bead when the model identifies one (`edge_tail`), else the whole recorded tail group. The
+    detergent–detergent curves (head–head, tail–tail) are not reported.
     """
     residue, tails = criterion['detergent_residue'], criterion['tail_beads']
-    head = _head_com_selection(residue, tails)
+    head = _head_point_selection(residue, tails, edge_head)
     tail = _tail_edge_selection(residue, edge_tail) if edge_tail else _tail_selection(residue, tails)
     receptor = f'com of {_protein_selection(residue)} pbc'
     pairs = []
@@ -1487,16 +1540,17 @@ def rdf_pairs(criterion, head_present, edge_tail=None):
 
 
 def _rdf_entries(work, gmx, commands, structure, criterion, thresholds, head_present, sample=SAMPLE,
-                 edge_tail=None):
-    """The radial distributions this report states: the receptor's centre to the head COM and to the edge tail.
+                 edge_tail=None, edge_head=None):
+    """The radial distributions this report states: the receptor's centre to the terminal head bead and the edge tail.
 
     Both rows report the **strongest shell** (`strongest_peak`): a receptor-centre RDF can have a small depletion
     bump below bulk at short range, which a "first peak" would report instead of the detergent shell.
     """
     entries = []
     tail_label = f'tail ({edge_tail})' if edge_tail else 'tail'
+    head_label = f'head ({edge_head})' if edge_head else 'head COM'
     plans = []
-    for first, second, reference, selection in rdf_pairs(criterion, head_present, edge_tail):
+    for first, second, reference, selection in rdf_pairs(criterion, head_present, edge_tail, edge_head):
         name = f'rdf-{first}-{second}.xvg'
         arguments = ['rdf', '-s', _work_name(work, structure), '-f', sample,
                      '-ref', reference, '-sel', selection,
@@ -1515,7 +1569,7 @@ def _rdf_entries(work, gmx, commands, structure, criterion, thresholds, head_pre
         g = columns[legend]
         peak_r, peak_g = strongest_peak(r_nm, g)
         first_label = 'receptor COM'
-        second_label = 'head COM' if second == 'head' else tail_label
+        second_label = head_label if second == 'head' else tail_label
         entries.append({'tool': 'gmx rdf', 'first': first, 'second': second,
                         'first_label': first_label, 'second_label': second_label,
                         'reference': 'com',
@@ -1689,6 +1743,7 @@ def run(work, payload=None):
     manifest = _manifest(work)
     criterion = _criterion(manifest, _staged_assessment(work))
     edge_tail, edge_source, head_beads = edge_tail_bead(work, criterion['tail_beads'])
+    edge_head, head_source = terminal_head_bead(work, criterion['tail_beads'])
     run_input = _run_input(work, trajectory)
     source = run_input or structure
     header = trajectory_header.read(structure, trajectory)
@@ -1790,7 +1845,7 @@ def run(work, payload=None):
     head_present = measured['head_beads'] > 0
     water_present = measured['water_present']
     rdf = _rdf_entries(work, gmx, commands, source, criterion, thresholds, head_present, rdf_sample,
-                       edge_tail)
+                       edge_tail, edge_head)
     group_plan = contact_group_plan(criterion, head_present, water_present)
     groups = _contact_groups(work, gmx, commands, source, group_plan, thresholds,
                              protein_series=measured.get('protein_contacts'),
@@ -1863,9 +1918,12 @@ def run(work, payload=None):
                'detergent_residue': criterion['detergent_residue']}
 
     rdf_groups = {
-        'head': {'definition': 'the centre of mass of the head-group beads (one point per molecule)',
+        'head': {'definition': (f'the terminal polar head bead ({edge_head}) — the polar head bead farthest '
+                                "from the tail-group centre of mass in the run's model" if edge_head else head_source),
+                 'bead': edge_head,
                  'beads': head_beads,
-                 'selection': _head_com_selection(criterion['detergent_residue'], criterion['tail_beads'])},
+                 'selection': _head_point_selection(criterion['detergent_residue'], criterion['tail_beads'],
+                                                    edge_head)},
         'tail': {'definition': (f'the edge-most tail bead ({edge_tail}) — the one farthest from the head-group '
                                 "centre of mass in the run's model" if edge_tail else edge_source),
                  'bead': edge_tail,
@@ -1926,8 +1984,9 @@ def run(work, payload=None):
         'The two protein rows count molecules (one contact per molecule, so two groups with different bead counts '
         'compare); the water rows and the pooled number are bead-pair counts.',
         "The two protein RDF rows use the receptor's centre of mass as a single reference point (the "
-        'literature-style measurement) and report the strongest shell; the head row samples the head-group centre '
-        'of mass and the tail row the edge-most tail bead. A receptor-centre curve can have a small depletion '
+        'literature-style measurement) and report the strongest shell; the head row samples the terminal polar '
+        'head bead (or the head-group centre of mass when the model names none) and the tail row the edge-most '
+        'tail bead. A receptor-centre curve can have a small depletion '
         'bump below bulk at short range, which the first local maximum would otherwise mistake for the shell.',
         'The gyration-tensor eigenvalues, asphericity and relative shape anisotropy are the producer\'s own, '
         "unweighted calculation; gmx gyrate's axis components are a different quantity reported beside them.",

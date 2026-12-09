@@ -58,8 +58,11 @@ def main(argv=None) -> int:
     # the prebuilt water box only kept a solvent radius from the solute, and its coarse bead radii are not in the
     # topology. The ions stay with the existing `genion` step below, which replaces the W beads the helper writes.
     placed = insane_solvate.solvate(stage / args.structure, topology, stage / 'solvated.gro')
+    # A topology that overrides force-field rows (the protein-water scale) makes grompp print one warning per row;
+    # the ions grompp's own budget has to grow by that many or a deliberate override reads as a broken topology.
     commands = placed['commands'] + pdc_solvation.solvation_commands(
-        str(topology), str(stage / args.structure), 'system.tpr', salt_molar=args.salt_molar)
+        str(topology), str(stage / args.structure), 'system.tpr', salt_molar=args.salt_molar,
+        maxwarn=topology_reader.grompp_maxwarn(topology, 1))
     run(commands[1:], logs=logs, group_selection=pdc_solvation.ion_group_selection())
     (stage / OUTPUT_NAME).write_text(json.dumps(
         {'commands': commands, 'salt_molar': args.salt_molar, 'solvator': 'insane',

@@ -19,7 +19,7 @@ from dashboard.models.sugars import RADII_NM  # noqa: E402
 SOURCE = PACKAGE / 'web/static/js/ngl-beads.js'
 #: The mock of the new-run panel's preview, which draws the same beads and bonds without importing this module (a
 #: standalone page carries no ES modules), so its copy of these numbers is held here like the table above.
-DRAFT = PROJECT_ROOT / 'docs/superpowers/drafts/2026-10-13-pdc-system-preview-draft.html'
+DRAFT = PROJECT_ROOT / 'packages/core/tests/fixtures/2026-10-13-pdc-system-preview-draft.html'
 #: The complex panel and the shared New Run panel's pdc half ship with the pdc feature, not the engine.
 PDC_JS = PROJECT_ROOT / 'packages/pdc/src/detergent_pdc/static/js'
 

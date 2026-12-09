@@ -22,9 +22,9 @@ from __future__ import annotations
 import numpy as np
 from detergent_pdc.analysis.runs import encapsulation
 
-#: The Martini 3 size-class radii, nm. The CG SASA convention in this repository (`models/sugars/recognition.RADII_NM`)
-#: is the same three numbers; this module imports no theme, so the table is stated where the radii are used.
-SIZE_RADII_NM = {'R': 0.264, 'S': 0.230, 'T': 0.191}
+#: The Martini 3 size-class radii, nm, from the repository's one CG SASA table (`recognition.RADII_NM`, re-exported
+#: by `encapsulation`). Read from there rather than restated, so a changed bead radius cannot leave two tables.
+SIZE_RADII_NM = encapsulation.SIZE_RADII_NM
 #: The house probe radius, nm.
 PROBE_NM = 0.191
 #: The single Shrake-Rupley point count: the house value `encapsulation.POINT_NUMBER`.

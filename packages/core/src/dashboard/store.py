@@ -233,8 +233,8 @@ class Store:
             db.execute('DELETE FROM jobs WHERE id=?', (jid,))
             db.execute('DELETE FROM artifacts WHERE id=?', (jid,))
 
-    def page(self, page=1, limit=20, statuses=(), search='', run_types=(), methods=()):
-        """One page of run records, optionally narrowed by status, run type and fitting method.
+    def page(self, page=1, limit=20, statuses=(), search='', run_types=(), methods=(), roles=()):
+        """One page of run records, optionally narrowed by status, run type, fitting method and run role.
 
         This is the one place the run list's ordering, its search clause and its narrowing clauses are decided.
 
@@ -245,8 +245,20 @@ class Store:
         An absent `run_type` on a record is the historical combined AA-to-CG job, which the run-type migration
         rewrites to `cg` (`protocol.run_type_of` and `cli/migrate_run_types` agree on that default), so filtering for
         `cg` finds those too rather than reporting them as nothing.
+
+        `roles` is the seeded-replica protocol, read from the records rather than a separate table: a **replica** names
+        the run it was started from (`seed_run_id`), a **seed** is that named run -- or a run whose own role says seed
+        and whose family has no replica yet -- and a **single** run is neither. The replica link is authoritative so an
+        old seed that states no `protocol_role` is still one once its replicas exist, and a run that names no seed and
+        is named by none is a single rather than a fourth case.
         """
-        statuses, run_types, methods = tuple(statuses), tuple(run_types), tuple(methods)
+        statuses, run_types, methods, roles = tuple(statuses), tuple(run_types), tuple(methods), tuple(roles)
+        seed = "COALESCE(json_extract(data,'$.seed_run_id'),json_extract(data,'$.settings.seed_run_id'),'')"
+        role = "COALESCE(json_extract(data,'$.protocol_role'),json_extract(data,'$.settings.protocol_role'),'')"
+        seed_ids = ("SELECT COALESCE(json_extract(parent.data,'$.seed_run_id'),"
+                    "json_extract(parent.data,'$.settings.seed_run_id')) FROM jobs AS parent "
+                    "WHERE COALESCE(json_extract(parent.data,'$.seed_run_id'),"
+                    "json_extract(parent.data,'$.settings.seed_run_id'),'')<>''")
         tests = ["(?='' OR instr(lower(data),lower(?))>0)"]
         args = [search, search]
         for column, values in (("json_extract(data,'$.status')", statuses),
@@ -255,6 +267,16 @@ class Store:
             if values:
                 tests.append(f'{column} IN ({",".join("?" * len(values))})')
                 args.extend(values)
+        role_tests = []
+        if 'replica' in roles:
+            role_tests.append(f"({seed}<>'' OR {role}='replica')")
+        if 'seed' in roles:
+            role_tests.append(f"({role}='seed' OR id IN ({seed_ids}))")
+        if 'single' in roles:
+            role_tests.append(f"({seed}='' AND {role}<>'seed' AND {role}<>'replica' "
+                              f'AND id NOT IN ({seed_ids}))')
+        if role_tests:
+            tests.append('(' + ' OR '.join(f'({test})' for test in role_tests) + ')')
         clause = 'WHERE ' + ' AND '.join(tests)
         with self.read() as db:
             count = db.execute('SELECT count(*) FROM jobs ' + clause, args).fetchone()[0]

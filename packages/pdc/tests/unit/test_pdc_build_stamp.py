@@ -182,6 +182,38 @@ def test_the_topology_names_its_molecules_exactly_as_the_tool_listed_them(tmp_pa
     assert 'DDM\t' not in (tmp_path / 'system_EMPTY.top').read_text(), 'the empty topology is the protein alone'
 
 
+def test_the_protein_water_scale_is_written_between_the_force_field_and_its_molecules(tmp_path):
+    """The scale reaches the build's own topology: the override rows are stated, and the report says how many.
+
+    The protein's type is `Q5`, a Martini 3 protein bead type the installed set gives a water row (epsilon 6.34
+    kJ/mol), so the run's own file and the force field it includes are what the assertion measures.
+    """
+    stage = prepared_stage(tmp_path)
+    (stage / 'cg' / 'PROT.itp').write_text('[ moleculetype ]\nPROT 1\n\n[ atoms ]\n1 Q5 1 PROT BB 1 1\n')
+    settings = json.loads((stage / pdc.SETTINGS_NAME).read_text())
+    settings['protein_water_scale'] = 0.9
+    (stage / pdc.SETTINGS_NAME).write_text(json.dumps(settings))
+
+    assert pdc_build.build(stage) == 0
+
+    whole = (stage / 'system.top').read_text()
+    assert whole.index('martini_v3.0.0.itp') < whole.index('[ nonbond_params ]')
+    assert whole.index('[ nonbond_params ]') < whole.index('martini_v3.0.0_solvents_v1.itp')
+    row = next(line for line in whole.splitlines() if line.startswith('W Q5 '))
+    assert float(row.split()[4]) == pytest.approx(6.34 * 0.9)
+    report = json.loads((stage / pdc_build.REPORT_NAME).read_text())
+    assert report['molecules']['protein_water_scaling'] == {'scale': 0.9, 'pairs': 1}
+
+
+def test_a_run_whose_scale_is_left_at_one_writes_no_override(tmp_path):
+    """The untouched run's topology must be the file every earlier build wrote: no restated section."""
+    stage = prepared_stage(tmp_path)
+
+    assert pdc_build.build(stage) == 0
+
+    assert '[ nonbond_params ]' not in (stage / 'system.top').read_text()
+
+
 def test_a_molecule_the_tool_listed_without_its_itp_is_refused_rather_than_written(tmp_path):
     """The failure this replaces was `grompp`'s, in a stage after the build: name the missing file at the build."""
     cg = tmp_path / 'cg'

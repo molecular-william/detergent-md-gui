@@ -1,5 +1,5 @@
 <section id="compare" class="panel" role="tabpanel" aria-labelledby="tab-compare"{% if panel != 'compare' %} hidden{% endif %}>
-  <div class="section-heading"><div><h2>Compare runs</h2><p>Compare completed protein-detergent runs side by side. Every chart is drawn from published analysis records; nothing is recomputed, and no trajectory is read.</p></div></div>
+  <div class="section-heading"><div><h2>Compare runs</h2><p>Several completed protein-detergent runs, one chart per property. Every chart is drawn from published analysis records; nothing is recomputed, and no trajectory is read.</p></div></div>
   <section class="card pdc-compare" role="group" aria-label="Compare runs">
     <div class="panel-head">
       <div>
@@ -10,17 +10,27 @@
         <label for="pdc-compare-filter">Search
           <input id="pdc-compare-filter" type="search" placeholder="label, id, detergent, protein" autocomplete="off">
         </label>
+        <label for="pdc-compare-kind">Runs
+          <select id="pdc-compare-kind">
+            <option value="all">All runs</option>
+            <option value="single">Single runs</option>
+            <option value="seeded">Seeded runs</option>
+          </select>
+        </label>
         <button id="pdc-compare-refresh" type="button" class="secondary">Refresh</button>
         <button id="pdc-compare-csv" type="button" class="secondary">Export CSV</button>
         <button id="pdc-compare-pin" type="button" class="secondary" disabled
                 title="Pin the selected runs, their attempts and this view as a recorded comparison">Pin this comparison</button>
+        <button id="pdc-compare-clear" type="button" class="secondary" disabled
+                title="Clear every tick in the run selection column">Deselect all</button>
       </div>
     </div>
     <div class="pdc-compare-layout">
       <aside class="pdc-compare-rail" aria-label="Runs to compare">
-        <p class="hint">Each row is one run. Runs created from one seed form one ensemble in the summary and every
-          figure, shown as the mean ± SD across its runs. A run is read at the same attempt its PDC analysis panel last
-          showed — the newest published one.</p>
+        <p class="hint">Each row is one run, or one seed family when replicas share a seed — a family row selects all
+          its replicas. Runs created from one seed form one ensemble in the summary and every figure, shown as the
+          mean ± SD across its runs. A run is read at the same attempt its PDC analysis panel last showed — the newest
+          published one.</p>
         <ul class="pdc-compare-runs" id="pdc-compare-runs"></ul>
         <p class="pdc-compare-count" id="pdc-compare-count" role="status"></p>
       </aside>
@@ -44,7 +54,7 @@
               <th scope="col">Protein→tail <span class="unit">molecules</span></th>
               <th scope="col">Water→head <span class="unit">bead pairs</span></th>
               <th scope="col">Water→tail <span class="unit">bead pairs</span></th>
-              <th scope="col">Tail − head <span class="unit">g·nm, 0–1 nm</span></th>
+              <th scope="col">Tail − head peak <span class="unit">r, nm</span></th>
               <th scope="col">Protein–water <span class="unit">kJ/mol</span></th>
               <th scope="col">Protein–detergent <span class="unit">kJ/mol</span></th>
               <th scope="col">Protein–protein <span class="unit">kJ/mol</span></th>

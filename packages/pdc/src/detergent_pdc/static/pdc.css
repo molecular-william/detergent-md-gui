@@ -354,7 +354,16 @@
 /* Compare runs: a run rail beside the ensemble summary and one server-rendered figure, every number read from the
  * published analysis records. The figure is a static PNG from `POST /api/pdc/compare/figure.png`, so no rule here draws
  * it; colours, legends and the flagged/not-comparable marks belong to the server's matplotlib output. */
-.pdc-compare .panel-head{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;align-items:flex-start}
+.pdc-compare .panel-head{display:flex;justify-content:space-between;gap:16px;flex-wrap:nowrap;align-items:flex-start}
+.pdc-compare .controls{display:flex;gap:8px;align-items:flex-end;flex-wrap:nowrap;min-width:0}
+.pdc-compare .controls label{display:flex;flex-direction:column;gap:3px;margin:0;font-size:10.5px;
+  letter-spacing:.04em;text-transform:uppercase;color:var(--muted);font-weight:700;min-width:0}
+.pdc-compare .controls label:first-child{flex:1 1 180px}
+.pdc-compare .controls select{font:inherit;font-size:12.5px;padding:6px 8px;border:1px solid var(--line);
+  border-radius:8px;background:var(--surface);color:var(--ink);max-width:100%}
+.pdc-compare .controls input[type=search]{font:inherit;font-size:12.5px;padding:6px 8px;border:1px solid
+  var(--line);border-radius:8px;background:var(--surface);color:var(--ink);width:100%;max-width:100%}
+@media (max-width:1000px){.pdc-compare .panel-head{flex-wrap:wrap}.pdc-compare .controls{flex-wrap:wrap}}
 .pdc-compare .state{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:700}
 .pdc-compare-layout{display:grid;grid-template-columns:320px minmax(0,1fr);gap:16px;align-items:start;margin-top:12px}
 @media (max-width:1000px){.pdc-compare-layout{grid-template-columns:minmax(0,1fr)}}
@@ -428,10 +437,6 @@
   background:var(--surface);color:var(--ink);cursor:pointer}
 .pdc-compare-kind:hover{border-color:var(--accent);color:var(--accent)}
 .pdc-compare-kind[aria-selected="true"]{background:var(--accent);border-color:var(--accent);color:#fff}
-.pdc-compare-pair{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-size:10.5px;letter-spacing:.05em;
-  text-transform:uppercase;color:var(--muted);font-weight:700}
-.pdc-compare-pair select{font:inherit;font-size:12.5px;text-transform:none;letter-spacing:0;padding:5px 8px;
-  border:1px solid var(--line);border-radius:7px;background:var(--surface);color:var(--ink)}
 .pdc-compare-measured{margin:10px 0 0}
 .pdc-compare-measured .pdc-compare-panel-title{margin:0 0 6px}
 .pdc-compare-measured label{display:inline-flex;align-items:center;gap:6px;margin:0 14px 6px 0;font-size:11.5px;
@@ -482,3 +487,10 @@
 #run-form .new-pdc-advanced > summary .hint{flex:1;text-align:right}
 #run-form .new-pdc-advanced[open] > summary{border-bottom:1px solid var(--line)}
 #run-form .new-pdc-advanced > .new-pdc-stages{border:0;margin:0;padding:14px 18px 18px}
+
+/* Runs table: one seed's replicas fold into one summary row, and Show replicas reveals the engine's own rows. */
+.job-family .job-family-members{list-style:none;display:flex;flex-wrap:wrap;gap:10px;margin:6px 0 0;padding:0}
+.job-family .job-family-members li{display:flex;align-items:center;gap:5px;font-size:11px}
+.job-family .job-family-members a{font-weight:700;color:var(--ink)}
+.job-family .job-family-members .badge{font-size:9px;padding:1px 5px}
+.job-family .job-family-toggle{padding:4px 10px;font-size:12px;line-height:1.25;margin:0}

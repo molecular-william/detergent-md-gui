@@ -73,9 +73,10 @@ def _moving_average(values, window):
         return values.copy()
     half = max(0, (max(1, min(int(window), values.size)) - 1) // 2)
     cumulative = np.concatenate(([0.0], np.cumsum(values)))
-    return np.array([(cumulative[min(values.size, index + half + 1)] - cumulative[max(0, index - half)])
-                     / (min(values.size, index + half + 1) - max(0, index - half))
-                     for index in range(values.size)])
+    index = np.arange(values.size)
+    low = np.maximum(0, index - half)
+    high = np.minimum(values.size, index + half + 1)
+    return (cumulative[high] - cumulative[low]) / (high - low)
 
 
 def _run_type(work):

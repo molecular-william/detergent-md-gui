@@ -1,4 +1,4 @@
-"""The published sugar reference as a read-only Bond Interactions model.
+"""The published sugar reference as a read-only Bond interactions model.
 
 The model is a transcription of the reference entry, never a fit, so the route offers it only for the molecule the
 entry is published *for* and where the candidate reproduces that entry's mapping facts. A layout match alone is not

@@ -10,6 +10,7 @@ import shutil
 
 import pytest
 from dashboard import files
+from dashboard.analysis import kinds
 from dashboard.execution import protocol, rename, run_scripts
 from dashboard.execution.coordination import admission, errors
 from dashboard.execution.coordination.analysis_coordinator import family_ready
@@ -202,8 +203,10 @@ def test_create_job_records_the_role_fields_and_asks_for_the_role_plan(dashboard
 
 def test_the_family_names_are_visible_to_the_runs_list_and_the_script_is_registered():
     assert set(ROLE_FIELDS) <= views.VISIBLE_FIELDS
+    # Version 3: the replica's grompp budget grows by the overridden non-bonded rows a scaled seed states (the
+    # protein-water scale); version 2 was the fresh-velocity start's two warnings.
     assert run_scripts.registry_entry('pdc_replica') == {
-        'path': 'dashboard/execution/scripts/pdc_replica.sh', 'version': 1}
+        'path': 'dashboard/execution/scripts/pdc_replica.sh', 'version': 3}
 
 
 def test_renaming_a_seed_carries_the_replica_rows_and_manifests(dashboard):
@@ -234,10 +237,11 @@ def test_a_rows_own_analysis_list_is_merged_with_its_run_types(dashboard, monkey
     monkeypatch.setattr(owner, '_start_run', no_worker(owner, []))
     insert_seed(owner)
 
-    rows = owner.create_replicas(SEED, 2, 300, automatic_analyses=['pdc-structure'])
+    rows = owner.create_replicas(SEED, 2, 300, automatic_analyses=['pdc-structure', 'pdc-comparison'])
 
-    assert owner.automatic_analyses(rows[0]['id']) == ['pdc-structure']
-    assert owner.automatic_analyses(SEED) == [], 'the seed must not owe the replica structure analysis'
+    defaults = list(kinds.default_for('pdc'))
+    assert owner.automatic_analyses(rows[0]['id']) == defaults + ['pdc-comparison']
+    assert owner.automatic_analyses(SEED) == defaults, 'the seed owes the run type defaults and no extra kind'
 
 
 def test_create_replicas_records_the_family_analysis_on_the_seed(dashboard, monkeypatch):

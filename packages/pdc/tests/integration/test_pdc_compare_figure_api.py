@@ -109,7 +109,35 @@ def test_the_compare_route_folds_a_seed_into_one_ensemble(dashboard):
         {'key': 'run:og', 'seed_run_id': None, 'detergent': 'OG', 'label': 'OG run',
          'member_ids': ['og'], 'n': 1},
     ]
-    assert body['limits'] == {'runs': compare.MAX_RUNS}
+    assert body['limits'] == {'runs': compare.MAX_SELECTION_RUNS, 'ensembles': compare.MAX_ENSEMBLES}
+
+
+def test_three_seed_families_of_five_are_three_ensembles(dashboard):
+    """The page draws one item per ensemble, so the route's readability bound is ensembles, not runs.
+
+    Ticking three seeded runs in the rail selects their fifteen replicas -- the comparison the old 12-run cap refused.
+    """
+    families = ('a', 'b', 'c')
+    for family in families:
+        for index in range(5):
+            job(dashboard, f'{family}{index}', f'DDM seed {family} r{index}', seed=f'seed-{family}')
+    ids = ','.join(f'{family}{index}' for family in families for index in range(5))
+
+    body = dashboard.client.get(f'/api/pdc/compare?runs={ids}').get_json()
+
+    assert len(body['runs']) == 15
+    assert [group['key'] for group in body['groups']] == [f'seed:seed-{family}' for family in families]
+
+
+def test_a_selection_of_too_many_ensembles_answers_400_with_its_sentence(dashboard):
+    for index in range(compare.MAX_ENSEMBLES + 1):
+        job(dashboard, f'run-{index}', f'run {index}')
+    ids = ','.join(f'run-{index}' for index in range(compare.MAX_ENSEMBLES + 1))
+
+    response = dashboard.client.get(f'/api/pdc/compare?runs={ids}')
+
+    assert response.status_code == 400
+    assert f'at most {compare.MAX_ENSEMBLES} ensembles' in response.get_json()['error']
 
 
 @pytest.mark.parametrize('runs', ['missing', 'r1,r2,missing'])
@@ -149,25 +177,14 @@ def test_the_energy_figure_places_a_point_for_the_typed_ensemble_value(dashboard
     assert response.data.startswith(PNG_MAGIC)
 
 
-def test_the_radial_figure_honours_the_requested_pair(dashboard):
+def test_the_radial_figure_draws_the_head_and_tail_of_every_ensemble(dashboard):
     seed(dashboard)
 
     response = dashboard.client.post('/api/pdc/compare/figure.png',
-                                     json={'runs': ['r1', 'r2', 'og'], 'chart': 'rdf',
-                                           'rdf_pair': 'protein|head'})
+                                     json={'runs': ['r1', 'r2', 'og'], 'chart': 'rdf'})
 
     assert response.status_code == 200
     assert response.data.startswith(PNG_MAGIC)
-
-
-def test_the_radial_figure_refuses_a_pair_no_selected_run_publishes(dashboard):
-    seed(dashboard)
-
-    response = dashboard.client.post('/api/pdc/compare/figure.png',
-                                     json={'runs': ['r1'], 'chart': 'rdf', 'rdf_pair': 'protein|tail'})
-
-    assert response.status_code == 400
-    assert 'protein|tail' in response.get_json()['error']
 
 
 def test_a_selected_run_with_no_published_record_still_renders_the_empty_state(dashboard):
@@ -183,12 +200,11 @@ def test_a_selected_run_with_no_published_record_still_renders_the_empty_state(d
 @pytest.mark.parametrize('body, sentence', [
     ({'runs': ['r1'], 'chart': 'bar-chart'}, 'chart must be one of'),
     ({'runs': [], 'chart': 'contacts'}, 'runs must name'),
-    ({'runs': ['r1'] * (compare.MAX_RUNS + 1), 'chart': 'contacts'}, 'runs must name'),
+    ({'runs': ['r1'] * (compare.MAX_SELECTION_RUNS + 1), 'chart': 'contacts'}, 'runs must name'),
     ({'runs': ['missing'], 'chart': 'contacts'}, 'unknown run'),
     ({'runs': ['r1', 'r1'], 'chart': 'contacts'}, 'a run is selected twice'),
     ({'runs': ['r1'], 'chart': 'contacts', 'measured': 'high'}, 'measured must be an object'),
     ({'runs': ['r1'], 'chart': 'energy', 'measured': {'run:r1': 'high'}}, 'must be a number or null'),
-    ({'runs': ['r1'], 'chart': 'rdf', 'rdf_pair': 'head'}, 'rdf_pair must look like'),
 ])
 def test_a_bad_figure_body_answers_400_with_the_sentence(dashboard, body, sentence):
     seed(dashboard)

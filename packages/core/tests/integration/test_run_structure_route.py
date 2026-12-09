@@ -163,6 +163,38 @@ def _protein_moleculetype(name):
             '1 Q5 1 PRO BB 1 1\n2 TC4 1 PRO SC1 2 1\n\n[ bonds ]\n1 2 1 0.35 1000\n')
 
 
+def test_a_replica_reads_the_detergent_topology_it_staged_in_inputs(dashboard):
+    """A replica never runs the build stage: it copies the seed's topology to `inputs/`, the file its `system.top`
+    includes, so a run with no `stages/02_system/detergent_CG.itp` still gets its detergent bonds.
+
+    Measured on `DDM_2ydo_160_libconf_seed-r1-3` before this: 2496 atoms and 794 CONECT -- the protein's bonds only,
+    with a REMARK saying no detergent moleculetype was found, so 160 of 160 detergents were drawn unbonded.
+    """
+    import json
+
+    root = dashboard.coordinator.RUNS / PDC_JOB
+    replica_structure = root / 'stages/06_replica/prod/run.gro'
+    replica_structure.parent.mkdir(parents=True)
+    replica_structure.write_text(mapped_gro())
+    topology = root / 'inputs/detergent_CG.itp'
+    topology.parent.mkdir(parents=True)
+    topology.write_text(ddm_moleculetype())
+    (root / 'manifest.json').write_text(json.dumps({'stages': [
+        {'name': 'Replica production', 'environment': {'FINAL_ITP': 'DDM.itp'}}]}))
+    dashboard.coordinator.database().insert({'id': PDC_JOB, 'run_type': 'pdc', 'status': 'completed',
+                                             'stage': 'Replica production', 'molecule_id': 'DDM',
+                                             'created': '2026-12-07T09:32:31+00:00'})
+
+    response = dashboard.client.get(
+        f'/api/jobs/{PDC_JOB}/structure?path=stages/06_replica/prod/run.gro')
+
+    assert response.status_code == 200
+    text = response.get_data(as_text=True)
+    assert sorted(conect_pairs(text.splitlines())) == sorted(model_pairs()), \
+        'a replica structure is served without the detergent bonds its own system.top includes'
+    assert 'detergent_CG.itp' in text, 'the file does not say which topology its bonds came from'
+
+
 def test_a_protein_detergent_runs_structure_bonds_the_protein_chains_too(dashboard):
     """The route serves the protein's leading beads bonded by their own `1_system/cg/` moleculetypes.
 
