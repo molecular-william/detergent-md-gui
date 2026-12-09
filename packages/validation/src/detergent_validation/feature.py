@@ -7,8 +7,9 @@ from dashboard.execution import protocol
 from . import evidence as evidence_tables
 from . import kinds as kind_rows
 from .execution.adapters import osmotic as osmotic_adapter
+from .execution.adapters import transfer as transfer_adapter
 from .web.routes import analyses as analyses_routes
-from .web.routes import bonded, osmotic, targets
+from .web.routes import bonded, osmotic, targets, transfer
 
 PACKAGE = Path(__file__).resolve().parent
 
@@ -17,6 +18,37 @@ def _osmotic_protocol():
     """The osmotic adapter, imported when the registry asks for it rather than while this record is built."""
     from .execution.adapters import osmotic as adapter
     return adapter.PROTOCOL
+
+
+def _transfer_protocol():
+    """The transfer adapter, imported when the registry asks for it rather than while this record is built."""
+    from .execution.adapters import transfer as adapter
+    return adapter.PROTOCOL
+
+
+def _prepare_transfer(job, root):
+    """The arguments the transfer adapter's `prepare` takes: the model it consumes, and its own settings."""
+    return {'run_type': 'transfer', 'profile': job.get('profile') or 'standard',
+            'settings': job.get('settings') or {}, 'parameterization': job.get('parameterization'),
+            'project_root': str(root)}
+
+
+def _readiness_transfer(data, root):
+    """A transfer run is asked about its own model and frame, not about a molecule folder."""
+    return transfer_adapter.readiness({'parameterization': data.get('parameterization'),
+                                       'revision': data.get('revision'),
+                                       'settings': data.get('settings') or {}, 'project_root': str(root)})
+
+
+def _admission_transfer(data):
+    """The payload contract of a transfer run, refused before a job record exists."""
+    block = data.get('parameterization')
+    name = block.get('record') if isinstance(block, dict) else block
+    if not str(name or '').strip():
+        raise ValueError('A transfer run requires parameterization: the saved model it consumes')
+    if data.get('reference_run_id') not in (None, ''):
+        raise ValueError('A transfer run takes its solute from a saved parameterization, not from a shared AA '
+                         'reference')
 
 
 def _prepare(job, root):
@@ -80,10 +112,11 @@ def _mapping_payload(c, jid, body):
 
 FEATURE = features.Feature(
     name='validation',
-    blueprints=(bonded.blueprint, osmotic.blueprint, targets.blueprint, analyses_routes.blueprint),
-    protocols={'osmotic': _osmotic_protocol},
+    blueprints=(bonded.blueprint, osmotic.blueprint, transfer.blueprint, targets.blueprint,
+                analyses_routes.blueprint),
+    protocols={'osmotic': _osmotic_protocol, 'transfer': _transfer_protocol},
     # What the Runs filter panel calls this feature's run types.
-    run_type_labels={'osmotic': 'Osmotic series'},
+    run_type_labels={'osmotic': 'Osmotic series', 'transfer': 'Water–octanol transfer'},
     kinds=kind_rows.KINDS,
     kind_payload={'carbohydrate-validation': analyses_routes.payload,
                   'mapping-consistency': _mapping_payload},
@@ -93,26 +126,28 @@ FEATURE = features.Feature(
         'label': 'Detergent validation',
         'blurb': "Build and check a detergent's coarse-grained model",
         'tabs': ('runs', 'run-view', 'new-run', 'bead-assignment', 'bond-interactions', 'combinations',
-                 'osmotic-pressure'),
-        'run_types': ('aa_only', 'cg', 'osmotic'),
-        'panel_labels': {'new-run': 'Single Molecule Simulations'},
+                 'osmotic-pressure', 'water-octanol'),
+        'run_types': ('aa_only', 'cg', 'osmotic', 'transfer'),
+        'panel_labels': {'new-run': 'New run'},
     }),
-    panels=(('bead-assignment', ('Bead Assignment', '\u25ce')), ('bond-interactions', ('Bond Interactions', '\u21c4')),
+    panels=(('bead-assignment', ('Bead assignment', '\u25ce')), ('bond-interactions', ('Bond interactions', '\u21c4')),
             ('combinations', ('Combinations', '\u29c9')),
-            ('osmotic-pressure', ('Osmotic Series', '\u25b3'))),
+            ('osmotic-pressure', ('Osmotic series', '\u25b3')),
+            ('water-octanol', ('Water-octanol transfer', '\u2248'))),
     tab_ids=(('bead-assignment', 'mappings'), ('bond-interactions', 'bonded'), ('combinations', 'compositions'),
-             ('osmotic-pressure', 'osmotic-pressure')),
+             ('osmotic-pressure', 'osmotic-pressure'), ('water-octanol', 'water-octanol')),
     code_prefixes=(('dashboard/execution/scripts/', 'detergent_validation', 'execution/scripts/'),
                    ('dashboard/execution/adapters/', 'detergent_validation', 'execution/adapters/')),
-    prepare={'osmotic': _prepare},
-    readiness={'osmotic': _readiness},
-    admission={'osmotic': _admission},
+    prepare={'osmotic': _prepare, 'transfer': _prepare_transfer},
+    readiness={'osmotic': _readiness, 'transfer': _readiness_transfer},
+    admission={'osmotic': _admission, 'transfer': _admission_transfer},
     priority=10,
     # This feature's own browser surface: the Osmotic Series panel's markup, and the Run view analysis sections'
     # module and sheet (the Mapping Validation tab is retired; its per-run sections live in Run view).
     templates=PACKAGE / 'templates',
     static=PACKAGE / 'static',
-    styles=('osmotic.css', 'run-view-mapping.css'),
+    styles=('osmotic.css', 'transfer.css', 'run-view-mapping.css'),
     extension_modules=('js/run-view-mapping.js', 'js/run-view-mapping-map.js'),
-    panel_modules={'osmotic-pressure': ('js/osmotic.js', 'createOsmoticSeries')},
+    panel_modules={'osmotic-pressure': ('js/osmotic.js', 'createOsmoticSeries'),
+                   'water-octanol': ('js/transfer.js', 'createWaterOctanol')},
 )

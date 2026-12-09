@@ -10,20 +10,10 @@ from detergent_validation.analysis.runs import consistency
 
 from tests.harness import support
 
-MAPPING = {
-    'beads': [
-        {'name': 'S1A', 'letter': 'A', 'residue': 1, 'size': 'S', 'type': 'SP1r', 'atoms': [1, 2]},
-        {'name': 'S1B', 'letter': 'B', 'residue': 1, 'size': 'S', 'type': 'SP4r', 'atoms': [3, 4]},
-        {'name': 'S1C', 'letter': 'C', 'residue': 1, 'size': 'S', 'type': 'SP1r', 'atoms': [5, 6]},
-        {'name': 'S1VS', 'letter': 'VS', 'residue': 1, 'size': 'T', 'type': 'TC4', 'atoms': [],
-         'virtual_site': {'parents': ['S1A', 'S1B', 'S1C'], 'function': 1}},
-    ],
-    'rings': [{'beads': ['S1A', 'S1B', 'S1C'], 'scale': 1.15}],
-}
-
-#: A at the origin, B 0.4 nm along x, C 0.4 nm along y: two pairs are exactly 0.4 nm and the third is
-#: sqrt(0.32) = 0.56569 nm, which is what the test asserts against. Nanometres, as GROMACS writes them.
-POSITIONS = [[0.0, 0.0, 0.0], [0.4, 0.0, 0.0], [0.0, 0.4, 0.0], [0.0, 0.0, 0.0]]
+#: The mapping and geometry are construction shared with the other two consistency tests (`tests/harness/support.py`);
+#: the distances this file asserts against are its own.
+MAPPING = support.sucrose_mapping()
+POSITIONS = support.sucrose_positions()
 
 
 def topology_text(names=('B01', 'B02', 'B03', 'B04'), extra_atom=False):

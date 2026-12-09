@@ -8,6 +8,8 @@ import json
 
 from detergent_validation.analysis.runs import ff_interactions
 
+from tests.harness.validation_fixtures import publish_ff
+
 COMPARISON = {
     'schema_version': 1, 'comparison': 'AA vs CG', 'molecule': 'Sucrose', 'entry': 'SUCR',
     'pairs': {'counts': {'pairs': 6, 'compared': 6, 'cg_outside_aa_range': 1}, 'rows': []},
@@ -366,15 +368,6 @@ def test_the_source_hook_stages_the_store_for_a_consuming_run(tmp_path):
     assert entries['store/B01_B02_bonds_distr.dat'] == reference
     assert '3_initial_CG/parameterization_used.json' in entries
     assert '5_assessment/report_interactions.out' in entries
-
-
-def publish_ff(dashboard, jid, record):
-    directory = dashboard.coordinator.RUNS / jid / 'analyses/ff-interactions/0001-20261001'
-    output = directory / 'output/abc123'
-    output.mkdir(parents=True)
-    (output / 'ff-interactions.json').write_text(json.dumps(record))
-    (directory / 'result.json').write_text(json.dumps(
-        {'result': record, 'output_directory': 'output/abc123', 'wall_seconds': 1.0}))
 
 
 def test_the_ff_route_serves_the_published_record(dashboard):

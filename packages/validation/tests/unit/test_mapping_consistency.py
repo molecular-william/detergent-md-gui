@@ -15,18 +15,10 @@ from tests.harness import support
 
 BEADS = {1: (1, 'A'), 2: (1, 'B'), 3: (1, 'C'), 4: (1, 'VS')}
 PAIRS = {frozenset((1, 2)): [0.300, 0.310], frozenset((1, 3)): [0.400, 0.410], frozenset((2, 3)): [0.500, 0.510]}
-MEANS = np.array([[0.0, 0.0, 0.0], [0.4, 0.0, 0.0], [0.0, 0.4, 0.0], [0.0, 0.0, 0.0]])
 
-MAPPING = {
-    'beads': [
-        {'name': 'S1A', 'letter': 'A', 'residue': 1, 'size': 'S', 'type': 'SP1r', 'atoms': [1, 2]},
-        {'name': 'S1B', 'letter': 'B', 'residue': 1, 'size': 'S', 'type': 'SP4r', 'atoms': [3, 4]},
-        {'name': 'S1C', 'letter': 'C', 'residue': 1, 'size': 'S', 'type': 'SP1r', 'atoms': [5, 6]},
-        {'name': 'S1VS', 'letter': 'VS', 'residue': 1, 'size': 'T', 'type': 'TC4', 'atoms': [],
-         'virtual_site': {'parents': ['S1A', 'S1B', 'S1C'], 'function': 1}},
-    ],
-    'rings': [{'beads': ['S1A', 'S1B', 'S1C'], 'scale': 1.15}],
-}
+#: The mapping and its known geometry are construction shared with the two consistency tests (`tests/harness/support.py`).
+MAPPING = support.sucrose_mapping()
+MEANS = np.array(support.sucrose_positions())
 PAYLOAD = {'mapping_snapshot': MAPPING, 'molecule': 'Sucrose', 'entry_name': 'SUCR'}
 
 

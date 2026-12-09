@@ -1,0 +1,122 @@
+{# The water-octanol transfer panel: one saved parameterization, two solvent boxes, N lambda windows.
+
+   It collects the settings `execution/adapters/transfer.py` reads and posts them to `POST /api/transfer/runs`. The
+   model list, its facts, the defaults and the bounds are the catalogue's answers, rendered; the cost line is the
+   only arithmetic this panel does, and it is 19 windows x 2 solvents x the duration the reader typed.
+
+   Controls are reached through `form.elements` and class hooks rather than panel-only ids, the same way the osmotic
+   panel is, because the DOM-id guard renders this page's ids in both directions. Their `name`s carry a `transfer_`
+   prefix where the wire key does too, and the wire keys are built in `transfer.js`. #}
+<section id="water-octanol" class="panel" role="tabpanel" aria-labelledby="tab-water-octanol"{% if panel != 'water-octanol' %} hidden{% endif %}>
+  <div class="section-heading"><div><h2>Water-octanol transfer</h2><p>How strongly one detergent you have parameterized prefers octanol over water: the free energy of moving it between the two, from a soft-core decoupling in each solvent.</p></div></div>
+  <form class="transfer-layout" novalidate>
+    <div class="transfer-inputs">
+
+      <section class="card">
+        <span class="eyebrow">THE DETERGENT</span><h3>Which saved model this run consumes</h3>
+        <p class="hint">Only a saved parameterization that has a stored starting frame is offered: the run consumes the
+        revision's own fitted terms and coordinates, it never re-fits. The AA reference it was fitted against is
+        pinned by the revision and recorded in the run.</p>
+        <label>Parameterization<select name="transfer_parameterization" class="transfer-model"><option value="">Reading the parameterization catalogue…</option></select></label>
+        <label>Revision<select name="transfer_revision" class="transfer-revision"></select></label>
+        <div class="transfer-facts">
+          <div><span>Molecule</span><strong class="transfer-fact-molecule">—</strong></div>
+          <div><span>Beads</span><strong class="transfer-fact-beads">—</strong></div>
+          <div><span>Net charge</span><strong class="transfer-fact-charge">—</strong></div>
+          <div><span>Stored frame</span><strong class="transfer-fact-frame">—</strong></div>
+        </div>
+        <div class="transfer-refusal bad" role="status" hidden><strong></strong><span></span></div>
+      </section>
+
+      <section class="card">
+        <span class="eyebrow">THE MEASUREMENT</span><h3>Water against octanol</h3>
+        <div class="transfer-two">
+          <label>Water → solvent
+            <span class="setting-control"><input name="transfer_pair" value="Water → octanol (fixed)" readonly></span>
+          </label>
+          <label>Temperature
+            <span class="setting-control"><input name="transfer_temperature_k" type="number" min="200" max="400" step="1" value="300"> K</span>
+          </label>
+        </div>
+        <div class="transfer-pills"><span>NpT</span><span>soft-core LJ</span><span class="transfer-pill-windows">19 λ windows</span><span>BAR</span></div>
+        <details class="transfer-windows">
+          <summary>Edit the λ windows · <span class="transfer-window-count">19</span> values, 0 → 1</summary>
+          <textarea name="transfer_lambdas_text" class="transfer-lambda-text" aria-label="Lambda windows"></textarea>
+          <p class="hint">The list must start at 0, end at 1 and strictly increase; the run records the list it used
+          and the analysis validates that list. The default is the repository's existing 19-window protocol.</p>
+        </details>
+        <div class="transfer-two">
+          <label>Production per window
+            <span class="setting-control"><input name="transfer_production_ns" type="number" min="1" max="2000" step="1" value="20"> ns</span>
+          </label>
+          <label>Equilibration per window
+            <span class="setting-control"><input name="transfer_equilibration_ns" type="number" min="0.1" max="100" step="0.1" value="0.5"> ns</span>
+          </label>
+        </div>
+        <p class="hint">Each solvent is its own series of windows. A window that dies retries up to three times and
+        resumes from its checkpoint; one that still fails ends the run failed, naming the solvent and window.</p>
+      </section>
+
+      <details class="card transfer-advanced" open>
+        <summary>Advanced settings · box, mdrun, cutoffs</summary>
+        <div class="transfer-two">
+          <label>Box edge
+            <span class="setting-control"><input name="transfer_box_nm" type="number" min="4" max="20" step="0.5" value="6"> nm</span>
+          </label>
+          <label>OpenMP threads per rank
+            <span class="setting-control"><input name="transfer_mdrun_ntomp" type="number" min="1" max="72" step="1" value="8"></span>
+          </label>
+          <label>GPU device
+            <span class="setting-control"><input name="transfer_mdrun_gpu" type="number" min="0" max="64" step="1" value="0"></span>
+          </label>
+          <label>Checkpoint interval
+            <span class="setting-control"><input name="transfer_mdrun_cpt" type="number" min="1" step="1" value="10"> min</span>
+          </label>
+        </div>
+        <p class="hint">The box is the solute's single-molecule cell. Water is placed by Insane, octanol by
+        <code>gmx insert-molecules</code>, and each window's own equilibration relaxes what the packing left.</p>
+      </details>
+    </div>
+
+    <aside class="transfer-rail">
+      <section class="card">
+        <span class="eyebrow">COST</span>
+        <div class="transfer-cost-ns">779 ns</div>
+        <p class="hint transfer-cost-line">19 windows × 2 solvents × 20.5 ns per window. No trajectory is written:
+        each window keeps its tpr, dhdl and edr.</p>
+        <table class="transfer-cost-table">
+          <tr><th>Windows</th><td class="transfer-cost-windows">38</td></tr>
+          <tr><th>Estimated wall clock</th><td class="transfer-cost-clock">≈ 3.1 h</td></tr>
+          <tr><th>Trajectory</th><td>none</td></tr>
+        </table>
+      </section>
+
+      <section class="card">
+        <div class="transfer-review-head"><h3>Review before launch</h3><span class="transfer-review-status" role="status">Reading…</span></div>
+        <dl class="transfer-review-grid">
+          <dt>Detergent</dt><dd class="transfer-summary-model">—</dd>
+          <dt>Beads · charge</dt><dd class="transfer-summary-facts">—</dd>
+          <dt>Solvents</dt><dd>water, octanol</dd>
+          <dt>Windows</dt><dd class="transfer-summary-windows">—</dd>
+          <dt>Sampling</dt><dd class="transfer-summary-sampling">—</dd>
+          <dt>Temperature</dt><dd class="transfer-summary-temp">300 K</dd>
+          <dt>Ensemble</dt><dd>NpT</dd>
+        </dl>
+        <button type="submit" class="primary transfer-start" disabled>Launch transfer run</button>
+        <p class="hint">Launching queues one run on the GPU. Its analysis is owed by the run type: when the last
+        window ends it publishes the water and octanol solvation free energies, the transfer free energy with its
+        uncertainty, and logP.</p>
+        <p class="hint transfer-review-note" role="status"></p>
+      </section>
+
+      <section class="card">
+        <span class="eyebrow">TRANSFER RUNS</span><h3>Runs of this run type</h3>
+        <table class="transfer-runs-table">
+          <thead><tr><th>run</th><th>label</th><th>status</th><th>result</th></tr></thead>
+          <tbody class="transfer-run-rows"></tbody>
+        </table>
+        <p class="hint transfer-runs-note" role="status">Reading the runs…</p>
+      </section>
+    </aside>
+  </form>
+</section>

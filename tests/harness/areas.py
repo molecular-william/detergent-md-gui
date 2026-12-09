@@ -73,6 +73,12 @@ AREAS = {
     'osmotic': (
         'unit/test_osmotic_*', 'integration/test_osmotic_*', 'browser/test_osmotic_*',
     ),
+    'transfer': (
+        # Named files, not a wildcard: `test_transfer_free_energy.py` is an analysis test and a broader
+        # `test_transfer_*` would put one module in two areas.
+        'unit/test_transfer_mdp.py', 'unit/test_transfer_box.py', 'unit/test_transfer_prepare.py',
+        'unit/test_transfer_analysis.py', 'integration/test_transfer_api.py',
+    ),
     'molecules': (
         'unit/test_detergent_*', 'unit/test_composition_*', 'unit/test_properties_*', 'unit/test_identity.py',
         'unit/test_reference_identity.py', 'unit/test_molecules_vsites.py',

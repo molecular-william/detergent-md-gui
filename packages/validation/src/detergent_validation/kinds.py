@@ -5,7 +5,7 @@ analysis control all read them through the engine's one vocabulary.
 """
 from dashboard.analysis.kinds import Kind, sources_only
 
-from .analysis.runs import ff_interactions, mapping_consistency, osmotic_pressure, overlap, refinement, surfaces
+from .analysis.runs import ff_interactions, mapping_consistency, osmotic_pressure, overlap, refinement, surfaces, transfer_free_energy
 from .analysis.validation import report as carbohydrate_validation
 from .analysis.validation import targets
 
@@ -55,6 +55,20 @@ KINDS = (
         "Osmotic pressure \u00b7 one condition",
         "The wall force the confined solute exerts, recomputed from the run's own trajectory at the paper's 1000 kJ/mol/nm2 and divided by the dividing area. Both walls are reported: their mean is the pressure, and their ratio says whether the average has converged -- a one-sided load halves the mean, which is the failure the ratio exists to catch.",
         "bar, and each wall's force in kJ/mol/nm"),
+
+    Kind(
+        'transfer-free-energy',
+        (
+            "01_simulate/windows.json",
+            "01_simulate/*/w*/prod.xvg",
+        ),
+        transfer_free_energy.publish,
+        "Water-to-octanol transfer free energy",
+        "The free energy of moving one detergent molecule from water to octanol, from BAR over its decoupling "
+        "windows in each solvent. A large negative value means the molecule prefers octanol; experiment is context, "
+        "not a pass mark, and the sign convention is stated in the report.",
+        "kJ/mol and logP, with an uncertainty from the two BAR estimates",
+        records_gmx_version=True, default_for_run_types=('transfer',)),
 
     Kind(
         'overlap',

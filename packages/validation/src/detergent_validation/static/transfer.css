@@ -1,0 +1,62 @@
+/* The Water–Octanol Transfer panel.
+ *
+ * The two-column layout is stated here rather than borrowed from another panel's rule: a panel is one measure and
+ * a card is a card on it, so everything but the grid is the app's own (`.card`, `.section-heading`, `.eyebrow`,
+ * `.hint`, `.setting-control`). `layout.css` links after this file and gives `.panel > *` a twelve-column span.
+ */
+.transfer-layout{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:20px;align-items:start}
+.transfer-inputs,.transfer-rail{min-width:0}
+.transfer-inputs{grid-column:span 7}
+.transfer-rail{grid-column:span 5;position:sticky;top:12px}
+@media(max-width:1100px){.transfer-inputs,.transfer-rail{grid-column:span 12}.transfer-rail{position:static}}
+.transfer-layout .card{margin:0 0 16px}
+.transfer-layout p,.transfer-layout li,.transfer-layout dd,.transfer-layout td{overflow-wrap:anywhere}
+
+/* The model's facts, four small boxes like the draft's. */
+.transfer-facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:12px 0 0}
+.transfer-facts div{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--surface-2,#f8fafc)}
+.transfer-facts span{display:block;font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);
+  font-weight:700}
+.transfer-facts strong{display:block;margin-top:3px;font-size:13.5px;color:var(--ink);overflow-wrap:anywhere}
+@media(max-width:640px){.transfer-facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.transfer-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px}
+.transfer-two label{min-width:0}
+.transfer-two input{width:100%;min-width:0}
+@media(max-width:640px){.transfer-two{grid-template-columns:minmax(0,1fr)}}
+
+/* The fixed method, as pills rather than controls: a control for a value nobody would change lies. */
+.transfer-pills{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 0}
+.transfer-pills span{font-size:11.5px;border:1px dashed var(--line);border-radius:999px;padding:3px 10px;color:var(--muted)}
+
+.transfer-windows{margin:12px 0 0;border:1px solid var(--line);border-radius:8px;padding:0}
+.transfer-windows summary{cursor:pointer;padding:10px 12px;font-size:12.5px;font-weight:650}
+.transfer-lambda-text{display:block;width:calc(100% - 24px);margin:0 12px;min-height:58px;font-family:ui-monospace,monospace;
+  font-size:11.5px}
+.transfer-windows .hint{margin:8px 12px 12px}
+
+/* The cost card's one number, and the table under it. */
+.transfer-cost-ns{font-size:22px;font-weight:700;margin:2px 0}
+.transfer-cost-table{width:100%;border-collapse:collapse;margin:10px 0 0}
+.transfer-cost-table th,.transfer-cost-table td{text-align:left;font-size:12px;padding:5px 0;border-top:1px solid var(--line)}
+.transfer-cost-table th{color:var(--muted);font-weight:650}
+.transfer-cost-table td{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+
+.transfer-review-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.transfer-review-head h3{margin:0}
+.transfer-review-status{font-size:12px;font-weight:650;color:var(--muted)}
+.transfer-review-grid{display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px 12px;margin:10px 0 12px}
+.transfer-review-grid dt{font-size:12px;color:var(--muted)}
+.transfer-review-grid dd{margin:0;font-size:12.5px;font-weight:600;text-align:right}
+.transfer-start{width:100%}
+
+.transfer-runs-table{width:100%;border-collapse:collapse;margin-top:8px}
+.transfer-runs-table th,.transfer-runs-table td{text-align:left;font-size:11.5px;padding:6px 4px;border-top:1px solid var(--line);
+  vertical-align:top}
+.transfer-runs-table th{color:var(--muted);font-weight:650}
+
+/* The one refusal the form itself can state. */
+.transfer-refusal{border:1px solid var(--line);background:var(--surface-2,#fdf0f0);color:var(--danger);
+  border-radius:8px;padding:9px 12px;font-size:12.5px;margin:10px 0 0}
+.transfer-refusal strong{display:block;margin-bottom:2px}
+[hidden]{display:none !important}

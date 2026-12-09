@@ -8,16 +8,17 @@ invariant, a decision not to re-litigate, or a command. How a subsystem works go
 `HANDOFF.md`, scoring in `DDM_CALIBRATION.md`; `test_agents_contract.py` enforces the budget, headings and code-or-pointer invariants.
 
 ## Goal
-One local Python service orchestrating resumable GROMACS/Martini jobs -- AA to CG, protein-detergent, osmotic series --
-behind a Flask dashboard over persisted manifests and logs. Reproducible; outputs immutable; analyses derived from them.
+One local Python service orchestrating resumable GROMACS/Martini jobs -- AA to CG, protein-detergent, osmotic series,
+water-octanol transfer -- behind a Flask dashboard over persisted manifests and logs. Reproducible; outputs immutable;
+analyses derived from them.
 
 ## Where things are
 - Runs: `aa.py` for an AA run; `cg_run.py` dispatches a CG run's parameterization to `cg.py` (mapping revision),
   the sugar adapter (published reference) or `composition.py` (derived). A `kind: "cg"` molecule is a pdc detergent
   only, never an AA source or bead-editor entry; a composition is a CG model with a molecule name, not a folder.
 - Protein-detergent: `pdc.py` owns the ten stages, each running a repository `pdc_*.sh`; placement is
-  `pdc_placement.py` (belt/cylinder) over `micelle/` (lattice and overlap gates). Osmotic: `osmotic.py` with
-  `osmotic_box.py`/`osmotic_mdp.py`.
+  `pdc_placement.py` (belt/cylinder, CHARMM-GUI torus) over `micelle/` (lattice, torus and overlap gates). Osmotic:
+  `osmotic.py` with `osmotic_box.py`/`osmotic_mdp.py`.
 - Tools resolve through `config/tools.json` and `execution/tools.py`: a declared path is verified or resolves to
   nothing, never a substitute; every manifest records the resolved version and path.
 - `packages/` holds three distributions: `core` is the engine (`detergent-core`, import `dashboard`); `validation` and

@@ -1,4 +1,4 @@
-"""The catalogue the Osmotic Series panel builds its sugar list from.
+"""The catalogue the Osmotic series panel builds its sugar list from.
 
 The panel recomputes nothing: readiness is the server's answer, and the two facts that decide it are the
 molecule's saved CG mapping and its prepared solute files. Both are built here through the routes the editor and

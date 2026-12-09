@@ -11,18 +11,10 @@ from detergent_validation.analysis.runs import consistency
 
 from tests.harness import support
 
-MAPPING = {
-    'beads': [
-        {'name': 'S1A', 'letter': 'A', 'residue': 1, 'size': 'S', 'type': 'SP1r', 'atoms': [1, 2]},
-        {'name': 'S1B', 'letter': 'B', 'residue': 1, 'size': 'S', 'type': 'SP4r', 'atoms': [3, 4]},
-        {'name': 'S1C', 'letter': 'C', 'residue': 1, 'size': 'S', 'type': 'SP1r', 'atoms': [5, 6]},
-        {'name': 'S1VS', 'letter': 'VS', 'residue': 1, 'size': 'T', 'type': 'TC4', 'atoms': [],
-         'virtual_site': {'parents': ['S1A', 'S1B', 'S1C'], 'function': 1}},
-    ],
-    'rings': [{'beads': ['S1A', 'S1B', 'S1C'], 'scale': 1.15}],
-}
-
-POSITIONS = [[0.0, 0.0, 0.0], [0.4, 0.0, 0.0], [0.0, 0.4, 0.0], [0.0, 0.0, 0.0]]
+#: The mapping and geometry are construction shared with the other two consistency tests (`tests/harness/support.py`);
+#: the displacement this file asserts is its own.
+MAPPING = support.sucrose_mapping()
+POSITIONS = support.sucrose_positions()
 
 
 def means(array, beads=None):
