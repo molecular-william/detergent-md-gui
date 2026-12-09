@@ -248,14 +248,10 @@ running is adopted as failed because no worker here owns it.
 
 * [AGENTS.md](AGENTS.md) — engineering rules, workflow contract, standing decisions, and the "do not" list.
 * [docs/PROJECT_GUIDE.md](docs/PROJECT_GUIDE.md) — dashboard operation, paths, persistence, migration, testing.
-* [docs/HANDOFF.md](docs/HANDOFF.md) — current state, open items and recent slices.
-* [docs/DDM_CALIBRATION.md](docs/DDM_CALIBRATION.md) — DDM scientific status, scoring contract, known gaps.
-* [docs/design/](docs/design/) — dated design records: intent at their date, not the current rules; its
-  `drafts/` working files are local to the checkout and untracked.
-* [docs/plans/](docs/plans/) — every implementation plan: scope, tasks and execution records. The directory
-  is local to the checkout and untracked apart from its `README.md`, which states the convention.
-* [docs/superpowers/specs/](docs/superpowers/specs/) — the protein-detergent panel specification.
-* [docs/research/](docs/research/) — carbohydrate mapping and validation operations.
+
+Everything else under `docs/` is local to the checkout and gitignored: the handoff and calibration state
+(`docs/HANDOFF.md`, `docs/DDM_CALIBRATION.md`), dated design records, plans and research notes. They are working
+records for the person running the checkout, not part of the repository.
 
 ## Verification
 
@@ -287,10 +283,8 @@ not in this checkout, and `pdc` is what that goal became. Insane remains as the 
 the decision it supported) and the scheduled cron drivers (2026-10-15). The routes and the `refinement-score` analysis
 that already existed stay.
 
-**Landed after the 2026-10-21 drafts** (HTML drafts in `docs/design/drafts/`): the CG Bond Interactions two-column
-layout (`docs/plans/2026-10-21-bond-panel-layout.md`), a choosable mdrun GPU recorded by name
-(`2026-10-21-mdrun-gpu-device.md`), and body-aware, subunit-sized detergent placement
-(`2026-10-21-pdc-detergent-placement.md`).
+**Landed after the 2026-10-21 drafts** (working drafts local to the checkout): the CG Bond Interactions two-column
+layout, a choosable mdrun GPU recorded by name, and body-aware, subunit-sized detergent placement.
 
-**Open items** are not tracked here. `docs/HANDOFF.md` holds the list with the measurement behind each one, and
-`AGENTS.md` holds the decisions that closed the rest.
+**Open items** are not tracked here. The local `docs/HANDOFF.md` holds the list with the measurement behind each
+one, and `AGENTS.md` holds the decisions that closed the rest.

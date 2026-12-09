@@ -62,9 +62,12 @@ analyses derived from them.
   `funct 1` refuses the topology; one that reads each line as a dihedral measures one torsion eight times, and a writer must collapse the block's lines (`refine`).
 - `ff_assess` scores against histograms it does not make. A revision recording none still runs, and its assessment stage
   records `skipped` with that reason rather than scoring 0.00.
+- A topology carrying `[ nonbond_params ]` override rows costs one grompp warning per row: `topology.override_rows`
+  counts them and `topology.grompp_maxwarn(path, base)` adds the budget, which every grompp reading such a topology
+  must use (`pdc_leg.sh`, `pdc_assessment.sh`, `pdc_replica.sh`, solvation, restart, interaction energy).
 - `coordinator.automatic_analyses` is the one resolver for a run type's default analyses: `kinds.default_for` is the
-  only list, and a `cg` revision run owes exactly that list's kinds; one with nothing to do records `skipped`, never a
-  fabricated pass.
+  only list, and a `cg` revision run owes exactly that list's kinds while a `pdc` run owes its structure, interaction
+  energy and trajectory overview; one with nothing to do records `skipped`, never a fabricated pass.
 - A resume changes only its scheduling choice: `_queue_in_place` merges `gpu_sharing='queue'` into the manifest's
   settings instead of replacing them, so what `prepare` derived (detergent model, tail beads, force-field edition)
   survives; a pdc run that loses it cannot tell its detergents apart and `pdc-structure` refuses.
@@ -175,7 +178,7 @@ analyses derived from them.
 scripts/gate_commit.sh <message-file> <paths...>                # fast tier + ruff over named paths
 .venv/bin/python scripts/mutation_check.py                       # 11 mutants: 9 caught, 1 stale anchor, 1 control survived; run after committing
 ```
-Eleven areas in `tests/harness/areas.py` cover the suite (`test_test_areas.py` fails on an unnamed module); compose an
+Twelve areas in `tests/harness/areas.py` cover the suite (`test_test_areas.py` fails on an unnamed module); compose an
 area with a tier, e.g. `-m 'pdc and not browser and not slow'`. Counts drift: quote a fresh `pytest --collect-only -q`.
 Private `MPLCONFIGDIR`; lint your own paths; the mutation script refuses a file with uncommitted changes, so it runs on
 the committed tree.
