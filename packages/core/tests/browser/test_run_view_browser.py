@@ -786,7 +786,7 @@ def test_a_cg_run_colours_its_beads_by_family_and_only_then_shows_the_legend(das
 
 
 def test_a_protein_detergent_structure_is_a_solid_protein_over_a_faded_micelle(dashboard, live_page):
-    """The protein is the subject, the detergent is context, and the backbone is a thinner, slightly transparent grey.
+    """The protein is the subject, the detergent is context, and the backbone is a thinner, slightly transparent yellow.
 
     Measured on the DDM family: the protein's beads and the detergent's were drawn at the same intensity, so a
     folded protein inside a micelle was hard to pick out, and a protein coloured only by polarity family read as a
@@ -845,9 +845,9 @@ def test_a_protein_detergent_structure_is_a_solid_protein_over_a_faded_micelle(d
     assert layers[0]['scheme'] != 'bfactor' and layers[2]['scheme'] != 'bfactor', \
         'the protein did not get its backbone scheme'
     assert layers[3]['scheme'] == 'bfactor'
-    # The whole claim: the backbone is grey, the side chain keeps the family colour, and every bond between them is
+    # The whole claim: the backbone is yellow, the side chain keeps the family colour, and every bond between them is
     # drawn by the bond layer that covers both -- the backbone spheres and the side-chain spheres draw none.
-    assert measured['backboneColour'] == 0x4d4d4d, measured['backboneColour']
+    assert measured['backboneColour'] == 0xe6b800, measured['backboneColour']
     assert measured['sideColour'] == 0x2f9e44, measured['sideColour']
     assert (layers[0]['bonds'], layers[1]['bonds'], layers[2]['bonds']) == (0, 0, 3), layers
     assert measured['proteinBonds'] == 3 and measured['drawnBonds'] == 3, measured
@@ -855,7 +855,7 @@ def test_a_protein_detergent_structure_is_a_solid_protein_over_a_faded_micelle(d
     side_radius = round(RADII_NM['R'] * 10 * DRAWN_BEAD_SCALE, 4)
     assert round(measured['radii']['side'], 4) == side_radius, measured['radii']
     assert round(measured['radii']['backbone'], 4) == round(side_radius * 0.7, 4), measured['radii']
-    assert measured['legend'][-1] == {'family': 'backbone', 'label': 'protein backbone (BB)', 'declared': '#4d4d4d'}, \
+    assert measured['legend'][-1] == {'family': 'backbone', 'label': 'protein backbone (BB)', 'declared': '#e6b800'}, \
         measured['legend']
     assert len(measured['legend']) == 6, 'the family key lost a family when the backbone key was added'
     expect(page.locator('#run-view-stage-controls-A')).to_be_visible()
@@ -899,7 +899,7 @@ def test_the_schematic_view_draws_tails_and_side_chains_as_bonds(dashboard, live
     }""")
     layers = measured['layers']
     assert [(layer['type'], layer['radiusScale']) for layer in layers] == [
-        ('licorice', 0.9), ('licorice', 0.6), ('spacefill', 1)], layers
+        ('licorice', 0.9), ('licorice', 0.6), ('spacefill', 1.5)], layers
     assert layers[0]['sele'] == 'PRO and .BB' and layers[0]['atoms'] == ['BB', 'BB'], layers[0]
     assert layers[1]['sele'] == 'DET' and layers[1]['atoms'] == [
         'S1A', 'S1B', 'S1VS', 'TL1', 'TL2'], layers[1]

@@ -457,7 +457,7 @@ its own `inputs/`, so pdc's topology lookup falls back there (`layout.molecule_t
 
 A structure carrying both writer residues (`PRO`, `DET`) and no third is drawn in two layers, decided by the loaded
 structure rather than the run type: the protein over the whole `PRO` residue in one representation, its `BB` beads in
-`BACKBONE_COLOUR` (0x4d4d4d) and its side chains in their family colour, at `BACKBONE_BEAD_SCALE` 0.7 and
+`BACKBONE_COLOUR` (0xe6b800) and its side chains in their family colour, at `BACKBONE_BEAD_SCALE` 0.7 and
 `BACKBONE_OPACITY` 0.9; the detergent in the family palette at `DETERGENT_OPACITY` 0.35, so the fold reads as the
 dark line and the micelle as faded context. NGL's opacity is one uniform per representation, so the protein is three
 layers -- a `spacefill` layer for the backbone beads (0.9 alpha), one for the side chains (solid), and a
@@ -468,7 +468,7 @@ A **Schematic view** checkbox (`#run-view-schematic-<side>`) is shown when the l
 backbone or a bonded detergent tail, and redraws the component in place. It is the picture the published
 protein-detergent figures use: the protein as one `licorice` backbone tube (no side-chain beads, 0.9 alpha) and the
 detergent as a thicker `licorice` tube over all of its own bonds, with a solid `spacefill` layer of head beads at
-the unchanged `BEAD_SCALE`. The tail is the C family (`pdc_placement.tail_bead`'s rule) excluding a virtual site,
+`SCHEMATIC_HEAD_SCALE` 1.5 times the `BEAD_SCALE` radius, so a sugar head reads as a head. The tail is the C family (`pdc_placement.tail_bead`'s rule) excluding a virtual site,
 whose name ends `VS` because a TC4 ring site is also C; the head selection is therefore every `DET` bead that is not
 a tail, which keeps the virtual sites and the head-to-tail bond. The tube widths are NGL `licorice` radius scales
 (0.9 for the backbone, 0.6 for the detergent), and a trajectory series on the stage is redrawn with the same

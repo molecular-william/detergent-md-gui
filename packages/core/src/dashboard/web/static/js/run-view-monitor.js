@@ -33,11 +33,11 @@ const BEAD_SCALE = 0.3;
 const PROTEIN_RESIDUE = 'PRO';
 const DETERGENT_RESIDUE = 'DET';
 const DETERGENT_OPACITY = 0.35;
-//: The protein bead martinize2 names for a residue's backbone: the fold's outline. It is drawn in its own dark grey
+//: The protein bead martinize2 names for a residue's backbone: the fold's outline. It is drawn in its own yellow
 //: rather than its type's family colour, because a protein coloured by four polarity families is a pile of beads
-//: while a grey backbone draws the chain a reader is following.
+//: while a yellow backbone draws the chain a reader is following.
 const BACKBONE_ATOM = 'BB';
-const BACKBONE_COLOUR = '#4d4d4d';
+const BACKBONE_COLOUR = '#e6b800';
 //: How much smaller a backbone bead is drawn than a regular bead of the same size class: a fold's outline reads
 //: better as a thin chain through the side chains than as beads as large as the groups around them. It multiplies
 //: the radius `applyBeadRadii` gave every bead, so the model's own class is still the base and this is only the view.
@@ -58,7 +58,10 @@ const VIRTUAL_SITE_NAME = /VS\d*$/i;
 //: the tail tube about six tenths of the bead and the protein tube a little thicker than the tail.
 const SCHEMATIC_TAIL_TUBE = 0.6;
 const SCHEMATIC_PROTEIN_TUBE = 0.9;
-//: The one custom colour scheme this panel registers: a protein bead's own family colour, or the backbone grey for
+//: The head-group beads are a little larger than the default picture's, so a sugar head reads as a head rather
+//: than as the end of a tail. It multiplies the bead's own size-class radius; the model's size is unchanged.
+const SCHEMATIC_HEAD_SCALE = 1.5;
+//: The one custom colour scheme this panel registers: a protein bead's own family colour, or the backbone yellow for
 //: the `BB` beads. One scheme and one representation keeps every protein bond -- a representation's selection is
 //: also the set its bonds are drawn within, so two selections (`BB` and not-`BB`) left the backbone-to-side-chain
 //: bonds undrawn. Registered once, after NGL loads; the id is a user scheme of the registry.
@@ -480,7 +483,7 @@ function chooser(root, side, runs, onPick) {
     return viewer.runViewStage;
   }
 
-  // The custom scheme's atom colour: a hex number from the shared family table for a side chain, the backbone grey
+  // The custom scheme's atom colour: a hex number from the shared family table for a side chain, the backbone yellow
   // for a `BB` bead. It reads the family from the b-factor code the file carries, the same column
   // `BEAD_FAMILY_PARAMETERS` reads, so the picture and the legend are still one table.
   function proteinColour() {
@@ -622,7 +625,7 @@ function chooser(root, side, runs, onPick) {
           component.addRepresentation('licorice', {sele: DETERGENT_RESIDUE, radiusType: 'explicit',
             radiusScale: SCHEMATIC_TAIL_TUBE, ...BEAD_FAMILY_PARAMETERS});
           component.addRepresentation('spacefill', {sele: headSelection(tails), radiusType: 'explicit',
-            radiusScale: 1, ...BEAD_FAMILY_PARAMETERS});
+            radiusScale: SCHEMATIC_HEAD_SCALE, ...BEAD_FAMILY_PARAMETERS});
         } else if (layers.detergent) {
           component.addRepresentation('ball+stick', {...parameters, sele: DETERGENT_RESIDUE,
                                                      opacity: DETERGENT_OPACITY});
@@ -633,7 +636,7 @@ function chooser(root, side, runs, onPick) {
         }
       } else if (layers.split) {
         // The protein is the subject and the detergent is context: the same family palette, the protein solid and
-        // the micelle at `DETERGENT_OPACITY`. The backbone's own grey sits on top of the family key as a sixth
+        // the micelle at `DETERGENT_OPACITY`. The backbone's own yellow sits on top of the family key as a sixth
         // legend entry, so the fold is the dark line a reader follows and every other bead keeps its family.
         if (layers.backbone) {
           // NGL has one opacity per representation, so the backbone beads are their own sphere layer at

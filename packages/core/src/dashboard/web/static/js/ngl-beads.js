@@ -50,7 +50,7 @@ export function renderBeadLegend(host, extras = []) {
   // hand. `host` is wherever a view draws its beads; the panels call this at mount, and the element it fills is the
   // one the tests read back.
   //
-  // `extras` are one view's own added keys -- the run view gives a protein's backbone a grey of its own (`BB`), a
+  // `extras` are one view's own added keys -- the run view gives a protein's backbone a colour of its own (`BB`), a
   // colour no family states -- as `{family, label, colour}`. They come after the five families because a family is
   // the model's axis and an extra key is how one panel draws one molecule; a view that adds none is unchanged.
   if (!host) return null;
