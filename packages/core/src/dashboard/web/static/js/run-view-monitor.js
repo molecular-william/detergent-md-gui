@@ -45,7 +45,7 @@ const BACKBONE_BEAD_SCALE = 0.7;
 //: The backbone beads' alpha. NGL's opacity is a representation's uniform, not an atom's field, so the backbone is
 //: its own sphere layer; the protein's bonds are drawn by a third layer that covers both, which is what keeps the
 //: backbone-to-side-chain bonds.
-const BACKBONE_OPACITY = 0.9;
+const BACKBONE_OPACITY = 1;
 //: The alternate picture the published protein-detergent figures use: the detergent's head beads keep their beads,
 //: its aliphatic tail is a thick bond and the protein is its backbone, with the side chains gone. The tail rule is
 //: the run record's own (`pdc_placement.tail_bead`): the C family, and never a virtual site -- a carbohydrate ring

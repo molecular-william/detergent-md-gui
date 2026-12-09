@@ -458,15 +458,15 @@ its own `inputs/`, so pdc's topology lookup falls back there (`layout.molecule_t
 A structure carrying both writer residues (`PRO`, `DET`) and no third is drawn in two layers, decided by the loaded
 structure rather than the run type: the protein over the whole `PRO` residue in one representation, its `BB` beads in
 `BACKBONE_COLOUR` (0xe6b800) and its side chains in their family colour, at `BACKBONE_BEAD_SCALE` 0.7 and
-`BACKBONE_OPACITY` 0.9; the detergent in the family palette at `DETERGENT_OPACITY` 0.35, so the fold reads as the
+`BACKBONE_OPACITY` 1; the detergent in the family palette at `DETERGENT_OPACITY` 0.35, so the fold reads as the
 dark line and the micelle as faded context. NGL's opacity is one uniform per representation, so the protein is three
-layers -- a `spacefill` layer for the backbone beads (0.9 alpha), one for the side chains (solid), and a
+layers -- a `spacefill` layer for the backbone beads (solid), one for the side chains (solid), and a
 `ball+stick` `cylinderOnly` layer over the whole `PRO` residue for the bonds, which keeps the
 backbone-to-side-chain bonds a two-selection split would drop.
 
 A **Schematic view** checkbox (`#run-view-schematic-<side>`) is shown when the loaded structure has a protein
 backbone or a bonded detergent tail, and redraws the component in place. It is the picture the published
-protein-detergent figures use: the protein as one `licorice` backbone tube (no side-chain beads, 0.9 alpha) and the
+protein-detergent figures use: the protein as one `licorice` backbone tube (no side-chain beads, solid) and the
 detergent as a thicker `licorice` tube over all of its own bonds, with a `spacefill` layer of head beads at
 `SCHEMATIC_HEAD_SCALE` 2.4 times the `BEAD_SCALE` radius, so a sugar head reads as a head. The detergent's five
 families come from `SCHEMATIC_FAMILY_COLOURS`, a darker copy of the family table, and the legend is handed that

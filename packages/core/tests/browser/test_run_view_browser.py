@@ -840,7 +840,7 @@ def test_a_protein_detergent_structure_is_a_solid_protein_over_a_faded_micelle(d
 
     layers = measured['layers']
     assert [(layer['reprType'], layer['sele'], layer['opacity']) for layer in layers] == [
-        ('spacefill', 'PRO and .BB', 0.9),
+        ('spacefill', 'PRO and .BB', 1),
         ('spacefill', 'PRO and not .BB', 1),
         ('ball+stick', 'PRO', 1),
         ('ball+stick', 'DET', 0.35),
@@ -905,7 +905,7 @@ def test_the_schematic_view_draws_tails_and_side_chains_as_bonds(dashboard, live
     }""")
     layers = measured['layers']
     assert [(layer['type'], layer['radiusScale'], layer['opacity']) for layer in layers] == [
-        ('licorice', 0.9, 0.9), ('licorice', 0.6, 0.5), ('spacefill', 2.4, 0.5)], layers
+        ('licorice', 0.9, 1), ('licorice', 0.6, 0.5), ('spacefill', 2.4, 0.5)], layers
     # The detergent is drawn from the darker palette, and the legend under it names those same swatches.
     assert layers[1]['scale'] == SCHEMATIC_COLOURS and layers[2]['scale'] == SCHEMATIC_COLOURS, layers
     legend = {entry['family']: entry['declared'] for entry in measured['legend']}
