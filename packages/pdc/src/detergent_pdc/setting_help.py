@@ -207,6 +207,7 @@ HELP = {
     'mdrun_ntomp': CORE_HELP['mdrun_ntomp'],
     'mdrun_ranks': CORE_HELP['mdrun_ranks'],
     'mdrun_cpt': CORE_HELP['mdrun_cpt'],
+    'mdrun_stepout': CORE_HELP['mdrun_stepout'],
     'mdrun_nb': CORE_HELP['mdrun_nb'],
     'mdrun_update': CORE_HELP['mdrun_update'],
 }

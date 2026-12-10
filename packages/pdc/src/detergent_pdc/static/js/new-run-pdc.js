@@ -43,7 +43,7 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
                    'pdc_npt_ref_p', 'pdc_npt_tau_p', 'pdc_npt_compressibility',
                    'pdc_production_nstlist', 'pdc_production_ref_t', 'pdc_production_tau_t',
                    'pdc_production_tau_p', 'pdc_production_ref_p', 'pdc_production_compressibility',
-                   'mdrun_gpu', 'mdrun_ntomp', 'mdrun_ranks', 'mdrun_cpt'];
+                   'mdrun_gpu', 'mdrun_ntomp', 'mdrun_ranks', 'mdrun_cpt', 'mdrun_stepout'];
   // The four per-stage timesteps have no catalogue default: a blank box is the reviewed profile's own dt. Their
   // Default button therefore clears, rather than writing a number the catalogue does not publish.
   const DT_FIELDS = new Set(['pdc_nvt_dt_fs', 'pdc_npt_dt_fs', 'pdc_assessment_dt_fs', 'pdc_extension_dt_fs']);

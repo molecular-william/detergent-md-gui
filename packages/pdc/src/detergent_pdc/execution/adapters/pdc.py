@@ -147,6 +147,9 @@ DEFAULTS = {'salt_molar': 0.15, 'aggregation_number': 150, 'assessment_ns': 100,
             # A checkpoint every ten minutes of wall time, the project's cadence: a failed leg loses at most that
             # much sampling to Restart, and every pdc run records the number its mdrun was given.
             'mdrun_cpt': 10,
+            # mdrun's progress line ("step N, remaining wall clock time") every 100 steps, GROMACS' own default:
+            # recorded so the log's cadence is the run's number, and shown in the Execution section of the form.
+            'mdrun_stepout': 100,
             # ``gmx pdb2gmx -vsite``, passed by the back-map wrapper to every pdb2gmx CG2AT2 runs. A string choice
             # rather than a number, advertised in ``CHOICE_SPECS`` so ``runs.py:queue`` keeps it. ``none`` is the
             # default: a run or clone written before this setting existed back-maps exactly as it did before.
@@ -209,7 +212,8 @@ SEED_PROTEIN_TREE = f'stages/02_system/{PROTEIN_TOPOLOGY_DIRECTORY}'
 # rather than `120.0`. `aggregation_number` was missing here while `validate_payload` refused anything that was not an
 # `int`, so the normalizer turned every supplied aggregation number into a float and the validator then rejected the
 # record the normalizer had just written -- no pdc build with an aggregation number could get past `prepare`.
-_INTEGRAL = ('seed', 'minimisation_steps', 'mdrun_gpu', 'mdrun_cpt', 'aggregation_number', 'attempts_max',
+_INTEGRAL = ('seed', 'minimisation_steps', 'mdrun_gpu', 'mdrun_cpt', 'mdrun_stepout', 'aggregation_number',
+             'attempts_max',
              'nstlog', 'nstenergy', 'nstxtcout', 'xtc_precision', 'nstcomm', 'nstlist',
              'pdc_nvt_nstlist', 'pdc_npt_nstlist', 'pdc_production_nstlist',
              'mdrun_ntomp', 'mdrun_ranks',
@@ -344,6 +348,8 @@ SETTING_SPECS = {
     # The checkpoint cadence, in minutes. No entry in `DEFAULTS`, so a run that names none writes no flag and keeps
     # GROMACS' own 15 minutes; a supplied one is kept for `workflow`'s one flag builder.
     'mdrun_cpt': ('Checkpoint interval (minutes)', 1, 100000),
+    # Steps between mdrun's progress lines. GROMACS' own default is 100, which every earlier pdc run already logged.
+    'mdrun_stepout': ('Output log interval (steps)', 1, 1000000),
 }
 
 #: The four per-leg timestep settings, one per dynamics leg. The form states femtoseconds and the MDP writes ps, so

@@ -259,9 +259,10 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
     'aa_nvt_verlet_buffer_tolerance','aa_npt_verlet_buffer_tolerance','aa_production_verlet_buffer_tolerance',
     'mass_repartition_factor',...AA_COUPLING_FIELDS,
     'temperature_k','pressure_bar','output_interval_ps','box_nm','aa_seed','mdrun_ntomp','mdrun_ranks','mdrun_nb','mdrun_pme','constraints'];
-  // The device and the checkpoint cadence are settings of *this host and run*, not of the AA reference a run
-  // inherits: they travel with a clone and through a preset, and they are never inherited from a reference record.
-  const GPU_FIELDS = ['mdrun_gpu','mdrun_cpt'];
+  // The device, the checkpoint cadence and mdrun's log interval are settings of *this host and run*, not of the AA
+  // reference a run inherits: they travel with a clone and through a preset, and they are never inherited from a
+  // reference record.
+  const GPU_FIELDS = ['mdrun_gpu','mdrun_cpt','mdrun_stepout'];
   // The execution additions and the box shape describe how this run executes and what box it builds. A CG-family
   // leg is reaction-field, so its dialect carries no PME scheme, FFT scheme or PME load tuning: those controls are
   // hidden for every non-AA run and the adapter retires them if an old job or preset still names one.
@@ -295,13 +296,13 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
   // stage-leg overrides its three legs run: a reference run advertises those, and none of the AA half's settings, so
   // the form posts only what that adapter reads.
   const REFERENCE_FIELDS = ['sugar_entry','cg_equil_ps','cg_production_ps','temperature_k','cg_seed',
-    'output_interval_ps','mdrun_ntomp','mdrun_ranks','mdrun_gpu','mdrun_cpt','mdrun_nb',
+    'output_interval_ps','mdrun_ntomp','mdrun_ranks','mdrun_gpu','mdrun_cpt','mdrun_stepout','mdrun_nb',
     ...CG_PRODUCTION_FIELDS, ...CG_STAGE_FIELDS, ...SHARED_CG_FIELDS];
   // A composition is a CG molecule with a *derived* model, so its settings are the CG dialect without the AA half's
   // durations, the sugar entry or the force field (`execution/adapters/composition.py:SETTING_SPECS`). The form posts
   // only these keys, and a `cg` preset fills the ones it carries.
   const COMPOSITION_FIELDS = ['cg_equil_ps','cg_production_ps','cg_seed','temperature_k','output_interval_ps',
-    'mdrun_ntomp','mdrun_ranks','mdrun_gpu','mdrun_cpt','mdrun_nb','mdrun_update',
+    'mdrun_ntomp','mdrun_ranks','mdrun_gpu','mdrun_cpt','mdrun_stepout','mdrun_nb','mdrun_update',
     ...CG_PRODUCTION_FIELDS, ...CG_STAGE_FIELDS, ...SHARED_CG_FIELDS];
   // The topology choice is the AA leg's: a CG run consumes a reference that already ran.
   const AA_TOPOLOGY_FIELDS = ['vsite'];

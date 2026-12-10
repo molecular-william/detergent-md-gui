@@ -290,7 +290,7 @@ def test_new_run_form_groups_the_options_and_exposes_box_shape(dashboard):
     for name in ('aa_nvt_ps', 'cg_seed', 'box_shape', 'constraints', 'nstlog', 'nstenergy', 'nstxtcout',
                  'xtc_precision', 'nstcomm', 'nstlist', 'verlet_buffer_tolerance', 'rlist', 'rcoulomb',
                  'rvdw', 'tau_t', 'tau_p', 'compressibility', 'mdrun_pmefft', 'mdrun_update',
-                 'mdrun_tunepme'):
+                 'mdrun_tunepme', 'mdrun_stepout'):
         assert f'name="{name}"' in page, name
     assert 'id="new-advanced"' in page and 'Other run options' in page
     assert '>Sampling<' in page and '>Ensemble and box<' in page and '>Seeds<' in page

@@ -97,7 +97,7 @@ analyses derived from them.
   by the mapping's hash, and the panels draw the selected candidate's own molecule (`bonded.js:resolveStructure`).
 - Carbohydrate validation is an immutable analysis on a completed source run: a `setup` analysis proves execution,
   never validity, and checked-in targets are citation metadata until molecule-specific measurements exist.
-- `mdrun_gpu`, `mdrun_ntomp`, `mdrun_ranks` and `mdrun_cpt` are the run's, not its reference's: `cg.run_settings` keeps
+- `mdrun_gpu`, `mdrun_ntomp`, `mdrun_ranks`, `mdrun_cpt` and `mdrun_stepout` are the run's, not its reference's: `cg.run_settings` keeps
   them and `aa.mdrun_command_flags` is the only builder, so a stage script states neither a device nor an offload
   scheme. Each stage records `resource_usage.gpu`; the index is the CUDA ordinal, with the NVML row and PCI bus id
   beside it. A host with no device (`devices.present`) offers no GPU setting and writes no GPU flag.

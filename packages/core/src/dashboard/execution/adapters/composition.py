@@ -73,7 +73,8 @@ CHOICE_SPECS = {key: aa_adapter.CHOICE_SPECS[key]
 # The shared Nonbonded and constraints choices (`execution/nonbonded.py`), advertised with the CG legs' vocabulary.
 CHOICE_SPECS.update({key: cg.CHOICE_SPECS[key] for key in nonbonded.choice_specs(nonbonded.CG_FIELDS)})
 _INTEGRALS = {**cg._INTEGRALS, 'mdrun_gpu': 'mdrun_gpu must be an integer',
-              'mdrun_cpt': 'mdrun_cpt must be an integer'}
+              'mdrun_cpt': 'mdrun_cpt must be an integer',
+              'mdrun_stepout': 'mdrun_stepout must be an integer'}
 
 
 def _profile(profile):

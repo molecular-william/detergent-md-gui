@@ -989,6 +989,8 @@ person. An attempt that cannot start gives its allowance back; the run's manifes
 
 Each cycle of a dynamics leg writes `<deffnm>.cpt` (and backs the previous save up as `<deffnm>_prev.cpt`); minimisation writes none. `mdrun_cpt` (minutes, `SETTING_SPECS`, default **10**) sets the cadence and is emitted as `-cpt` by the one flag builder, `aa.mdrun_command_flags`; every run records it (the AA, pdc and osmotic defaults), so the cadence is the run's own number and the forms prefill 10. Ten minutes is the project's choice: a leg that dies loses at most that much sampling to a Restart.
 
+`mdrun_stepout` is the same builder's `-stepout`: the step interval at which mdrun writes its progress line ("step N, remaining wall clock time: … s") to the log — the line the dashboard's ETA is read from. It is a whole number of steps, 1–1,000,000, default **100**, which is GROMACS' own default and the cadence every earlier run logged; the AA, CG (revision, reference and composition), pdc and sugar tables carry it, so a prepared run records it and its mdrun states the flag. A bare settings dict handed straight to `aa.mdrun_command_flags` still emits no `-stepout`, and the minimisation receives it too although GROMACS prints no wall-clock line there. The MDP `nstlog` is a different, per-leg cadence for the log record itself.
+
 JSON and log endpoints are under /api/jobs, /api/readiness, /api/mappings, /api/bonded-parameterizations, /api/compositions, /api/cg-models, /api/osmotic and /api/pdc. Mapping edits are stored in the configured workspace's mapping_drafts/ directory; original candidates stay under the canonical molecule source.
 
 ### Mapping diagrams

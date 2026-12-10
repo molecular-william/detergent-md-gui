@@ -68,6 +68,7 @@ DEFAULTS = {
     'mdrun_ranks': 1,
     'mdrun_gpu': 0,
     'mdrun_cpt': 10,
+    'mdrun_stepout': 100,
     'mdrun_nb': 'auto',
     'mdrun_pme': 'auto',
 }
@@ -84,6 +85,7 @@ SETTING_SPECS = {
     'mdrun_ranks': ('mdrun MPI ranks', 1, 72),
     'mdrun_gpu': ('mdrun GPU device', 0, 64),
     'mdrun_cpt': ('Checkpoint interval (minutes)', 1, 100000),
+    'mdrun_stepout': ('Output log interval (steps)', 1, 1000000),
 }
 #: The CG stages' own numbers, and the CG production overrides the same editor offers. The bounds and labels are
 #: `cg`'s, so one table serves all three CG kinds; the defaults are read from `cg.stage_defaults` in `stage_defaults`.
@@ -144,7 +146,8 @@ def normalize_settings(settings=None, profile='sugar-cg-v1'):
         label_messages=True,
     )
     integrals = {'cg_seed': 'CG seed must be an integer', 'mdrun_gpu': 'mdrun_gpu must be an integer',
-                 'mdrun_cpt': 'mdrun_cpt must be an integer'}
+                 'mdrun_cpt': 'mdrun_cpt must be an integer',
+                 'mdrun_stepout': 'mdrun_stepout must be an integer'}
     integrals.update({key: cg._INTEGRALS[key] for key in CG_SETTINGS if key in cg._INTEGRALS})
     coerce_integers(result, integrals)
     nonbonded.check(result, cg._shared_defaults(), coulombtype=result.get('coulombtype'))

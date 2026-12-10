@@ -238,6 +238,14 @@ def mdrun_command_flags(settings, stage, flavour=None, *, pme=True):
         if minutes != int(minutes) or not 1 <= minutes <= 100000:
             raise ValueError('mdrun_cpt must be a whole number of minutes between 1 and 100000')
         flags += f' -cpt {int(minutes)}'
+    # The progress line's cadence. Emitted only when the run names it, exactly like the checkpoint cadence, and on
+    # minimisation too: GROMACS prints no wall-clock line there, so the flag is inert rather than wrong.
+    stepout = settings.get('mdrun_stepout')
+    if stepout is not None:
+        steps = float(stepout)
+        if steps != int(steps) or not 1 <= steps <= 1000000:
+            raise ValueError('mdrun_stepout must be a whole number of steps between 1 and 1000000')
+        flags += f' -stepout {int(steps)}'
     return launcher, flags
 
 
@@ -288,6 +296,10 @@ DEFAULTS=dict(aa_nvt_ps=100,aa_npt_ps=1000,aa_production_ps=10000,
               # A checkpoint every ten minutes of wall time: the user's cadence for this project, recorded by every
               # run so a failed leg loses at most that much sampling to Restart.
               mdrun_cpt=10,
+              # How often mdrun writes its "remaining wall clock time" progress line to the log, in steps. GROMACS'
+              # own default is 100, the number every earlier run logged without saying so; this makes it the run's
+              # recorded choice. The dashboard's ETA is read from that line.
+              mdrun_stepout=100,
               # The reviewed aa-em-v1 minimization numbers: a run that names none renders the reviewed file byte
               # for byte, and one that names a value replaces only that option.
               aa_minimization_steps=20000,aa_minimization_emtol=1000,aa_minimization_emstep=0.01,
@@ -354,6 +366,8 @@ SETTING_SPECS={'aa_nvt_ps':('AA NVT duration',1,1000000),'aa_npt_ps':('AA NPT du
                # Minutes between checkpoint saves, a count rather than a duration; there is deliberately no default,
                # so a run that names none leaves GROMACS' own cadence in force and writes no flag.
                'mdrun_cpt':('Checkpoint interval (minutes)',1,100000),
+               # Steps between mdrun's progress lines. GROMACS' own default is 100; the form prefills the project's.
+               'mdrun_stepout':('Output log interval (steps)',1,1000000),
                'temperature_k':('Temperature',200,500),'pressure_bar':('Pressure',.1,100),
                'output_interval_ps':('Trajectory output interval',.002,100000),
                'box_nm':('Box edge',1.0,20),'aa_seed':('AA random seed',1,2147483646)}
@@ -453,6 +467,7 @@ def normalize_settings(settings=None, profile='standard'):
         object_message='AA settings must be an object', unknown_prefix='Unknown AA setting: ',
         bool_message='AA settings must be numeric',
         integrals={'mdrun_gpu':'mdrun_gpu must be an integer', 'mdrun_cpt':'mdrun_cpt must be an integer',
+                   'mdrun_stepout':'mdrun_stepout must be an integer',
                    'aa_seed':'AA seed must be an integer',
                    'aa_nvt_nstlist':'aa_nvt_nstlist must be an integer',
                    'aa_npt_nstlist':'aa_npt_nstlist must be an integer',

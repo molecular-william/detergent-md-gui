@@ -70,7 +70,8 @@ STAGE_SETTING_NAMES = (
     'belt_outlier_distance_nm',
     'initial_x_nm', 'initial_y_nm',
     'selection_threshold_fraction',
-    'protein_vsite', 'mdrun_gpu', 'mdrun_ntomp', 'mdrun_ranks', 'mdrun_cpt', 'mdrun_nb', 'mdrun_update',
+    'protein_vsite', 'mdrun_gpu', 'mdrun_ntomp', 'mdrun_ranks', 'mdrun_cpt', 'mdrun_stepout', 'mdrun_nb',
+    'mdrun_update',
 )
 
 #: One sentence per setting, in the shape `/api/pdc/catalog` answers with. The sentences are the fixture's, so the
@@ -361,9 +362,10 @@ def test_the_groups_are_sections_inside_the_run_and_stage_settings(dashboard, li
     # Eight: the run configuration and the starting box were folded in on 2026-11-24, joined by the five groups
     # the retired Other run options fold used to hold, and the protein-water scale's own group (2026-12-08).
     assert groups.count() == 8, 'the option groups are not sections of the fieldset'
-    # 37: the empty micelle's radius joined on 2026-12-04 (38), the placement mode moved to the System row on
-    # 2026-12-07 (37, then 36 in the groups), and the protein-water scale is the 37th on 2026-12-08.
-    assert page.locator('#run-form .new-option-group [name]').count() == 37, 'a control was lost with the fold'
+    # 38: the empty micelle's radius joined on 2026-12-04 (38), the placement mode moved to the System row on
+    # 2026-12-07 (37, then 36 in the groups), the protein-water scale is the 37th on 2026-12-08, and the mdrun
+    # output log interval is the 38th on 2026-12-10.
+    assert page.locator('#run-form .new-option-group [name]').count() == 38, 'a control was lost with the fold'
     for index in range(8):
         group = groups.nth(index)
         title = group.locator(':scope > h4.new-option-title')
@@ -895,6 +897,8 @@ def test_the_panel_queues_the_payload_the_pdc_adapter_reads(dashboard, live_page
         # The checkpoint cadence is a run setting with a stated default, so the panel sends the number it shows:
         # ten minutes is this project's cadence and the run's command records it rather than relying on a default.
         'mdrun_cpt': 10,
+        # mdrun's progress-line cadence, stated with its project default: the log's interval is the run's number.
+        'mdrun_stepout': 100,
         # The device the run will use, as an ordinary setting: `mdrun_gpu` is the CUDA ordinal the panel selected.
         'mdrun_gpu': 0,
     }, posted

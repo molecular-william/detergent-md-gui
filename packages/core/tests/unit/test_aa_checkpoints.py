@@ -61,7 +61,8 @@ def test_the_cadence_is_a_bounded_integer_setting():
     # The project's cadence, recorded by every run rather than left to GROMACS' own fifteen.
     assert aa.DEFAULTS['mdrun_cpt'] == 10
     assert aa.normalize_settings({})['mdrun_cpt'] == 10
-    assert aa.mdrun_command_flags(aa.normalize_settings({}), 'production', 'mpi')[1].endswith(' -cpt 10')
+    assert aa.mdrun_command_flags(aa.normalize_settings({}), 'production', 'mpi')[1].endswith(
+        ' -cpt 10 -stepout 100')
     assert aa.normalize_settings({'mdrun_cpt': '45'})['mdrun_cpt'] == 45
     with pytest.raises(ValueError, match='mdrun_cpt must be an integer'):
         aa.normalize_settings({'mdrun_cpt': 2.5})
@@ -69,9 +70,29 @@ def test_the_cadence_is_a_bounded_integer_setting():
         aa.normalize_settings({'mdrun_cpt': 0})
 
 
+def test_the_output_log_interval_defaults_to_gromacs_hundred_and_only_appears_when_named():
+    """`-stepout` is mdrun's progress-line cadence; the run records 100, the number every earlier run logged."""
+    assert aa.SETTING_SPECS['mdrun_stepout'] == ('Output log interval (steps)', 1, 1000000)
+    assert aa.DEFAULTS['mdrun_stepout'] == 100
+    assert aa.normalize_settings({})['mdrun_stepout'] == 100
+    assert aa.mdrun_command_flags(aa.normalize_settings({}), 'production', 'mpi')[1].endswith(' -stepout 100')
+    # A bare dict still emits nothing, so a caller that predates the setting renders the command it always did.
+    assert '-stepout' not in aa.mdrun_command_flags({}, 'production', 'mpi')[1]
+    assert aa.mdrun_command_flags({'mdrun_stepout': 250}, 'production', 'mpi')[1].endswith(' -stepout 250')
+    # A minimisation prints no wall-clock line, but the flag is not wrong there and follows the same rule.
+    assert aa.mdrun_command_flags({'mdrun_stepout': 250}, 'em', 'mpi')[1].endswith(' -stepout 250')
+    assert aa.normalize_settings({'mdrun_stepout': '250'})['mdrun_stepout'] == 250
+    with pytest.raises(ValueError, match='mdrun_stepout must be an integer'):
+        aa.normalize_settings({'mdrun_stepout': 2.5})
+    with pytest.raises(ValueError, match='between 1 and 1000000'):
+        aa.normalize_settings({'mdrun_stepout': 0})
+
+
 def test_an_aa_cg_run_keeps_the_cadence_for_its_own_stages():
     assert 'mdrun_cpt' in cg.RUN_EXECUTION_SETTINGS
-    assert cg.run_settings({'mdrun_cpt': 25, 'aa_nvt_ps': 10}) == {'mdrun_cpt': 25}
+    assert 'mdrun_stepout' in cg.RUN_EXECUTION_SETTINGS
+    assert cg.run_settings({'mdrun_cpt': 25, 'mdrun_stepout': 250, 'aa_nvt_ps': 10}) == {
+        'mdrun_cpt': 25, 'mdrun_stepout': 250}
 
 
 def test_every_stage_that_checkpoints_declares_its_file():

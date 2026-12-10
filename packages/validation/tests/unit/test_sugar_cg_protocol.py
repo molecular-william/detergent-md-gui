@@ -44,7 +44,7 @@ def test_the_protocol_advertises_only_the_settings_it_reads():
     advertised = set(sugar_cg.PROTOCOL.settings_specs()) | set(sugar_cg.PROTOCOL.choice_specs())
 
     assert {'sugar_entry', 'cg_equil_ps', 'cg_production_ps', 'temperature_k', 'cg_seed',
-            'output_interval_ps', 'mdrun_ntomp', 'mdrun_ranks', 'mdrun_cpt',
+            'output_interval_ps', 'mdrun_ntomp', 'mdrun_ranks', 'mdrun_cpt', 'mdrun_stepout',
             'mdrun_nb', 'mdrun_pme'} <= advertised
     # The AA durations, pressure and box shape are deliberately not advertised: the reviewed CG profiles fix them
     # and a form field this run ignores would be a control that does nothing.

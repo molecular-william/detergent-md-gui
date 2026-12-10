@@ -139,6 +139,11 @@ MDRUN_HELP = {
     'mdrun_tunepme': 'Optimize PME load between PP/PME ranks or GPU/CPU; GROMACS defaults to on, so auto emits '
                      'no flag. The energy-minimisation stage always uses auto.',
     'mdrun_cpt': 'Checkpoint interval (minutes). The energy-minimisation stage writes no checkpoint flag.',
+    'mdrun_stepout': 'Frequency of writing the remaining wall clock time for the run, in steps. It is the line the run '
+                     'log carries as "step N, remaining wall clock time: … s" and the dashboard reads its ETA from. '
+                     'GROMACS\' own default is 100; the flag is accepted by this build though hidden from '
+                     '`gmx mdrun -h`. The MDP `nstlog` above is a different cadence: that is how often the log '
+                     'record itself is written.',
 }
 
 #: Settings GROMACS has no entry for: the seed the dashboard writes into the CG MDPs, and the unit cell the

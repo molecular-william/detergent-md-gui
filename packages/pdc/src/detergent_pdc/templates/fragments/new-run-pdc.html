@@ -570,6 +570,7 @@
           <label>mdrun threads<span class="setting-control"><input name="mdrun_ntomp" type="number" min="1" max="72" step="1"></span></label>
           <label>mdrun ranks<span class="setting-control"><input name="mdrun_ranks" type="number" min="1" max="72" step="1"></span></label>
           <label>Checkpoint interval (minutes)<span class="setting-control"><input name="mdrun_cpt" type="number" min="1" max="100000" step="1" value="10"></span></label>
+          <label>Output log interval (steps)<span class="setting-control"><input name="mdrun_stepout" type="number" min="1" max="1000000" step="1" value="100"></span></label>
           <label>Nonbonded scheme<span class="setting-control"><select name="mdrun_nb"><option value="auto">auto · profile decides</option><option value="cpu">CPU</option><option value="gpu">GPU</option></select></span></label>
           <label>Update and constraints<span class="setting-control"><select name="mdrun_update"><option value="auto">auto · profile decides</option><option value="cpu">CPU</option><option value="gpu">GPU</option></select></span></label>
         </div>

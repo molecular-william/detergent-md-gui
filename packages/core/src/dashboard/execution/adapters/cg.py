@@ -428,9 +428,9 @@ def _reviewed_stage_defaults():
 
 
 #: Settings from the AA half that describe *this run's* execution rather than the AA reference it consumes: the device,
-#: the CPU budget and the checkpoint cadence. A reference is prepared under its own settings; these are the run's own,
-#: on both halves.
-RUN_EXECUTION_SETTINGS = ('mdrun_gpu', 'mdrun_ntomp', 'mdrun_ranks', 'mdrun_cpt')
+#: the CPU budget, the checkpoint cadence and mdrun's log interval. A reference is prepared under its own settings; these
+#: are the run's own, on both halves.
+RUN_EXECUTION_SETTINGS = ('mdrun_gpu', 'mdrun_ntomp', 'mdrun_ranks', 'mdrun_cpt', 'mdrun_stepout')
 
 
 def _mdp_value(path, key):

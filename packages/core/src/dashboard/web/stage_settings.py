@@ -86,7 +86,8 @@ PDC_GROUPS = (
     ('Removal and assessment', 'Removal and assessment',
      ('remove_out_of_micelle', 'selection_threshold_fraction', 'tail_beads', 'tail_beads_source')),
     ('Execution', 'Execution',
-     ('mdrun_gpu', 'mdrun_ntomp', 'mdrun_ranks', 'mdrun_cpt', 'mdrun_nb', 'mdrun_update', 'gpu_sharing')),
+     ('mdrun_gpu', 'mdrun_ntomp', 'mdrun_ranks', 'mdrun_cpt', 'mdrun_stepout', 'mdrun_nb', 'mdrun_update',
+      'gpu_sharing')),
 )
 
 #: The shared Nonbonded and constraints section's keys, in the form's order. They are read back as one group because

@@ -99,6 +99,11 @@ def test_each_stage_records_the_device_and_what_was_on_it(tmp_path, monkeypatch)
     assert '-gpu_id 1 ' in stage['environment']['MDRUN_FLAGS_AUTO'] + ' '
     assert '-pme' not in stage['environment']['MDRUN_FLAGS_AUTO']
     assert '-cpt' not in stage['environment']['MDRUN_FLAGS_AUTO']
+    # mdrun's log interval is the run's recorded number and reaches every bracket, minimisation included: it says
+    # how often a dynamics leg prints its progress line, so it is not a scheme and no leg suppresses it.
+    assert json.loads((tmp_path / 'manifest.json').read_text())['settings']['mdrun_stepout'] == 100
+    for bracket in ('MDRUN_FLAGS', 'MDRUN_FLAGS_PME', 'MDRUN_FLAGS_AUTO'):
+        assert stage['environment'][bracket].endswith(' -stepout 100'), bracket
 
 
 def test_a_host_that_reports_nothing_records_the_index_and_no_name(tmp_path, monkeypatch):

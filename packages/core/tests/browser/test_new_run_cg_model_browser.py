@@ -50,7 +50,7 @@ def stub(page, submissions=None):
             values = {'sugar_entry': 'SUCR', 'cg_equil_ps': 5000.0, 'cg_production_ps': 10000.0,
                       'temperature_k': 310.0, 'cg_seed': 20260911, 'output_interval_ps': 10.0,
                       'mdrun_ntomp': 8, 'mdrun_ranks': 1, 'mdrun_gpu': 0, 'mdrun_cpt': 10,
-                      'mdrun_nb': 'auto', 'mdrun_pme': 'auto'}
+                      'mdrun_stepout': 100, 'mdrun_nb': 'auto', 'mdrun_pme': 'auto'}
         route.fulfill(json={'values': values, 'sources': {'stub': 'stub'}, 'profile': 'stub', 'force_fields': []})
 
     def records(route):

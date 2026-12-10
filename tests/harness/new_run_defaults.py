@@ -4,7 +4,7 @@ from __future__ import annotations
 AA_VALUES = {'aa_nvt_ps': 100, 'aa_npt_ps': 1000, 'aa_production_ps': 10000, 'temperature_k': 300,
                'pressure_bar': 1, 'output_interval_ps': 10, 'box_nm': 2.5, 'aa_seed': 12345,
                'mdrun_ntomp': 8, 'mdrun_ranks': 1, 'mdrun_gpu': 0, 'mdrun_cpt': 10,
-               'mdrun_nb': 'auto', 'mdrun_pme': 'auto', 'constraints': 'all-bonds',
+               'mdrun_stepout': 100, 'mdrun_nb': 'auto', 'mdrun_pme': 'auto', 'constraints': 'all-bonds',
                'force_field': 'charmm36-jul2022', 'vsite': 'none',
                'aa_nvt_dt_fs': 2, 'aa_npt_dt_fs': 2, 'aa_production_dt_fs': 2,
                'aa_nvt_nstlist': 20, 'aa_npt_nstlist': 20, 'aa_production_nstlist': 20,
@@ -23,7 +23,7 @@ AA_VALUES = {'aa_nvt_ps': 100, 'aa_npt_ps': 1000, 'aa_production_ps': 10000, 'te
 
 CG_VALUES = {'cg_equil_ps': 5000, 'cg_production_ps': 10000, 'temperature_k': 300,
                'output_interval_ps': 10, 'cg_seed': 12345, 'mdrun_ntomp': 8, 'mdrun_ranks': 1,
-               'mdrun_gpu': 0, 'mdrun_cpt': 10, 'mdrun_nb': 'auto',
+               'mdrun_gpu': 0, 'mdrun_cpt': 10, 'mdrun_stepout': 100, 'mdrun_nb': 'auto',
                'cg_minimization_steps': 20000, 'cg_minimization_nstlist': 20,
                'cg_minimization_verlet_buffer_tolerance': 0.005,
                'cg_equil_dt_fs': 5, 'cg_equil_nstlist': 40, 'cg_equil_verlet_buffer_tolerance': 0.005,
