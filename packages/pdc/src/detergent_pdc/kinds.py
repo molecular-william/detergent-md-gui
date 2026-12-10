@@ -31,10 +31,11 @@ KINDS = (
         'pdc-dynamics',
         (),
         dynamics.run,
-        "Dynamics \u00b7 protein RMSD, RMSF and principal components",
+        "Dynamics \u00b7 protein RMSD, RMSF, principal components and detergent mobility",
         "The protein backbone's root-mean-square deviation from the shape the run spent most of its time in, its "
-        "per-residue root-mean-square fluctuation, and the first eight principal components' share of the motion, "
-        "from the sample pdc-structure already published. It measures one run and establishes no convergence.",
+        "per-residue root-mean-square fluctuation, the first eight principal components' share of the motion, and two "
+        "randomly drawn detergents' terminal head bead positions in that reference frame, from the sample "
+        "pdc-structure already published. It measures one run and establishes no convergence.",
         "nm and fraction of variance",
         records_gmx_version=True,
         default_for_run_types=('pdc',),

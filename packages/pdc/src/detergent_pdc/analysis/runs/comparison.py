@@ -26,7 +26,8 @@ from detergent_pdc.web import compare
 RECORD = 'pdc-comparison.json'
 SCHEMA_VERSION = 1
 #: The chart kinds the page draws; the pinned record states which one was on screen.
-CHART_KINDS = ('contacts', 'rdf', 'energy', 'shape', 'distributions', 'motion', 'convergence')
+CHART_KINDS = ('contacts', 'rdf', 'energy', 'shape', 'distributions', 'motion', 'convergence',
+                'mobility')
 #: An attempt directory's name: `NNNN-YYYYMMDD`.
 ATTEMPT = re.compile(r'^\d{4}-\d{8}$')
 #: A per-run override colour: the form's own spelling.

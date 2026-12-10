@@ -87,11 +87,21 @@ DYNAMICS = {
     'rep-a1': {'attempt': '0002-20261201', 'published': True, 'protein_present': True,
                'rmsd_nm': {'mean': 0.30, 'max': 0.42}, 'rmsf_nm': {'mean': 0.15, 'max': 0.31},
                'pca': {'components': 8, 'fraction': [0.38] + [0.10] * 7,
-                       'cumulative': [0.38, 0.48, 0.58, 0.68, 0.78, 0.88, 0.94, 0.98]}},
+                       'cumulative': [0.38, 0.48, 0.58, 0.68, 0.78, 0.88, 0.94, 0.98]},
+               'mobility': {'seed': 11, 'available': 192, 'molecules': [
+                   {'name': 'DDM1', 'bead': 'S2B', 'mean_distance_nm': 0.50, 'max_distance_nm': 0.90,
+                    'contact_share': 0.25},
+                   {'name': 'DDM2', 'bead': 'S2B', 'mean_distance_nm': 0.70, 'max_distance_nm': 1.10,
+                    'contact_share': 0.10}]}},
     'rep-a2': {'attempt': '0003-20261202', 'published': True, 'protein_present': True,
                'rmsd_nm': {'mean': 0.40, 'max': 0.52}, 'rmsf_nm': {'mean': 0.25, 'max': 0.44},
                'pca': {'components': 8, 'fraction': [0.42] + [0.08] * 7,
-                       'cumulative': [0.42, 0.52, 0.62, 0.72, 0.80, 0.86, 0.90, 0.94]}},
+                       'cumulative': [0.42, 0.52, 0.62, 0.72, 0.80, 0.86, 0.90, 0.94]},
+               'mobility': {'seed': 12, 'available': 192, 'molecules': [
+                   {'name': 'DDM3', 'bead': 'S2B', 'mean_distance_nm': 0.40, 'max_distance_nm': 1.30,
+                    'contact_share': 0.55},
+                   {'name': 'DDM4', 'bead': 'S2B', 'mean_distance_nm': 0.60, 'max_distance_nm': 1.50,
+                    'contact_share': 0.20}]}},
 }
 
 
@@ -402,11 +412,12 @@ def test_the_shape_tab_requests_the_shape_figure(dashboard, live_page):
     assert errors == [], errors
 
 
-def test_the_compare_strip_offers_protein_motion_and_convergence(dashboard, live_page):
+def test_the_compare_strip_offers_protein_motion_convergence_and_mobility(dashboard, live_page):
     page, errors, state = open_compare(live_page, jobs=SEEDED_JOBS, select=0)
 
     expect(page.locator('.pdc-compare-kind[data-chart="motion"]')).to_have_text('Protein motion')
     expect(page.locator('.pdc-compare-kind[data-chart="convergence"]')).to_have_text('Convergence')
+    expect(page.locator('.pdc-compare-kind[data-chart="mobility"]')).to_have_text('Detergent mobility')
     assert errors == [], errors
 
 
@@ -483,6 +494,60 @@ def test_a_stored_convergence_view_falls_back_to_motion_over_a_single_run(dashbo
         'Protein motion instead.')
     assert page.evaluate("() => JSON.parse(localStorage.getItem('pdc-compare')).chart") == 'motion'
     assert all(body.get('chart') != 'convergence' for body in state['figures']), state['figures']
+    assert errors == [], errors
+
+
+def test_mobility_is_disabled_for_a_single_run_and_says_why(dashboard, live_page):
+    page, errors, state = open_compare(live_page, jobs=SEEDED_JOBS, select=0)
+    page.locator('#pdc-compare-runs input[type=checkbox]').nth(2).check()
+    expect(page.locator('#pdc-compare-conditions tr')).to_have_count(1)
+    wait_for_figure(page)
+
+    mobility = page.locator('.pdc-compare-kind[data-chart="mobility"]')
+    expect(mobility).to_be_disabled()
+    expect(mobility).to_have_attribute(
+        'title', 'Detergent mobility needs a seeded family with two or more published protein-dynamics records that '
+                 'include detergent mobility')
+    assert all(body.get('chart') != 'mobility' for body in state['figures']), state['figures']
+    assert errors == [], errors
+
+
+def test_a_seeded_family_opens_the_mobility_tab_and_its_readout(dashboard, live_page):
+    page, errors, state = open_compare(live_page, jobs=SEEDED_JOBS, select=0)
+    page.locator('#pdc-compare-runs input[type=checkbox]').nth(1).check()
+    expect(page.locator('#pdc-compare-conditions tr')).to_have_count(2)
+
+    mobility = page.locator('.pdc-compare-kind[data-chart="mobility"]')
+    expect(mobility).to_be_enabled()
+    assert mobility.get_attribute('title') is None, 'an open tab states no reason'
+    with page.expect_response(figure_response) as info:
+        mobility.click()
+    assert info.value.request.post_data_json['chart'] == 'mobility'
+
+    expect(page.locator('table[data-readout="mobility"] tbody tr')).to_have_count(2)
+    readout = page.locator('table[data-readout="mobility"]').inner_text()
+    assert 'DDM1' in readout and 'DDM3' in readout, readout
+    assert '0.50' in readout and '0.90' in readout and '25%' in readout, readout
+    assert '0.40' in readout and '1.30' in readout and '55%' in readout, readout
+    note = page.locator('#pdc-compare-note').inner_text()
+    assert 'terminal head bead' in note and 'first molecule' in note, note
+    assert errors == [], errors
+
+
+def test_a_stored_mobility_view_falls_back_to_motion_over_a_single_run(dashboard, live_page):
+    page, errors, state = open_compare(
+        live_page, jobs=SEEDED_JOBS, select=0,
+        storage={'pdc-compare': json.dumps({'chart': 'mobility', 'measured': {}})})
+    page.locator('#pdc-compare-runs input[type=checkbox]').nth(2).check()
+    expect(page.locator('#pdc-compare-conditions tr')).to_have_count(1)
+
+    expect(page.locator('.pdc-compare-kind[data-chart="motion"]')).to_have_attribute('aria-selected', 'true')
+    expect(page.locator('.pdc-compare-kind[data-chart="mobility"]')).to_be_disabled()
+    expect(page.locator('#pdc-compare-note')).to_contain_text(
+        'Detergent mobility needs a seeded family with two or more published protein-dynamics records that include '
+        'detergent mobility; showing Protein motion instead.')
+    assert page.evaluate("() => JSON.parse(localStorage.getItem('pdc-compare')).chart") == 'motion'
+    assert all(body.get('chart') != 'mobility' for body in state['figures']), state['figures']
     assert errors == [], errors
 
 

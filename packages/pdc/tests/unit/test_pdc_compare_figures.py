@@ -7,6 +7,7 @@ GROMACS, no workspace.
 """
 from __future__ import annotations
 
+import copy
 import math
 
 import numpy as np
@@ -102,6 +103,23 @@ def pca_block(atoms=6, components=8, seed=0, rotate=None):
             'loadings': loadings.tolist(), 'reference_nm': reference.tolist()}
 
 
+def mobility_block(reference, frames, seed=0):
+    """One published `mobility` block as `dynamics.run` writes it: two molecules, one point per frame."""
+    rng = np.random.default_rng(seed)
+    base = np.asarray(reference, dtype=float).mean(axis=0)
+    molecules = []
+    for index in range(2):
+        positions = base + rng.normal(scale=0.4, size=(frames, 3)) + np.asarray([index * 1.5, 0.0, 0.0])
+        molecules.append({'name': f'M{index + 1}', 'index': index + 1, 'residue': 'DDM', 'bead': 'S2B',
+                          'bead_type': 'SP4r',
+                          'positions_nm': [[float(value) for value in row] for row in positions],
+                          'mean_distance_nm': 0.5 + index, 'max_distance_nm': 0.8 + index,
+                          'contact_share': 0.6 - index * 0.2})
+    return {'seed': 11, 'available': 192, 'molecules': molecules,
+            'definition': "the terminal head-group bead: the head bead farthest from the tail beads' centre",
+            'alignment': 'positions relative to the reference backbone centroid'}
+
+
 def dynamics_record(*, atoms=6, pca=None, times=None, values=None, rmsf=None, names_sha256=None,
                     protein_present=True):
     """One published `pdc-dynamics` record in the shape `dynamics.run` writes."""
@@ -121,6 +139,7 @@ def dynamics_record(*, atoms=6, pca=None, times=None, values=None, rmsf=None, na
         record['rmsf_nm'] = {'values': profile, 'mean': float(np.mean(profile)),
                              'max': float(np.max(profile))}
         record['pca'] = pca_block(atoms) if pca is None else pca
+        record['mobility'] = mobility_block(record['pca']['reference_nm'], len(times))
     return record
 
 
@@ -144,7 +163,12 @@ def attached(rows, dynamics, replica_indices=None):
             'rmsd_nm': {'mean': record['rmsd_nm']['mean'], 'max': record['rmsd_nm']['max']},
             'rmsf_nm': {'mean': record['rmsf_nm']['mean'], 'max': record['rmsf_nm']['max']},
             'pca': ({'components': record['pca']['components'], 'fraction': record['pca']['fraction'],
-                     'cumulative': record['pca']['cumulative']} if 'pca' in record else None)}
+                     'cumulative': record['pca']['cumulative']} if 'pca' in record else None),
+            'mobility': ({'seed': record['mobility']['seed'], 'available': record['mobility']['available'],
+                          'molecules': [{key: molecule[key] for key in
+                                         ('name', 'bead', 'mean_distance_nm', 'max_distance_nm', 'contact_share')}
+                                        for molecule in record['mobility']['molecules']]}
+                         if 'mobility' in record else None)}
     return dynamics
 
 
@@ -623,3 +647,117 @@ def test_convergence_renders_a_png_for_two_families():
 
     assert png.startswith(b'\x89PNG\r\n\x1a\n')
     assert len(png) > 4000
+
+
+# --------------------------------------------------------------------------------------------------- detergent mobility
+
+
+def mobility_fixture(pairs=('c1', 'c2'), seed='S', detergent='DDM', angle=0.0):
+    """Replicas whose records differ only by a rigid rotation of the whole world, so the fit can be checked."""
+    rows = convergence_rows(pairs, seed=seed, detergent=detergent)
+    base = pca_block(seed=0)
+    positions = mobility_block(base['reference_nm'], 4)
+    turn = rotation_matrix(angle)
+    dynamics = {}
+    for run_id in pairs:
+        record = dynamics_record(pca=copy.deepcopy(base))
+        record['mobility'] = positions
+        if angle:
+            record['pca']['reference_nm'] = (np.asarray(base['reference_nm']) @ turn).tolist()
+            record['mobility'] = {**positions, 'molecules': [
+                {**molecule, 'positions_nm': (np.asarray(molecule['positions_nm']) @ turn).tolist()}
+                for molecule in positions['molecules']]}
+        dynamics[run_id] = record
+    return rows, attached(rows, dynamics)
+
+
+def test_mobility_families_superpose_every_replica_onto_the_first():
+    rows, dynamics = mobility_fixture(angle=0.7)
+
+    families = compare_figures.mobility_families(rows, compare.groups(rows), dynamics)
+    panels = families['families'][0]['panels']
+
+    assert [panel['run'] for panel in panels] == ['c1', 'c2']
+    assert np.allclose(panels[1]['protein'], panels[0]['protein'])
+    for drawn, original in zip(panels[1]['clouds'], dynamics['c1']['mobility']['molecules']):
+        assert np.allclose(drawn, np.asarray(original['positions_nm'])), 'a rigid rotation changed nothing'
+
+
+def test_a_later_family_is_superposed_onto_the_first_when_the_protein_matches():
+    rows, dynamics = mobility_fixture(pairs=('c1', 'c2'))
+    second_rows, second_dynamics = mobility_fixture(pairs=('d1', 'd2'), seed='T', detergent='OG', angle=0.6)
+    rows += second_rows
+    dynamics.update(second_dynamics)
+    attached(second_rows, second_dynamics)
+
+    families = compare_figures.mobility_families(rows, compare.groups(rows), dynamics)
+
+    first, second = families['families'][0]['panels'][0], families['families'][1]['panels'][0]
+    assert np.allclose(second['protein'], first['protein']), 'the same protein in one orientation'
+    for drawn, original in zip(second['clouds'], first['clouds']):
+        assert np.allclose(drawn, original)
+
+
+def test_mobility_names_a_replica_without_the_block_and_needs_two():
+    rows, dynamics = mobility_fixture()
+    dynamics['c2'].pop('mobility')
+
+    result = compare_figures.mobility_families(rows, compare.groups(rows), dynamics)
+
+    assert result['families'] == [] and result['missing'] == ['c2 label']
+    assert compare_figures.mobility_families(rows, compare.groups(rows), {'c1': dynamics['c1']})['families'] == []
+
+
+def test_mobility_caps_families_and_replicas(monkeypatch):
+    rows, dynamics = mobility_fixture(angle=0.7)
+    other_rows, other_dynamics = mobility_fixture(pairs=('d1', 'd2'), seed='T', detergent='OG', angle=0.4)
+    rows += other_rows
+    dynamics.update(other_dynamics)
+    attached(other_rows, other_dynamics)
+    long_rows = [seeded(f'c{index}', 'S', replica_index=index) for index in range(1, 8)]
+    long_dynamics = {row['run']: dynamics_record(pca=pca_block(seed=0)) for row in long_rows}
+    long_rows, long_dynamics = long_rows, attached(long_rows, long_dynamics)
+
+    monkeypatch.setattr(compare_figures, 'MOBILITY_MAX_FAMILIES', 1)
+    capped = compare_figures.mobility_families(rows, compare.groups(rows), dynamics)
+    assert len(capped['families']) == 1 and len(capped['skipped_families']) == 1
+
+    capped = compare_figures.mobility_families(long_rows, compare.groups(long_rows), long_dynamics)
+    assert len(capped['families'][0]['panels']) == compare_figures.MOBILITY_MAX_REPLICAS
+    assert len(capped['skipped_replicas']) == 1
+
+
+def test_the_mobility_figure_refuses_without_a_drawable_family():
+    rows, dynamics = mobility_fixture()
+    dynamics['c1'].pop('mobility')
+    dynamics['c2'].pop('mobility')
+
+    with pytest.raises(ValueError, match='include detergent mobility'):
+        compare_figures.render('mobility', rows, compare.groups(rows), dynamics=dynamics)
+
+
+def test_the_mobility_figure_names_its_molecules_and_its_method():
+    rows, dynamics = mobility_fixture()
+
+    figure = compare_figures._mobility(rows, compare.groups(rows), dynamics)
+
+    titles = ' '.join(axis.get_title() for axis in figure.axes)
+    assert 'M1 + M2' in titles and 'out to 0.8 / 1.8 nm' in titles
+    assert 'terminal head bead' in figure_text(figure)
+    assert 'Blue = first drawn, amber = second' in figure_text(figure)
+
+
+def test_mobility_splits_the_reference_by_the_recorded_chain_counts():
+    rows, dynamics = mobility_fixture()
+    for record in dynamics.values():
+        record['subject']['chain_backbone'] = [4, 2]
+
+    families = compare_figures.mobility_families(rows, compare.groups(rows), dynamics)
+    chains = families['families'][0]['panels'][0]['chains']
+
+    assert [len(chain) for chain in chains] == [4, 2], 'one group per chain, not one per count'
+    assert np.array_equal(chains[0], np.arange(4)) and np.array_equal(chains[1], np.arange(4, 6))
+    for record in dynamics.values():
+        record['subject']['chain_backbone'] = [4, 9]
+    again = compare_figures.mobility_families(rows, compare.groups(rows), dynamics)
+    assert again['families'][0]['panels'][0]['chains'] is None, 'counts that do not sum the reference are ignored'

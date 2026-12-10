@@ -36,7 +36,7 @@ from detergent_pdc.web import compare
 
 #: The chart kinds, one function each. The pinned comparison's `CHART_KINDS` is the same list; both have to name what
 #: the page offers, and a chart added here is a chart the page can ask for.
-CHART_KINDS = ('contacts', 'rdf', 'energy', 'shape', 'distributions', 'motion', 'convergence')
+CHART_KINDS = ('contacts', 'rdf', 'energy', 'shape', 'distributions', 'motion', 'convergence', 'mobility')
 
 #: One style family per detergent: the colour is the detergent's, the rest distinguishes two families of one detergent.
 LINE_STYLES = ('-', '--', ':', '-.')
@@ -991,6 +991,233 @@ def _convergence(rows, groups, dynamics):
 
 
 # ------------------------------------------------------------------------------------------------------------------
+# Detergent mobility
+#
+# Seeded families only: two detergents drawn at random per replica, their terminal head bead carried through the
+# same fit the motion record made. The records stay in each run's own frame; the figure rotates every replica onto
+# its row's first, and every row onto the first row when the protein backbone matches.
+
+#: The mobility figure's caps: the most seed families drawn at once, and the most replicas one row holds.
+MOBILITY_MAX_FAMILIES = 3
+MOBILITY_MAX_REPLICAS = 6
+#: The two molecules' colours, the same in every panel: the colour is the draw order, and the panel titles name them.
+MOBILITY_COLOURS = ('#2455b0', '#c98a1f')
+#: A backbone segment longer than this is a chain break, not a bond, and is not drawn as one.
+MOBILITY_JUMP_NM = 1.2
+#: A 3D panel's framing: the shared half-width as a fraction of the scene's widest span, and the camera zoom.
+MOBILITY_SPAN = 0.58
+MOBILITY_ZOOM = 1.8
+#: The sentence the page, the route and the producer use when no selected seeded family can draw this chart.
+MOBILITY_REFUSAL = ('no selected seed family has two or more published protein-dynamics records that include '
+                    'detergent mobility')
+MOBILITY_PROTEIN = '#8e99a5'
+MOBILITY_BEAD = '#c7ced6'
+
+
+def _mobility_molecules(record):
+    """The record's two drawn molecules as arrays, or None when it cannot carry the figure."""
+    block = record.get('mobility') if isinstance(record, dict) else None
+    if not isinstance(block, dict):
+        return None
+    molecules = block.get('molecules')
+    if not isinstance(molecules, list):
+        return None
+    entries = []
+    for molecule in molecules:
+        if not isinstance(molecule, dict):
+            continue
+        positions = np.asarray(molecule.get('positions_nm') or [], dtype=float)
+        if positions.ndim != 2 or positions.shape[1] != 3 or not len(positions):
+            continue
+        entries.append({'name': str(molecule.get('name') or 'molecule'),
+                        'bead': str(molecule.get('bead') or ''),
+                        'positions': positions,
+                        'mean_distance_nm': molecule.get('mean_distance_nm'),
+                        'max_distance_nm': molecule.get('max_distance_nm'),
+                        'contact_share': molecule.get('contact_share')})
+    return entries if len(entries) == 2 else None
+
+
+def _reference(record):
+    """The record's reference backbone as `N x 3`, or None when it publishes none."""
+    block = record.get('pca') if isinstance(record, dict) else None
+    if not isinstance(block, dict):
+        return None
+    reference = np.asarray(block.get('reference_nm') or [], dtype=float)
+    if reference.ndim != 2 or reference.shape[1] != 3 or not len(reference):
+        return None
+    return reference
+
+
+def _backbone(axis, points):
+    """One chain's backbone as its own segments, broken where a jump is a chain gap rather than a bond."""
+    block = np.asarray(points, dtype=float)
+    if len(block) < 2:
+        if len(block):
+            axis.scatter(block[:, 0], block[:, 1], block[:, 2], s=6, color=MOBILITY_PROTEIN, depthshade=False)
+        return
+    steps = np.linalg.norm(np.diff(block, axis=0), axis=1)
+    start = 0
+    for index, step in enumerate(steps):
+        if step <= MOBILITY_JUMP_NM:
+            continue
+        if index > start:
+            segment = block[start:index + 1]
+            axis.plot(segment[:, 0], segment[:, 1], segment[:, 2], color=MOBILITY_PROTEIN, linewidth=2.3, alpha=0.95)
+        start = index + 1
+    segment = block[start:]
+    if len(segment) >= 2:
+        axis.plot(segment[:, 0], segment[:, 1], segment[:, 2], color=MOBILITY_PROTEIN, linewidth=2.3, alpha=0.95)
+
+
+def mobility_families(rows, groups, dynamics):
+    """The drawable seeded families, their panels' rotated protein and clouds, and the names left out.
+
+    Only a seeded family with two or more selected members and at least two members carrying a full record with a
+    mobility block and a reference is drawable. Members are ordered by replica index then run id; every replica is
+    rigidly rotated onto the first kept member's reference, and a later family is rotated onto the first family when
+    the protein backbone names digest and atom count agree. Exposed so the ordering, the superposition and the caps
+    can be asserted without a figure.
+    """
+    prepared = _prepared(rows, groups)
+    records = _dynamics_records(dynamics)
+    families, missing, mismatched = [], [], []
+    skipped_families, skipped_replicas = [], []
+    shared = None
+    for group in prepared:
+        if not group.get('seed_run_id') or len(group['members']) < 2:
+            continue
+        members = []
+        for row in group['members']:
+            record = records.get(str(row.get('run')))
+            molecules = _mobility_molecules(record) if record else None
+            reference = _reference(record) if record else None
+            if molecules is None or reference is None:
+                missing.append(_member_label(row))
+                continue
+            members.append({'row': row, 'record': record, 'molecules': molecules, 'reference': reference})
+        if len(members) < 2:
+            continue
+        members.sort(key=lambda member: (_replica_index(member['row']) is None,
+                                        _replica_index(member['row']) or 0,
+                                        str(member['row'].get('run'))))
+        first_subject = _subject(members[0]['record'])
+        kept = []
+        for member in members:
+            subject = _subject(member['record'])
+            if subject['atoms'] != first_subject['atoms'] or subject['names_sha256'] != first_subject['names_sha256']:
+                mismatched.append(_member_label(member['row']))
+                continue
+            kept.append(member)
+        if len(kept) < 2:
+            continue
+        if len(families) >= MOBILITY_MAX_FAMILIES:
+            skipped_families.append(_group_name(group))
+            continue
+        if len(kept) > MOBILITY_MAX_REPLICAS:
+            skipped_replicas.extend(_member_label(member['row']) for member in kept[MOBILITY_MAX_REPLICAS:])
+            kept = kept[:MOBILITY_MAX_REPLICAS]
+        common = np.asarray(kept[0]['reference'], dtype=float)
+        common_centred = common - common.mean(axis=0)
+        cross = None
+        if shared is not None and len(common) == len(shared['reference']):
+            cross = protein_surface.kabsch(common_centred, shared['centred'])
+        panels = []
+        for member in kept:
+            reference = np.asarray(member['reference'], dtype=float)
+            rotation = protein_surface.kabsch(reference - reference.mean(axis=0), common_centred)
+            protein = (reference - reference.mean(axis=0)) @ rotation
+            clouds = [molecule['positions'] @ rotation for molecule in member['molecules']]
+            if cross is not None:
+                protein = protein @ cross
+                clouds = [cloud @ cross for cloud in clouds]
+            # `subject.chain_backbone` states each chain's backbone count; the figure needs the index groups.
+            counts = (member['record'].get('subject') or {}).get('chain_backbone')
+            chains = None
+            if isinstance(counts, list) and counts and sum(int(value) for value in counts) == len(protein):
+                chains, start = [], 0
+                for count in counts:
+                    chains.append(np.arange(start, start + int(count)))
+                    start += int(count)
+            panels.append({'run': str(member['row'].get('run')), 'label': _member_label(member['row']),
+                           'replica_index': _replica_index(member['row']), 'molecules': member['molecules'],
+                           'protein': protein, 'clouds': clouds, 'chains': chains})
+        if shared is None:
+            shared = {'reference': common, 'centred': common_centred, 'atoms': first_subject['atoms'],
+                      'names_sha256': first_subject['names_sha256']}
+        families.append({'group': group, 'label': _group_name(group), 'detergent': group.get('detergent'),
+                         'panels': panels})
+    return {'families': families, 'missing': missing, 'mismatched': mismatched,
+            'skipped_families': skipped_families, 'skipped_replicas': skipped_replicas}
+
+
+def mobility_note(mobility):
+    """The figure's own footnote: the superposition and the colours, then the caps and the runs left out."""
+    lines = ["Every frame's protein is fitted to that replica's most-populated conformation by a rigid superposition; "
+             "one point per sampled frame is a drawn detergent's terminal head bead (the head bead farthest from the "
+             "tail centre). Blue = first drawn, amber = second; grey = the protein backbone. Each panel is framed to "
+             "its own points."]
+    families = len(mobility['skipped_families'])
+    if families:
+        lines.append(f'{families} seed famil{"y" if families == 1 else "ies"} skipped by the '
+                     f'{MOBILITY_MAX_FAMILIES}-family cap: ' + ', '.join(mobility['skipped_families']) + '.')
+    replicas = len(mobility['skipped_replicas'])
+    if replicas:
+        lines.append(f'{replicas} replica{"s" if replicas != 1 else ""} skipped by the '
+                     f'{MOBILITY_MAX_REPLICAS}-replica cap: ' + ', '.join(mobility['skipped_replicas']) + '.')
+    if mobility['mismatched']:
+        lines.append('Not drawn (a different protein backbone or atom count): '
+                     + ', '.join(mobility['mismatched']) + '.')
+    if mobility['missing']:
+        lines.append('Not drawn (no published protein-dynamics record with detergent mobility): '
+                     + ', '.join(mobility['missing']) + '.')
+    return '\n'.join(textwrap.fill(line, width=175) for line in lines)
+
+
+def _mobility(rows, groups, dynamics):
+    mobility = mobility_families(rows, groups, dynamics)
+    families = mobility['families']
+    if not families:
+        raise ValueError(MOBILITY_REFUSAL)
+    columns = max(len(family['panels']) for family in families)
+    figure = _figure(width=3.05 * columns + 1.2, height=3.55 * len(families) + 1.35)
+    figure.set_layout_engine(None)
+    for row, family in enumerate(families):
+        for column, panel in enumerate(family['panels']):
+            axis = figure.add_subplot(len(families), columns, row * columns + column + 1, projection='3d')
+            for colour, cloud in zip(MOBILITY_COLOURS, panel['clouds']):
+                axis.scatter(cloud[:, 0], cloud[:, 1], cloud[:, 2], s=7, color=colour, alpha=0.5,
+                             depthshade=False)
+            protein = panel['protein']
+            for chain in (panel['chains'] or [np.arange(len(protein))]):
+                _backbone(axis, protein[np.asarray(chain, dtype=int)])
+            axis.scatter(protein[:, 0], protein[:, 1], protein[:, 2], s=4, color=MOBILITY_BEAD, alpha=0.5,
+                         depthshade=False)
+            limits = np.vstack([protein, *panel['clouds']])
+            centre = limits.mean(axis=0)
+            span = float(np.ptp(limits, axis=0).max()) * MOBILITY_SPAN or 1.0
+            axis.set_xlim(centre[0] - span, centre[0] + span)
+            axis.set_ylim(centre[1] - span, centre[1] + span)
+            axis.set_zlim(centre[2] - span, centre[2] + span)
+            axis.set_box_aspect((1, 1, 1), zoom=MOBILITY_ZOOM)
+            axis.view_init(elev=18, azim=-60)
+            axis.set_axis_off()
+            names = ' + '.join(molecule['name'] for molecule in panel['molecules'])
+            maxima = ' / '.join(f'{float(molecule["max_distance_nm"]):.1f}'
+                                if _finite_number(molecule.get('max_distance_nm')) else '—'
+                                for molecule in panel['molecules'])
+            title = f'r{panel["replica_index"]} · {names}' if panel['replica_index'] else names
+            axis.set_title(f'{title}\nout to {maxima} nm', fontsize=8.0, pad=0.0, linespacing=1.25)
+        figure.text(0.012, 0.93 - (row + 0.5) * (0.845 / len(families)), str(family['detergent'] or family['label']),
+                    rotation=90, va='center', ha='left', fontsize=11, weight='bold', color=INK)
+    figure.suptitle('Two detergents per replica · terminal head bead in the protein frame', fontsize=12.5, y=0.985,
+                    color=INK)
+    figure.subplots_adjust(left=0.055, right=0.99, top=0.925, bottom=0.075, wspace=0.02, hspace=0.1)
+    _footnote(figure, mobility_note(mobility))
+    return figure
+
+
+# ------------------------------------------------------------------------------------------------------------------
 # The entry point
 
 
@@ -1025,6 +1252,8 @@ def render(chart, rows, groups, *, measured=None, dynamics=None):
         figure = _motion(rows, groups, dynamics)
     elif chart == 'convergence':
         figure = _convergence(rows, groups, dynamics)
+    elif chart == 'mobility':
+        figure = _mobility(rows, groups, dynamics)
     elif not prepared:
         figure = _empty('No selected run is in the comparison, so there is nothing to draw.')
     elif chart == 'contacts':

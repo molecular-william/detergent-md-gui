@@ -213,6 +213,7 @@ def test_the_dynamics_block_is_trimmed_to_the_summaries_the_page_reads():
         'rmsd_nm': {'mean': 0.30, 'max': 0.42},
         'rmsf_nm': {'mean': 0.15, 'max': 0.41},
         'pca': {'components': 8, 'fraction': [0.38, 0.15], 'cumulative': [0.38, 0.53]},
+        'mobility': None,
     }
 
 
@@ -220,7 +221,34 @@ def test_no_dynamics_series_vectors_or_reference_reach_the_row():
     """The GET answer carries summaries: the frame series and the PC vectors stay in the full published record."""
     all_keys = set(keys(row(dynamics=dynamics_record())))
 
-    assert not all_keys & {'times_ns', 'values', 'loadings', 'reference_nm'}
+    assert not all_keys & {'times_ns', 'values', 'loadings', 'reference_nm', 'positions_nm'}
+
+
+def test_the_mobility_block_is_trimmed_to_the_names_and_numbers():
+    published = dynamics_record()
+    published['mobility'] = {
+        'seed': 11, 'available': 192, 'definition': 'terminal head bead', 'alignment': 'reference frame',
+        'molecules': [
+            {'name': 'DDM1', 'index': 1, 'residue': 'DDM', 'bead': 'S2B', 'bead_type': 'SP4r',
+             'positions_nm': [[1.0, 2.0, 3.0]] * 3,
+             'mean_distance_nm': 0.5, 'max_distance_nm': 0.9, 'contact_share': 0.25},
+            {'name': 'DDM2', 'index': 2, 'residue': 'DDM', 'bead': 'S2B', 'bead_type': 'SP4r',
+             'positions_nm': [[0.0, 0.0, 0.0]] * 3,
+             'mean_distance_nm': 0.7, 'max_distance_nm': 1.1, 'contact_share': 0.1}]}
+
+    entry = row(dynamics=published)['dynamics']['mobility']
+
+    assert entry == {'seed': 11, 'available': 192, 'molecules': [
+        {'name': 'DDM1', 'bead': 'S2B', 'mean_distance_nm': 0.5, 'max_distance_nm': 0.9, 'contact_share': 0.25},
+        {'name': 'DDM2', 'bead': 'S2B', 'mean_distance_nm': 0.7, 'max_distance_nm': 1.1, 'contact_share': 0.1}]}
+    assert 'positions_nm' not in set(keys(entry)), 'the positions stay in the full record the figure reads'
+
+
+def test_a_mobility_block_that_is_not_an_object_or_has_no_molecules_is_absent():
+    for block in ('not a block', {}, {'molecules': 'two'}):
+        published = dynamics_record()
+        published['mobility'] = block
+        assert row(dynamics=published)['dynamics']['mobility'] is None
 
 
 def test_a_record_without_pca_keeps_the_key_with_a_null():

@@ -168,6 +168,27 @@ def _convergence_ready(groups, dynamics):
     return False
 
 
+def _mobility_ready(groups, dynamics):
+    """Whether a selected seeded family holds two or more members with a published mobility block to draw.
+
+    The page offers Detergent mobility only for such a family. A family must be seeded and hold two or more
+    *selected* members, and at least two of those members must have a published `pdc-dynamics` record carrying the
+    two molecules' positions; an older record without the block leaves the tab closed rather than drawing an empty
+    panel.
+    """
+    for group in groups:
+        members = [str(run_id) for run_id in group.get('member_ids') or []]
+        if not group.get('seed_run_id') or len(members) < 2:
+            continue
+        with_mobility = sum(1 for run_id in members
+                            if isinstance(dynamics.get(run_id), dict)
+                            and isinstance((dynamics[run_id].get('mobility') or {}).get('molecules'), list)
+                            and len(dynamics[run_id]['mobility']['molecules']) >= 2)
+        if with_mobility >= 2:
+            return True
+    return False
+
+
 @blueprint.post('/api/pdc/compare/figure.png')
 def compare_figure_api():
     """One chart of the selected ensembles as a PNG, rendered per request and never stored.
@@ -179,7 +200,8 @@ def compare_figure_api():
     cacheable: the same URL renders a different picture as soon as a run publishes a newer attempt.
 
     `convergence` is refused unless a selected seeded family holds two or more members with a published PCA block: the
-    figure compares replicas, so a single run or an unseeded selection has no matrix to draw.
+    figure compares replicas, so a single run or an unseeded selection has no matrix to draw. `mobility` is refused on
+    the same shape with its own sentence: two or more members whose records carry the drawn molecules.
     """
     payload = json_object()
     runs = payload.get('runs')
@@ -203,6 +225,8 @@ def compare_figure_api():
     rows, groups, dynamics = _compare_rows(ids, full_dynamics=True)
     if chart == 'convergence' and not _convergence_ready(groups, dynamics):
         raise ValueError('no selected seed family has two or more published protein-dynamics records')
+    if chart == 'mobility' and not _mobility_ready(groups, dynamics):
+        raise ValueError(compare_figures.MOBILITY_REFUSAL)
     png = compare_figures.render(chart, rows, groups, measured=measured, dynamics=dynamics)
     return Response(png, mimetype='image/png', headers={'Cache-Control': 'no-store'})
 

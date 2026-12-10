@@ -121,8 +121,8 @@ def test_a_malformed_payload_is_refused_naming_the_field(bad, fragment):
         comparison.validate_payload({**payload(), **bad})
 
 
-@pytest.mark.parametrize('chart', ['motion', 'convergence'])
-def test_the_two_protein_motion_chart_kinds_are_pinned(chart):
+@pytest.mark.parametrize('chart', ['motion', 'convergence', 'mobility'])
+def test_the_protein_chart_kinds_are_pinned(chart):
     assert comparison.validate_payload({**payload(), 'chart': chart})['chart'] == chart
 
 

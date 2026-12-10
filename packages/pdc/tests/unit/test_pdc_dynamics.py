@@ -360,6 +360,7 @@ def test_a_run_with_no_protein_publishes_a_record_that_says_so(tmp_path):
     assert record['protein_present'] is False
     assert record['reference'] is None
     assert 'rmsd_nm' not in record and 'rmsf_nm' not in record and 'pca' not in record
+    assert 'mobility' not in record, 'no protein, so no detergent mobility to place'
     assert record['scientifically_validated'] is False
     assert record['sampling']['frames_sampled'] == 376, 'the structure record still states the sampled frames'
     assert record['sampling']['extracted_trajectory'] == 'sample.xtc'
@@ -395,3 +396,115 @@ def test_the_record_names_its_reference_and_method():
     assert reference['representative_frame'] == 4
     assert reference['largest_cluster_frames'] == 254 and reference['total_frames'] == 376
     assert reference['largest_cluster_fraction'] == pytest.approx(0.6755, abs=1e-4)
+
+
+# ------------------------------------------------------------------------------------------------------------------
+# Detergent mobility: the bead rule, the draw, and the placement in the reference frame
+
+TWO_RING_MODEL = {'beads': [
+    {'name': 'S1A', 'type': 'SP1r', 'position': [0.0, 0.0, 0.0], 'virtual_site': False},
+    {'name': 'S1B', 'type': 'SP1r', 'position': [0.1, 0.2, 0.0], 'virtual_site': False},
+    {'name': 'S1VS', 'type': 'TC4', 'position': [0.05, 0.1, 0.0], 'virtual_site': True},
+    {'name': 'S2A', 'type': 'SN6', 'position': [0.1, 0.8, 0.0], 'virtual_site': False},
+    {'name': 'S2B', 'type': 'SP4r', 'position': [0.0, 0.9, 0.0], 'virtual_site': False},
+    {'name': 'S2C', 'type': 'SP1r', 'position': [0.3, 0.7, 0.0], 'virtual_site': False},
+    {'name': 'TAIL1', 'type': 'C1', 'position': [1.0, 0.0, 0.0], 'virtual_site': False},
+    {'name': 'TAIL2', 'type': 'C1', 'position': [1.5, 0.0, 0.0], 'virtual_site': False},
+]}
+ONE_RING_MODEL = {'beads': [
+    {'name': 'S1A', 'type': 'SP1r', 'position': [0.0, 0.0, 0.0], 'virtual_site': False},
+    {'name': 'S1B', 'type': 'SP4r', 'position': [0.0, 0.3, 0.0], 'virtual_site': False},
+    {'name': 'S1C', 'type': 'SP1r', 'position': [0.0, 0.5, 0.0], 'virtual_site': False},
+    {'name': 'S1VS', 'type': 'TC4', 'position': [0.0, 0.0, 2.0], 'virtual_site': True},
+    {'name': 'TAIL1', 'type': 'C1', 'position': [1.0, 0.0, 0.0], 'virtual_site': False},
+    {'name': 'TAIL2', 'type': 'C1', 'position': [1.4, 0.0, 0.0], 'virtual_site': False},
+]}
+
+
+def mobility_molecules():
+    return [{'name': 'DDM1', 'index': 1, 'residue': 'DDM', 'bead': 'S2B', 'bead_type': 'SP4r', 'atom': 0},
+            {'name': 'DDM2', 'index': 2, 'residue': 'DDM', 'bead': 'S2B', 'bead_type': 'SP4r', 'atom': 1}]
+
+
+def test_the_terminal_bead_is_the_head_bead_farthest_from_the_tail_centre():
+    bead = dynamics.terminal_bead(TWO_RING_MODEL)
+
+    assert bead == {'name': 'S2B', 'type': 'SP4r'}
+
+
+def test_the_terminal_bead_ignores_the_virtual_site_and_the_tails():
+    bead = dynamics.terminal_bead(ONE_RING_MODEL)
+
+    assert bead == {'name': 'S1C', 'type': 'SP1r'}, 'the virtual site is farther but is not a bead a reader can follow'
+
+
+def test_a_model_with_no_head_bead_has_no_terminal_bead():
+    assert dynamics.terminal_bead({'beads': [{'name': 'TAIL1', 'type': 'C1', 'position': [0, 0, 0]}]}) is None
+    assert dynamics.terminal_bead(None) is None
+    assert dynamics.terminal_bead({'beads': []}) is None
+
+
+def test_the_draw_is_two_sorted_molecules_with_a_recorded_seed():
+    import hashlib
+
+    picks, seed = dynamics.draw_molecules(192, 'replica-1')
+
+    assert len(picks) == 2 and picks == sorted(picks) and all(0 <= pick < 192 for pick in picks)
+    assert seed == int(hashlib.sha256(b'replica-1').hexdigest()[:8], 16)
+    assert dynamics.draw_molecules(192, 'replica-1') == (picks, seed), 'the same run draws the same pair'
+    assert dynamics.draw_molecules(192, 'replica-2')[0] != picks
+    assert dynamics.draw_molecules(1, 'replica-1') == ([0], dynamics.draw_molecules(1, 'replica-1')[1])
+
+
+def test_mobility_places_the_bead_in_the_reference_frame():
+    reference = np.asarray([[0.0, 0.0, 0.0], [0.4, 0.0, 0.0], [0.0, 0.8, 0.0]])
+    turn = np.asarray([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    centre = reference.mean(axis=0)
+    shift = np.asarray([5.0, -2.0, 1.0])
+    frames = np.asarray([reference, (reference - centre) @ turn + shift])
+    local = np.asarray([[1.0, 0.5, 0.0], [0.2, -1.0, 0.0]])
+    measured = {'frames': frames, 'cell_nm': BOX, 'orthorhombic': True,
+                'molecules': mobility_molecules(),
+                'beads': np.asarray([centre + local, shift + local @ turn]),
+                'distances': np.asarray([[0.4, 0.9], [0.4, 0.9]]),
+                'seed': 7, 'available': 192}
+
+    block = dynamics._mobility(measured, reference, 0.6)
+
+    placed = np.asarray(block['molecules'][0]['positions_nm'])
+    assert placed == pytest.approx(np.vstack([local[0], local[0]]), abs=1e-3), \
+        'the fitted frame put the bead where it was in the reference'
+    assert block['molecules'][0]['mean_distance_nm'] == pytest.approx(0.4)
+    assert block['molecules'][0]['contact_share'] == 1.0
+    assert block['molecules'][1]['contact_share'] == 0.0, '0.9 nm is outside the 0.6 nm contact distance'
+    assert block['seed'] == 7 and block['available'] == 192
+    assert 'terminal head-group bead' in block['definition']
+    assert 'reference backbone centroid' in block['alignment']
+
+
+def test_mobility_is_absent_when_no_detergent_was_drawn():
+    measured = {'frames': np.zeros((1, 2, 3)), 'cell_nm': BOX, 'orthorhombic': True,
+                'molecules': [], 'beads': None, 'distances': None}
+
+    assert dynamics._mobility(measured, np.zeros((2, 3)), 0.6) is None
+
+
+def test_the_subject_states_the_backbone_count_per_chain():
+    selection = {'backbone': np.arange(5), 'residues': 5, 'names': ['BB'] * 5, 'fallback': False}
+
+    subject = dynamics._subject(selection, [np.arange(3), np.arange(3, 5)])
+
+    assert subject['chains'] == 2 and subject['chain_backbone'] == [3, 2]
+    walked = dynamics._subject(selection, [])
+    assert walked['chains'].startswith('not stated') and 'chain_backbone' not in walked
+
+
+def test_sources_stage_the_detergent_model_the_draw_reads(tmp_path):
+    from dashboard import features
+    features.ensure()
+    directory = run_tree(tmp_path)
+    model = directory / 'inputs' / 'detergent_CG.json'
+    model.parent.mkdir(parents=True, exist_ok=True)
+    model.write_text(json.dumps(TWO_RING_MODEL))
+
+    assert dynamics.sources(directory)['inputs/detergent_CG.json'] == model

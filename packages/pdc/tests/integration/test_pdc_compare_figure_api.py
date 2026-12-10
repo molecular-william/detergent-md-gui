@@ -104,6 +104,13 @@ def dynamics(pca=True):
     if pca:
         record['pca'] = {'components': 8, 'fraction': [0.38, 0.15], 'cumulative': [0.38, 0.53],
                          'loadings': [[0.01, -0.02]], 'reference_nm': [[1.2, 0.3, -0.44]]}
+        record['mobility'] = {'seed': 11, 'available': 192, 'molecules': [
+            {'name': 'DDM1', 'index': 1, 'residue': 'DDM', 'bead': 'S2B', 'bead_type': 'SP4r',
+             'positions_nm': [[1.0, 0.5, 0.2], [1.1, 0.6, 0.3], [1.2, 0.7, 0.4]],
+             'mean_distance_nm': 0.5, 'max_distance_nm': 0.9, 'contact_share': 0.25},
+            {'name': 'DDM2', 'index': 2, 'residue': 'DDM', 'bead': 'S2B', 'bead_type': 'SP4r',
+             'positions_nm': [[0.0, 0.0, 0.0], [0.1, 0.0, 0.0], [0.2, 0.0, 0.0]],
+             'mean_distance_nm': 0.7, 'max_distance_nm': 1.1, 'contact_share': 0.1}]}
     return record
 
 
@@ -259,9 +266,15 @@ def test_the_compare_route_carries_the_trimmed_dynamics_block(dashboard):
         'rmsd_nm': {'mean': 0.30, 'max': 0.42},
         'rmsf_nm': {'mean': 0.15, 'max': 0.41},
         'pca': {'components': 8, 'fraction': [0.38, 0.15], 'cumulative': [0.38, 0.53]},
+        'mobility': {'seed': 11, 'available': 192, 'molecules': [
+            {'name': 'DDM1', 'bead': 'S2B', 'mean_distance_nm': 0.5, 'max_distance_nm': 0.9,
+             'contact_share': 0.25},
+            {'name': 'DDM2', 'bead': 'S2B', 'mean_distance_nm': 0.7, 'max_distance_nm': 1.1,
+             'contact_share': 0.1}]},
     }
     assert rows['r2']['dynamics'] is None, 'a run without the analysis is named by the page, not drawn as zero'
-    assert not set(keys(body['runs'])) & {'times_ns', 'values', 'loadings', 'reference_nm', 'schema_version'}
+    assert not set(keys(body['runs'])) & {'times_ns', 'values', 'loadings', 'reference_nm', 'positions_nm',
+                                          'schema_version'}
 
 
 def test_the_motion_figure_gets_each_selected_runs_full_dynamics_record(dashboard, monkeypatch):
@@ -310,6 +323,59 @@ def test_convergence_on_a_single_run_is_refused_with_its_sentence(dashboard):
 
     assert response.status_code == 400
     assert response.get_json()['error'] == CONVERGENCE_REFUSAL
+
+
+def test_the_mobility_figure_draws_a_seeded_family_and_gets_the_full_records(dashboard, monkeypatch):
+    seed(dashboard)
+    publish(dashboard, 'r1', 'pdc-dynamics', 'pdc-dynamics.json', dynamics())
+    publish(dashboard, 'r2', 'pdc-dynamics', 'pdc-dynamics.json', dynamics())
+    calls = capture_render(monkeypatch)
+
+    response = dashboard.client.post('/api/pdc/compare/figure.png',
+                                     json={'runs': ['r1', 'r2'], 'chart': 'mobility'})
+
+    assert response.status_code == 200
+    assert response.data.startswith(PNG_MAGIC)
+    assert calls['chart'] == 'mobility'
+    assert set(calls['dynamics']) == {'r1', 'r2'}
+    assert calls['dynamics']['r1']['mobility']['molecules'][0]['positions_nm'][0] == [1.0, 0.5, 0.2], \
+        'the positions travel to the producer, not to the page'
+    assert calls['groups'][0]['seed_run_id'] == 'seed-1' and calls['groups'][0]['member_ids'] == ['r1', 'r2']
+
+
+def test_the_mobility_figure_route_answers_a_png(dashboard):
+    seed(dashboard)
+    for job_id in ('r1', 'r2'):
+        publish(dashboard, job_id, 'pdc-dynamics', 'pdc-dynamics.json', dynamics())
+
+    response = dashboard.client.post('/api/pdc/compare/figure.png',
+                                     json={'runs': ['r1', 'r2'], 'chart': 'mobility'})
+
+    assert response.status_code == 200
+    assert response.data.startswith(PNG_MAGIC) and len(response.data) > 4000
+
+
+def test_mobility_on_a_single_run_is_refused_with_its_sentence(dashboard):
+    seed(dashboard)
+    publish(dashboard, 'og', 'pdc-dynamics', 'pdc-dynamics.json', dynamics())
+
+    response = dashboard.client.post('/api/pdc/compare/figure.png',
+                                     json={'runs': ['og'], 'chart': 'mobility'})
+
+    assert response.status_code == 400
+    assert response.get_json()['error'] == compare_figures.MOBILITY_REFUSAL
+
+
+def test_a_family_whose_records_lack_the_mobility_block_is_refused(dashboard):
+    seed(dashboard)
+    for job_id in ('r1', 'r2'):
+        publish(dashboard, job_id, 'pdc-dynamics', 'pdc-dynamics.json', dynamics(pca=False))
+
+    response = dashboard.client.post('/api/pdc/compare/figure.png',
+                                     json={'runs': ['r1', 'r2'], 'chart': 'mobility'})
+
+    assert response.status_code == 400
+    assert response.get_json()['error'] == compare_figures.MOBILITY_REFUSAL
 
 
 def test_a_family_with_only_one_dynamics_record_still_refuses_convergence(dashboard):

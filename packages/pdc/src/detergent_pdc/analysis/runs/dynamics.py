@@ -11,8 +11,15 @@ to it by a least-squares rigid superposition: RMSD is the per-frame root-mean-sq
 the per-bead spread about the bead's mean fitted position, and PCA is the SVD of the fitted, centred coordinates. Only
 the protein backbone (`name BB`) is measured, and only the first `COMPONENTS` components are kept.
 
-The per-run record stays in the **run's own** frame. Superposing two runs' references to compare their PC vectors is a
-view the Compare runs figure computes from these records; the record keeps what that run measured.
+The same pass also follows **two detergents drawn at random** from the run. Each is located by the model's own
+geometry: the head-group bead farthest from the tail beads' centre of mass (`terminal_bead`), one per molecule. Its
+minimum-image position across the fit -- and its distance to the nearest protein bead of any kind -- is the record's
+`mobility` block: the bead's place in the reference frame, the draw's seed and the two molecules' distance summaries.
+The positions are relative to the reference backbone centroid, so a figure can draw them on that reference.
+
+The per-run record stays in the **run's own** frame. Superposing two runs' references to compare their PC vectors, or
+to draw their detergents on one protein, is a view the Compare runs figure computes from these records; the record
+keeps what that run measured.
 
 Nothing here decides whether a run is scientifically valid. The record carries `scientifically_validated: false`, its
 sampling, its reference and how it was found, its method and its caveats beside every number.
@@ -22,6 +29,7 @@ from __future__ import annotations
 import hashlib
 import math
 import os
+import random
 import tempfile
 from pathlib import Path
 
@@ -54,6 +62,8 @@ BACKBONE = 'BB'
 COMPONENTS = 8
 #: An SVD of fewer than three frames cannot state a variance (T - 1 < 2 is noise, not a direction).
 MIN_PCA_FRAMES = 3
+#: How many detergents the mobility block follows: two, the approved figure's draw.
+MOBILITY_MOLECULES = 2
 #: One clustering call over at most `readers.MAX_FRAMES` frames. Measured at 2.2 s for a 376-frame replica sample.
 CLUSTER_TIMEOUT_S = 600
 #: `gmx cluster` writes these beside its own outputs; only `clusters.pdb`, `sizes.xvg` and `cluster.log` are read.
@@ -220,6 +230,44 @@ def pca(fitted, components=COMPONENTS):
     return {'fraction': [float(value) for value in fraction],
             'cumulative': [float(value) for value in np.cumsum(fraction)],
             'loadings': right[:kept]}
+
+
+def _mobility(measured, reference, contact_nm):
+    """The drawn molecules' terminal-bead positions in the reference frame, with their distance summaries.
+
+    Each frame is fitted to the reference by the same centred Kabsch rotation `fit_frames` uses, and the bead's
+    minimum-image displacement from that frame's backbone centroid is carried through that rotation. The published
+    position is relative to the reference centroid, so a figure can draw the reference centred and the points on it.
+    """
+    molecules = measured.get('molecules')
+    beads = measured.get('beads')
+    if not molecules or beads is None or not len(beads):
+        return None
+    centre = reference.mean(axis=0)
+    placed = np.empty_like(np.asarray(beads, dtype=float))
+    for index, frame in enumerate(measured['frames']):
+        middle = frame.mean(axis=0)
+        rotation = protein_surface.kabsch(frame - middle, reference - centre)
+        relative = structure.min_image_vectors(beads[index] - middle, measured['cell_nm'], measured['orthorhombic'])
+        placed[index] = relative @ rotation
+    distances = np.asarray(measured['distances'], dtype=float)
+    entries = []
+    for number, molecule in enumerate(molecules):
+        values = distances[:, number]
+        entry = {key: molecule[key] for key in ('name', 'index', 'residue', 'bead', 'bead_type')}
+        entry['positions_nm'] = [[_rounded(value, 4) for value in row] for row in placed[:, number, :]]
+        entry['mean_distance_nm'] = _rounded(float(values.mean()))
+        entry['max_distance_nm'] = _rounded(float(values.max()))
+        entry['contact_share'] = (_rounded(float((values <= float(contact_nm)).mean()))
+                                  if contact_nm is not None else None)
+        entries.append(entry)
+    return {'seed': measured.get('seed'), 'available': measured.get('available'), 'molecules': entries,
+            'definition': ("the terminal head-group bead: the head bead farthest from the tail beads' centre of "
+                           "mass in the model's reference geometry; one point per sampled frame"),
+            'alignment': ('every frame is fitted on the protein backbone to the record reference by a rigid '
+                          'superposition; positions are relative to the reference backbone centroid, in nm, and the '
+                          'record keeps the run in its own frame. The distance is to the nearest protein bead of any '
+                          'kind, minimum-image.')}
 
 
 # ------------------------------------------------------------------------------------------------------------------
@@ -414,11 +462,80 @@ def chain_groups(protein_models, protein_atoms, backbone):
     return [group for group in groups if len(group)]
 
 
-def _read(work, structure_path, trajectory, criterion, protein_models):
-    """One pass over the published sample: the joined backbone, its times and the box.
+def terminal_bead(model):
+    """The head-group bead farthest from the tail beads' centre of mass, from the model's own geometry.
+
+    A detergent's head group is several beads, so "the terminal head group polar bead" is located by geometry rather
+    than a bead name: the non-tail, non-virtual bead farthest from the tail group's centre of mass in the model's
+    reference geometry. The rule is the approved one, and a new detergent needs no code change.
+
+    Answers `{'name', 'type'}`, or `None` when the model states no bead it can choose between.
+    """
+    beads = model.get('beads') if isinstance(model, dict) else None
+    if not isinstance(beads, list) or not beads:
+        return None
+    tails, head = [], []
+    for bead in beads:
+        if not isinstance(bead, dict):
+            continue
+        name = str(bead.get('name') or '')
+        position = bead.get('position')
+        if not isinstance(position, (list, tuple)) or len(position) != 3:
+            continue
+        point = np.asarray(position, dtype=float)
+        if name.upper().startswith('TAIL'):
+            tails.append(point)
+        elif not bead.get('virtual_site'):
+            head.append((name, str(bead.get('type') or ''), point))
+    if not tails or not head:
+        return None
+    centre = np.mean(tails, axis=0)
+    name, kind, point = max(head, key=lambda entry: float(np.linalg.norm(entry[2] - centre)))
+    return {'name': name, 'type': kind}
+
+
+def draw_molecules(count, run_id, draw=MOBILITY_MOLECULES):
+    """The molecule positions drawn and the seed: sorted, so a re-read draws the same pair, seeded by the run id."""
+    seed = int(hashlib.sha256(str(run_id).encode('utf-8')).hexdigest()[:8], 16)
+    return sorted(random.Random(seed).sample(range(int(count)), min(int(draw), int(count)))), seed
+
+
+def _draw_detergents(universe, selection, model, run_id):
+    """The drawn detergents, the atom each terminal bead is, and the family facts; empty when none can be drawn.
+
+    Every detergent residue must hold exactly one atom of the model's terminal bead name, or the sample and the
+    model disagree and no draw is made: a wrong bead would be a wrong picture, not a missing one. The molecule's
+    `index` is its 1-based place in the run's detergent order, the same spelling pdc-structure's spatial figure uses.
+    """
+    bead = terminal_bead(model) if model else None
+    if bead is None or not len(selection['detergent']):
+        return [], np.array([], dtype=int), None, None
+    residues = sorted(universe.atoms[selection['detergent']].residues, key=lambda residue: int(residue.resid))
+    if len(residues) < MOBILITY_MOLECULES:
+        return [], np.array([], dtype=int), len(residues), None
+    atoms = []
+    for residue in residues:
+        found = [atom for atom in residue.atoms if str(atom.name).strip() == bead['name']]
+        if len(found) != 1:
+            return [], np.array([], dtype=int), len(residues), None
+        atoms.append(int(found[0].index))
+    picks, seed = draw_molecules(len(residues), run_id)
+    molecules = []
+    for position in picks:
+        molecules.append({'name': f'{str(residues[position].resname).strip()}{position + 1}', 'index': position + 1,
+                          'residue': str(residues[position].resname).strip(), 'bead': bead['name'],
+                          'bead_type': bead['type'], 'atom': atoms[position]})
+    return molecules, np.asarray([molecule['atom'] for molecule in molecules], dtype=int), len(residues), seed
+
+
+def _read(work, structure_path, trajectory, criterion, protein_models, model=None, run_id=None):
+    """One pass over the published sample: the joined backbone, its times, the box and the drawn detergents.
 
     The sample is opened through symlinks in a temporary directory: MDAnalysis writes its `*_offsets.npz` cache beside
-    the file it is given, and every file this producer leaves in `work` is published as the attempt's output.
+    the file it is given, and every file this producer leaves in `work` is published as the attempt's output. The two
+    detergents the mobility block follows are resolved from the run's own model, and their terminal bead's raw
+    position and minimum-image distance to the nearest protein bead are carried frame by frame; the fit onto the
+    reference happens once the reference is known.
     """
     with tempfile.TemporaryDirectory(prefix='pdc-dynamics-reader-') as directory:
         linked_structure = Path(directory) / f'structure{structure_path.suffix or ".gro"}'
@@ -430,7 +547,9 @@ def _read(work, structure_path, trajectory, criterion, protein_models):
         if not len(selection['protein']):
             raise ValueError(f'the run records a protein but {Path(trajectory).name} holds no non-solvent bead for it')
         groups = chain_groups(protein_models, selection['protein'], selection['backbone'])
+        molecules, atom_indices, available, seed = _draw_detergents(universe, selection, model, run_id)
         frames, times_ns, cell_nm, orthorhombic = [], [], None, True
+        beads, distances = [], []
         for step in universe.trajectory:
             positions = universe.atoms.positions / 10.0
             if cell_nm is None:
@@ -441,8 +560,20 @@ def _read(work, structure_path, trajectory, criterion, protein_models):
                                   orthorhombic)
             frames.append(joined)
             times_ns.append(round(float(step.time) / 1000.0, 6))
+            if molecules:
+                raw = positions[atom_indices]
+                protein_positions = positions[selection['protein']]
+                beads.append(raw)
+                # The distance is to the nearest protein bead of any kind, minimum-image: the protein's body, not
+                # only the backbone a figure draws.
+                distances.append([float(np.linalg.norm(
+                    structure.min_image_vectors(bead - protein_positions, cell_nm, orthorhombic), axis=1).min())
+                    for bead in raw])
     return {'frames': np.asarray(frames, dtype=float), 'times_ns': times_ns, 'cell_nm': cell_nm,
-            'orthorhombic': orthorhombic, 'selection': selection, 'chains': len(groups)}
+            'orthorhombic': orthorhombic, 'selection': selection, 'chains': groups,
+            'molecules': molecules, 'beads': np.asarray(beads, dtype=float) if molecules else None,
+            'distances': np.asarray(distances, dtype=float) if molecules else None,
+            'available': available, 'seed': seed}
 
 
 # ------------------------------------------------------------------------------------------------------------------
@@ -465,10 +596,12 @@ def _subject(selection, chains):
                'names_sha256': _names_digest(selection['names'])}
     if selection['fallback']:
         subject['fallback'] = ('the protein names no BB backbone bead, so every protein bead is measured')
-    if chains == 0:
+    if not chains:
         subject['chains'] = 'not stated by the staged protein topology; the protein is walked as one chain'
     else:
-        subject['chains'] = int(chains)
+        subject['chains'] = int(len(chains))
+        # The backbone count per chain: a figure can draw the joined reference without bridging two chains.
+        subject['chain_backbone'] = [int(len(group)) for group in chains]
     return subject
 
 
@@ -493,7 +626,8 @@ def _method():
             'root-mean-square deviation from its own mean fitted position, and PCA is the SVD of the fitted, centred '
             f'coordinates with the first {COMPONENTS} components kept (variance s^2/(T-1)). The record stays in this '
             'run\'s own reference frame; superposing two runs is a comparison view, not a measurement this record '
-            'makes.')
+            'makes. Two detergents drawn at random are carried through the same fit: their terminal head bead\'s '
+            'positions in the reference frame and its distance to the nearest protein bead are the mobility block.')
 
 
 def _caveats(*, clustered, components, frames):
@@ -561,6 +695,9 @@ def run(work, payload=None):
     attempt, published = _published(work)
     manifest = readers.run_manifest(work)
     criterion = structure._criterion(manifest, structure._staged_assessment(work))
+    # The model's own geometry names the terminal bead; the model is a run input pdc-structure already stages.
+    model = files.read_json(work / 'inputs' / 'detergent_CG.json')
+    model = model if isinstance(model, dict) else None
     sampling = _sampling(published, [])
     if not criterion['protein_present']:
         record = _no_protein_record(sampling, attempt)
@@ -578,7 +715,8 @@ def run(work, payload=None):
             from None
 
     progress.report('pdc-dynamics: reading the protein backbone from the published sample')
-    measured = _read(work, structure_path, trajectory, criterion, structure._staged_protein_models(work))
+    measured = _read(work, structure_path, trajectory, criterion, structure._staged_protein_models(work),
+                     model=model, run_id=str(manifest.get('id') or ''))
     frames, times_ns = measured['frames'], measured['times_ns']
     gmx = tools.tool_path('gmx')
     if not gmx:
@@ -597,6 +735,8 @@ def run(work, payload=None):
     pca_block = None
     if len(frames) >= MIN_PCA_FRAMES:
         pca_block = pca(fitted)
+    # The mobility block needs the reference the PCA block publishes, so it is written only when a component exists.
+    mobility = _mobility(measured, reference, criterion.get('contact_nm')) if pca_block is not None else None
 
     sampling = _sampling(published, times_ns)
     record = {
@@ -627,6 +767,12 @@ def run(work, payload=None):
                          'cumulative': [_rounded(value) for value in pca_block['cumulative']],
                          'loadings': [[_rounded(value) for value in row] for row in pca_block['loadings']],
                          'reference_nm': [[_rounded(value, 4) for value in row] for row in reference]}
+    if mobility is not None:
+        record['mobility'] = mobility
+        record['caveats'].append(
+            'Detergent mobility follows two detergents drawn at random (the seed is recorded). Their terminal '
+            'head bead is placed in the reference frame by the same fit, and the distance is to the nearest '
+            'protein bead of any kind; a different pair needs a new attempt.')
     files.atomic_json(work / RECORD, record)
     return {'protein_present': True, 'frames': len(frames), 'atoms': record['subject']['atoms'],
             'rmsd_nm': record['rmsd_nm']['mean'], 'rmsf_nm': record['rmsf_nm']['mean'],

@@ -34,13 +34,14 @@ const MAX_COMPARE_RUNS = 60;
 const DEBOUNCE_MS = 150;
 
 const PREFS_KEY = 'pdc-compare';
-const CHART_KINDS = ['contacts', 'rdf', 'energy', 'shape', 'distributions', 'motion', 'convergence'];
+const CHART_KINDS = ['contacts', 'rdf', 'energy', 'shape', 'distributions', 'motion', 'convergence', 'mobility'];
 const COLOUR_FALLBACK = '#8a94a6';
 //: The record a pinned comparison publishes; `readPinned` finds it under the attempt's own output directory.
 const RECORD_NAME = 'pdc-comparison.json';
 const KIND_LABELS = {contacts: 'Contacts', rdf: 'Radial distribution', energy: 'Energy and measured values',
                      shape: 'Shape and surface', distributions: 'Distributions',
-                     motion: 'Protein motion', convergence: 'Convergence'};
+                     motion: 'Protein motion', convergence: 'Convergence',
+                     mobility: 'Detergent mobility'};
 
 //: The four contact groups the CSV states, in the tuple order the export uses. `panel` is the unit group the row
 //: belongs to, which is also the one-word unit the export carries.
@@ -90,6 +91,8 @@ export function createPdcCompare() {
   //: A stored or restored Convergence view the selection cannot draw falls back to Protein motion, and the note says so
   //: once rather than leaving a disabled tab selected.
   let convergenceFallback = false;
+  //: The same, for a stored or restored Detergent mobility view the selection cannot draw.
+  let mobilityFallback = false;
   //: The measured value the reader typed per **ensemble** for the energy figure. It belongs to the comparison, never
   //: to a run, and it is only ever sent to the figure route.
   let measured = stored?.measured && typeof stored.measured === 'object' ? { ...stored.measured } : {};
@@ -260,6 +263,25 @@ export function createPdcCompare() {
 
   //: The sentence the disabled tab's title and the route both use, so the reader and the record say the same thing.
   const GATE_TITLE = 'Convergence needs a seeded family with two or more published protein-motion records';
+
+  //: Whether a run publishes the mobility block the figure draws: the trimmed record states its two drawn molecules.
+  const hasMobility = (entry) => Boolean(entry?.dynamics) && typeof entry.dynamics === 'object'
+    && entry.dynamics.protein_present === true
+    && Array.isArray(entry.dynamics.mobility?.molecules) && entry.dynamics.mobility.molecules.length >= 2;
+
+  const mobilityMembers = (ensemble) => memberEntries(ensemble).filter(hasMobility);
+
+  //: The seeded families Detergent mobility can draw: two or more selected members, at least two with the block.
+  function mobilityFamilies() {
+    return groupsOf().filter(ensemble => Boolean(ensemble.seed_run_id)
+      && (ensemble.member_ids || []).length >= 2 && mobilityMembers(ensemble).length >= 2);
+  }
+
+  const mobilityGateOpen = () => mobilityFamilies().length > 0;
+
+  //: The sentence the disabled tab's title and the route both use.
+  const MOBILITY_GATE_TITLE = 'Detergent mobility needs a seeded family with two or more published protein-dynamics '
+    + 'records that include detergent mobility';
 
   // ------------------------------------------------------------------------------------------------------------------
   // Rendering
@@ -565,9 +587,24 @@ export function createPdcCompare() {
       + ' family are drawn.';
   }
 
+  //: The mobility caption: what the two clouds are, and that the draw is the record's, not the page's.
+  function mobilityNote() {
+    return 'Offered only for a seeded family with two or more published protein-dynamics records that include '
+      + 'detergent mobility. Two detergents are drawn at random from each replica, and the position of their terminal '
+      + 'head bead — the head bead farthest from the tail centre — is drawn through the simulation, one point per '
+      + "sampled frame, on top of that replica's own most-populated protein conformation (grey). A cloud hugging the "
+      + 'protein stayed bound; a cloud trailing away left. Blue is the first molecule drawn, amber the second, and the '
+      + 'colours name the molecules rather than the detergent. Each replica is rotated onto its row\'s first, so the '
+      + 'panels share one protein orientation; each panel is framed to its own points, so compare them with the "out '
+      + 'to" numbers and the table below. At most three families and six replicas per family are drawn.';
+  }
+
   //: Said once when the gate closed a stored or restored convergence view.
   const FALLBACK_NOTE = ' The Convergence chart needs a seeded family with two or more published protein-motion records;'
     + ' showing Protein motion instead.';
+  //: Said once when the gate closed a stored or restored mobility view.
+  const MOBILITY_FALLBACK_NOTE = ' Detergent mobility needs a seeded family with two or more published '
+    + 'protein-dynamics records that include detergent mobility; showing Protein motion instead.';
 
   function note() {
     const host = $('#pdc-compare-note');
@@ -593,9 +630,10 @@ export function createPdcCompare() {
       distributions: distributionsNote,
       motion: motionNote,
       convergence: convergenceNote,
+      mobility: mobilityNote,
     };
     host.textContent = (texts[chartKind] || contactsNote)() + flaggedSuffix()
-      + (convergenceFallback ? FALLBACK_NOTE : '');
+      + (convergenceFallback ? FALLBACK_NOTE : '') + (mobilityFallback ? MOBILITY_FALLBACK_NOTE : '');
   }
 
   // ------------------------------------------------------------------------------------------------------------------
@@ -678,7 +716,8 @@ export function createPdcCompare() {
     // The RDF requirement is that chart's alone. The convergence chart is never asked for when its gate is closed: the
     // route refuses it, and the page's empty state is the honest answer.
     if (!ids.length || (chartKind === 'rdf' && !entries().some(hasRdf))
-        || (chartKind === 'convergence' && !gateOpen())) {
+        || (chartKind === 'convergence' && !gateOpen())
+        || (chartKind === 'mobility' && !mobilityGateOpen())) {
       figureError = '';
       setFigureStatus('');
       updateDownload();
@@ -841,6 +880,57 @@ export function createPdcCompare() {
       + 'across its drawable replicas, and n states how many contributed.</p></div>';
   }
 
+  //: The mobility readout: one row per replica of every drawable seeded family, the two molecules' mean and maximum
+  //: distance and the share of frames in contact. The figure is the picture; this table is the numbers behind it.
+  function mobilityReadoutHtml() {
+    const rows = [];
+    for (const ensemble of mobilityFamilies()) {
+      const members = mobilityMembers(ensemble).slice().sort((left, right) =>
+        (number(left.replica_index) ?? 0) - (number(right.replica_index) ?? 0)
+        || String(left.run).localeCompare(String(right.run)));
+      for (const entry of members) {
+        rows.push({ensemble, entry, molecules: entry.dynamics.mobility.molecules});
+      }
+    }
+    if (!rows.length) return '';
+    const distance = (value) => { const number_ = number(value); return number_ === null ? '—' : fixed(number_, 2); };
+    const contact = (value) => {
+      const share = number(value);
+      return share === null ? '—' : `${fixed(share * 100, 0)}%`;
+    };
+    const named = groupsOf().filter(ensemble => Boolean(ensemble.seed_run_id)
+      && (ensemble.member_ids || []).length >= 2 && mobilityMembers(ensemble).length < 2)
+      .map(ensemble => groupLabel(ensemble));
+    return '<div class="pdc-compare-density"><p class="pdc-compare-panel-title">Detergent mobility · the two '
+      + 'molecules drawn in each replica</p><div class="table-scroll"><table class="pdc-compare-density-table" '
+      + 'data-readout="mobility"><thead><tr><th scope="col">Ensemble</th><th scope="col">Replica</th>'
+      + '<th scope="col">First molecule</th><th scope="col">Mean d (nm)</th><th scope="col">Max d (nm)</th>'
+      + '<th scope="col">Contact</th><th scope="col">Second molecule</th><th scope="col">Mean d (nm)</th>'
+      + '<th scope="col">Max d (nm)</th><th scope="col">Contact</th></tr></thead><tbody>'
+      + rows.map(row => {
+        const [first, second] = row.molecules;
+        return '<tr>'
+          + '<td><i class="pdc-compare-legend-dot" '
+          + `style="background:${cell(colourOf(row.ensemble.detergent))}"></i>`
+          + `${cell(groupLabel(row.ensemble))}</td>`
+          + `<td>${cell(row.entry.replica_index ? `r${row.entry.replica_index}` : row.entry.run)}</td>`
+          + `<td>${cell(first?.name ?? '—')}</td>`
+          + `<td class="pdc-compare-num">${cell(distance(first?.mean_distance_nm))}</td>`
+          + `<td class="pdc-compare-num">${cell(distance(first?.max_distance_nm))}</td>`
+          + `<td class="pdc-compare-num">${cell(contact(first?.contact_share))}</td>`
+          + `<td>${cell(second?.name ?? '—')}</td>`
+          + `<td class="pdc-compare-num">${cell(distance(second?.mean_distance_nm))}</td>`
+          + `<td class="pdc-compare-num">${cell(distance(second?.max_distance_nm))}</td>`
+          + `<td class="pdc-compare-num">${cell(contact(second?.contact_share))}</td></tr>`;
+      }).join('')
+      + '</tbody></table></div>'
+      + "<p class=\"pdc-compare-density-note\">Mean and maximum distance are from the terminal bead to the nearest "
+      + "protein bead of any kind; Contact is the share of sampled frames at or within the run's contact distance. "
+      + 'The two molecules are drawn at random per replica, and the draw is recorded with the analysis.'
+      + (named.length ? ` No panel: ${named.map(ensemble => cell(ensemble)).join('; ')}.` : '')
+      + '</p></div>';
+  }
+
   //: The strip states the persisted choice on load as well as after a click.
   function markKind() {
     $$('#pdc-compare-kinds .pdc-compare-kind').forEach(button => {
@@ -867,6 +957,21 @@ export function createPdcCompare() {
     } else if (open) {
       // The gate reopening makes a fallback sentence stale: the tab is offered again.
       convergenceFallback = false;
+    }
+    const mobilityButton = $$('#pdc-compare-kinds .pdc-compare-kind')
+      .find(candidate => candidate.dataset.chart === 'mobility');
+    const mobilityOpen = mobilityGateOpen();
+    if (mobilityButton) {
+      mobilityButton.disabled = !mobilityOpen;
+      if (mobilityOpen) mobilityButton.removeAttribute('title');
+      else mobilityButton.title = MOBILITY_GATE_TITLE;
+    }
+    if (!mobilityOpen && selected.size && chartKind === 'mobility') {
+      chartKind = 'motion';
+      mobilityFallback = true;
+      savePrefs();
+    } else if (mobilityOpen) {
+      mobilityFallback = false;
     }
   }
 
@@ -897,6 +1002,11 @@ export function createPdcCompare() {
         + 'published protein-motion records.</p>';
       return;
     }
+    if (chartKind === 'mobility' && !mobilityGateOpen()) {
+      host.innerHTML = '<p class="pds-empty">Detergent mobility is offered only for a seeded family with two or more '
+        + 'published protein-dynamics records that include detergent mobility.</p>';
+      return;
+    }
     if (chartKind === 'rdf' && !entries().some(hasRdf)) {
       host.innerHTML = '<p class="pds-empty">No selected run publishes a radial distribution, so there is nothing to '
         + 'plot.</p>';
@@ -912,6 +1022,7 @@ export function createPdcCompare() {
     if (chartKind === 'energy') parts.push(measuredHtml());
     if (chartKind === 'motion') parts.push(motionReadoutHtml());
     if (chartKind === 'convergence') parts.push(convergenceReadoutHtml());
+    if (chartKind === 'mobility') parts.push(mobilityReadoutHtml());
     host.innerHTML = parts.join('');
   }
 
@@ -1177,6 +1288,7 @@ export function createPdcCompare() {
     if (CHART_KINDS.includes(inputs.chart)) chartKind = inputs.chart;
     // The restored view is a fresh choice, not the earlier fallback's; a gate that still refuses it says so again.
     convergenceFallback = false;
+    mobilityFallback = false;
     // The pinned record keeps a value per run; the page types one per ensemble, so a member's value restores its
     // ensemble's field once the answer has named the ensembles.
     measured = {};
@@ -1221,6 +1333,7 @@ export function createPdcCompare() {
         chartKind = button.dataset.chart;
         // A deliberate choice replaces whatever an earlier fallback said in the note.
         convergenceFallback = false;
+        mobilityFallback = false;
         // A click cannot reach the disabled Convergence tab, but the guard keeps a stored or restored view honest.
         applyKindGate();
         savePrefs();

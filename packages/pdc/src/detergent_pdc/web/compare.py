@@ -284,12 +284,37 @@ def _pca(block):
             'cumulative': [_finite(value) for value in cumulative] if isinstance(cumulative, list) else []}
 
 
+def _mobility(block):
+    """The published mobility block trimmed to the names and the three numbers the page reads.
+
+    The per-frame positions stay in the full record: the figure producer reads the record from the route, never this
+    row. A block that is not an object is absent, and a molecule's missing number stays null.
+    """
+    if not isinstance(block, dict):
+        return None
+    molecules = block.get('molecules')
+    if not isinstance(molecules, list):
+        return None
+    entries = []
+    for molecule in molecules:
+        if not isinstance(molecule, dict):
+            continue
+        entries.append({'name': str(molecule.get('name') or ''),
+                        'bead': str(molecule.get('bead') or ''),
+                        'mean_distance_nm': _finite(molecule.get('mean_distance_nm')),
+                        'max_distance_nm': _finite(molecule.get('max_distance_nm')),
+                        'contact_share': _finite(molecule.get('contact_share'))})
+    return {'seed': _integer(block.get('seed')), 'available': _integer(block.get('available')),
+            'molecules': entries}
+
+
 def _dynamics(record, attempt):
     """The published `pdc-dynamics` record trimmed to the block the page reads, or None when there is none.
 
-    The GET answer carries this block only: no RMSD series, no loadings and no reference coordinates. The figure
-    producer gets the full record from the route instead, because the convergence view needs the vectors. A record
-    that is not an object is absent, not an error, and a key the record omits stays present with a null value.
+    The GET answer carries this block only: no RMSD series, no loadings, no reference coordinates and no mobility
+    positions. The figure producer gets the full record from the route instead, because the convergence and mobility
+    views need what the page deliberately drops. A record that is not an object is absent, not an error, and a key
+    the record omits stays present with a null value.
     """
     if not isinstance(record, dict):
         return None
@@ -306,6 +331,7 @@ def _dynamics(record, attempt):
         'rmsd_nm': _spread(record.get('rmsd_nm')),
         'rmsf_nm': _spread(record.get('rmsf_nm')),
         'pca': _pca(record.get('pca')),
+        'mobility': _mobility(record.get('mobility')),
     }
 
 
