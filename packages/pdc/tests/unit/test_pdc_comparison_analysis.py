@@ -59,6 +59,24 @@ def energy_record(total=-1930.09):
     ]}
 
 
+def dynamics_record(*, mean=0.30, max_rmsd=0.42, rmsf=0.15, pc1=0.38):
+    """A published `pdc-dynamics` record in the shape the producer writes, series and vectors included."""
+    return {
+        'kind': 'pdc-dynamics',
+        'leg': {'name': 'CG extension MD', 'stage_directory': '08_extension'},
+        'sampling': {'frames_sampled': 301, 'time_ns': 300.0},
+        'subject': {'selection': 'protein backbone beads', 'atoms': 180, 'residues': 180},
+        'protein_present': True,
+        'rmsd_nm': {'times_ns': [0.0, 1.0], 'values': [mean, max_rmsd], 'mean': mean, 'max': max_rmsd},
+        'rmsf_nm': {'values': [rmsf, rmsf], 'mean': rmsf, 'max': rmsf},
+        'pca': {'components': 8, 'fraction': [pc1] + [0.05] * 7,
+                'cumulative': [pc1, 0.53, 0.58, 0.63, 0.68, 0.73, 0.78, 0.83],
+                'loadings': [[0.01] * 6], 'reference_nm': [[1.2, 0.3, -0.44]]},
+        'scientifically_validated': False,
+    }
+
+
+
 def payload(**overrides):
     base = {'runs': [{'run': 'run-a', 'attempt': '0001-20260101', 'energy_attempt': '0002-20260101'},
                      {'run': 'run-b', 'attempt': '0001-20260102'}],
@@ -88,6 +106,8 @@ def test_a_full_payload_is_kept_verbatim_and_normalised():
     ({'runs': [{'run': 'run-a', 'attempt': 'latest'}]}, 'must look like 0001-20260101'),
     ({'runs': [{'run': 'run-a', 'attempt': '0001-20260101', 'energy_attempt': 'nope'}]},
      'energy_attempt for'),
+    ({'runs': [{'run': 'run-a', 'attempt': '0001-20260101', 'dynamics_attempt': 'newest'}]},
+     'dynamics_attempt for'),
     ({'runs': [{'run': 'run-a', 'attempt': '0001-20260101'}, {'run': 'run-a', 'attempt': '0002-20260101'}]},
      'pinned twice'),
     ({'palette': 'viridis'}, 'palette must be one of'),
@@ -99,6 +119,11 @@ def test_a_full_payload_is_kept_verbatim_and_normalised():
 def test_a_malformed_payload_is_refused_naming_the_field(bad, fragment):
     with pytest.raises(ValueError, match=fragment):
         comparison.validate_payload({**payload(), **bad})
+
+
+@pytest.mark.parametrize('chart', ['motion', 'convergence'])
+def test_the_two_protein_motion_chart_kinds_are_pinned(chart):
+    assert comparison.validate_payload({**payload(), 'chart': chart})['chart'] == chart
 
 
 # ------------------------------------------------------------------------------------------------------------------
@@ -149,16 +174,66 @@ def test_a_pinned_attempt_that_is_not_published_is_refused_naming_run_and_attemp
                                    colours={}, annotations={}))
 
 
+def test_a_pin_that_names_a_dynamics_attempt_stages_it_and_states_the_trimmed_block(tmp_path):
+    """The pin states which dynamics record was on screen: it stages that attempt, and the row keeps the summaries."""
+    root = tmp_path / 'workspace'
+    published(root, 'run-a', 'pdc-structure', '0001-20260101', structure_record())
+    dynamics = published(root, 'run-a', 'pdc-dynamics', '0004-20260103', dynamics_record())
+    write(root / 'runs' / 'run-a' / 'manifest.json', MANIFEST)
+    pin = payload(runs=[{'run': 'run-a', 'attempt': '0001-20260101',
+                         'dynamics_attempt': '0004-20260103'}],
+                  colours={}, annotations={})
+
+    entries = comparison.sources(root / 'runs' / 'run-a', pin)
+    assert entries['compare/run-a/dynamics.json'] == dynamics
+
+    work = tmp_path / 'work'
+    staged(work, 'run-a', record=structure_record(), dynamics=dynamics_record())
+    record = comparison.run(work, pin)
+
+    assert record['inputs']['runs'][0]['dynamics_attempt'] == '0004-20260103'
+    block = record['runs'][0]['dynamics']
+    assert block['attempt'] == '0004-20260103'
+    assert block['protein_present'] is True
+    assert block['rmsd_nm'] == {'mean': 0.30, 'max': 0.42}
+    assert block['rmsf_nm'] == {'mean': 0.15, 'max': 0.15}
+    assert block['pca']['components'] == 8
+    assert block['pca']['fraction'][0] == 0.38 and len(block['pca']['fraction']) == 8
+    assert block['pca']['cumulative'][-1] == 0.83
+    assert 'loadings' not in json.dumps(record), 'the pinned row keeps the trimmed block, never the vectors'
+
+
+def test_a_pin_that_names_no_dynamics_attempt_stages_none(tmp_path):
+    """No fallback to the newest record: a pin states the attempt the page drew, or nothing."""
+    root = tmp_path / 'workspace'
+    published(root, 'run-a', 'pdc-structure', '0001-20260101', structure_record())
+    published(root, 'run-a', 'pdc-dynamics', '0004-20260103', dynamics_record())
+    write(root / 'runs' / 'run-a' / 'manifest.json', MANIFEST)
+    pin = payload(runs=[{'run': 'run-a', 'attempt': '0001-20260101'}], colours={}, annotations={})
+
+    entries = comparison.sources(root / 'runs' / 'run-a', pin)
+    assert 'compare/run-a/dynamics.json' not in entries, 'a pin that names no dynamics record stages none'
+
+    work = tmp_path / 'work'
+    staged(work, 'run-a', record=structure_record())
+    record = comparison.run(work, pin)
+    assert record['runs'][0]['dynamics'] is None
+    assert record['inputs']['runs'] == pin['runs']
+
+
+
 # ------------------------------------------------------------------------------------------------------------------
 # The record
 
 
-def staged(work, run, *, record, energy=None):
+def staged(work, run, *, record, energy=None, dynamics=None):
     base = work / 'compare' / run
     write(base / 'manifest.json', MANIFEST)
     write(base / 'structure.json', record)
     if energy is not None:
         write(base / 'energy.json', energy)
+    if dynamics is not None:
+        write(base / 'dynamics.json', dynamics)
     return base
 
 

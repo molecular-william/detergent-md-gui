@@ -10,6 +10,7 @@ import base64
 import re
 from urllib.parse import parse_qs, urlsplit
 
+import pytest
 from playwright.sync_api import expect
 
 from tests.harness import browser
@@ -63,6 +64,20 @@ RUNS = {
 }
 
 
+#: The two runs of the `run-a0` seed family publish a protein-motion record, so that family opens the Convergence tab;
+#: the seed with one selected run and the seedless OG run do not.
+DYNAMICS = {
+    'run-a0': {'attempt': '0002-20261206', 'published': True, 'protein_present': True,
+               'rmsd_nm': {'mean': 0.30, 'max': 0.42}, 'rmsf_nm': {'mean': 0.15, 'max': 0.31},
+               'pca': {'components': 8, 'fraction': [0.38] + [0.08] * 7,
+                       'cumulative': [0.38, 0.46, 0.54, 0.62, 0.70, 0.78, 0.85, 0.91]}},
+    'run-a1': {'attempt': '0003-20261206', 'published': True, 'protein_present': True,
+               'rmsd_nm': {'mean': 0.40, 'max': 0.52}, 'rmsf_nm': {'mean': 0.25, 'max': 0.44},
+               'pca': {'components': 8, 'fraction': [0.42] + [0.07] * 7,
+                       'cumulative': [0.42, 0.49, 0.56, 0.63, 0.70, 0.77, 0.84, 0.90]}},
+}
+
+
 def curve(second, label, peak, height):
     """One RDF curve with a single strongest shell at `peak`, on the record's own 0.1 nm grid."""
     radii = [round(index * 0.1, 2) for index in range(31)]
@@ -90,6 +105,7 @@ def row(run_id):
         'aggregation_number': spec['aggregation'],
         'protein': '2ydo', 'leg': {'name': 'CG extension MD', 'stage': '08_extension'},
         'attempt': '0007-20261206', 'frames': 395,
+        'dynamics': DYNAMICS.get(run_id),
         'thresholds': {'contact_nm': 0.6, 'water_cutoff_nm': 0.6, 'rdf_bin_nm': 0.05, 'rdf_rmax_nm': 6.3},
         'contacts': {'groups': [
             {'first': 'protein', 'second': 'head', 'unit': 'molecules', 'mean': spec['contacts']['protein'], 'sem': 2.0},
@@ -269,6 +285,24 @@ def test_the_download_button_saves_the_current_chart(dashboard, live_page):
         page.click('#pdc-compare-png')
 
     assert download.value.suggested_filename == 'pdc-compare-energy.png'
+    assert errors == [], errors
+
+
+@pytest.mark.parametrize('chart', ['motion', 'convergence'])
+def test_the_protein_motion_and_convergence_tabs_request_and_download_their_chart(dashboard, live_page, chart):
+    page, errors, state = open_compare(live_page)
+    wait_for_figure(page)
+
+    with page.expect_response(figure_response) as info:
+        page.click(f'.pdc-compare-kind[data-chart="{chart}"]')
+    assert info.value.request.post_data_json['chart'] == chart, info.value.request.post_data_json
+    wait_for_figure(page)
+    assert state['figures'][-1]['chart'] == chart, state['figures']
+
+    with page.expect_download() as download:
+        page.click('#pdc-compare-png')
+
+    assert download.value.suggested_filename == f'pdc-compare-{chart}.png'
     assert errors == [], errors
 
 

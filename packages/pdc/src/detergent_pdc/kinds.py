@@ -4,14 +4,14 @@ A kind is one row of `dashboard.analysis.kinds.Kind`; registration is the table,
 the analysis control read them through the engine's one vocabulary. `pdc-structure` is the first: it resolves the
 run's own production leg through its `source_hook`, so the chosen trajectory is part of the analysis identity.
 
-The three kinds every pdc run owes its reader -- structure, interaction energy and the core trajectory overview --
-declare `default_for_run_types=('pdc',)`, so a completed run queues them without anyone pressing a button. The
-panel's Recompute exists only to re-run the structure with changed thresholds, which is a different payload and so a
-different attempt.
+The four kinds every pdc run owes its reader -- structure, protein dynamics, interaction energy and the core
+trajectory overview -- declare `default_for_run_types=('pdc',)`, so a completed run queues them without anyone
+pressing a button. The panel's Recompute exists only to re-run the structure with changed thresholds, which is a
+different payload and so a different attempt; its drain is also the door for a run that predates a kind.
 """
 from dashboard.analysis.kinds import Kind
 
-from .analysis.runs import comparison, convergence, interaction_energy, structure
+from .analysis.runs import comparison, convergence, dynamics, interaction_energy, structure
 
 KINDS = (
     Kind(
@@ -27,6 +27,18 @@ KINDS = (
         records_gmx_version=True,
         default_for_run_types=('pdc',),
         source_hook=structure.sources),
+    Kind(
+        'pdc-dynamics',
+        (),
+        dynamics.run,
+        "Dynamics \u00b7 protein RMSD, RMSF and principal components",
+        "The protein backbone's root-mean-square deviation from the shape the run spent most of its time in, its "
+        "per-residue root-mean-square fluctuation, and the first eight principal components' share of the motion, "
+        "from the sample pdc-structure already published. It measures one run and establishes no convergence.",
+        "nm and fraction of variance",
+        records_gmx_version=True,
+        default_for_run_types=('pdc',),
+        source_hook=dynamics.sources),
     Kind(
         'pdc-interaction-energy',
         (),

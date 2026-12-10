@@ -104,10 +104,11 @@ def test_a_run_type_nobody_defaulted_a_kind_for_gets_an_empty_list():
         assert kinds.default_for(run_type) == [], run_type
 
 
-def test_default_for_pdc_is_its_structure_its_energy_and_the_overview():
-    """The Complexes tab reads three records; a completed pdc run queues all three without being asked."""
-    assert set(kinds.default_for('pdc')) == {'pdc-structure', 'pdc-interaction-energy', 'trajectory-overview'}
-    for name in ('pdc-structure', 'pdc-interaction-energy', 'trajectory-overview'):
+def test_default_for_pdc_is_its_structure_its_dynamics_its_energy_and_the_overview():
+    """A completed pdc run queues its own records without being asked: structure, protein dynamics, energy, overview."""
+    assert set(kinds.default_for('pdc')) == {'pdc-structure', 'pdc-dynamics', 'pdc-interaction-energy',
+                                             'trajectory-overview'}
+    for name in ('pdc-structure', 'pdc-dynamics', 'pdc-interaction-energy', 'trajectory-overview'):
         assert kinds.TABLE[name].default_for_run_types == ('pdc',), name
 
 

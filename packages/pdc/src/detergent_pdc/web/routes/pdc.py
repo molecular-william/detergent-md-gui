@@ -81,33 +81,39 @@ def compare_runs_api():
 
     The page compares runs; this route is the one place their numbers and their comparability are assembled. It
     reads only published artifacts -- the newest `pdc-structure` attempt of each run, which is the same record the
-    PDC analysis panel shows, and its newest `pdc-interaction-energy` attempt when one exists -- and refuses a
-    selection it cannot draw rather than quietly dropping a run. The per-frame series is not sent: a chart needs the
-    recorded summaries and the RDF arrays, and a series would be a second contract to keep.
+    PDC analysis panel shows, and its newest `pdc-interaction-energy` and `pdc-dynamics` attempts when they exist --
+    and refuses a selection it cannot draw rather than quietly dropping a run. The per-frame series is not sent: a
+    chart needs the recorded summaries and the RDF arrays, and a series would be a second contract to keep.
 
     Each row also states the seed it was started from, and `groups` folds the selected replicas of one seed into one
-    ensemble: mean ± SD is computed from those rows, and the figure route draws the same grouping.
+    ensemble: mean ± SD is computed from those rows, and the figure route draws the same grouping. A run that has not
+    published a `pdc-dynamics` analysis is named by the page rather than drawn as zero; Recompute on the run queues
+    that analysis.
     """
     ids = [part.strip() for part in (request.args.get('runs') or '').split(',') if part.strip()]
-    rows, groups = _compare_rows(ids)
+    rows, groups, _ = _compare_rows(ids)
     return jsonify({'runs': rows, 'groups': groups, 'palettes': palettes.book(),
                     'limits': {'runs': compare.MAX_SELECTION_RUNS, 'ensembles': compare.MAX_ENSEMBLES}})
 
 
-def _compare_rows(ids):
-    """The compare route's rows and ensembles for a selection, flagged for comparability.
+def _compare_rows(ids, full_dynamics=False):
+    """The compare route's rows, ensembles and (optionally) full dynamics records for a selection.
 
     One builder for the page and the figure route, so the two cannot group a family differently. `labels` is the
     coordinator's own name for each seed, looked up where the seed job still exists; a deleted seed falls back to its
     id in the group label. The page draws one item per **ensemble**, so that is the readability bound; the run cap
     only bounds the answer, which carries every member's record.
+
+    `dynamics` is `{}` unless `full_dynamics` is set: then it maps a run id to its newest published `pdc-dynamics`
+    record. The page's answer keeps the row's trimmed block only; the full record goes to the figure producer, whose
+    convergence view needs the PC vectors the row deliberately drops.
     """
     if not 1 <= len(ids) <= compare.MAX_SELECTION_RUNS:
         raise ValueError(f'runs must name 1–{compare.MAX_SELECTION_RUNS} protein-detergent run ids')
     if len(set(ids)) != len(ids):
         raise ValueError('a run is selected twice')
     c = coordinator()
-    rows, labels = [], {}
+    rows, labels, dynamics = [], {}, {}
     for run_id in ids:
         try:
             job = c.lookup(run_id)
@@ -120,6 +126,11 @@ def _compare_rows(ids):
         record, attempt = (found[1], found[0].name) if found else (None, None)
         energy_found = newest_published(c, job, 'pdc-interaction-energy', 'pdc-interaction-energy.json')
         energy, energy_attempt = (energy_found[1], energy_found[0].name) if energy_found else (None, None)
+        dynamics_found = newest_published(c, job, 'pdc-dynamics', 'pdc-dynamics.json')
+        dynamics_record = dynamics_found[1] if dynamics_found else None
+        dynamics_attempt = dynamics_found[0].name if dynamics_found else None
+        if full_dynamics and isinstance(dynamics_record, dict):
+            dynamics[str(run_id)] = dynamics_record
         seed_run_id = job.get('seed_run_id') or (job.get('settings') or {}).get('seed_run_id')
         if seed_run_id and seed_run_id not in labels:
             try:
@@ -129,12 +140,32 @@ def _compare_rows(ids):
         rows.append(compare.row(run_id, job.get('label') or run_id,
                                 files.read_json(run_dir / 'manifest.json') or {},
                                 compare.newest_assessment(run_dir), record, attempt, energy, energy_attempt,
-                                seed_run_id=seed_run_id))
+                                seed_run_id=seed_run_id, dynamics=dynamics_record,
+                                dynamics_attempt=dynamics_attempt))
     compare.comparability(rows)
     groups = compare.groups(rows, labels)
     if len(groups) > compare.MAX_ENSEMBLES:
         raise ValueError(f'a comparison draws at most {compare.MAX_ENSEMBLES} ensembles, not {len(groups)}')
-    return rows, groups
+    return rows, groups, dynamics
+
+
+def _convergence_ready(groups, dynamics):
+    """Whether a selected seeded family holds two or more members with a published PCA block to compare.
+
+    The page offers the Convergence tab only for such a family. A family must be seeded and hold two or more
+    *selected* members, and at least two of those members must have a published `pdc-dynamics` record carrying a
+    `pca` block; otherwise the matrix would compare vectors that were never measured.
+    """
+    for group in groups:
+        members = [str(run_id) for run_id in group.get('member_ids') or []]
+        if not group.get('seed_run_id') or len(members) < 2:
+            continue
+        with_pca = sum(1 for run_id in members
+                       if isinstance(dynamics.get(run_id), dict)
+                       and isinstance(dynamics[run_id].get('pca'), dict))
+        if with_pca >= 2:
+            return True
+    return False
 
 
 @blueprint.post('/api/pdc/compare/figure.png')
@@ -142,9 +173,13 @@ def compare_figure_api():
     """One chart of the selected ensembles as a PNG, rendered per request and never stored.
 
     The body names the runs and the chart; `measured` carries the typed values the energy scatter places a point for,
-    keyed by the ensemble key `groups` answers. It is a POST because the typed values and a dozen run ids are a body,
-    not a query string, and the figure itself is not cacheable: the same URL renders a different picture as soon as a
-    run publishes a newer attempt.
+    keyed by the ensemble key `groups` answers. The full published `pdc-dynamics` record of each selected run travels
+    to the producer, whose motion and convergence views need the series and the PC vectors the GET answer drops. It is
+    a POST because the typed values and a dozen run ids are a body, not a query string, and the figure itself is not
+    cacheable: the same URL renders a different picture as soon as a run publishes a newer attempt.
+
+    `convergence` is refused unless a selected seeded family holds two or more members with a published PCA block: the
+    figure compares replicas, so a single run or an unseeded selection has no matrix to draw.
     """
     payload = json_object()
     runs = payload.get('runs')
@@ -165,8 +200,10 @@ def compare_figure_api():
         for key, value in measured.items():
             if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
                 raise ValueError(f'the measured value for {key!r} must be a number or null, not {value!r}')
-    rows, groups = _compare_rows(ids)
-    png = compare_figures.render(chart, rows, groups, measured=measured)
+    rows, groups, dynamics = _compare_rows(ids, full_dynamics=True)
+    if chart == 'convergence' and not _convergence_ready(groups, dynamics):
+        raise ValueError('no selected seed family has two or more published protein-dynamics records')
+    png = compare_figures.render(chart, rows, groups, measured=measured, dynamics=dynamics)
     return Response(png, mimetype='image/png', headers={'Cache-Control': 'no-store'})
 
 

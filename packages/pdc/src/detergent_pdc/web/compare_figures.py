@@ -15,20 +15,28 @@ these figures compare.
 The energy record's caveat travels with the energy figure: the pair terms are a view of the force field's short-range
 terms, not a decomposition of the total potential.
 
+Two charts read the full `pdc-dynamics` records instead of the rows' summaries: **motion** draws each ensemble's
+mean RMSD over time and RMSF per residue with its SD band, and **convergence** draws each seeded family's PCA
+variance shares and the PC1/PC2 Pearson matrices between its replicas. The per-run references are superposed into one
+frame in the producer; the records themselves stay in each run's own frame. A run with no record is named, never drawn
+as zero, and a micelle-only record names itself because it publishes no motion.
+
 Importable with no Flask: the route and a pinned comparison both call `render`.
 """
 from __future__ import annotations
 
 import io
 import math
+import textwrap
 
 import numpy as np
 from detergent_pdc import palettes
+from detergent_pdc.analysis.runs import protein_surface
 from detergent_pdc.web import compare
 
-#: The five chart kinds, one function each. The pinned comparison's `CHART_KINDS` is the same list; both have to name
-#: what the page offers, and a chart added here is a chart the page can ask for.
-CHART_KINDS = ('contacts', 'rdf', 'energy', 'shape', 'distributions')
+#: The chart kinds, one function each. The pinned comparison's `CHART_KINDS` is the same list; both have to name what
+#: the page offers, and a chart added here is a chart the page can ask for.
+CHART_KINDS = ('contacts', 'rdf', 'energy', 'shape', 'distributions', 'motion', 'convergence')
 
 #: One style family per detergent: the colour is the detergent's, the rest distinguishes two families of one detergent.
 LINE_STYLES = ('-', '--', ':', '-.')
@@ -44,6 +52,20 @@ ENERGY_CAVEAT = ('Pair terms are the force field\'s short-range view, not a deco
 
 #: The PNG is drawn above screen density so the labels stay sharp where the panel stretches it to the column width.
 DPI = 160
+
+#: The motion figure's common time grid: every drawn series is interpolated onto this many points over the window the
+#: series share.
+MOTION_GRID_POINTS = 200
+
+#: The convergence figure's caps: the most seed families drawn at once, and the most replicas one matrix holds.
+CONVERGENCE_MAX_FAMILIES = 3
+CONVERGENCE_MAX_REPLICAS = 8
+#: The first components the record keeps and the figure draws.
+CONVERGENCE_COMPONENTS = 8
+#: The per-replica palette `pdc-convergence`'s own figure uses: here the units are replicas, not detergents, and the
+#: panel title names the family.
+REPLICA_COLOURS = ('#2455b0', '#c98a1f', '#2f8f6b', '#a34f9b', '#7a869a', '#b0573a')
+CONVERGENCE_CMAP = 'RdYlGn_r'
 
 MUTED = '#5a697d'
 GRID = '#e8edf3'
@@ -168,6 +190,12 @@ def _legend(figure, groups, *, loc='outside lower center'):
 
 def _number(value):
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def _finite_number(value):
+    """A number that can be drawn: a boolean and an infinity are not measurements."""
+    return (not isinstance(value, bool) and isinstance(value, (int, float))
+            and math.isfinite(float(value)))
 
 
 def _summary(block):
@@ -552,6 +580,417 @@ def _distributions(groups):
 
 
 # ------------------------------------------------------------------------------------------------------------------
+# Protein motion
+#
+# The motion chart reads the full `pdc-dynamics` records the route passes beside the rows, never the trimmed block:
+# the block carries what the readout shows, and these panels need the series and the per-bead profile. One line per
+# ensemble is the mean across its members that published a record, and the band is the sample SD across those members.
+
+
+def _dynamics_records(dynamics):
+    """`{run id: full record}` from the route's mapping, with the run ids as strings."""
+    if not isinstance(dynamics, dict):
+        return {}
+    return {str(key): record for key, record in dynamics.items() if isinstance(record, dict)}
+
+
+def _member_label(row):
+    """The name a footnote uses for one selected run."""
+    return str(row.get('label') or row.get('run') or 'unknown run')
+
+
+def _group_name(group):
+    """The name a footnote uses for one ensemble: its detergent and seed, or the run's own label."""
+    return str(group.get('label') or group.get('key') or 'unknown ensemble')
+
+
+def _rmsd_points(record):
+    """The run's RMSD series as two float arrays sorted by time, or None when it cannot be drawn."""
+    block = record.get('rmsd_nm') if isinstance(record, dict) else None
+    if not isinstance(block, dict):
+        return None
+    points = [(float(time), float(value)) for time, value in zip(block.get('times_ns') or (),
+                                                                 block.get('values') or ())
+              if _finite_number(time) and _finite_number(value)]
+    if len(points) < 2:
+        return None
+    points.sort(key=lambda point: point[0])
+    return np.asarray([point[0] for point in points]), np.asarray([point[1] for point in points])
+
+
+def _rmsf_profile(record):
+    """The run's per-bead RMSF profile, or None when the record publishes none."""
+    block = record.get('rmsf_nm') if isinstance(record, dict) else None
+    if not isinstance(block, dict):
+        return None
+    values = [float(value) for value in block.get('values') or () if _finite_number(value)]
+    return np.asarray(values) if values else None
+
+
+def _atoms(record):
+    """The backbone atom count a record measured, or None when it does not state one."""
+    subject = record.get('subject') if isinstance(record, dict) else None
+    atoms = subject.get('atoms') if isinstance(subject, dict) else None
+    return int(atoms) if _finite_number(atoms) else None
+
+
+def _line(stack):
+    """One ensemble's mean across its members, with the sample SD across them (`ddof=1`) when there are two or more."""
+    stack = np.asarray(stack, dtype=float)
+    return {'mean': stack.mean(axis=0),
+            'sd': stack.std(axis=0, ddof=1) if len(stack) > 1 else None,
+            'n': len(stack)}
+
+
+def motion_series(rows, groups, dynamics):
+    """The motion figure's drawable ensembles, their one common grid and their mean/SD lines.
+
+    Exposed so the mean/SD arithmetic, the shared grid and the names left out can be asserted without a figure.
+    `missing` names the selected runs with no full record that draws an RMSD series -- a micelle-only record names
+    itself here too, because it publishes no motion. `mismatched` names the ensembles drawn in the RMSD panel whose
+    backbone atom count differs from the first drawn ensemble's, so their RMSF is left off rather than put on another
+    protein's residue axis.
+    """
+    prepared = _prepared(rows, groups)
+    records = _dynamics_records(dynamics)
+    ensembles, missing = [], []
+    for group in prepared:
+        entries = []
+        for row in group['members']:
+            record = records.get(str(row.get('run')))
+            points = _rmsd_points(record) if record else None
+            if points is None:
+                missing.append(_member_label(row))
+                continue
+            entries.append({'points': points, 'rmsf': _rmsf_profile(record), 'atoms': _atoms(record)})
+        if entries:
+            ensembles.append({'group': group, 'entries': entries})
+    if not ensembles:
+        return {'grid': None, 'ensembles': [], 'missing': missing, 'mismatched': []}
+
+    # One grid over the window every drawn series shares: the latest first sample to the earliest last sample. A
+    # selection whose windows do not overlap falls back to the first series' own times rather than drawing a grid no
+    # run covers.
+    starts = [entry['points'][0][0] for ensemble in ensembles for entry in ensemble['entries']]
+    ends = [entry['points'][0][-1] for ensemble in ensembles for entry in ensemble['entries']]
+    lower, upper = max(starts), min(ends)
+    grid = (np.linspace(lower, upper, MOTION_GRID_POINTS) if upper > lower
+            else np.asarray(ensembles[0]['entries'][0]['points'][0], dtype=float))
+
+    reference_atoms = None
+    mismatched, drawn = [], []
+    for ensemble in ensembles:
+        sampled = np.vstack([np.interp(grid, *entry['points']) for entry in ensemble['entries']])
+        profiles = [entry for entry in ensemble['entries'] if entry['rmsf'] is not None]
+        profile = None
+        if profiles:
+            if reference_atoms is None:
+                reference_atoms = next((entry['atoms'] for entry in profiles if entry['atoms'] is not None), None)
+            if reference_atoms is None or all(entry['atoms'] == reference_atoms for entry in profiles):
+                profile = _line(np.vstack([entry['rmsf'] for entry in profiles]))
+            else:
+                mismatched.append(_group_name(ensemble['group']))
+        drawn.append({'group': ensemble['group'], 'rmsd': _line(sampled), 'rmsf': profile})
+    return {'grid': grid, 'ensembles': drawn, 'missing': missing, 'mismatched': mismatched}
+
+
+def motion_note(series):
+    """The figure's own footnote: the method, then the runs and ensembles it could not draw."""
+    lines = ["Fitted to each run's own most-populated shape (GROMOS, 0.20 nm) · line = ensemble mean · band = "
+             "sample SD across the ensemble's runs."]
+    if series['missing']:
+        lines.append('Not drawn (no published protein-motion record): ' + ', '.join(series['missing']) + '.')
+    if series['mismatched']:
+        lines.append('Not drawn in the RMSF panel (a different protein backbone atom count): '
+                     + ', '.join(series['mismatched']) + '.')
+    return '\n'.join(textwrap.fill(line, width=175) for line in lines)
+
+
+def _footnote(figure, text):
+    if text:
+        figure.text(0.01, 0.008, text, fontsize=7.5, color=MUTED, ha='left', va='bottom')
+
+
+def _motion(rows, groups, dynamics):
+    from matplotlib.lines import Line2D
+
+    series = motion_series(rows, groups, dynamics)
+    if not series['ensembles']:
+        return _empty('No selected ensemble has a published protein-motion record to draw.')
+    figure = _figure(height=4.8, bottom=0.15)
+    rmsd_axis, rmsf_axis = figure.subplots(1, 2)
+    _axis(rmsd_axis, title="RMSD from each run's most-populated conformation", ylabel='RMSD (nm)',
+          xlabel='time (ns)')
+    _axis(rmsf_axis, title='RMSF per protein residue', ylabel='RMSF (nm)', xlabel='protein residue')
+    grid = series['grid']
+    residues = 0
+    handles = []
+    for ensemble in series['ensembles']:
+        style = ensemble['group']['style']
+        line = ensemble['rmsd']
+        rmsd_axis.plot(grid, line['mean'], color=style['color'], linestyle=style['linestyle'], linewidth=1.8)
+        if line['sd'] is not None:
+            rmsd_axis.fill_between(grid, line['mean'] - line['sd'], line['mean'] + line['sd'],
+                                   color=style['color'], alpha=0.16, linewidth=0)
+        handles.append(Line2D([], [], color=style['color'], linestyle=style['linestyle'], linewidth=1.8,
+                              label=style['legend']))
+        profile = ensemble['rmsf']
+        if profile is None:
+            continue
+        x = np.arange(1, len(profile['mean']) + 1)
+        residues = max(residues, len(x))
+        rmsf_axis.plot(x, profile['mean'], color=style['color'], linestyle=style['linestyle'], linewidth=1.4)
+        if profile['sd'] is not None:
+            rmsf_axis.fill_between(x, profile['mean'] - profile['sd'], profile['mean'] + profile['sd'],
+                                   color=style['color'], alpha=0.16, linewidth=0)
+    rmsd_axis.legend(handles=handles, fontsize=7.5, frameon=False, loc='lower right')
+    rmsd_axis.set_ylim(bottom=0)
+    rmsf_axis.set_ylim(bottom=0)
+    if residues:
+        rmsf_axis.set_xlim(1, residues)
+    _footnote(figure, motion_note(series))
+    return figure
+
+
+# ------------------------------------------------------------------------------------------------------------------
+# Convergence
+#
+# Seeded families only: each replica's published PCA shares and the PC1/PC2 coefficient between every pair. The
+# per-run references are different shapes, so each member's PC vectors are rotated into the first member's reference
+# frame before the coefficient; the record itself stays in the run's own frame.
+
+
+def _floats(values):
+    """A list of finite floats, or None when nothing drawable is there."""
+    if not isinstance(values, (list, tuple, np.ndarray)):
+        return None
+    numbers = [float(value) for value in values if _finite_number(value)]
+    return numbers or None
+
+
+def _pca(record):
+    """The record's `pca` block as arrays, or None when it cannot carry a comparison."""
+    block = record.get('pca') if isinstance(record, dict) else None
+    if not isinstance(block, dict):
+        return None
+    fraction = _floats(block.get('fraction'))
+    reference = np.asarray(block.get('reference_nm') or [], dtype=float)
+    loadings = np.asarray(block.get('loadings') or [], dtype=float)
+    if fraction is None or reference.ndim != 2 or reference.shape[1] != 3 or not len(reference):
+        return None
+    if loadings.ndim != 2 or loadings.shape[1] != 3 * len(reference) or len(loadings) < 2:
+        return None
+    cumulative = _floats(block.get('cumulative')) or [float(value) for value in np.cumsum(fraction)]
+    return {'fraction': fraction[:CONVERGENCE_COMPONENTS],
+            'cumulative': cumulative[:CONVERGENCE_COMPONENTS],
+            'loadings': loadings, 'reference_nm': reference}
+
+
+def _subject(record):
+    subject = record.get('subject') if isinstance(record, dict) else None
+    if not isinstance(subject, dict):
+        return {'atoms': None, 'names_sha256': None}
+    return {'atoms': subject.get('atoms'), 'names_sha256': subject.get('names_sha256')}
+
+
+def _replica_index(row):
+    value = row.get('replica_index')
+    return int(value) if _finite_number(value) else None
+
+
+def _pearson(left, right):
+    """The absolute Pearson coefficient of two vectors: the cosine after each is centred on its own mean."""
+    left = np.asarray(left, dtype=float)
+    right = np.asarray(right, dtype=float)
+    left = left - left.mean()
+    right = right - right.mean()
+    scale = math.sqrt(float(left @ left) * float(right @ right))
+    if not scale:
+        return 0.0
+    return min(1.0, abs(float(left @ right) / scale))
+
+
+def _pearson_matrix(replicas, component):
+    """The pairwise coefficient matrix for one PC, symmetric and with its diagonal at 1."""
+    count = len(replicas)
+    matrix = np.eye(count)
+    for first in range(count):
+        for second in range(first + 1, count):
+            value = _pearson(replicas[first]['loadings'][component], replicas[second]['loadings'][component])
+            matrix[first, second] = matrix[second, first] = value
+    return matrix
+
+
+def convergence_families(rows, groups, dynamics):
+    """The drawable seeded families, their rotated PC vectors and Pearson matrices, and the names left out.
+
+    Only a seeded family with two or more selected members and at least two members carrying a full record with a
+    `pca` block is drawable. Members are ordered by replica index then run id; the first member's reference is the
+    common frame and every loading is rotated into it before the coefficient. Exposed so the superposition, the
+    ordering and the caps can be asserted without a figure.
+    """
+    prepared = _prepared(rows, groups)
+    records = _dynamics_records(dynamics)
+    families, missing, mismatched = [], [], []
+    skipped_families, skipped_replicas = [], []
+    for group in prepared:
+        if not group.get('seed_run_id') or len(group['members']) < 2:
+            continue
+        members = []
+        for row in group['members']:
+            record = records.get(str(row.get('run')))
+            pca = _pca(record) if record else None
+            if pca is None:
+                missing.append(_member_label(row))
+                continue
+            members.append({'row': row, 'record': record, 'pca': pca})
+        if len(members) < 2:
+            continue
+        members.sort(key=lambda member: (_replica_index(member['row']) is None,
+                                        _replica_index(member['row']) or 0,
+                                        str(member['row'].get('run'))))
+        first_subject = _subject(members[0]['record'])
+        kept = []
+        for member in members:
+            subject = _subject(member['record'])
+            if subject['atoms'] != first_subject['atoms'] or subject['names_sha256'] != first_subject['names_sha256']:
+                mismatched.append(_member_label(member['row']))
+                continue
+            kept.append(member)
+        if len(kept) < 2:
+            continue
+        if len(families) >= CONVERGENCE_MAX_FAMILIES:
+            skipped_families.append(_group_name(group))
+            continue
+        if len(kept) > CONVERGENCE_MAX_REPLICAS:
+            skipped_replicas.extend(_member_label(member['row']) for member in kept[CONVERGENCE_MAX_REPLICAS:])
+            kept = kept[:CONVERGENCE_MAX_REPLICAS]
+        common = np.asarray(kept[0]['pca']['reference_nm'], dtype=float)
+        common_centred = common - common.mean(axis=0)
+        replicas = []
+        for index, member in enumerate(kept):
+            pca = member['pca']
+            reference = pca['reference_nm']
+            rotation = protein_surface.kabsch(reference - reference.mean(axis=0), common_centred)
+            rotated = pca['loadings'].reshape(len(pca['loadings']), len(reference), 3) @ rotation
+            replicas.append({'run': str(member['row'].get('run')),
+                             'label': _member_label(member['row']),
+                             'colour': REPLICA_COLOURS[index % len(REPLICA_COLOURS)],
+                             'fraction': pca['fraction'], 'cumulative': pca['cumulative'],
+                             'loadings': rotated.reshape(len(rotated), -1)})
+        families.append({'group': group, 'label': _group_name(group),
+                         'detergent': group.get('detergent'), 'replicas': replicas,
+                         'labels': [f'Run {index + 1}' for index in range(len(replicas))],
+                         'matrices': [_pearson_matrix(replicas, component) for component in (0, 1)]})
+    return {'families': families, 'missing': missing, 'mismatched': mismatched,
+            'skipped_families': skipped_families, 'skipped_replicas': skipped_replicas}
+
+
+def convergence_note(convergence):
+    """The figure's own footnote: the superposition, then the caps and the runs it could not draw."""
+    lines = ["PC vectors are rotated into the first run's reference frame; the coefficient is the absolute Pearson "
+             'correlation of the mean-centred vectors and the record keeps each run in its own frame.']
+    families = len(convergence['skipped_families'])
+    if families:
+        lines.append(f'{families} seed famil{"y" if families == 1 else "ies"} skipped by the '
+                     f'{CONVERGENCE_MAX_FAMILIES}-family cap: '
+                     + ', '.join(convergence['skipped_families']) + '.')
+    replicas = len(convergence['skipped_replicas'])
+    if replicas:
+        lines.append(f'{replicas} replica{"s" if replicas != 1 else ""} skipped by the '
+                     f'{CONVERGENCE_MAX_REPLICAS}-replica cap: '
+                     + ', '.join(convergence['skipped_replicas']) + '.')
+    if convergence['mismatched']:
+        lines.append('Not drawn (a different protein backbone or atom count): '
+                     + ', '.join(convergence['mismatched']) + '.')
+    if convergence['missing']:
+        lines.append('Not drawn (no published protein-dynamics record): '
+                     + ', '.join(convergence['missing']) + '.')
+    return '\n'.join(textwrap.fill(line, width=175) for line in lines)
+
+
+def _matrix_panel(axis, matrix, labels, title):
+    """One Pearson matrix: the coefficient as colour and number, the replicas named on both axes.
+
+    The image fills its panel (`aspect='auto'`) past five replicas rather than staying square: at the eight-replica
+    cap a square matrix inside a half-width panel leaves the cells too small to read their numbers.
+    """
+    from matplotlib import colormaps
+
+    axis.imshow(matrix, cmap=colormaps[CONVERGENCE_CMAP], vmin=0.0, vmax=1.0, origin='upper',
+                **({'aspect': 'auto'} if len(labels) > 5 else {}))
+    for row in range(matrix.shape[0]):
+        for column in range(matrix.shape[1]):
+            value = float(matrix[row, column])
+            axis.text(column, row, f'{value:.2f}', ha='center', va='center', fontsize=7.2,
+                      color='white' if value > 0.88 else INK)
+    axis.set_xticks(range(len(labels)), labels, fontsize=7.5)
+    axis.set_yticks(range(len(labels)), labels, fontsize=7.5)
+    axis.set_title(title, fontsize=8.5, color=INK, loc='left')
+    axis.tick_params(length=0, labelsize=7.5)
+    for spine in axis.spines.values():
+        spine.set_visible(False)
+
+
+def _convergence(rows, groups, dynamics):
+    convergence = convergence_families(rows, groups, dynamics)
+    families = convergence['families']
+    if not families:
+        raise ValueError('no selected seed family has two or more published protein-dynamics records')
+    count = len(families)
+    # Three variance panels share what the mock gave two, so that row needs a wider canvas for the long x label.
+    figure = _figure(width=11.5 if count > 2 else 10.0, height=2.4 + 2.3 * count, bottom=0.075)
+
+    # Six columns, so a two- or three-family row of variance panels and the two matrix columns each divide evenly.
+    # The last row is the footer: the replica legend and a footnote that names what the caps left out.
+    grid = figure.add_gridspec(count + 2, 6, height_ratios=(1.15,) + (1.2,) * count + (0.4,))
+    for index, family in enumerate(families):
+        width = 6 // count
+        axis = figure.add_subplot(grid[0, index * width:(index + 1) * width])
+        _axis(axis, title=f"{family['detergent'] or family['label']} seed · variance explained",
+              ylabel='fraction of variance',
+              xlabel='principal component (filled: one PC · hollow: cumulative)')
+        if count > 2:
+            # Three panels share the width the mock gave two, so the long x label needs a size smaller to fit.
+            axis.xaxis.label.set_fontsize(6.5)
+        pcs = np.arange(1, CONVERGENCE_COMPONENTS + 1)
+        for replica in family['replicas']:
+            fraction = np.asarray(replica['fraction'], dtype=float)
+            cumulative = np.asarray(replica['cumulative'], dtype=float)
+            axis.plot(pcs[:len(fraction)], fraction, color=replica['colour'], linewidth=1.1, marker='o',
+                      markersize=3.6)
+            axis.plot(pcs[:len(cumulative)], cumulative, color=replica['colour'], linewidth=1.0, marker='o',
+                      markersize=3.6, markerfacecolor='white', markeredgewidth=1.0, alpha=0.85)
+        axis.set_xlim(0.6, CONVERGENCE_COMPONENTS + 0.4)
+        axis.set_ylim(0, 1)
+        axis.set_xticks(pcs)
+
+    for row, family in enumerate(families):
+        for column, component in enumerate((0, 1)):
+            axis = figure.add_subplot(grid[row + 1, column * 3:(column + 1) * 3])
+            # The panel title names the family; a job label long enough to overrun the panel is shortened here,
+            # because the page's caption and readout table still state it in full.
+            label = family['label'] if len(family['label']) <= 48 else family['label'][:45] + '…'
+            _matrix_panel(axis, family['matrices'][component], family['labels'],
+                          f"Pearson's coefficient (PC{component + 1})\n{label}")
+
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Patch
+
+    replicas = max(len(family['replicas']) for family in families)
+    handles = [Patch(facecolor=REPLICA_COLOURS[index % len(REPLICA_COLOURS)], edgecolor='none',
+                     label=f'Run {index + 1}') for index in range(replicas)]
+    handles += [Line2D([], [], color=INK, marker='o', linestyle='-', markersize=4, label='one PC'),
+                Line2D([], [], color=INK, marker='o', markerfacecolor='white', linestyle='-', markersize=4,
+                       label='cumulative')]
+    footer = figure.add_subplot(grid[-1, :])
+    footer.axis('off')
+    footer.legend(handles=handles, loc='upper center', ncol=min(len(handles), 10), fontsize=7.5, frameon=False)
+    _footnote(figure, convergence_note(convergence))
+    return figure
+
+
+# ------------------------------------------------------------------------------------------------------------------
 # The entry point
 
 
@@ -568,12 +1007,13 @@ def _measured(measured):
     return result
 
 
-def render(chart, rows, groups, *, measured=None):
+def render(chart, rows, groups, *, measured=None, dynamics=None):
     """One PNG of `chart` for the ensemble grouping of `rows`, as bytes.
 
     `rows` is the compare route's row contract, `groups` its ensemble grouping. `measured` is `{group key: number}`
-    and matters only to the energy scatter. A chart that no selected record can draw raises `ValueError` with the
-    sentence the route returns as a 400.
+    and matters only to the energy scatter; `dynamics` is `{run id: full pdc-dynamics record}` and matters only to the
+    motion and convergence charts. A chart that no selected record can draw raises `ValueError` with the sentence the
+    route returns as a 400.
     """
     if chart not in CHART_KINDS:
         raise ValueError(f'chart must be one of {", ".join(CHART_KINDS)}, not {chart!r}')
@@ -581,6 +1021,10 @@ def render(chart, rows, groups, *, measured=None):
     values = _measured(measured)
     if chart == 'rdf':
         figure = _rdf(prepared)
+    elif chart == 'motion':
+        figure = _motion(rows, groups, dynamics)
+    elif chart == 'convergence':
+        figure = _convergence(rows, groups, dynamics)
     elif not prepared:
         figure = _empty('No selected run is in the comparison, so there is nothing to draw.')
     elif chart == 'contacts':

@@ -34,12 +34,13 @@ const MAX_COMPARE_RUNS = 60;
 const DEBOUNCE_MS = 150;
 
 const PREFS_KEY = 'pdc-compare';
-const CHART_KINDS = ['contacts', 'rdf', 'energy', 'shape', 'distributions'];
+const CHART_KINDS = ['contacts', 'rdf', 'energy', 'shape', 'distributions', 'motion', 'convergence'];
 const COLOUR_FALLBACK = '#8a94a6';
 //: The record a pinned comparison publishes; `readPinned` finds it under the attempt's own output directory.
 const RECORD_NAME = 'pdc-comparison.json';
 const KIND_LABELS = {contacts: 'Contacts', rdf: 'Radial distribution', energy: 'Energy and measured values',
-                     shape: 'Shape and surface', distributions: 'Distributions'};
+                     shape: 'Shape and surface', distributions: 'Distributions',
+                     motion: 'Protein motion', convergence: 'Convergence'};
 
 //: The four contact groups the CSV states, in the tuple order the export uses. `panel` is the unit group the row
 //: belongs to, which is also the one-word unit the export carries.
@@ -86,6 +87,9 @@ export function createPdcCompare() {
   }
   const stored = loadPrefs();
   let chartKind = CHART_KINDS.includes(stored?.chart) ? stored.chart : 'contacts';
+  //: A stored or restored Convergence view the selection cannot draw falls back to Protein motion, and the note says so
+  //: once rather than leaving a disabled tab selected.
+  let convergenceFallback = false;
   //: The measured value the reader typed per **ensemble** for the energy figure. It belongs to the comparison, never
   //: to a run, and it is only ever sent to the figure route.
   let measured = stored?.measured && typeof stored.measured === 'object' ? { ...stored.measured } : {};
@@ -233,6 +237,29 @@ export function createPdcCompare() {
     }
     return {rows, skipped};
   }
+
+  // ---- protein motion and convergence ----------------------------------------------------------------------------
+
+  //: Whether a run publishes a protein-motion record the figures can draw: the trimmed block states a protein and at
+  //: least one principal component. A micelle-only record, or one with too few frames to define a component, does not
+  //: open the tab and is never drawn as zero.
+  const hasDynamics = (entry) => Boolean(entry?.dynamics) && typeof entry.dynamics === 'object'
+    && entry.dynamics.protein_present === true
+    && Array.isArray(entry.dynamics.pca?.fraction) && entry.dynamics.pca.fraction.length > 0;
+
+  const motionMembers = (ensemble) => memberEntries(ensemble).filter(hasDynamics);
+
+  //: The seeded families the Convergence tab can draw: two or more selected members, at least two of them with a
+  //: published protein-motion record. The route refuses any smaller family, so the page never asks for one.
+  function convergenceFamilies() {
+    return groupsOf().filter(ensemble => Boolean(ensemble.seed_run_id)
+      && (ensemble.member_ids || []).length >= 2 && motionMembers(ensemble).length >= 2);
+  }
+
+  const gateOpen = () => convergenceFamilies().length > 0;
+
+  //: The sentence the disabled tab's title and the route both use, so the reader and the record say the same thing.
+  const GATE_TITLE = 'Convergence needs a seeded family with two or more published protein-motion records';
 
   // ------------------------------------------------------------------------------------------------------------------
   // Rendering
@@ -521,6 +548,27 @@ export function createPdcCompare() {
       + ' nothing here invents a cloud.';
   }
 
+  function motionNote() {
+    return "Two panels, both read from each run's published protein-motion record. Left: the protein's RMSD from its own"
+      + ' most-populated conformation — the shape the run visited most often — against simulation time. Right: RMSF per'
+      + " protein residue over the same fitting. The line is the mean across the ensemble's runs and the band is the"
+      + ' sample SD across them. A run with no published record is named below the figure, never drawn as zero.';
+  }
+
+  function convergenceNote() {
+    return "Offered only for a seeded family with two or more published protein-motion records. Top: each replica's"
+      + " share of the protein's motion explained by the first eight principal components, filled for one component and"
+      + " hollow for the cumulative sum. Bottom: Pearson's coefficient between every pair of replicas' PC1 and PC2"
+      + ' vectors, from 0 to 1, where 1.00 is the same motion. Each replica\'s vectors are rotated onto the family\'s'
+      + " first replica's reference shape first, because every replica was analysed in its own frame; a component's"
+      + ' sign is arbitrary, so the figure takes the absolute value. At most three families and eight replicas per'
+      + ' family are drawn.';
+  }
+
+  //: Said once when the gate closed a stored or restored convergence view.
+  const FALLBACK_NOTE = ' The Convergence chart needs a seeded family with two or more published protein-motion records;'
+    + ' showing Protein motion instead.';
+
   function note() {
     const host = $('#pdc-compare-note');
     if (!host) return;
@@ -543,8 +591,11 @@ export function createPdcCompare() {
       energy: energyNote,
       shape: shapeNote,
       distributions: distributionsNote,
+      motion: motionNote,
+      convergence: convergenceNote,
     };
-    host.textContent = (texts[chartKind] || contactsNote)() + flaggedSuffix();
+    host.textContent = (texts[chartKind] || contactsNote)() + flaggedSuffix()
+      + (convergenceFallback ? FALLBACK_NOTE : '');
   }
 
   // ------------------------------------------------------------------------------------------------------------------
@@ -624,7 +675,10 @@ export function createPdcCompare() {
 
   async function requestFigure() {
     const ids = drawableIds();
-    if (!ids.length || (chartKind === 'rdf' && !entries().some(hasRdf))) {
+    // The RDF requirement is that chart's alone. The convergence chart is never asked for when its gate is closed: the
+    // route refuses it, and the page's empty state is the honest answer.
+    if (!ids.length || (chartKind === 'rdf' && !entries().some(hasRdf))
+        || (chartKind === 'convergence' && !gateOpen())) {
       figureError = '';
       setFigureStatus('');
       updateDownload();
@@ -714,11 +768,106 @@ export function createPdcCompare() {
       + '</div>';
   }
 
+  //: A mean that states its spread only when a sample SD exists: one contributing member gives the value alone, never
+  //: a `± —` the reader could mistake for a measured spread.
+  function spreadText(stat, digits) {
+    if (!stat) return '—';
+    return stat.sd === null ? fixed(stat.mean, digits) : `${fixed(stat.mean, digits)} ± ${fixed(stat.sd, digits)}`;
+  }
+
+  const rmsdOf = (entry) => number(entry?.dynamics?.rmsd_nm?.mean);
+  const rmsfOf = (entry) => number(entry?.dynamics?.rmsf_nm?.mean);
+
+  //: The motion readout: one row per ensemble, the mean and sample SD of its members' own published means. n states
+  //: how many members contributed, and an ensemble with none is named instead of drawn as a zero.
+  function motionReadoutHtml() {
+    const rows = groupsOf().map(ensemble => {
+      const members = motionMembers(ensemble).filter(entry => rmsdOf(entry) !== null);
+      return {ensemble, n: members.length, rmsd: statsOf(members.map(rmsdOf)),
+              rmsf: statsOf(members.map(rmsfOf))};
+    });
+    const skipped = rows.filter(row => !row.n).map(row => row.ensemble);
+    return '<div class="pdc-compare-density"><p class="pdc-compare-panel-title">Protein motion · mean and sample SD per '
+      + 'ensemble</p><div class="table-scroll"><table class="pdc-compare-density-table" data-readout="motion">'
+      + '<thead><tr><th scope="col">Ensemble</th><th scope="col">n</th>'
+      + '<th scope="col">Mean RMSD (nm)</th><th scope="col">Mean RMSF (nm)</th></tr></thead><tbody>'
+      + rows.map(row => '<tr>'
+        + `<td><i class="pdc-compare-legend-dot" style="background:${cell(colourOf(row.ensemble.detergent))}"></i>`
+        + `${cell(groupLabel(row.ensemble))}</td>`
+        + `<td class="pdc-compare-num">${cell(row.n)}</td>`
+        + `<td class="pdc-compare-num">${cell(spreadText(row.rmsd, 2))}</td>`
+        + `<td class="pdc-compare-num">${cell(spreadText(row.rmsf, 2))}</td></tr>`).join('')
+      + '</tbody></table></div>'
+      + "<p class=\"pdc-compare-density-note\">Each ensemble's mean and sample SD are taken across its members' own "
+      + 'published means; n states how many contributed. A run without a published protein-motion record is not drawn '
+      + 'as zero.'
+      + (skipped.length ? ` No number: ${skipped.map(ensemble => cell(groupLabel(ensemble))).join('; ')}.` : '')
+      + '</p></div>';
+  }
+
+  const pcShareOf = (entry, index) => {
+    const fraction = entry?.dynamics?.pca?.fraction;
+    return Array.isArray(fraction) ? number(fraction[index]) : null;
+  };
+
+  //: The record keeps eight components, so the cumulative share at eight is its own cumulative array's last value.
+  function cumulativeAt8(entry) {
+    const cumulative = entry?.dynamics?.pca?.cumulative;
+    if (!Array.isArray(cumulative) || !cumulative.length) return null;
+    return number(cumulative[Math.min(7, cumulative.length - 1)]);
+  }
+
+  //: The convergence readout: one row per drawable seeded family, the mean and sample SD of its replicas' PC1 share
+  //: and cumulative share at eight, `n` stating how many replicas contributed.
+  function convergenceReadoutHtml() {
+    const families = convergenceFamilies();
+    return '<div class="pdc-compare-density"><p class="pdc-compare-panel-title">Convergence · PC variance per seeded '
+      + 'family</p><div class="table-scroll"><table class="pdc-compare-density-table" data-readout="convergence">'
+      + '<thead><tr><th scope="col">Ensemble</th><th scope="col">n</th><th scope="col">PC1 share</th>'
+      + '<th scope="col">First 8 PCs</th></tr></thead><tbody>'
+      + families.map(ensemble => {
+        const members = motionMembers(ensemble);
+        return '<tr>'
+          + `<td><i class="pdc-compare-legend-dot" style="background:${cell(colourOf(ensemble.detergent))}"></i>`
+          + `${cell(groupLabel(ensemble))}</td>`
+          + `<td class="pdc-compare-num">${cell(members.length)}</td>`
+          + `<td class="pdc-compare-num">${cell(spreadText(statsOf(members.map(entry => pcShareOf(entry, 0))), 2))}`
+          + '</td>'
+          + `<td class="pdc-compare-num">${cell(spreadText(statsOf(members.map(cumulativeAt8)), 2))}</td></tr>`;
+      }).join('')
+      + '</tbody></table></div>'
+      + '<p class="pdc-compare-density-note">PC1 share is the fraction of the protein\'s motion the first component '
+      + 'explains; First 8 PCs is the cumulative share of the first eight. Each ensemble\'s mean and sample SD are '
+      + 'across its drawable replicas, and n states how many contributed.</p></div>';
+  }
+
   //: The strip states the persisted choice on load as well as after a click.
   function markKind() {
     $$('#pdc-compare-kinds .pdc-compare-kind').forEach(button => {
       button.setAttribute('aria-selected', String(button.dataset.chart === chartKind));
     });
+  }
+
+  //: The Convergence tab is offered only when the selection holds a seeded family with two or more published
+  //: protein-motion records. The button states why it is closed, and a stored or restored convergence view falls back
+  //: to Protein motion instead of asking the route for a picture it refuses.
+  function applyKindGate() {
+    const button = $$('#pdc-compare-kinds .pdc-compare-kind')
+      .find(candidate => candidate.dataset.chart === 'convergence');
+    const open = gateOpen();
+    if (button) {
+      button.disabled = !open;
+      if (open) button.removeAttribute('title');
+      else button.title = GATE_TITLE;
+    }
+    if (!open && selected.size && chartKind === 'convergence') {
+      chartKind = 'motion';
+      convergenceFallback = true;
+      savePrefs();
+    } else if (open) {
+      // The gate reopening makes a fallback sentence stale: the tab is offered again.
+      convergenceFallback = false;
+    }
   }
 
   function renderChart() {
@@ -738,6 +887,16 @@ export function createPdcCompare() {
         + 'to draw yet. The PDC analysis tab computes one for a run.</p>';
       return;
     }
+    if (chartKind === 'motion' && !entries().some(hasDynamics)) {
+      host.innerHTML = '<p class="pds-empty">No selected run publishes a protein-motion record yet, so there is nothing '
+        + 'to plot.</p>';
+      return;
+    }
+    if (chartKind === 'convergence' && !gateOpen()) {
+      host.innerHTML = '<p class="pds-empty">Convergence is offered only for a seeded family with two or more '
+        + 'published protein-motion records.</p>';
+      return;
+    }
     if (chartKind === 'rdf' && !entries().some(hasRdf)) {
       host.innerHTML = '<p class="pds-empty">No selected run publishes a radial distribution, so there is nothing to '
         + 'plot.</p>';
@@ -751,6 +910,8 @@ export function createPdcCompare() {
       + 'The server is rendering this figure…</p></figure>');
     if (chartKind === 'rdf') parts.push(peakHtml());
     if (chartKind === 'energy') parts.push(measuredHtml());
+    if (chartKind === 'motion') parts.push(motionReadoutHtml());
+    if (chartKind === 'convergence') parts.push(convergenceReadoutHtml());
     host.innerHTML = parts.join('');
   }
 
@@ -850,6 +1011,7 @@ export function createPdcCompare() {
     conditions();
     summary();
     legend();
+    applyKindGate();
     markKind();
     renderChart();
     note();
@@ -895,7 +1057,8 @@ export function createPdcCompare() {
     }
     return {
       runs: pinnedRuns.map(entry => ({run: entry.run, attempt: entry.attempt,
-        ...(entry.energy && entry.energy.attempt ? {energy_attempt: entry.energy.attempt} : {})})),
+        ...(entry.energy && entry.energy.attempt ? {energy_attempt: entry.energy.attempt} : {}),
+        ...(entry.dynamics && entry.dynamics.attempt ? {dynamics_attempt: entry.dynamics.attempt} : {})})),
       // The figure colour is the detergent book's now, so no per-run override travels.
       colours: {},
       annotations,
@@ -1012,6 +1175,8 @@ export function createPdcCompare() {
     }
     selected = new Set(available.map(row => row.run));
     if (CHART_KINDS.includes(inputs.chart)) chartKind = inputs.chart;
+    // The restored view is a fresh choice, not the earlier fallback's; a gate that still refuses it says so again.
+    convergenceFallback = false;
     // The pinned record keeps a value per run; the page types one per ensemble, so a member's value restores its
     // ensemble's field once the answer has named the ensembles.
     measured = {};
@@ -1054,6 +1219,10 @@ export function createPdcCompare() {
       button.addEventListener('click', () => {
         if (!CHART_KINDS.includes(button.dataset.chart)) return;
         chartKind = button.dataset.chart;
+        // A deliberate choice replaces whatever an earlier fallback said in the note.
+        convergenceFallback = false;
+        // A click cannot reach the disabled Convergence tab, but the guard keeps a stored or restored view honest.
+        applyKindGate();
         savePrefs();
         markKind();
         renderChart();

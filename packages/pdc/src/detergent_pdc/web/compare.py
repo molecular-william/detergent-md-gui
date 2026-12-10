@@ -68,14 +68,17 @@ def newest_assessment(run_dir):
 
 
 def row(run_id, label, manifest, assessment, record, attempt, energy=None, energy_attempt=None,
-        seed_run_id=None):
+        seed_run_id=None, dynamics=None, dynamics_attempt=None):
     """The contract's row for one run: its own names, thresholds and recorded summaries, honest nulls if not.
 
-    The two attempts are separate because a run can hold a published structure analysis and an older, or no,
-    interaction-energy one; the page states each rather than implying the same attempt answered both.
+    The attempts are separate because a run can hold a published structure analysis and an older, or no,
+    interaction-energy or protein-dynamics one; the page states each rather than implying the same attempt answered
+    all of them.
 
     `seed_run_id` is the seed a replica was started from (absent on an ordinary run or on the seed itself). The
     `family_key` it implies is the ensemble's identity: `seed:<id>` for a family, `run:<id>` for one run alone.
+    `replica_index` is the run's own family index, for ordering a convergence matrix; `dynamics` is the run's newest
+    `pdc-dynamics` record, trimmed here to the summaries the page reads.
     """
     criterion = _criterion(manifest, assessment)
     protein = str((manifest or {}).get('protein') or '').strip()
@@ -86,6 +89,7 @@ def row(run_id, label, manifest, assessment, record, attempt, energy=None, energ
         'label': str(label or run_id),
         'seed_run_id': seed,
         'family_key': f'seed:{seed}' if seed else f'run:{run_id}',
+        'replica_index': _integer(_manifest_field(manifest, 'replica_index')),
         'detergent': criterion['detergent_residue'],
         'aggregation_number': criterion['aggregation_number'],
         'protein': Path(protein).stem if protein else '',
@@ -99,6 +103,7 @@ def row(run_id, label, manifest, assessment, record, attempt, energy=None, energ
         'sasa': _sasa(record),
         'shape': _shape(record),
         'aggregation': _aggregation(record),
+        'dynamics': _dynamics(dynamics, dynamics_attempt),
     }
 
 
@@ -133,10 +138,43 @@ def _leg(leg):
     return {'name': name, 'stage': stage}
 
 
+def _manifest_field(manifest, key):
+    """One family field: the manifest's top level first, then the run's `settings`.
+
+    `convergence._replica_row` reads a replica's index this way; this module cannot import it (it imports this one),
+    so the rule is restated here and the two must agree. `None` and `''` both mean absent.
+    """
+    manifest = manifest if isinstance(manifest, dict) else {}
+    value = manifest.get(key)
+    if value in (None, ''):
+        value = (manifest.get('settings') or {}).get(key)
+    return value
+
+
+def _integer(value):
+    """A whole number as recorded, or `None` when it is absent, not a number, or not integral."""
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(number) or number != int(number):
+        return None
+    return int(number)
+
+
+def _finite(value):
+    """A recorded number, or `None` when it is absent or not finite: a NaN is not a measurement."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
+
+
 def _frames(record):
-    sampling = record.get('sampling') or {}
-    frames = sampling.get('frames_sampled')
-    return int(frames) if isinstance(frames, (int, float)) else None
+    sampling = record.get('sampling') if isinstance(record.get('sampling'), dict) else {}
+    return _integer(sampling.get('frames_sampled'))
 
 
 def _thresholds(record):
@@ -223,6 +261,52 @@ def _aggregation(record):
     return {'largest_mean': aggregation.get('largest_mean'),
             'cluster_count_mean': aggregation.get('cluster_count_mean'),
             'free_mean': aggregation.get('free_mean')}
+
+
+def _spread(block):
+    """A protein-dynamics `{mean, max}` pair, or None when the record states no block.
+
+    The per-frame series stays in the record: the page's readout needs the two summaries, and the figure producer
+    reads the full record from the route, never this row.
+    """
+    if not isinstance(block, dict):
+        return None
+    return {'mean': _finite(block.get('mean')), 'max': _finite(block.get('max'))}
+
+
+def _pca(block):
+    """The published PCA shares and component count, or None; the loadings stay in the full record."""
+    if not isinstance(block, dict):
+        return None
+    fraction, cumulative = block.get('fraction'), block.get('cumulative')
+    return {'components': _integer(block.get('components')),
+            'fraction': [_finite(value) for value in fraction] if isinstance(fraction, list) else [],
+            'cumulative': [_finite(value) for value in cumulative] if isinstance(cumulative, list) else []}
+
+
+def _dynamics(record, attempt):
+    """The published `pdc-dynamics` record trimmed to the block the page reads, or None when there is none.
+
+    The GET answer carries this block only: no RMSD series, no loadings and no reference coordinates. The figure
+    producer gets the full record from the route instead, because the convergence view needs the vectors. A record
+    that is not an object is absent, not an error, and a key the record omits stays present with a null value.
+    """
+    if not isinstance(record, dict):
+        return None
+    leg = _leg(record.get('leg')) or {}
+    subject = record.get('subject') if isinstance(record.get('subject'), dict) else {}
+    return {
+        'attempt': str(attempt) if attempt else None,
+        'published': True,
+        'leg': {'name': leg.get('name'), 'stage': leg.get('stage')},
+        'frames': _frames(record),
+        'atoms': _integer(subject.get('atoms')),
+        'residues': _integer(subject.get('residues')),
+        'protein_present': bool(record.get('protein_present')),
+        'rmsd_nm': _spread(record.get('rmsd_nm')),
+        'rmsf_nm': _spread(record.get('rmsf_nm')),
+        'pca': _pca(record.get('pca')),
+    }
 
 
 # ------------------------------------------------------------------------------------------------------------------

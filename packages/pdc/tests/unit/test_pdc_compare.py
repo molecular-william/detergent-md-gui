@@ -58,12 +58,47 @@ def energy(attempt='0003-20261029'):
     ]}
 
 
+def dynamics_record(pca=True, protein_present=True):
+    """One published `pdc-dynamics` record, in the shape the producer writes."""
+    record = {
+        'schema_version': 1, 'kind': 'pdc-dynamics', 'created_at': '2026-12-10T00:00:00+00:00',
+        'leg': {'name': 'CG production MD', 'stage_directory': '06_replica'},
+        'sampling': {'frames_sampled': 301, 'stride': 20},
+        'subject': {'selection': 'protein backbone beads', 'backbone': 'name BB', 'atoms': 180,
+                    'residues': 180, 'names_sha256': 'abc', 'chains': 1},
+        'protein_present': protein_present,
+        'reference': {'method': 'gromos', 'cutoff_nm': 0.2},
+        'rmsd_nm': {'times_ns': [0.0, 1.0, 2.0], 'values': [0.11, 0.14, 0.16], 'mean': 0.30, 'max': 0.42},
+        'rmsf_nm': {'values': [0.10, 0.22, 0.18], 'mean': 0.15, 'max': 0.41},
+        'method': 'one MDAnalysis pass', 'caveats': ['scientifically_validated is false'],
+        'scientifically_validated': False,
+    }
+    if pca:
+        record['pca'] = {'components': 8, 'fraction': [0.38, 0.15], 'cumulative': [0.38, 0.53],
+                         'loadings': [[0.01, -0.02]], 'reference_nm': [[1.2, 0.3, -0.44]]}
+    return record
+
+
 def row(name='run-1', **kwargs):
     published = kwargs.pop('published', True)
     energy_record = kwargs.pop('energy', energy())
     energy_attempt = kwargs.pop('energy_attempt', '0003-20261029' if energy_record else None)
+    dynamics = kwargs.pop('dynamics', None)
+    dynamics_attempt = kwargs.pop('dynamics_attempt', '0002-20261210' if dynamics else None)
     return compare.row(name, f'{name} label', MANIFEST, None, record(**kwargs) if published else None,
-                       '0007-20261030' if published else None, energy_record, energy_attempt)
+                       '0007-20261030' if published else None, energy_record, energy_attempt,
+                       dynamics=dynamics, dynamics_attempt=dynamics_attempt)
+
+
+def keys(value):
+    """Every dictionary key in a nested answer, the shape `test_no_per_frame_series_reaches_the_row` reads."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield key
+            yield from keys(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from keys(item)
 
 
 # ---------------------------------------------------------------------------------------------------------- the row
@@ -72,9 +107,9 @@ def row(name='run-1', **kwargs):
 def test_a_row_keeps_the_contract_keys_and_drops_the_contact_series():
     entry = row()
 
-    assert set(entry) == {'run', 'label', 'seed_run_id', 'family_key', 'detergent', 'aggregation_number', 'protein',
-                          'leg', 'attempt', 'frames', 'thresholds', 'contacts', 'rdf', 'energy', 'sasa', 'shape',
-                          'aggregation'}
+    assert set(entry) == {'run', 'label', 'seed_run_id', 'family_key', 'replica_index', 'detergent',
+                          'aggregation_number', 'protein', 'leg', 'attempt', 'frames', 'thresholds', 'contacts',
+                          'rdf', 'energy', 'sasa', 'shape', 'aggregation', 'dynamics'}
     assert entry['run'] == 'run-1' and entry['label'] == 'run-1 label'
     assert entry['seed_run_id'] is None and entry['family_key'] == 'run:run-1', 'a run with no seed is an entry of one'
     assert entry['detergent'] == 'DDM' and entry['aggregation_number'] == 192
@@ -155,15 +190,6 @@ def test_a_run_with_no_structure_record_keeps_a_published_energy():
 
 def test_no_per_frame_series_reaches_the_row():
     """The series stays in the published record: the row is a summary contract, and a second copy would drift."""
-    def keys(value):
-        if isinstance(value, dict):
-            for key, item in value.items():
-                yield key
-                yield from keys(item)
-        elif isinstance(value, list):
-            for item in value:
-                yield from keys(item)
-
     assert 'series' not in set(keys(row()))
 
 
@@ -172,6 +198,81 @@ def test_a_run_without_an_energy_record_is_still_comparable():
 
     assert rows[1]['energy'] is None
     assert rows[1]['comparability'] == {'ok': True, 'reasons': []}
+
+
+# ------------------------------------------------------------------------------------------------------ dynamics
+
+
+def test_the_dynamics_block_is_trimmed_to_the_summaries_the_page_reads():
+    entry = row(dynamics=dynamics_record())
+
+    assert entry['dynamics'] == {
+        'attempt': '0002-20261210', 'published': True,
+        'leg': {'name': 'CG production MD', 'stage': '06_replica'},
+        'frames': 301, 'atoms': 180, 'residues': 180, 'protein_present': True,
+        'rmsd_nm': {'mean': 0.30, 'max': 0.42},
+        'rmsf_nm': {'mean': 0.15, 'max': 0.41},
+        'pca': {'components': 8, 'fraction': [0.38, 0.15], 'cumulative': [0.38, 0.53]},
+    }
+
+
+def test_no_dynamics_series_vectors_or_reference_reach_the_row():
+    """The GET answer carries summaries: the frame series and the PC vectors stay in the full published record."""
+    all_keys = set(keys(row(dynamics=dynamics_record())))
+
+    assert not all_keys & {'times_ns', 'values', 'loadings', 'reference_nm'}
+
+
+def test_a_record_without_pca_keeps_the_key_with_a_null():
+    """Fewer than three sampled frames: RMSD and RMSF are published where they can be and PCA is absent."""
+    entry = row(dynamics=dynamics_record(pca=False))
+
+    assert entry['dynamics']['pca'] is None
+    assert entry['dynamics']['rmsd_nm'] == {'mean': 0.30, 'max': 0.42}
+
+
+def test_a_micelle_only_record_has_no_series_and_says_no_protein():
+    micelle = {'schema_version': 1, 'kind': 'pdc-dynamics', 'leg': {},
+               'sampling': {'frames_sampled': 0},
+               'subject': {'selection': 'protein backbone beads', 'backbone': 'name BB', 'atoms': 0,
+                           'residues': 0, 'names_sha256': None},
+               'protein_present': False, 'reference': None, 'scientifically_validated': False}
+
+    block = compare.row('run-1', 'run-1', MANIFEST, None, record(), '0007-20261030',
+                        dynamics=micelle, dynamics_attempt='0002-20261210')['dynamics']
+
+    assert block['protein_present'] is False
+    assert block['rmsd_nm'] is None and block['rmsf_nm'] is None and block['pca'] is None
+    assert block['leg'] == {'name': None, 'stage': None}, 'an empty leg is stated as absent fields, not dropped'
+
+
+def test_a_non_object_or_absent_dynamics_record_is_absent():
+    assert row()['dynamics'] is None
+    assert row(dynamics='not a record')['dynamics'] is None
+
+
+def test_a_non_finite_number_is_not_a_measurement():
+    published = dynamics_record()
+    published['rmsd_nm'].update({'mean': float('inf'), 'max': float('nan')})
+    published['pca']['fraction'] = [float('nan'), 0.15]
+
+    block = compare.row('run-1', 'run-1', MANIFEST, None, record(), '0007-20261030',
+                        dynamics=published, dynamics_attempt='0002-20261210')['dynamics']
+
+    assert block['rmsd_nm'] == {'mean': None, 'max': None}
+    assert block['pca']['fraction'] == [None, 0.15]
+
+
+def test_replica_index_is_read_from_the_manifest_like_the_family_route_reads_it():
+    """The index orders a convergence matrix; `convergence._replica_row` reads it top level first, then settings."""
+    def index(manifest):
+        return compare.row('run-1', 'run-1', manifest, None, record(), '0007-20261030')['replica_index']
+
+    assert index({**MANIFEST, 'replica_index': 2}) == 2
+    assert index({**MANIFEST, 'settings': {**MANIFEST['settings'], 'replica_index': 3}}) == 3
+    assert index(MANIFEST) is None
+    assert index({**MANIFEST, 'replica_index': 2.5}) is None, 'a value that is not a whole number is not an index'
+    assert index({**MANIFEST, 'replica_index': 'r2'}) is None
 
 
 # ---------------------------------------------------------------------------------------------------- comparability

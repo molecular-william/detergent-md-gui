@@ -1,8 +1,9 @@
 """`pdc-comparison`: a pinned comparison of published analysis records.
 
 A comparison is a view over other runs' records; this producer makes it reproducible. It stages each pinned attempt's
-published `pdc-structure` (and the run's published `pdc-interaction-energy`, when one exists) plus the run's manifest
-and newest assessment, then writes one record with the inputs verbatim and the numbers a paper would quote: the four
+published `pdc-structure`, the `pdc-dynamics` record the pin names when it names one, and the run's published
+`pdc-interaction-energy` (when one exists) plus the run's manifest and newest assessment, then writes one record with the
+inputs verbatim and the numbers a paper would quote: the four
 contact rows, the protein–head and protein–tail radial-distribution peaks and the distance between them, the
 receptor–detergent energies, and the least-squares fit of those energies against the measured values the reader typed.
 No trajectory is read, no GROMACS runs and nothing is recomputed: every number comes from a record the run already
@@ -24,8 +25,8 @@ from detergent_pdc.web import compare
 
 RECORD = 'pdc-comparison.json'
 SCHEMA_VERSION = 1
-#: The five chart kinds the page draws; the pinned record states which one was on screen.
-CHART_KINDS = ('contacts', 'rdf', 'energy', 'shape', 'distributions')
+#: The chart kinds the page draws; the pinned record states which one was on screen.
+CHART_KINDS = ('contacts', 'rdf', 'energy', 'shape', 'distributions', 'motion', 'convergence')
 #: An attempt directory's name: `NNNN-YYYYMMDD`.
 ATTEMPT = re.compile(r'^\d{4}-\d{8}$')
 #: A per-run override colour: the form's own spelling.
@@ -62,8 +63,14 @@ def validate_payload(payload):
         energy_attempt = entry.get('energy_attempt')
         if energy_attempt is not None and (not isinstance(energy_attempt, str) or not ATTEMPT.match(energy_attempt)):
             raise ValueError(f'energy_attempt for {run!r} must look like 0001-20260101, not {energy_attempt!r}')
+        dynamics_attempt = entry.get('dynamics_attempt')
+        if dynamics_attempt is not None and (not isinstance(dynamics_attempt, str)
+                                             or not ATTEMPT.match(dynamics_attempt)):
+            raise ValueError(f'dynamics_attempt for {run!r} must look like 0001-20260101, '
+                             f'not {dynamics_attempt!r}')
         pinned.append({'run': run.strip(), 'attempt': attempt,
-                       **({'energy_attempt': energy_attempt} if energy_attempt else {})})
+                       **({'energy_attempt': energy_attempt} if energy_attempt else {}),
+                       **({'dynamics_attempt': dynamics_attempt} if dynamics_attempt else {})})
     ids = [entry['run'] for entry in pinned]
     if len(set(ids)) != len(ids):
         raise ValueError('a run is pinned twice')
@@ -172,6 +179,12 @@ def sources(run_dir, payload=None):
             newest = _newest_attempt(directory, run_id, 'pdc-interaction-energy')
             if newest is not None:
                 entries[f'compare/{run_id}/energy.json'] = newest[1]
+        # A pin that named a dynamics record stages that one; one that named none stages none, because "the newest
+        # record" changes and a pin states the attempt the page drew.
+        dynamics = entry.get('dynamics_attempt')
+        if dynamics:
+            entries[f'compare/{run_id}/dynamics.json'] = _published_attempt(
+                directory, run_id, 'pdc-dynamics', dynamics)
         manifest = directory / 'manifest.json'
         if manifest.is_file():
             entries[f'compare/{run_id}/manifest.json'] = manifest
@@ -257,10 +270,12 @@ def run(work, payload=None):
         manifest = files.read_json(base / 'manifest.json') or {}
         assessment = files.read_json(base / 'assessment.json')
         energy = files.read_json(base / 'energy.json')
+        dynamics = files.read_json(base / 'dynamics.json')
         # The page pins the energy attempt it drew. A payload that omits it pinned whatever was newest at staging, and
         # the record then states only the structure attempt it can know -- never a guess at the energy one.
         row = compare.row(run_id, manifest.get('label') or run_id, manifest, assessment, structure,
-                          entry['attempt'], energy, entry.get('energy_attempt'))
+                          entry['attempt'], energy, entry.get('energy_attempt'),
+                          dynamics=dynamics, dynamics_attempt=entry.get('dynamics_attempt'))
         row['measured'] = pinned['annotations'].get(run_id)
         row['contact_gap'] = {'protein': _gap(row, 'protein', 'molecules'),
                               'water': _gap(row, 'water', 'bead pairs')}

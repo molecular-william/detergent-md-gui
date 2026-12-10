@@ -7,6 +7,9 @@ GROMACS, no workspace.
 """
 from __future__ import annotations
 
+import math
+
+import numpy as np
 import pytest
 from detergent_pdc import palettes
 from detergent_pdc.web import compare, compare_figures
@@ -78,6 +81,111 @@ def selected_groups():
     return compare.groups(selected_runs(), SEED_LABELS)
 
 
+# -------------------------------------------------------------------------------------- protein motion and convergence
+#
+# The two new charts read the full records the route passes beside its rows. These fixtures build records, never
+# trajectories: every number is a published value the producer could have written.
+
+
+def pca_block(atoms=6, components=8, seed=0, rotate=None):
+    """One `pca` block as `dynamics.run` writes it, optionally rigidly rotated (row convention: `v @ rotate`)."""
+    rng = np.random.default_rng(seed)
+    fraction = np.asarray([0.4, 0.2, 0.12, 0.08, 0.06, 0.05, 0.04, 0.03])[:components]
+    fraction = fraction / fraction.sum()
+    reference = rng.normal(size=(atoms, 3))
+    loadings = rng.normal(size=(components, 3 * atoms))
+    if rotate is not None:
+        reference = reference @ rotate
+        loadings = (loadings.reshape(components, atoms, 3) @ rotate).reshape(components, 3 * atoms)
+    return {'components': components, 'fraction': fraction.tolist(),
+            'cumulative': np.cumsum(fraction).tolist(),
+            'loadings': loadings.tolist(), 'reference_nm': reference.tolist()}
+
+
+def dynamics_record(*, atoms=6, pca=None, times=None, values=None, rmsf=None, names_sha256=None,
+                    protein_present=True):
+    """One published `pdc-dynamics` record in the shape `dynamics.run` writes."""
+    times = [0.0, 50.0, 100.0, 150.0] if times is None else list(times)
+    values = [0.10, 0.20, 0.30, 0.40] if values is None else list(values)
+    record = {'schema_version': 1, 'kind': 'pdc-dynamics',
+              'leg': {'name': '06_replica', 'stage_directory': '06_replica'},
+              'sampling': {'frames_sampled': len(times)},
+              'subject': {'selection': 'protein backbone beads', 'backbone': 'name BB',
+                          'atoms': atoms, 'residues': atoms,
+                          'names_sha256': names_sha256 or f'digest-{atoms}'},
+              'protein_present': protein_present}
+    if protein_present:
+        profile = list(rmsf) if rmsf is not None else [0.15] * atoms
+        record['rmsd_nm'] = {'times_ns': list(times), 'values': list(values),
+                             'mean': float(np.mean(values)), 'max': float(np.max(values))}
+        record['rmsf_nm'] = {'values': profile, 'mean': float(np.mean(profile)),
+                             'max': float(np.max(profile))}
+        record['pca'] = pca_block(atoms) if pca is None else pca
+    return record
+
+
+def attached(rows, dynamics, replica_indices=None):
+    """Give the rows the trimmed `dynamics` block and `replica_index` the compare route's answer would carry.
+
+    The figures read the full `dynamics` mapping; the trim is attached so the fixture mirrors the row contract the
+    page receives, and a test that goes through `render` passes the same selection the route would.
+    """
+    for row in rows:
+        record = dynamics.get(row['run'])
+        row['replica_index'] = (replica_indices or {}).get(row['run'])
+        if record is None:
+            row['dynamics'] = None
+            continue
+        row['dynamics'] = {
+            'attempt': '0003-20261210', 'published': True,
+            'leg': {'name': '06_replica', 'stage': '06_replica'},
+            'frames': len(record['rmsd_nm']['times_ns']), 'atoms': record['subject']['atoms'],
+            'protein_present': record['protein_present'],
+            'rmsd_nm': {'mean': record['rmsd_nm']['mean'], 'max': record['rmsd_nm']['max']},
+            'rmsf_nm': {'mean': record['rmsf_nm']['mean'], 'max': record['rmsf_nm']['max']},
+            'pca': ({'components': record['pca']['components'], 'fraction': record['pca']['fraction'],
+                     'cumulative': record['pca']['cumulative']} if 'pca' in record else None)}
+    return dynamics
+
+
+def seeded(run_id, seed, *, label=None, replica_index=None, detergent='DDM'):
+    """One selected run row in a seed family (or an entry of one when `seed` is None)."""
+    row = compare.row(run_id, label or f'{run_id} label', manifest(detergent), None, structure(),
+                      '0001-20260101', seed_run_id=seed)
+    row['replica_index'] = replica_index
+    return row
+
+
+def motion_fixture():
+    """Two ensembles of three members: A's members rise by 0.1, B's are flat."""
+    rows = [seeded(f'a{index}', 'A') for index in range(1, 4)]
+    rows += [seeded(f'b{index}', 'B') for index in range(1, 4)]
+    dynamics = {
+        'a1': dynamics_record(times=[0, 100, 200, 300], values=[0.10, 0.20, 0.30, 0.40]),
+        'a2': dynamics_record(times=[0, 100, 200, 300], values=[0.20, 0.30, 0.40, 0.50]),
+        'a3': dynamics_record(times=[0, 100, 200, 300], values=[0.30, 0.40, 0.50, 0.60]),
+        'b1': dynamics_record(times=[0, 100, 200, 300], values=[0.10, 0.10, 0.10, 0.10]),
+        'b2': dynamics_record(times=[0, 100, 200, 300], values=[0.20, 0.20, 0.20, 0.20]),
+        'b3': dynamics_record(times=[0, 100, 200, 300], values=[0.30, 0.30, 0.30, 0.30]),
+    }
+    return rows, attached(rows, dynamics)
+
+
+def convergence_rows(members=('c1', 'c2'), *, seed='S', detergent='DDM'):
+    return [seeded(run_id, seed, label=f'{run_id} label', replica_index=index + 1, detergent=detergent)
+            for index, run_id in enumerate(members)]
+
+
+def figure_text(figure):
+    """Every text the figure itself states: its footnotes (`figure.text`) and any axis caption."""
+    return ' '.join(item.get_text() for item in figure.texts)
+
+
+def rotation_matrix(angle):
+    cosine, sine = math.cos(angle), math.sin(angle)
+    return np.asarray([[cosine, -sine, 0.0], [sine, cosine, 0.0], [0.0, 0.0, 1.0]])
+
+
 # ---------------------------------------------------------------------------------------------------- ensemble grouping
 
 
@@ -132,8 +240,11 @@ def test_one_value_has_no_sd_rather_than_a_fabricated_zero():
 
 @pytest.mark.parametrize('chart', compare_figures.CHART_KINDS)
 def test_each_chart_kind_returns_a_non_trivial_png(chart):
-    png = compare_figures.render(chart, selected_runs(), selected_groups(),
-                                 measured={'seed:seed-1': 40.0, 'run:og': 55.0})
+    rows = selected_runs()
+    dynamics = attached(rows, {row['run']: dynamics_record(pca=pca_block(seed=index))
+                               for index, row in enumerate(rows)})
+    png = compare_figures.render(chart, rows, compare.groups(rows, SEED_LABELS),
+                                 measured={'seed:seed-1': 40.0, 'run:og': 55.0}, dynamics=dynamics)
 
     assert isinstance(png, bytes)
     assert png.startswith(b'\x89PNG\r\n\x1a\n'), 'the route answers image/png, so the magic has to be PNG'
@@ -265,3 +376,250 @@ def test_a_selection_with_no_published_record_still_gets_a_figure():
     png = compare_figures.render('contacts', rows, groups)
 
     assert png.startswith(b'\x89PNG\r\n\x1a\n')
+
+
+# ----------------------------------------------------------------------------------------------------- protein motion
+
+
+def test_the_motion_ensemble_is_the_mean_and_sample_sd_across_its_members():
+    rows, dynamics = motion_fixture()
+
+    series = compare_figures.motion_series(rows, compare.groups(rows), dynamics)
+
+    assert series['grid'].size == compare_figures.MOTION_GRID_POINTS
+    first = series['ensembles'][0]['rmsd']
+    assert first['n'] == 3
+    assert first['mean'][0] == pytest.approx(0.2), 'the mean of 0.10, 0.20 and 0.30 at t=0'
+    assert first['sd'][0] == pytest.approx(0.1), 'the sample SD (ddof=1) across the three members'
+    assert first['mean'][-1] == pytest.approx(0.5)
+    assert first['sd'][-1] == pytest.approx(0.1)
+    assert series['mismatched'] == [] and series['missing'] == []
+
+
+def test_the_motion_lines_share_one_grid_over_the_window_every_series_covers():
+    rows = [seeded('a1', 'A'), seeded('a2', 'A')]
+    dynamics = {'a1': dynamics_record(times=[0, 50, 100], values=[0.1, 0.2, 0.3]),
+                'a2': dynamics_record(times=[20, 60, 80], values=[0.4, 0.4, 0.4])}
+
+    series = compare_figures.motion_series(rows, compare.groups(rows), dynamics)
+
+    assert series['grid'][0] == pytest.approx(20.0), 'the later first sample of the two'
+    assert series['grid'][-1] == pytest.approx(80.0), 'the earlier last sample of the two'
+    expected = (float(np.interp(20.0, [0, 50, 100], [0.1, 0.2, 0.3])) + 0.4) / 2
+    assert series['ensembles'][0]['rmsd']['mean'][0] == pytest.approx(expected)
+
+
+def test_disjoint_windows_fall_back_to_the_first_series_own_times():
+    rows = [seeded('a1', 'A'), seeded('a2', 'A')]
+    dynamics = {'a1': dynamics_record(times=[0, 100], values=[0.1, 0.2]),
+                'a2': dynamics_record(times=[200, 300], values=[0.3, 0.4])}
+
+    series = compare_figures.motion_series(rows, compare.groups(rows), dynamics)
+
+    assert series['grid'].tolist() == [0.0, 100.0]
+
+
+def test_a_single_run_ensemble_is_one_line_without_a_band():
+    rows = [seeded('solo', None, label='solo run')]
+    dynamics = {'solo': dynamics_record()}
+
+    series = compare_figures.motion_series(rows, compare.groups(rows), dynamics)
+
+    assert len(series['ensembles']) == 1
+    assert series['ensembles'][0]['rmsd']['n'] == 1
+    assert series['ensembles'][0]['rmsd']['sd'] is None, 'one member has no SD, not a fabricated zero'
+    assert compare_figures.render('motion', rows, compare.groups(rows),
+                                  dynamics=dynamics).startswith(b'\x89PNG\r\n\x1a\n')
+
+
+def test_the_motion_figure_is_one_png_of_two_ensembles():
+    rows, dynamics = motion_fixture()
+
+    png = compare_figures.render('motion', rows, compare.groups(rows), dynamics=dynamics)
+
+    assert png.startswith(b'\x89PNG\r\n\x1a\n')
+    assert len(png) > 4000
+    figure = compare_figures._motion(rows, compare.groups(rows), dynamics)
+    assert len(figure.axes) == 2, 'the RMSD panel and the RMSF panel'
+    assert [len(axis.lines) for axis in figure.axes] == [2, 2], 'one line per ensemble in each panel'
+    assert [len(axis.collections) for axis in figure.axes] == [2, 2], 'one SD band per ensemble with two members'
+
+
+def test_an_ensemble_with_another_backbone_count_is_named_and_left_off_the_rmsf_panel():
+    rows, dynamics = motion_fixture()
+    for run_id in ('b1', 'b2', 'b3'):
+        dynamics[run_id] = dynamics_record(atoms=7, times=[0, 100, 200, 300], values=[0.1, 0.1, 0.1, 0.1])
+
+    series = compare_figures.motion_series(rows, compare.groups(rows), dynamics)
+
+    assert series['mismatched'] == ['DDM · seed B']
+    assert series['ensembles'][1]['rmsf'] is None, 'no mixed residue axis'
+    assert series['ensembles'][1]['rmsd'] is not None, 'the RMSD series does not share a residue axis'
+    figure = compare_figures._motion(rows, compare.groups(rows), dynamics)
+    assert 'DDM · seed B' in figure_text(figure) and 'atom count' in figure_text(figure)
+
+
+def test_a_run_without_a_record_is_named_not_drawn_as_zero():
+    rows, dynamics = motion_fixture()
+    rows.append(seeded('c1', None, label='C run without dynamics'))
+
+    series = compare_figures.motion_series(rows, compare.groups(rows), dynamics)
+
+    assert series['missing'] == ['C run without dynamics']
+    figure = compare_figures._motion(rows, compare.groups(rows), dynamics)
+    assert 'C run without dynamics' in figure_text(figure)
+
+
+def test_a_micelle_only_record_is_named_rather_than_drawn_as_zero():
+    rows = [seeded('og', None, label='micelle only', detergent='OG')]
+    dynamics = {'og': dynamics_record(protein_present=False)}
+
+    series = compare_figures.motion_series(rows, compare.groups(rows), dynamics)
+
+    assert series['ensembles'] == [] and series['missing'] == ['micelle only']
+    assert compare_figures.render('motion', rows, compare.groups(rows),
+                                  dynamics=dynamics).startswith(b'\x89PNG\r\n\x1a\n')
+
+
+def test_a_selection_with_no_motion_record_gets_the_standard_empty_figure():
+    rows, _dynamics = motion_fixture()
+
+    series = compare_figures.motion_series(rows, compare.groups(rows), None)
+    png = compare_figures.render('motion', rows, compare.groups(rows))
+
+    assert series['ensembles'] == [] and len(series['missing']) == 6
+    assert png.startswith(b'\x89PNG\r\n\x1a\n')
+    assert len(png) > 4000, 'the empty state is a drawn figure with its sentence, not a blank canvas'
+
+
+# ---------------------------------------------------------------------------------------------------- convergence
+
+
+def test_identical_pc_vectors_give_one_everywhere():
+    rows = convergence_rows()
+    pca = pca_block(atoms=6, seed=1)
+    dynamics = {row['run']: dynamics_record(atoms=6, pca=pca) for row in rows}
+
+    families = compare_figures.convergence_families(rows, compare.groups(rows), dynamics)['families']
+
+    assert len(families) == 1
+    for matrix in families[0]['matrices']:
+        assert matrix == pytest.approx(np.ones((2, 2)))
+
+
+def test_a_rigidly_rotated_reference_is_rotated_into_the_common_frame_before_the_coefficient():
+    rows = convergence_rows()
+    turn = rotation_matrix(0.7)
+    dynamics = {'c1': dynamics_record(atoms=6, pca=pca_block(atoms=6, seed=2)),
+                'c2': dynamics_record(atoms=6, pca=pca_block(atoms=6, seed=2, rotate=turn))}
+
+    matrix = compare_figures.convergence_families(rows, compare.groups(rows),
+                                                  dynamics)['families'][0]['matrices'][0]
+
+    assert matrix[0, 1] == pytest.approx(1.0, abs=1e-9), (
+        'the same PC vector expressed in a rotated frame is one after the superposition')
+    assert matrix[1, 0] == pytest.approx(1.0, abs=1e-9)
+
+
+def test_a_different_pc_vector_lowers_the_coefficient():
+    base = pca_block(atoms=6, seed=3)
+    altered = {**base, 'loadings': [list(row) for row in base['loadings']]}
+    altered['loadings'][0] = (np.asarray(base['loadings'][0]) + 1.5 * np.asarray(base['loadings'][1])).tolist()
+    rows = convergence_rows()
+    dynamics = {'c1': dynamics_record(atoms=6, pca=base), 'c2': dynamics_record(atoms=6, pca=altered)}
+
+    matrix = compare_figures.convergence_families(rows, compare.groups(rows),
+                                                  dynamics)['families'][0]['matrices'][0]
+
+    assert 0.0 < matrix[0, 1] < 0.99
+
+
+def test_a_member_with_another_backbone_or_digest_is_skipped_and_named():
+    rows = convergence_rows(members=('c1', 'c2', 'c3', 'c4'))
+    pca = pca_block(atoms=6, seed=4)
+    dynamics = {
+        'c1': dynamics_record(atoms=6, pca=pca, names_sha256='same'),
+        'c2': dynamics_record(atoms=6, pca=pca, names_sha256='same'),
+        'c3': dynamics_record(atoms=7, pca=pca_block(atoms=7, seed=5), names_sha256='same'),
+        'c4': dynamics_record(atoms=6, pca=pca, names_sha256='other'),
+    }
+
+    result = compare_figures.convergence_families(rows, compare.groups(rows), dynamics)
+
+    family = result['families'][0]
+    assert [replica['run'] for replica in family['replicas']] == ['c1', 'c2'], 'no mixed matrix'
+    assert family['matrices'][0].shape == (2, 2)
+    assert sorted(result['mismatched']) == ['c3 label', 'c4 label']
+    figure = compare_figures._convergence(rows, compare.groups(rows), dynamics)
+    assert 'c3 label' in figure_text(figure) and 'c4 label' in figure_text(figure)
+
+
+def test_convergence_refuses_in_words_when_no_seeded_family_has_two_records():
+    with pytest.raises(ValueError) as raised:
+        compare_figures.render('convergence', selected_runs(), selected_groups())
+    assert str(raised.value) == 'no selected seed family has two or more published protein-dynamics records'
+
+    rows = convergence_rows()
+    short = dynamics_record()
+    del short['pca']
+    dynamics = {'c1': dynamics_record(), 'c2': short}
+    with pytest.raises(ValueError) as raised:
+        compare_figures.render('convergence', rows, compare.groups(rows), dynamics=dynamics)
+    assert str(raised.value) == 'no selected seed family has two or more published protein-dynamics records'
+
+
+def test_the_family_cap_draws_three_panels_and_names_the_fourth():
+    rows, dynamics = [], {}
+    for family in range(4):
+        family_rows = convergence_rows(members=(f'f{family}a', f'f{family}b'), seed=f'S{family}')
+        rows.extend(family_rows)
+        for row in family_rows:
+            dynamics[row['run']] = dynamics_record(atoms=6, pca=pca_block(atoms=6, seed=family))
+
+    result = compare_figures.convergence_families(rows, compare.groups(rows), dynamics)
+
+    assert len(result['families']) == 3
+    assert result['skipped_families'] == ['DDM · seed S3']
+    figure = compare_figures._convergence(rows, compare.groups(rows), dynamics)
+    assert 'DDM · seed S3' in figure_text(figure) and '3-family cap' in figure_text(figure)
+    assert len(figure.axes) == 3 + 3 * 2 + 1, 'three variance panels, three rows of two matrices, one footer'
+
+
+def test_the_replica_cap_keeps_eight_labels_and_names_the_rest():
+    rows = convergence_rows(members=tuple(f'r{index}' for index in range(9)))
+    dynamics = {row['run']: dynamics_record(atoms=6, pca=pca_block(atoms=6, seed=index))
+                for index, row in enumerate(rows)}
+
+    result = compare_figures.convergence_families(rows, compare.groups(rows), dynamics)
+
+    family = result['families'][0]
+    assert family['labels'] == [f'Run {index}' for index in range(1, 9)]
+    assert len(family['replicas']) == 8
+    assert result['skipped_replicas'] == ['r8 label']
+    figure = compare_figures._convergence(rows, compare.groups(rows), dynamics)
+    assert '8-replica cap' in figure_text(figure)
+
+
+def test_the_matrix_labels_follow_the_replica_index_not_the_selection_order():
+    rows = [seeded('first', 'S', label='first label', replica_index=3),
+            seeded('second', 'S', label='second label', replica_index=1),
+            seeded('third', 'S', label='third label', replica_index=2)]
+    dynamics = {row['run']: dynamics_record(atoms=6, pca=pca_block(atoms=6, seed=index))
+                for index, row in enumerate(rows)}
+
+    family = compare_figures.convergence_families(rows, compare.groups(rows), dynamics)['families'][0]
+
+    assert [replica['run'] for replica in family['replicas']] == ['second', 'third', 'first']
+    assert family['labels'] == ['Run 1', 'Run 2', 'Run 3']
+
+
+def test_convergence_renders_a_png_for_two_families():
+    rows = convergence_rows(members=('d1', 'd2'), seed='D')
+    rows += convergence_rows(members=('o1', 'o2'), seed='O', detergent='OG')
+    dynamics = {row['run']: dynamics_record(atoms=6, pca=pca_block(atoms=6, seed=index))
+                for index, row in enumerate(rows)}
+
+    png = compare_figures.render('convergence', rows, compare.groups(rows), dynamics=dynamics)
+
+    assert png.startswith(b'\x89PNG\r\n\x1a\n')
+    assert len(png) > 4000

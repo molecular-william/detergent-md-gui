@@ -9,9 +9,10 @@ from __future__ import annotations
 import json
 
 import pytest
-from detergent_pdc.web import compare
+from detergent_pdc.web import compare, compare_figures
 
 PNG_MAGIC = b'\x89PNG\r\n\x1a\n'
+CONVERGENCE_REFUSAL = 'no selected seed family has two or more published protein-dynamics records'
 
 
 def structure(offset=0.0):
@@ -82,6 +83,52 @@ def seed(dashboard):
     for job_id, offset in (('r1', 0.0), ('r2', 2.0), ('og', 1.0)):
         publish(dashboard, job_id, 'pdc-structure', 'pdc-structure.json', structure(offset))
     publish(dashboard, 'r1', 'pdc-interaction-energy', 'pdc-interaction-energy.json', energy(-300.0))
+
+
+def dynamics(pca=True):
+    """One published `pdc-dynamics` record, full: the series and the PC vectors the GET answer must trim."""
+    record = {
+        'schema_version': 1, 'kind': 'pdc-dynamics', 'created_at': '2026-12-10T00:00:00+00:00',
+        'structure_attempt': '0001-20261201',
+        'leg': {'name': 'CG production MD', 'stage_directory': '06_replica'},
+        'sampling': {'frames_sampled': 301, 'stride': 20},
+        'subject': {'selection': 'protein backbone beads', 'backbone': 'name BB', 'atoms': 180,
+                    'residues': 180, 'names_sha256': 'abc', 'chains': 1},
+        'protein_present': True,
+        'reference': {'method': 'gromos', 'cutoff_nm': 0.2, 'clusters': 12},
+        'rmsd_nm': {'times_ns': [0.0, 1.0, 2.0], 'values': [0.11, 0.14, 0.16], 'mean': 0.30, 'max': 0.42},
+        'rmsf_nm': {'values': [0.10, 0.22, 0.18], 'mean': 0.15, 'max': 0.41},
+        'method': 'one MDAnalysis pass', 'caveats': ['scientifically_validated is false'],
+        'scientifically_validated': False,
+    }
+    if pca:
+        record['pca'] = {'components': 8, 'fraction': [0.38, 0.15], 'cumulative': [0.38, 0.53],
+                         'loadings': [[0.01, -0.02]], 'reference_nm': [[1.2, 0.3, -0.44]]}
+    return record
+
+
+def capture_render(monkeypatch):
+    """Answer a tiny PNG and record the exact arguments the route passes the producer."""
+    calls = {}
+
+    def fake_render(chart, rows, groups, measured=None, dynamics=None):
+        calls.update({'chart': chart, 'rows': rows, 'groups': groups, 'measured': measured,
+                      'dynamics': dynamics})
+        return PNG_MAGIC
+
+    monkeypatch.setattr(compare_figures, 'render', fake_render)
+    return calls
+
+
+def keys(value):
+    """Every dictionary key in a nested answer."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield key
+            yield from keys(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from keys(item)
 
 
 # -------------------------------------------------------------------------------------------------- the compare route
@@ -195,6 +242,85 @@ def test_a_selected_run_with_no_published_record_still_renders_the_empty_state(d
 
     assert response.status_code == 200
     assert response.data.startswith(PNG_MAGIC)
+
+
+def test_the_compare_route_carries_the_trimmed_dynamics_block(dashboard):
+    """The GET answer states the summaries and never the series or the PC vectors: those stay in the record."""
+    seed(dashboard)
+    publish(dashboard, 'r1', 'pdc-dynamics', 'pdc-dynamics.json', dynamics())
+
+    body = dashboard.client.get('/api/pdc/compare?runs=r1,r2,og').get_json()
+    rows = {entry['run']: entry for entry in body['runs']}
+
+    assert rows['r1']['dynamics'] == {
+        'attempt': '0001-20261201', 'published': True,
+        'leg': {'name': 'CG production MD', 'stage': '06_replica'},
+        'frames': 301, 'atoms': 180, 'residues': 180, 'protein_present': True,
+        'rmsd_nm': {'mean': 0.30, 'max': 0.42},
+        'rmsf_nm': {'mean': 0.15, 'max': 0.41},
+        'pca': {'components': 8, 'fraction': [0.38, 0.15], 'cumulative': [0.38, 0.53]},
+    }
+    assert rows['r2']['dynamics'] is None, 'a run without the analysis is named by the page, not drawn as zero'
+    assert not set(keys(body['runs'])) & {'times_ns', 'values', 'loadings', 'reference_nm', 'schema_version'}
+
+
+def test_the_motion_figure_gets_each_selected_runs_full_dynamics_record(dashboard, monkeypatch):
+    seed(dashboard)
+    full = dynamics()
+    publish(dashboard, 'r1', 'pdc-dynamics', 'pdc-dynamics.json', full)
+    calls = capture_render(monkeypatch)
+
+    response = dashboard.client.post('/api/pdc/compare/figure.png',
+                                     json={'runs': ['r1', 'r2'], 'chart': 'motion'})
+
+    assert response.status_code == 200
+    assert response.data.startswith(PNG_MAGIC)
+    assert calls['chart'] == 'motion'
+    assert calls['dynamics']['r1'] == full, 'the producer gets the record, not the row trim'
+    assert calls['dynamics']['r1']['pca']['loadings'], 'the vectors travel to the producer'
+    assert 'r2' not in calls['dynamics'], 'a member without a record is absent, and the figure names it'
+    assert [group['key'] for group in calls['groups']] == ['seed:seed-1']
+    assert calls['measured'] is None
+
+
+def test_the_convergence_figure_gets_the_seeded_members_full_records(dashboard, monkeypatch):
+    seed(dashboard)
+    first, second = dynamics(), dynamics()
+    publish(dashboard, 'r1', 'pdc-dynamics', 'pdc-dynamics.json', first)
+    publish(dashboard, 'r2', 'pdc-dynamics', 'pdc-dynamics.json', second)
+    calls = capture_render(monkeypatch)
+
+    response = dashboard.client.post('/api/pdc/compare/figure.png',
+                                     json={'runs': ['r1', 'r2'], 'chart': 'convergence'})
+
+    assert response.status_code == 200
+    assert response.data.startswith(PNG_MAGIC)
+    assert calls['chart'] == 'convergence'
+    assert set(calls['dynamics']) == {'r1', 'r2'}
+    assert calls['dynamics']['r1']['pca']['reference_nm'] == [[1.2, 0.3, -0.44]]
+    assert calls['groups'][0]['seed_run_id'] == 'seed-1' and calls['groups'][0]['member_ids'] == ['r1', 'r2']
+
+
+def test_convergence_on_a_single_run_is_refused_with_its_sentence(dashboard):
+    seed(dashboard)
+    publish(dashboard, 'og', 'pdc-dynamics', 'pdc-dynamics.json', dynamics())
+
+    response = dashboard.client.post('/api/pdc/compare/figure.png',
+                                     json={'runs': ['og'], 'chart': 'convergence'})
+
+    assert response.status_code == 400
+    assert response.get_json()['error'] == CONVERGENCE_REFUSAL
+
+
+def test_a_family_with_only_one_dynamics_record_still_refuses_convergence(dashboard):
+    seed(dashboard)
+    publish(dashboard, 'r1', 'pdc-dynamics', 'pdc-dynamics.json', dynamics())
+
+    response = dashboard.client.post('/api/pdc/compare/figure.png',
+                                     json={'runs': ['r1', 'r2'], 'chart': 'convergence'})
+
+    assert response.status_code == 400
+    assert response.get_json()['error'] == CONVERGENCE_REFUSAL
 
 
 @pytest.mark.parametrize('body, sentence', [

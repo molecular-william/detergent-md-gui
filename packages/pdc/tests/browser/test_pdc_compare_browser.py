@@ -8,6 +8,7 @@ the figure route answers a real one-pixel PNG so the page's `<img>` path is exer
 from __future__ import annotations
 
 import base64
+import json
 import re
 from urllib.parse import parse_qs, urlsplit
 
@@ -80,6 +81,19 @@ PALETTES = {
              '#64b5cd'],
 }
 
+#: The two replicas of `seed-a` publish a protein-motion record, so their family opens the Convergence tab. Nothing else
+#: does: a micelle-only or too-short record never opens it, and a single run never does.
+DYNAMICS = {
+    'rep-a1': {'attempt': '0002-20261201', 'published': True, 'protein_present': True,
+               'rmsd_nm': {'mean': 0.30, 'max': 0.42}, 'rmsf_nm': {'mean': 0.15, 'max': 0.31},
+               'pca': {'components': 8, 'fraction': [0.38] + [0.10] * 7,
+                       'cumulative': [0.38, 0.48, 0.58, 0.68, 0.78, 0.88, 0.94, 0.98]}},
+    'rep-a2': {'attempt': '0003-20261202', 'published': True, 'protein_present': True,
+               'rmsd_nm': {'mean': 0.40, 'max': 0.52}, 'rmsf_nm': {'mean': 0.25, 'max': 0.44},
+               'pca': {'components': 8, 'fraction': [0.42] + [0.08] * 7,
+                       'cumulative': [0.42, 0.52, 0.62, 0.72, 0.80, 0.86, 0.90, 0.94]}},
+}
+
 
 def row(run_id, *, jobs=None, contact=0.6, reasons=None, attempt='0007-20261130', energy=True, micelle=False,
         rmax=6.3927, energy_total=-1930.0, seed=None):
@@ -93,6 +107,7 @@ def row(run_id, *, jobs=None, contact=0.6, reasons=None, attempt='0007-20261130'
         'leg': {'name': 'CG extension MD', 'stage': '08_extension'},
         'attempt': attempt,
         'frames': 395,
+        'dynamics': DYNAMICS.get(run_id),
         'thresholds': {'contact_nm': contact, 'water_cutoff_nm': contact, 'rdf_bin_nm': 0.05, 'rdf_rmax_nm': rmax},
         'contacts': {'groups': [
             {'first': 'protein', 'second': 'head', 'unit': 'molecules', 'mean': 27.6, 'sem': 2.2},
@@ -170,14 +185,18 @@ def rail_count(jobs):
                if not (job.get('seed_run_id') or (job.get('settings') or {}).get('seed_run_id'))) + len(seeds)
 
 
-def open_compare(live_page, *, jobs=None, pinned=None, record=None, figure_error=None, select=4):
+def open_compare(live_page, *, jobs=None, pinned=None, record=None, figure_error=None, select=4, storage=None):
     """Open the tab, then tick `select` rail rows: the first paint selects nothing, so each test picks its runs.
 
-    `select=0` leaves the page as it opens, which is the state the default-empty test reads.
+    `select=0` leaves the page as it opens, which is the state the default-empty test reads. `storage` seeds
+    `localStorage` before the panel mounts, which is how a persisted chart kind is restored.
     """
     page, errors = live_page
     state = {'requested': [], 'figures': [], 'pinned': list(pinned or []), 'pinned_body': None,
              'pinned_record': record}
+    if storage:
+        page.add_init_script(';'.join(
+            f'localStorage.setItem({json.dumps(key)}, {json.dumps(value)});' for key, value in storage.items()))
 
     def compare_route(route):
         query = parse_qs(urlsplit(route.request.url).query)
@@ -380,6 +399,90 @@ def test_the_shape_tab_requests_the_shape_figure(dashboard, live_page):
     wait_for_figure(page)
     note = page.locator('#pdc-compare-note').inner_text()
     assert 'never zero' in note, note
+    assert errors == [], errors
+
+
+def test_the_compare_strip_offers_protein_motion_and_convergence(dashboard, live_page):
+    page, errors, state = open_compare(live_page, jobs=SEEDED_JOBS, select=0)
+
+    expect(page.locator('.pdc-compare-kind[data-chart="motion"]')).to_have_text('Protein motion')
+    expect(page.locator('.pdc-compare-kind[data-chart="convergence"]')).to_have_text('Convergence')
+    assert errors == [], errors
+
+
+def test_the_motion_tab_requests_its_figure_and_states_the_ensemble_mean_and_sd(dashboard, live_page):
+    """The two replicas of seed-a carry a motion record: the family's means and sample SDs are what the table states."""
+    page, errors, state = open_compare(live_page, jobs=SEEDED_JOBS)
+    wait_for_figure(page)
+
+    with page.expect_response(figure_response) as info:
+        page.click('.pdc-compare-kind[data-chart="motion"]')
+    body = info.value.request.post_data_json
+    assert body['chart'] == 'motion' and 'rdf_pair' not in body, body
+    wait_for_figure(page)
+    assert state['figures'][-1]['chart'] == 'motion', state['figures']
+    expect(page.locator('.pdc-compare-kind[data-chart="motion"]')).to_have_attribute('aria-selected', 'true')
+
+    expect(page.locator('table[data-readout="motion"] tbody tr')).to_have_count(3)
+    readout = page.locator('table[data-readout="motion"]').inner_text()
+    # 0.30 and 0.40 -> 0.35 ± 0.07; 0.15 and 0.25 -> 0.20 ± 0.07.
+    assert '0.35 ± 0.07' in readout, readout
+    assert '0.20 ± 0.07' in readout, readout
+    note = page.locator('#pdc-compare-note').inner_text()
+    assert 'most-populated conformation' in note and 'never drawn as zero' in note, note
+    assert errors == [], errors
+
+
+def test_convergence_is_disabled_for_a_single_run_and_says_why(dashboard, live_page):
+    page, errors, state = open_compare(live_page, jobs=SEEDED_JOBS, select=0)
+    page.locator('#pdc-compare-runs input[type=checkbox]').nth(2).check()
+    expect(page.locator('#pdc-compare-conditions tr')).to_have_count(1)
+    wait_for_figure(page)
+
+    convergence = page.locator('.pdc-compare-kind[data-chart="convergence"]')
+    expect(convergence).to_be_disabled()
+    expect(convergence).to_have_attribute(
+        'title', 'Convergence needs a seeded family with two or more published protein-motion records')
+    assert all(body.get('chart') != 'convergence' for body in state['figures']), state['figures']
+    assert errors == [], errors
+
+
+def test_a_seeded_family_opens_the_convergence_tab_and_its_readout(dashboard, live_page):
+    page, errors, state = open_compare(live_page, jobs=SEEDED_JOBS, select=0)
+    page.locator('#pdc-compare-runs input[type=checkbox]').nth(1).check()
+    expect(page.locator('#pdc-compare-conditions tr')).to_have_count(2)
+
+    convergence = page.locator('.pdc-compare-kind[data-chart="convergence"]')
+    expect(convergence).to_be_enabled()
+    assert convergence.get_attribute('title') is None, 'an open tab states no reason'
+    with page.expect_response(figure_response) as info:
+        convergence.click()
+    assert info.value.request.post_data_json['chart'] == 'convergence'
+    expect(page.locator('table[data-readout="convergence"] tbody tr')).to_have_count(1)
+    readout = page.locator('table[data-readout="convergence"]').inner_text()
+    # PC1 0.38 and 0.42 -> 0.40 ± 0.03; cumulative at 8 0.98 and 0.94 -> 0.96 ± 0.03.
+    assert '0.40 ± 0.03' in readout, readout
+    assert '0.96 ± 0.03' in readout, readout
+    note = page.locator('#pdc-compare-note').inner_text()
+    assert 'Pearson' in note and 'absolute value' in note, note
+    assert errors == [], errors
+
+
+def test_a_stored_convergence_view_falls_back_to_motion_over_a_single_run(dashboard, live_page):
+    """A saved chart the selection cannot draw is not left selected, and the note says what happened."""
+    page, errors, state = open_compare(
+        live_page, jobs=SEEDED_JOBS, select=0,
+        storage={'pdc-compare': json.dumps({'chart': 'convergence', 'measured': {}})})
+    page.locator('#pdc-compare-runs input[type=checkbox]').nth(2).check()
+    expect(page.locator('#pdc-compare-conditions tr')).to_have_count(1)
+
+    expect(page.locator('.pdc-compare-kind[data-chart="motion"]')).to_have_attribute('aria-selected', 'true')
+    expect(page.locator('.pdc-compare-kind[data-chart="convergence"]')).to_be_disabled()
+    expect(page.locator('#pdc-compare-note')).to_contain_text(
+        'The Convergence chart needs a seeded family with two or more published protein-motion records; showing '
+        'Protein motion instead.')
+    assert page.evaluate("() => JSON.parse(localStorage.getItem('pdc-compare')).chart") == 'motion'
+    assert all(body.get('chart') != 'convergence' for body in state['figures']), state['figures']
     assert errors == [], errors
 
 

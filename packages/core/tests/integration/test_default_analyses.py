@@ -65,9 +65,10 @@ def test_a_runs_own_kinds_are_its_types_defaults(dashboard):
     coordinator.database().update(JID, run_type='aa_only')
     assert coordinator.automatic_analyses(JID) == []
 
-    # A protein-detergent run owes the three records its Complexes tab reads, in the table's order.
+    # A protein-detergent run owes the four records its panels read -- the overview, the structure, the protein
+    # dynamics and the interaction energy -- in the table's order.
     coordinator.database().update(JID, run_type='pdc')
-    assert coordinator.automatic_analyses(JID) == ['trajectory-overview', 'pdc-structure',
+    assert coordinator.automatic_analyses(JID) == ['trajectory-overview', 'pdc-structure', 'pdc-dynamics',
                                                    'pdc-interaction-energy']
 
 
