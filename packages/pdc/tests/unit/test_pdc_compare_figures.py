@@ -148,7 +148,7 @@ def test_the_same_selection_renders_the_same_bytes():
     assert first == second
 
 
-def test_the_colour_book_is_keyed_by_detergent_and_the_legend_names_the_ensemble():
+def test_the_colour_book_is_keyed_by_detergent_and_the_labels_name_the_detergent_only():
     assert compare_figures.colour_for('DDM') == palettes.DETERGENT_COLOURS['DDM']
     assert compare_figures.colour_for('OG') == palettes.DETERGENT_COLOURS['OG']
     assert compare_figures.colour_for('unlisted') == palettes.OTHER
@@ -156,9 +156,25 @@ def test_the_colour_book_is_keyed_by_detergent_and_the_legend_names_the_ensemble
     groups = selected_groups()
     assert [compare_figures.colour_for(group['detergent']) for group in groups] == [
         palettes.DETERGENT_COLOURS['DDM'], palettes.DETERGENT_COLOURS['DDM'], palettes.DETERGENT_COLOURS['OG']]
-    labels = [compare_figures.legend_label(group) for group in groups]
-    assert labels[0] == 'DDM · seed 20261201 (n=2)'
-    assert 'OG' in labels[2] and '(n=1)' in labels[2]
+    # The run's and the seed's own names are long enough to overlap a neighbour: a legend entry and a tick name the
+    # detergent, which is the quantity these figures compare.
+    assert [compare_figures.legend_label(group) for group in groups] == ['DDM', 'DDM', 'OG']
+    assert [compare_figures._tick(group) for group in groups] == ['DDM', 'DDM', 'OG']
+
+
+def test_the_axis_text_is_black():
+    """The PI asked for black axis text: grey sat a shade too light against the white canvas."""
+    from matplotlib.colors import to_rgba
+
+    figure = compare_figures._figure()
+    axis = figure.subplots()
+    compare_figures._axis(axis, title='Contacts', ylabel='kJ/mol', xlabel='r (nm)')
+
+    ticks = axis.get_xticklabels() + axis.get_yticklabels()
+    assert ticks, 'a frame with no tick label would pass every colour assertion below'
+    assert {to_rgba(label.get_color()) for label in ticks} == {(0.0, 0.0, 0.0, 1.0)}
+    assert to_rgba(axis.yaxis.label.get_color()) == (0.0, 0.0, 0.0, 1.0)
+    assert to_rgba(axis.xaxis.label.get_color()) == (0.0, 0.0, 0.0, 1.0)
 
 
 def test_the_energy_scatter_places_only_ensembles_with_a_typed_measured_value():
@@ -177,10 +193,33 @@ def test_the_radial_figure_is_one_panel_per_ensemble_with_both_the_head_and_tail
     figure = compare_figures._rdf(compare_figures._prepared(selected_runs(), selected_groups()))
 
     assert len(figure.axes) == 3, [group['key'] for group in selected_groups()]
+    # `_axis` sets the left title, so the assertion reads the title it set.
+    assert [axis.get_title(loc='left') for axis in figure.axes] == ['DDM', 'DDM', 'OG'], (
+        'a panel names its detergent, not its run')
     for axis in figure.axes:
         labels = [line.get_label() for line in axis.lines]
         assert any(label.startswith('head') for label in labels), labels
         assert any(label.startswith('tail') for label in labels), labels
+
+
+def test_the_shared_frame_reaches_the_tallest_curve_of_any_panel():
+    """The panels share one frame, and the frame is the maximum over them, not one panel's extent.
+
+    Live, OG's tail peaked at ~78 while the shared y stopped at the DDM panel's ~48, cutting every taller panel's
+    curve off at the top.
+    """
+    tall = structure()
+    tall['rdf'] = [{**curve, 'g': [value * 4 for value in curve['g']]} for curve in tall['rdf']]
+    rows = [compare.row('ddm', 'DDM run', manifest('DDM'), None, structure(), '0001-20260101'),
+            compare.row('og', 'OG run', manifest('OG'), None, tall, '0001-20260101')]
+
+    figure = compare_figures._rdf(compare_figures._prepared(rows, compare.groups(rows)))
+
+    limits = {axis.get_ylim() for axis in figure.axes}
+    assert len(limits) == 1, f'one shared frame: {limits}'
+    top = limits.pop()[1]
+    assert top >= 4 * 2.2, f'the tallest curve (8.8) does not fit under {top}'
+    assert top <= 4 * 2.2 * 1.10, f'the frame leaves more room than the 5% headroom: {top}'
 
 
 def test_two_head_definitions_in_one_ensemble_are_separate_lines():

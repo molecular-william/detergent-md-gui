@@ -8,7 +8,9 @@ request and forgotten.
 Every figure is one value per **ensemble**: the mean of the selected seed family's runs, with the sample standard
 deviation (`ddof=1`) across them; a run without a seed is an entry of one, and its band is absent rather than zero. The
 colour is the detergent's (`palettes.DETERGENT_COLOURS`, unknown -> `OTHER`, the PI's one-colour rule); two families of
-one detergent share the colour and differ by line style, marker or hatch, and the legend names detergent, seed and n.
+one detergent share the colour and differ by line style, marker or hatch. A legend entry, an x tick and a radial
+panel's title name the detergent only: the run's own name is long enough to overlap the neighbour and is not what
+these figures compare.
 
 The energy record's caveat travels with the energy figure: the pair terms are a view of the force field's short-range
 terms, not a decomposition of the total potential.
@@ -40,6 +42,9 @@ PAIR_ORDER = (('protein', 'water', 'protein–water'),
 SPLIT_TERMS = (('lj_sr_mean_kj_mol', 'LJ-SR'), ('coul_sr_mean_kj_mol', 'Coulomb (reaction field)'))
 ENERGY_CAVEAT = ('Pair terms are the force field\'s short-range view, not a decomposition of the total potential.')
 
+#: The PNG is drawn above screen density so the labels stay sharp where the panel stretches it to the column width.
+DPI = 160
+
 MUTED = '#5a697d'
 GRID = '#e8edf3'
 INK = '#20303f'
@@ -56,12 +61,12 @@ def colour_for(detergent):
 
 
 def legend_label(group):
-    """A legend entry that names the detergent, the group (seed or run) and the ensemble's size."""
-    detergent = group.get('detergent') or 'unknown detergent'
-    label = str(group.get('label') or group.get('key') or '')
-    if not label.startswith(str(detergent)):
-        label = f'{detergent} · {label}'
-    return f'{label} (n={group.get("n") or len(group.get("member_ids") or [])})'
+    """A legend entry that names the detergent alone.
+
+    A run's or seed's own name is long enough to overlap its neighbours and is not what a figure of several
+    detergents is for; which ensemble a mark belongs to is read from the selection and the summary table.
+    """
+    return str(group.get('detergent') or 'unknown detergent')
 
 
 def _prepared(rows, groups):
@@ -92,16 +97,8 @@ def _prepared(rows, groups):
 
 
 def _tick(group):
-    """A short x-axis name: the detergent on one line, the seed (or the run) on the next."""
-    detergent = str(group.get('detergent') or '')
-    label = str(group.get('label') or group.get('key') or '')
-    if group.get('seed_run_id'):
-        if detergent and label.startswith(f'{detergent} · seed '):
-            label = label[len(detergent) + len(' · seed '):]
-        return f'{detergent}\nseed {label}' if detergent else f'seed {label}'
-    if detergent and label.startswith(f'{detergent} · '):
-        label = label[len(detergent) + len(' · '):]
-    return f'{detergent}\n{label}' if detergent else label
+    """A short x-axis name: the detergent, which is short enough to read under a bar and is what differs."""
+    return str(group.get('detergent') or 'unknown detergent')
 
 
 # ------------------------------------------------------------------------------------------------------------------
@@ -113,7 +110,7 @@ def _figure(width=10.0, height=5.4, *, bottom=0.0):
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
 
-    figure = Figure(figsize=(width, height), dpi=120, layout='constrained')
+    figure = Figure(figsize=(width, height), dpi=DPI, layout='constrained')
     FigureCanvasAgg(figure)
     if bottom:
         engine = figure.get_layout_engine()
@@ -137,14 +134,17 @@ def _empty(text, width=10.0, height=4.0):
 
 
 def _axis(axis, *, title, ylabel='', xlabel=''):
-    """The one chart frame: a light y grid behind the marks and no boxed top/right spines."""
+    """The one chart frame: a light y grid behind the marks and no boxed top/right spines.
+
+    The axis labels and their tick labels are black: grey sat a shade too light against the white canvas.
+    """
     axis.set_title(title, fontsize=10, color=INK, loc='left')
-    axis.set_ylabel(ylabel, fontsize=8.5, color=MUTED)
+    axis.set_ylabel(ylabel, fontsize=8.5, color='black')
     if xlabel:
-        axis.set_xlabel(xlabel, fontsize=8.5, color=MUTED)
+        axis.set_xlabel(xlabel, fontsize=8.5, color='black')
     axis.grid(axis='y', color=GRID, linewidth=0.8)
     axis.set_axisbelow(True)
-    axis.tick_params(axis='both', labelsize=8, colors=MUTED)
+    axis.tick_params(axis='both', labelsize=8, colors='black')
     axis.spines['top'].set_visible(False)
     axis.spines['right'].set_visible(False)
 
@@ -292,7 +292,9 @@ def _rdf(groups):
 
     A panel is the ensemble's own mean ± sample SD across its members, so the two sides of the detergent are read
     side by side at the same radius grid. The grid is the radius range every selected curve shares, clipped to the
-    selection's common r_max, so the panels can be compared directly. Curves whose records name a different second
+    selection's common r_max, so the panels can be compared directly. The panels share one frame, and that frame
+    reaches the tallest curve and the furthest radius of any panel: a shared y left to the autoscaler took one
+    panel's extent and cut a taller detergent's tail off at the top. Curves whose records name a different second
     member -- an older `head COM` record beside a newer `head (S2B)` one -- are separate lines with their own means,
     because averaging two definitions would draw a measurement neither record made.
     """
@@ -333,6 +335,11 @@ def _rdf(groups):
     figure = _figure(height=max(3.0, 2.6 * rows))
     axes = figure.subplots(rows, columns, squeeze=False, sharex=True, sharey=True)
     flat = [axis for row in axes for axis in row]
+    # The shared frame's extent, taken as the maximum over every panel: the tallest mean ± SD band and the furthest
+    # radius drawn. Collect it while drawing, then apply it once below -- a per-axis limit would let the last panel
+    # decide the frame for all of them.
+    top = 0.0
+    right = 0.0
     for axis, (group, entries) in zip(flat, series):
         _axis(axis, title=_tick(group), ylabel='g(r)', xlabel='r (nm)')
         style = group['style']
@@ -342,12 +349,18 @@ def _rdf(groups):
             dashed = second == 'tail'
             axis.plot(grid, mean, color=style['color'], linestyle=(0, (4, 2)) if dashed else '-',
                       linewidth=1.7, label=name)
+            high = mean
             if len(sampled) > 1:
                 sd = np.std(np.vstack(sampled), axis=0, ddof=1)
                 axis.fill_between(grid, mean - sd, mean + sd, color=style['color'], alpha=0.15, linewidth=0)
-        axis.set_xlim(left=0, right=upper)
-        axis.set_ylim(bottom=0)
+                high = mean + sd
+            top = max(top, float(np.nanmax(high)))
+            right = max(right, float(grid[-1]))
         axis.legend(fontsize=7, frameon=False, loc='upper right')
+    for axis in flat[:len(series)]:
+        axis.set_xlim(left=0, right=right)
+        # A little headroom above the tallest curve, so a peak does not sit on the frame.
+        axis.set_ylim(bottom=0, top=top * 1.05 if top > 0 else 1.0)
     for axis in flat[len(series):]:
         axis.axis('off')
     return figure

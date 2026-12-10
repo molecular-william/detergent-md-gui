@@ -490,6 +490,15 @@ def test_three_seed_families_of_five_are_one_comparison(dashboard, live_page):
     expect(page.locator('#pdc-compare-runs input[type=checkbox]:checked')).to_have_count(3)
     expect(page.locator('#pdc-compare-count')).to_contain_text('3 ensembles · 15 selected')
     expect(page.locator('#pdc-compare-conditions tr')).to_have_count(15)
+    # The runs table keeps five rows in view and scrolls for the rest: fifteen rows in one box pushed the figures off
+    # the column. Measured on the box, because the cap is a height and a narrow column wraps a row taller.
+    box = page.locator('.pdc-compare-conditions-wrap').evaluate("""el => {
+        const head = el.querySelector('thead tr').getBoundingClientRect().height;
+        const row = el.querySelector('tbody tr').getBoundingClientRect().height;
+        return {client: el.clientHeight, scroll: el.scrollHeight, visible: (el.clientHeight - head) / row};
+    }""")
+    assert box['scroll'] > box['client'], box
+    assert 4.5 <= box['visible'] <= 5.5, box
     assert sorted(state['requested'][-1]) == sorted(job['id'] for job in jobs), state['requested'][-1]
     assert errors == [], errors
 

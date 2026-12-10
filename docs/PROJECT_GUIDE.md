@@ -853,11 +853,16 @@ Charts are server-rendered matplotlib PNGs (`web/compare_figures.py`, `POST /api
 **Download PNG** button: contacts, radial distribution, energy vs measured (a typed value per run plus a
 least-squares line and R²), shape and surface (Rg, relative shape anisotropy, protein SASA with SEM whiskers), and
 distributions. The radial figure is one panel per ensemble, each drawing the receptor→head (solid) and
-receptor→tail (dashed) curves together; the distributions figure puts every ensemble's Rg/κ² point on one pair of
+receptor→tail (dashed) curves together, on one shared frame sized to the maximum over the panels (the tallest
+mean ± SD band and the furthest radius, with 5% headroom) rather than to whichever panel the autoscaler saw last; the distributions figure puts every ensemble's Rg/κ² point on one pair of
 axes. The summary's **Tail − head peak** is the raw horizontal distance between the two curves' strongest-shell
 peaks (protein→tail peak r minus protein→head peak r, in nm) -- the same number a pinned record states as
 `tail_minus_head_nm`; a member that lacks either peak is skipped, never drawn as zero. The chart kind and the
-selection re-request the image. Nothing is selected on the first paint.
+selection re-request the image. Nothing is selected on the first paint. The PNG is drawn at `compare_figures.DPI`
+(160) with black axis text, and a legend entry, an x tick and a radial panel's title name the detergent only -- a
+run's own name overlaps its neighbour under a bar -- with same-detergent ensembles told apart by line style, marker
+or hatch. The conditions table below the figures keeps five of its rows in view and scrolls the rest under a sticky
+header.
 
 Runs sharing a `seed_run_id` are one ensemble: `groups` folds them, the summary and peak tables and the figures
 use the mean ± SD of the selected members (sample SD; n=1 is a dash), only the ensemble is drawn, and colours come
