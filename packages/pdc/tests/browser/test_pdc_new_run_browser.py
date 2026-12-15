@@ -150,11 +150,13 @@ def test_the_panel_asks_for_the_pdc_inputs_and_for_nothing_else(dashboard, live_
     # There is no separate fold or Run configuration card any more: the run configuration and the starting box are
     # groups of the same Run and stage settings fieldset.
     assert page.locator('#new-advanced').count() == 0, 'the Other run options fold is still in the document'
-    assert page.locator('#run-form fieldset.new-pdc-stages .new-option-group').count() == 8
+    assert page.locator('#run-form fieldset.new-pdc-stages .new-option-group').count() == 7
     fieldset = page.locator('#run-form fieldset.new-pdc-stages')
-    for name in ('box_margin_nm', 'initial_z_nm', 'initial_x_nm', 'initial_y_nm',
-                 'aggregation_number', 'remove_out_of_micelle', 'backmap'):
+    for name in ('aggregation_number', 'remove_out_of_micelle', 'backmap'):
         assert fieldset.locator(f'[name={name}]').count() == 1, f'{name} is not in the merged settings card'
+    box_card = page.locator('#run-form .new-pdc-box-card')
+    for name in ('box_margin_nm', 'initial_z_nm', 'initial_x_nm', 'initial_y_nm'):
+        assert box_card.locator(f'[name={name}]').count() == 1, f'{name} is not in the Box card'
     # The placement mode is a System row now, not one of the settings card's groups.
     expect(page.locator('.new-pdc-placement [name=pdc_placement_mode]')).to_have_count(1)
     # Matched on the control's own label text, not a page-wide substring: each label now carries the server's
@@ -187,12 +189,15 @@ def test_the_panel_asks_for_the_pdc_inputs_and_for_nothing_else(dashboard, live_
     assert 'Thermostat and barostat' not in panel_text, 'the shared thermostat group is still offered'
     assert page.locator('[name=snapshot_interval_ns], [name=snapshot_cap]').count() == 0, 'snapshot inputs are retired'
 
-    # The system preview is the top of the right column, the run name is under it, and the workflow strip follows:
-    # the picture the inputs would build is read first, then the name this run will carry, then what it will do.
+    # The right column is only Preview and Review before launch; the run name and workflow live in Run and stages.
     preview = page.locator('.new-run-settings .card').first
     expect(preview).to_contain_text('What these inputs would build')
-    expect(page.locator('.new-run-settings .card').nth(1)).to_contain_text('RUN NAME')
-    workflow = page.locator('.new-run-settings .card').nth(2)
+    review = page.locator('.new-run-settings .card').nth(1)
+    expect(review).to_contain_text('Review before launch')
+    assert page.locator('.new-run-settings .card').count() == 2
+    run_card = page.locator('#run-form .new-pdc-run-card')
+    expect(run_card.locator('.new-pdc-name [name=label]')).to_be_visible()
+    workflow = run_card.locator('.new-pdc-workflow')
     expect(workflow).to_contain_text('What this run will do')
     expect(workflow.locator('.new-pdc-placed-node text.title')).to_have_text('1 · Build the micelle')
     assert errors == [], errors
@@ -237,11 +242,12 @@ def test_the_two_halves_sit_side_by_side_and_stack_at_the_breakpoint(dashboard, 
     assert inputs['x'] < settings['x'], (inputs, settings)
     browser.assert_side_by_side(page, '.new-run-inputs', '.new-run-settings')
     assert settings['x'] + settings['width'] <= form['x'] + form['width'] + 1, 'the right half leaves the form'
-    half = form['width'] / 2
-    assert abs(inputs['width'] - half) <= 20, (inputs['width'], half)
-    assert abs(settings['width'] - half) <= 20, (settings['width'], half)
+    gap = page.locator('#run-form').evaluate("el => parseFloat(getComputedStyle(el).columnGap) || 0")
+    column = (form['width'] - gap * 11) / 12
+    assert abs(inputs['width'] - (column * 7 + gap * 6)) <= 2, (inputs['width'], form['width'], gap)
+    assert abs(settings['width'] - (column * 5 + gap * 4)) <= 2, (settings['width'], form['width'], gap)
 
-    # `layout.css` resets every span at 1100 px, and a span of six in a one-column grid is six implicit columns --
+    # `layout.css` resets every span at 1100 px, and a span of 12 in a one-column grid is 12 implicit columns --
     # so the halves must be one above the other there, not side by side.
     page.set_viewport_size({'width': 1000, 'height': 900})
     stacked = (page.locator('.new-run-inputs').bounding_box(), page.locator('.new-run-settings').bounding_box())
@@ -277,14 +283,12 @@ def test_the_validation_workspace_still_gets_the_single_molecule_panel(dashboard
     assert page.locator('#new-detergent').count() == 0, 'the pdc fieldset is rendered in the other workspace'
     assert page.locator('#new-import').count() == 0
 
-    # And its two halves are still side by side, with the stage-settings half the wider one: this is the AA form,
-    # whose settings sit four across (`layout.css` scopes that split to the form carrying the stage editors; the pdc
-    # form's own halves are measured 50/50 by the test above).
+    # And its two halves are still side by side, on the same seven/five split both workspaces now share.
     form = page.locator('#run-form').bounding_box()
     inputs = page.locator('.new-run-inputs').bounding_box()
     settings = page.locator('.new-run-settings').bounding_box()
     assert settings['x'] >= inputs['x'] + inputs['width'] - 1, (inputs, settings)
-    assert settings['width'] > inputs['width'] + 40, (inputs, settings)
+    assert inputs['width'] > settings['width'] + 40, (inputs, settings)
     assert settings['x'] + settings['width'] <= form['x'] + form['width'] + 1, 'the right half leaves the form'
     assert errors == [], errors
 
@@ -359,14 +363,14 @@ def test_the_groups_are_sections_inside_the_run_and_stage_settings(dashboard, li
     fieldset = page.locator('#run-form fieldset.new-pdc-stages')
     assert page.locator('#new-advanced').count() == 0, 'the Other run options fold is still in the document'
     groups = fieldset.locator(':scope > section.new-option-group')
-    # Eight: the run configuration and the starting box were folded in on 2026-11-24, joined by the five groups
-    # the retired Other run options fold used to hold, and the protein-water scale's own group (2026-12-08).
-    assert groups.count() == 8, 'the option groups are not sections of the fieldset'
-    # 38: the empty micelle's radius joined on 2026-12-04 (38), the placement mode moved to the System row on
-    # 2026-12-07 (37, then 36 in the groups), the protein-water scale is the 37th on 2026-12-08, and the mdrun
-    # output log interval is the 38th on 2026-12-10.
+    # Seven: the run configuration and five groups the retired Other run options fold used to hold, plus the
+    # protein-water scale's own group (2026-12-08). The starting box is the Box card's group now.
+    assert groups.count() == 7, 'the option groups are not sections of the fieldset'
+    # 38 page-wide: the starting box's six controls are in the Box card and the remaining 32 stay in the fieldset.
     assert page.locator('#run-form .new-option-group [name]').count() == 38, 'a control was lost with the fold'
-    for index in range(8):
+    assert fieldset.locator(':scope > section.new-option-group [name]').count() == 32
+    assert page.locator('#run-form .new-pdc-box-card .new-option-group [name]').count() == 6
+    for index in range(7):
         group = groups.nth(index)
         title = group.locator(':scope > h4.new-option-title')
         # The protein-water scale has no meaning until a protein is chosen, so its group is hidden on this panel;
@@ -384,9 +388,9 @@ def test_the_groups_are_sections_inside_the_run_and_stage_settings(dashboard, li
         '#run-form fieldset.new-pdc-stages > section.new-option-group')]
         .map(group => group.querySelector(':scope > h4').textContent.trim())""")
     assert titles[0] in ('Detergent belt and sampling', 'Micelle and sampling'), titles
-    assert titles[1:] == ['Starting box',
-                      'Output cadence', 'Neighbour search and cutoffs', 'Salt, seed and box',
+    assert titles[1:] == ['Output cadence', 'Neighbour search and cutoffs', 'Salt, seed and box',
                       'Protein–water interaction', 'Back-map', 'Execution'], titles
+    assert page.locator('#run-form .new-pdc-box-card h4').first.text_content().strip() == 'Starting box'
     after_stages = page.evaluate("""() => {
         const last = [...document.querySelectorAll('#run-form details.stage-editor')].pop();
         return [...document.querySelectorAll('#run-form fieldset.new-pdc-stages > section.new-option-group')]
@@ -396,7 +400,7 @@ def test_the_groups_are_sections_inside_the_run_and_stage_settings(dashboard, li
                             'Protein–water interaction', 'Back-map', 'Execution'], after_stages
 
     page.set_viewport_size({'width': 390, 'height': 900})
-    browser.assert_no_horizontal_scroll(page)
+    browser.assert_dashboard_minimum_width(page)
     assert errors == [], errors
 
 
@@ -413,7 +417,8 @@ def test_the_stage_settings_start_on_the_catalogues_own_numbers(dashboard, live_
     open_panel(page, live_page.base_url)
 
     values = page.evaluate("""() => Object.fromEntries(
-        [...document.querySelectorAll('#run-form .new-pdc-stages [name]')].map(el => [el.name, el.value]))""")
+        [...document.querySelectorAll('#run-form .new-pdc-stages [name], #run-form .new-pdc-box-card [name]')]
+            .map(el => [el.name, el.value]))""")
     assert values, 'the stage settings render no inputs'
     assert (values['pdc_nvt_ps'], values['pdc_npt_ps']) == ('500', '4500')
     assert values['pdc_minimisation_steps'] == '200000'
@@ -968,7 +973,7 @@ def test_the_stage_grids_hold_three_boxes_a_row_and_never_scroll_sideways(dashbo
         if len(cells) < 2:
             continue
         assert rows(cells) == 1, f'a stage grid is not stacked on a phone: {cells}'
-    browser.assert_no_horizontal_scroll(page)
+    browser.assert_dashboard_minimum_width(page)
     assert errors == [], errors
 
 
@@ -1430,24 +1435,43 @@ def test_a_shaped_cell_hides_the_rectangular_lengths_and_is_a_choice(dashboard, 
     assert errors == [], errors
 
 
-def test_the_panel_opens_with_the_launch_choice_first_and_the_physics_collapsed(dashboard, live_page):
-    """The compact arrangement: launch, then system, then one closed Advanced block; the name lives in the rail."""
+def test_the_four_cards_are_in_order_and_the_right_rail_has_only_preview_and_review(dashboard, live_page):
+    """The shared shell: What this run does, System, Box, Run and stages on the left; Preview and Review alone right."""
     page, errors = live_page
     open_panel(page, live_page.base_url, advanced=False)
 
     cards = page.locator('.new-run-inputs > .card')
+    expect(cards).to_have_count(4)
     expect(cards.nth(0)).to_have_class(re.compile(r'new-pdc-protocol'))
-    expect(cards.nth(1)).to_have_class(re.compile(r'new-pdc-detergent-card'))
-    expect(cards.nth(2)).to_have_class(re.compile(r'new-pdc-protein-card'))
-    expect(cards.nth(3)).to_have_class(re.compile(r'new-pdc-shape'))
-    expect(cards.nth(4)).to_have_class(re.compile(r'new-pdc-advanced'))
-    expect(page.locator('.new-pdc-system-step')).to_be_visible()
-    expect(page.locator('.new-run-settings .new-pdc-name [name=label]')).to_be_visible()
-    expect(page.locator('.new-run-settings .new-pdc-preview')).to_be_visible()
+    expect(cards.nth(0)).to_have_class(re.compile(r'new-run-what'))
+    expect(cards.nth(1)).to_have_class(re.compile(r'new-pdc-system'))
+    expect(cards.nth(1)).to_have_class(re.compile(r'new-run-system'))
+    expect(cards.nth(2)).to_have_class(re.compile(r'new-pdc-box-card'))
+    expect(cards.nth(2)).to_have_class(re.compile(r'new-run-box'))
+    expect(cards.nth(3)).to_have_class(re.compile(r'new-pdc-run-card'))
+    expect(cards.nth(3)).to_have_class(re.compile(r'new-run-stage'))
+    expect(cards.nth(0).locator('h3')).to_have_text('What this run does')
+    expect(cards.nth(1).locator('h3')).to_have_text('System')
+    expect(cards.nth(2).locator('h3')).to_have_text('Box')
+    expect(cards.nth(3).locator('h3')).to_have_text('Run and stages')
+    expect(cards.nth(1).locator('.new-pdc-shape')).to_be_visible()
+    expect(page.locator('.new-pdc-system-step')).to_have_count(0)
+    expect(cards.nth(3).locator('.new-pdc-name [name=label]')).to_be_visible()
+    expect(cards.nth(3).locator('.new-pdc-workflow')).to_be_visible()
 
-    advanced = page.locator('details.new-pdc-advanced')
+    right = page.locator('.new-run-settings > .card')
+    expect(right).to_have_count(2)
+    expect(right.nth(0)).to_have_class(re.compile(r'new-pdc-preview'))
+    expect(right.nth(0)).to_have_class(re.compile(r'preview-card'))
+    expect(right.nth(0)).to_contain_text('What these inputs would build')
+    expect(right.nth(0).locator('.live-pill')).to_have_text('Derived on demand')
+    expect(right.nth(1)).to_have_class(re.compile(r'run-review'))
+    expect(right.nth(1)).to_contain_text('Review before launch')
+    expect(right.nth(0).locator('.new-pdc-preview-derive')).to_be_visible()
+
+    advanced = cards.nth(3).locator('details.new-pdc-advanced')
     assert advanced.evaluate('element => element.open') is False
-    expect(advanced.locator(':scope > summary')).to_contain_text('Advanced settings')
+    expect(advanced.locator(':scope > summary')).to_contain_text('Stage settings and other run options')
     expect(page.locator('#run-form fieldset.new-pdc-stages')).to_be_hidden()
 
     advanced.locator(':scope > summary').click()

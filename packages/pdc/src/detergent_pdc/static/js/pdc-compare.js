@@ -18,7 +18,7 @@
 // Colours are one per detergent from the answer's palette book (unknown -> the neutral `other` colour); the legend is
 // by ensemble, and the server owns each figure's own legend. The chart kind and the typed measured values survive a
 // reload in `localStorage` under `pdc-compare`. Nothing is selected on the first paint.
-import { $, $$, api, artifactText, cell, fixed, number, post } from '/static/js/shared.js';
+import { $, $$, api, artifactText, cell, csvCell, fixed, number, post } from '/static/js/shared.js';
 
 //: The run index pages at 100 rows, so the tab keeps asking while the answer says there is more. The cap keeps one
 //: tab from reading an unbounded list.
@@ -51,11 +51,6 @@ const CONTACT_ROWS = [
   ['water', 'head', 'bead pairs'],
   ['water', 'tail', 'bead pairs'],
 ];
-
-function csvCell(value) {
-  const text = String(value ?? '');
-  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-}
 
 export function createPdcCompare() {
   let wired = false;

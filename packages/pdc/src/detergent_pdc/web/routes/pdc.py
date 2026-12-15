@@ -149,44 +149,29 @@ def _compare_rows(ids, full_dynamics=False):
     return rows, groups, dynamics
 
 
-def _convergence_ready(groups, dynamics):
-    """Whether a selected seeded family holds two or more members with a published PCA block to compare.
+def _family_ready(groups, dynamics, ready):
+    """Whether a selected seeded family holds two or more members whose dynamics record passes `ready`.
 
-    The page offers the Convergence tab only for such a family. A family must be seeded and hold two or more
-    *selected* members, and at least two of those members must have a published `pdc-dynamics` record carrying a
-    `pca` block; otherwise the matrix would compare vectors that were never measured.
+    A family must be seeded and hold two or more *selected* members; the chart is offered only when at least two of
+    those members carry the block it draws, so a matrix or panel never compares vectors that were never measured.
     """
     for group in groups:
         members = [str(run_id) for run_id in group.get('member_ids') or []]
         if not group.get('seed_run_id') or len(members) < 2:
             continue
-        with_pca = sum(1 for run_id in members
-                       if isinstance(dynamics.get(run_id), dict)
-                       and isinstance(dynamics[run_id].get('pca'), dict))
-        if with_pca >= 2:
+        if sum(1 for run_id in members
+               if isinstance(dynamics.get(run_id), dict) and ready(dynamics[run_id])) >= 2:
             return True
     return False
 
 
-def _mobility_ready(groups, dynamics):
-    """Whether a selected seeded family holds two or more members with a published mobility block to draw.
+def _has_pca(record):
+    return isinstance(record.get('pca'), dict)
 
-    The page offers Detergent mobility only for such a family. A family must be seeded and hold two or more
-    *selected* members, and at least two of those members must have a published `pdc-dynamics` record carrying the
-    two molecules' positions; an older record without the block leaves the tab closed rather than drawing an empty
-    panel.
-    """
-    for group in groups:
-        members = [str(run_id) for run_id in group.get('member_ids') or []]
-        if not group.get('seed_run_id') or len(members) < 2:
-            continue
-        with_mobility = sum(1 for run_id in members
-                            if isinstance(dynamics.get(run_id), dict)
-                            and isinstance((dynamics[run_id].get('mobility') or {}).get('molecules'), list)
-                            and len(dynamics[run_id]['mobility']['molecules']) >= 2)
-        if with_mobility >= 2:
-            return True
-    return False
+
+def _has_mobility(record):
+    molecules = (record.get('mobility') or {}).get('molecules')
+    return isinstance(molecules, list) and len(molecules) >= 2
 
 
 @blueprint.post('/api/pdc/compare/figure.png')
@@ -223,9 +208,9 @@ def compare_figure_api():
             if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
                 raise ValueError(f'the measured value for {key!r} must be a number or null, not {value!r}')
     rows, groups, dynamics = _compare_rows(ids, full_dynamics=True)
-    if chart == 'convergence' and not _convergence_ready(groups, dynamics):
+    if chart == 'convergence' and not _family_ready(groups, dynamics, _has_pca):
         raise ValueError('no selected seed family has two or more published protein-dynamics records')
-    if chart == 'mobility' and not _mobility_ready(groups, dynamics):
+    if chart == 'mobility' and not _family_ready(groups, dynamics, _has_mobility):
         raise ValueError(compare_figures.MOBILITY_REFUSAL)
     png = compare_figures.render(chart, rows, groups, measured=measured, dynamics=dynamics)
     return Response(png, mimetype='image/png', headers={'Cache-Control': 'no-store'})
@@ -429,19 +414,6 @@ def pdc_seeds():
     return jsonify({'seeds': seeds})
 
 
-def _family_field(job, name):
-    """One of a family row's own fields, whichever place the engine persisted it in.
-
-    The coordinator writes the role and the family links at the record's top level and also inside `settings`; a row
-    prepared by an older path may carry only the second. `None` and `''` both mean absent, so a value never set is not
-    mistaken for a real index or length.
-    """
-    value = job.get(name)
-    if value in (None, ''):
-        value = (job.get('settings') if isinstance(job.get('settings'), dict) else {}).get(name)
-    return None if value == '' else value
-
-
 def _latest_analysis(job, kind):
     """The newest task the run's own `analyses` list holds for `kind`, or None.
 
@@ -538,7 +510,7 @@ def _family_convergence_reason(replicas, task):
 def _replica_index(job):
     """A replica's index for ordering; a row with none sorts after the numbered ones, never before them."""
     try:
-        return int(_family_field(job, 'replica_index'))
+        return int(compare.manifest_field(job, 'replica_index'))
     except (TypeError, ValueError):
         return 10 ** 6
 
@@ -568,10 +540,10 @@ def pdc_family(job_id):
     replicas = [{'id': str(job['id']),
                  'label': str(job.get('label') or job['id']),
                  'status': str(job.get('status') or ''),
-                 'replica_index': _family_field(job, 'replica_index'),
-                 'replica_count': _family_field(job, 'replica_count'),
-                 'replica_seed': _family_field(job, 'replica_seed'),
-                 'replica_ns': _family_field(job, 'replica_ns'),
+                 'replica_index': compare.manifest_field(job, 'replica_index'),
+                 'replica_count': compare.manifest_field(job, 'replica_count'),
+                 'replica_seed': compare.manifest_field(job, 'replica_seed'),
+                 'replica_ns': compare.manifest_field(job, 'replica_ns'),
                  'structure': _family_structure(c, job)}
                 for job in family]
     ready = bool(replicas) and all(row['status'] == 'completed' and row['structure']['published']

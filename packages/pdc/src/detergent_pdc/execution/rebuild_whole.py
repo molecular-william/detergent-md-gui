@@ -28,7 +28,6 @@ STAGES = ('extension', 'assessment')
 RAW = 'prod/run.xtc'
 TPR = 'prod/run.tpr'
 GRO = 'run.gro'
-TARGET = 'prod/whole.xtc'
 SIDECAR = 'whole.xtc.json'
 STATE_DIRECTORY = 'analyses/whole-trajectory'
 #: The panel's default: one frame per 100 ps at 0.01 nm, measured on a live 1.6 GiB file as roughly a sixth of the
@@ -40,6 +39,10 @@ DECIMALS = (1, 2, 3)
 
 _RUNNING: dict[str, dict] = {}
 _LOCK = threading.Lock()
+#: Raw trajectory digests by (path, size, mtime_ns), bounded: the raw file is immutable, so a rebuild should not
+#: re-read a multi-GB trajectory just to restamp the digest its sidecar already recorded.
+_DIGESTS: dict[tuple[str, int, int], str] = {}
+_DIGEST_LIMIT = 16
 
 
 def _state_path(run_dir):
@@ -56,6 +59,34 @@ def read_state(run_dir):
 
 def _write_state(run_dir, state):
     files.atomic_json(_state_path(run_dir), state)
+
+
+def _recorded_digest(sidecar, raw, size):
+    try:
+        record = json.loads(sidecar.read_text())
+    except (OSError, ValueError):
+        return None
+    source = record.get('source') if isinstance(record, dict) else None
+    if not isinstance(source, dict):
+        return None
+    if source.get('path') == str(raw) and source.get('bytes') == size and source.get('sha256'):
+        return source['sha256']
+    return None
+
+
+def _raw_digest(raw, sidecar):
+    stat = raw.stat()
+    key = (str(raw), stat.st_size, stat.st_mtime_ns)
+    digest = _DIGESTS.get(key)
+    if digest is not None:
+        return digest
+    digest = _recorded_digest(sidecar, raw, stat.st_size)
+    if digest is None:
+        digest = files.sha256(raw)
+    if len(_DIGESTS) >= _DIGEST_LIMIT:
+        _DIGESTS.pop(next(iter(_DIGESTS)))
+    _DIGESTS[key] = digest
+    return digest
 
 
 def locate(run_dir):
@@ -159,7 +190,7 @@ def rebuild(run_dir, *, dt_ps=DEFAULT_DT_PS, decimals=DEFAULT_DECIMALS):
         os.replace(temporary, target)
         after = _measure(target, raw.parent / GRO)
         record = {'built_at': files.now_iso(), 'source': {'path': str(raw), 'bytes': raw.stat().st_size,
-                                                          'sha256': files.sha256(raw)},
+                                                          'sha256': _raw_digest(raw, target.parent / SIDECAR)},
                   'options': {'pbc': 'mol -center', 'dt_ps': dt_ps, 'decimals': decimals},
                   'bytes': after['bytes'], 'frames': after['frames'], 'cadence_ps': after['cadence_ps'],
                   'gmx': gmx, 'command': state['command']}

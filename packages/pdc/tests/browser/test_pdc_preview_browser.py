@@ -256,7 +256,10 @@ def test_the_card_is_first_in_the_right_column_and_the_layout_is_unchanged(dashb
     inputs = page.locator('.new-run-inputs').bounding_box()
     settings = page.locator('.new-run-settings').bounding_box()
     browser.assert_side_by_side(page, '.new-run-inputs', '.new-run-settings')
-    assert abs(inputs['width'] - form['width'] / 2) <= 20 and abs(settings['width'] - form['width'] / 2) <= 20
+    gap = page.locator('#run-form').evaluate("el => parseFloat(getComputedStyle(el).columnGap) || 0")
+    column = (form['width'] - gap * 11) / 12
+    assert abs(inputs['width'] - (column * 7 + gap * 6)) <= 2, (inputs['width'], form['width'], gap)
+    assert abs(settings['width'] - (column * 5 + gap * 4)) <= 2, (settings['width'], form['width'], gap)
 
     # The pairing the panel already had is untouched: the first paired row still shares a y to the pixel.
     cells = [page.locator('.new-pdc-detergent-pair > *').nth(index).bounding_box() for index in range(2)]

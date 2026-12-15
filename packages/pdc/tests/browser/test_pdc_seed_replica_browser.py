@@ -54,8 +54,8 @@ def open_panel(page, base_url):
 
 
 def choose_mode(page, label):
-    """Click a pill of the segmented control; the radio itself is transparent and fills the label."""
-    page.locator('.new-pdc-mode .seg').filter(has_text=label).click()
+    """Click a mode card; the radio itself is visually hidden and fills the card."""
+    page.locator('.new-pdc-mode .mode-card').filter(has_text=label).click()
 
 
 def capture_root_post(page, posted):
@@ -176,8 +176,15 @@ def test_replicas_mode_asks_for_seed_count_and_length_and_posts_only_those(dashb
 
     choose_mode(page, 'Replicas from a seed')
 
-    # The build is the seed's: its cards and the stage settings step out of the way rather than being posted.
+    # The build is the seed's: the System, Box and Run and stages cards step out of the way rather than being posted.
     expect(page.locator('[data-protocol-block=replicas]')).to_be_visible()
+    expect(page.locator('.new-pdc-mode .mode-card.is-selected')).to_contain_text('Replicas from a seed')
+    expect(page.locator('.new-run-system')).to_be_hidden()
+    expect(page.locator('.new-run-box')).to_be_hidden()
+    # The workflow stays: it is the family chain this launch builds, and the protocol block above only summarises it.
+    expect(page.locator('.new-run-stage .new-pdc-workflow')).to_be_visible()
+    expect(page.locator('.new-run-stage .new-pdc-name')).to_be_hidden()
+    expect(page.locator('.new-run-stage .new-pdc-advanced')).to_be_hidden()
     expect(page.locator('.new-pdc-detergent-card')).to_be_hidden()
     expect(page.locator('.new-pdc-protein-card')).to_be_hidden()
     expect(page.locator('#run-form fieldset.new-pdc-stages')).to_be_hidden()

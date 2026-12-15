@@ -105,8 +105,8 @@ def test_a_fitted_mapping_is_simulated_on_its_own_terms(tmp_path):
 
     topology = (system(run) / pdc.DETERGENT_TOPOLOGY).read_text()
 
-    assert [row[4] for row in atom_rows(topology)] == ['TAIL1', 'HEAD'], \
-        f'the atoms are not the mapping\'s bead names: {atom_rows(topology)}'
+    assert [row[4] for row in atom_rows(topology)] == ['B01', 'B02'], \
+        f'the atoms are not the run-layout names: {atom_rows(topology)}'
     assert [row[1] for row in atom_rows(topology)] == ['C1', 'SN6'], 'the types are the fit\'s'
     assert '0.431 2690.007' in topology, 'the fit\'s bond, not a reference or a geometry fallback'
     assert topology.startswith('; This file was generated using the following command:')

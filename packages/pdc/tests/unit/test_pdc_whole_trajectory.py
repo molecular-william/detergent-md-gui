@@ -153,6 +153,33 @@ def test_the_header_is_read_with_the_structure_beside_the_trajectory(tmp_path, m
     assert answer['raw']['frames'] == 3 and answer['raw']['cadence_ps'] == 20.0
 
 
+def test_the_raw_digest_is_reused_while_the_raw_file_is_unchanged(tmp_path, monkeypatch):
+    root, prod = written_run(tmp_path)
+    monkeypatch.setattr(rebuild_whole.tools, 'tool_path', lambda command: str(fake_gmx(tmp_path)))
+    digests = []
+    real = rebuild_whole.files.sha256
+
+    def counted(path):
+        digests.append(Path(path))
+        return real(path)
+
+    monkeypatch.setattr(rebuild_whole.files, 'sha256', counted)
+
+    rebuild_whole.rebuild(root, dt_ps=100, decimals=2)
+    assert len(digests) == 1
+    recorded = json.loads((prod / 'whole.xtc.json').read_text())['source']['sha256']
+    rebuild_whole.rebuild(root, dt_ps=100, decimals=2)
+    assert len(digests) == 1, 'the memo reuses the unchanged raw digest'
+    rebuild_whole._DIGESTS.clear()
+    rebuild_whole.rebuild(root, dt_ps=100, decimals=2)
+    assert len(digests) == 1, 'the sidecar reuses the recorded raw digest'
+    (prod / 'whole.xtc.json').unlink()
+    rebuild_whole._DIGESTS.clear()
+    rebuild_whole.rebuild(root, dt_ps=100, decimals=2)
+    assert len(digests) == 2
+    assert json.loads((prod / 'whole.xtc.json').read_text())['source']['sha256'] == recorded
+
+
 def test_the_temporary_output_keeps_the_xtc_suffix(tmp_path, monkeypatch):
     """gmx trjconv picks its writer from the suffix; a `.tmp` output is refused before it writes anything."""
     root, prod = written_run(tmp_path)

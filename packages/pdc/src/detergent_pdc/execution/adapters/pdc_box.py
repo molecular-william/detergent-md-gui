@@ -21,63 +21,18 @@ The density a placement was built at is its shape's, not its cell's: a lattice b
 leaves the recorded density where it was. Self-assembly is the one generator that samples inside the box it is
 given, so its box is the placement's own and this module does not widen it.
 """
-import math
-
+from dashboard.execution.adapters import box_geometry
 from micelle import torus as micelle_torus
 
 #: How far a stated dimension may sit below the derived one and still count as equal, covering the rounding both
 #: sides apply (six places) without accepting a box that genuinely cuts the system.
 TOLERANCE_NM = 1e-6
 
-#: The unit cells a PDC run may write. `rectangular` is the historical cell, three independent edge lengths; the four
-#: after it are the validation panel's shapes, every vector of length d and the same minimum image distance, so a run
-#: gets the same cut-off room with less solvent. The values are `aabase.SHAPES`' spelling on purpose: one vocabulary
-#: for a cell in both workspaces.
-SHAPES = ('rectangular', 'cubic', 'dodecahedron', 'dodecahedron-hexagon', 'octahedron')
-
-DEFAULT_SHAPE = 'rectangular'
-
-
-def cell(shape, lengths):
-    """The three box vectors for a shape and the rectangular lengths it has to contain.
-
-    A rectangular cell keeps its three independent edges. Every other shape has |a| = |b| = |c| = d, so its one
-    number is the minimum image distance: `d = max(lengths)`, the smallest single edge that can hold the rectangular
-    requirement the box rules derived. The vectors are the ones GROMACS `editconf` writes for `-bt dodecahedron`,
-    `-bt triclinic -angles 60 60 60` and `-bt octahedron`; measured on the installed 2026.3 build.
-    """
-    if shape not in SHAPES:
-        raise ValueError(f'unknown box shape {shape!r}; known: {", ".join(SHAPES)}')
-    try:
-        values = [float(value) for value in lengths]
-    except (TypeError, ValueError) as exc:
-        raise ValueError('box extents must be numbers') from exc
-    if len(values) != 3:
-        raise ValueError('a box needs three extents')
-    if any(value <= 0 for value in values):
-        raise ValueError('box extents must be positive')
-    if shape == DEFAULT_SHAPE:
-        vectors = [[values[0], 0.0, 0.0], [0.0, values[1], 0.0], [0.0, 0.0, values[2]]]
-        minimum = min(values)
-    else:
-        d = max(values)
-        sqrt2, sqrt3 = math.sqrt(2.0), math.sqrt(3.0)
-        if shape == 'cubic':
-            vectors = [[d, 0.0, 0.0], [0.0, d, 0.0], [0.0, 0.0, d]]
-        elif shape == 'dodecahedron':
-            vectors = [[d, 0.0, 0.0], [0.0, d, 0.0], [d / 2.0, d / 2.0, d / sqrt2]]
-        elif shape == 'dodecahedron-hexagon':
-            vectors = [[d, 0.0, 0.0], [d / 2.0, d * sqrt3 / 2.0, 0.0],
-                       [d / 2.0, d / (2.0 * sqrt3), d * math.sqrt(2.0 / 3.0)]]
-        else:
-            vectors = [[d, 0.0, 0.0], [d / 3.0, 2.0 * sqrt2 * d / 3.0, 0.0],
-                       [-d / 3.0, sqrt2 * d / 3.0, d * math.sqrt(2.0 / 3.0)]]
-        minimum = d
-    return {'shape': shape,
-            'vectors': [[round(float(value), 6) for value in vector] for vector in vectors],
-            'lengths': [round(math.sqrt(sum(float(value) * float(value) for value in vector)), 6)
-                        for vector in vectors],
-            'minimum_image_nm': round(float(minimum), 6)}
+#: `SHAPES`, `DEFAULT_SHAPE` and `cell` are the engine's one pure cell-vector implementation
+#: (`dashboard.execution.adapters.box_geometry`); this module re-exports them so every PDC caller keeps its contract.
+cell = box_geometry.cell
+SHAPES = box_geometry.SHAPES
+DEFAULT_SHAPE = box_geometry.DEFAULT_SHAPE
 
 
 def cell_axis(stated, required, axis):
@@ -246,3 +201,70 @@ def torus_box(rm, rp, max_abs_axial_nm, water_thickness_nm, initial_x_nm=None, i
     return [cell_axis(initial_x_nm, length, 'x'),
             cell_axis(initial_y_nm, length, 'y'),
             cell_axis(initial_z_nm, length, 'z')]
+
+
+def insertion_box(points, placement, margin_nm, initial_z_nm, initial_x_nm=None, initial_y_nm=None,
+                  shape=DEFAULT_SHAPE, water_thickness_nm=None):
+    """The cell a placement starts from, before the placed detergents widen it.
+
+    The torus mode's paper cell (its stated axes applied by `placement_cell`), or the box the protein is inserted
+    into: the protein's footprint plus the margin in x/y and the stated insertion z, with a shaped cell's stated
+    axes ignored because they describe the rectangular cell.
+    """
+    if placement.get('torus') is not None:
+        torus = placement['torus']
+        if water_thickness_nm is None:
+            raise ValueError('a CHARMM-GUI torus cell needs the water thickness')
+        return torus_box(torus['rm_nm'], torus['rp_nm'], torus['max_abs_axial_nm'], float(water_thickness_nm))
+    insertion_z = 6.0 if initial_z_nm is None else initial_z_nm
+    if shape != DEFAULT_SHAPE:
+        initial_x_nm = initial_y_nm = initial_z_nm = None
+    return initial_box(points or placement['centers'], margin_nm=margin_nm, initial_z_nm=insertion_z,
+                       initial_x_nm=initial_x_nm, initial_y_nm=initial_y_nm)
+
+
+def placement_cell(points, placement, frame, margin_nm, initial_z_nm, initial_x_nm=None, initial_y_nm=None,
+                   shape=DEFAULT_SHAPE, water_thickness_nm=None, initial=None):
+    """The cell a placement writes, and the insertion box it started from: the one rule the build and preview share.
+
+    A belt is the one shape built in the membrane frame: z clears the protein and the slab, and x/y are widened to
+    the belt's radial reach. Everything else is `extended_box` over the insertion box. A stated initial x/y/z is the
+    cell's dimension when it can hold the system and is widened to the requirement (recorded by `box_notes`);
+    `None` is the derived value. A shaped cell ignores the stated axes on the derived path.
+    """
+    if initial is None:
+        initial = insertion_box(points, placement, margin_nm, initial_z_nm, initial_x_nm,
+                                initial_y_nm, shape=shape, water_thickness_nm=water_thickness_nm)
+    if placement.get('torus') is not None:
+        torus = placement['torus']
+        if water_thickness_nm is None:
+            raise ValueError('a CHARMM-GUI torus cell needs the water thickness')
+        lengths = torus_box(torus['rm_nm'], torus['rp_nm'], torus['max_abs_axial_nm'],
+                            float(water_thickness_nm), initial_x_nm=initial_x_nm,
+                            initial_y_nm=initial_y_nm, initial_z_nm=initial_z_nm)
+    else:
+        if shape != DEFAULT_SHAPE:
+            initial_x_nm = initial_y_nm = initial_z_nm = None
+        if frame is not None and placement['band'] is not None:
+            band = placement['band']
+            lengths = membrane_box(points, half_thickness_nm=frame.half_thickness_nm, margin_nm=margin_nm,
+                                   initial_z_nm=initial_z_nm,
+                                   belt_reach_nm=band.get('belt_reach_nm') or 0.0,
+                                   belt_radius_nm=(band.get('radius_max_nm') or 0.0)
+                                   + (band.get('detergent_length_nm') or 0.0),
+                                   initial_x_nm=initial_x_nm, initial_y_nm=initial_y_nm)
+        else:
+            lengths = extended_box(initial[:2], placement['centers'], margin_nm=margin_nm,
+                                   initial_z_nm=initial_z_nm)
+    return cell(shape, lengths), initial
+
+
+def box_notes(lengths, initial_x_nm, initial_y_nm, initial_z_nm):
+    """The stated box dimensions the written cell had to widen, as one sentence per axis."""
+    notes = []
+    for position, axis, stated in ((0, 'x', initial_x_nm), (1, 'y', initial_y_nm), (2, 'z', initial_z_nm)):
+        if stated is None or float(stated) + TOLERANCE_NM >= float(lengths[position]):
+            continue
+        notes.append(f'the stated {axis} box ({float(stated):g} nm) is smaller than this system needs '
+                     f'({float(lengths[position]):g} nm); the cell is written at {float(lengths[position]):g} nm')
+    return notes

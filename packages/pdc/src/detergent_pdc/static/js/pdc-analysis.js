@@ -15,8 +15,8 @@
 // The tab draws no verdict, no mild/harsh label and no trend. A v1 record answers "not measured" for the metrics it
 // predates; a run with no protein answers "not defined" for the protein interface; a failed attempt reports its own
 // sentence and leaves the previous published data readable.
-import { $, api, artifactText, artifactUrl, cell, extensionLeg, fixed, number, pollMilliseconds, shortTime,
-         thousands } from '/static/js/shared.js';
+import { $, api, artifactText, artifactUrl, cell, csvCell, extensionLeg, fixed, liveVisible, number,
+         pollMilliseconds, shortTime, thousands, whenLive } from '/static/js/shared.js';
 
 const KIND = 'pdc-structure';
 const OVERVIEW = 'trajectory-overview';
@@ -62,6 +62,13 @@ const pairLabel = ([first, second], curve = null) => {
 
 function newestTask(tasks, kind) {
   return (tasks || []).filter(task => task && task.kind === kind).at(-1) || null;
+}
+
+//: The facts a read answers for: a pending attempt's progress alone does not change its record.
+function taskSignature(task) {
+  if (!task) return '';
+  return JSON.stringify([task.id ?? '', task.kind ?? '', task.status ?? '', task.directory ?? '',
+                         task.payload ?? null, task.error ?? '']);
 }
 
 function emptyState(title, sentence) {
@@ -203,11 +210,6 @@ function link(host, label, href, {download = null} = {}) {
   return anchor;
 }
 
-const csvCell = (value) => {
-  const text = String(value ?? '');
-  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-};
-
 function csvText(body, overview, interaction) {
   const rows = [['section', 'metric', 'value', 'unit']];
   const add = (section, name, value, unit = '') => {
@@ -274,6 +276,13 @@ export function createPdcAnalysis() {
   let token = 0;
   let timer = null;
   let objectUrls = [];
+  let structureKey = null;
+  let structureRecord = null;
+  let overviewKey = null;
+  let overviewState = null;
+  let interactionKey = null;
+  let interactionState = null;
+  let lastRender = null;
 
   const select = () => $('#pdc-analysis-run');
   const compute = () => $('#pdc-analysis-compute');
@@ -518,6 +527,13 @@ export function createPdcAnalysis() {
     note = '';
     busy = false;
     optionsDirty = false;
+    structureKey = null;
+    structureRecord = null;
+    overviewKey = null;
+    overviewState = null;
+    interactionKey = null;
+    interactionState = null;
+    lastRender = null;
     updateControls();
     renderIdentity();
     renderStatus();
@@ -542,72 +558,127 @@ export function createPdcAnalysis() {
     if (!job || job.status !== 'completed') return;
     note = '';
     let tasks = [];
+    let summaryError = '';
     try {
       tasks = await api(`/api/jobs/${encodeURIComponent(job.id)}/analyses?view=summary`);
     } catch (error) {
       if (mine !== token) return;
-      note = `This run’s analyses could not be read: ${error.message}`;
+      summaryError = `This run’s analyses could not be read: ${error.message}`;
     }
     if (mine !== token) return;
     attempts = Array.isArray(tasks) ? tasks : [];
-    let answer = null;
-    try {
-      answer = await api(`/api/jobs/${encodeURIComponent(job.id)}/pdc-structure`);
-    } catch (error) {
-      if (mine !== token) return;
-      // A 404 is the state "nothing computed yet"; every other answer is a read that failed.
-      if (error.status !== 404) note = `The structure analysis could not be read: ${error.message}`;
+    const [structure, overviewRead, interactionRead] = await Promise.all([
+      readStructure(job, attempts).then(answer => ({answer}), error => ({error})),
+      readOverview(job, attempts),
+      readInteraction(job, attempts),
+    ]);
+    if (mine !== token) return;
+    note = summaryError;
+    // A 404 is the state "nothing computed yet"; every other answer is a read that failed.
+    if (structure.error && structure.error.status !== 404) {
+      note = `The structure analysis could not be read: ${structure.error.message}`;
     }
-    if (mine !== token) return;
-    record = answer && typeof answer === 'object' ? answer : null;
-    overview = await readOverview(job, attempts);
-    if (mine !== token) return;
-    interaction = await readInteraction(job, attempts);
-    if (mine !== token) return;
-    render();
+    record = structure.answer && typeof structure.answer === 'object' ? structure.answer : null;
+    overview = overviewRead;
+    interaction = interactionRead;
+    const signature = JSON.stringify([current, note, attempts.map(taskSignature)]);
+    if (!lastRender || lastRender.signature !== signature || lastRender.record !== record
+        || lastRender.overview !== overview || lastRender.interaction !== interaction) {
+      lastRender = {signature, record, overview, interaction};
+      render();
+    }
     schedule(job, mine);
+  }
+
+  async function readStructure(job, tasks) {
+    const task = newestTask(tasks, KIND);
+    const key = `${job.id}\u0000${taskSignature(task)}`;
+    if (structureKey === key) return structureRecord;
+    try {
+      const answer = await api(`/api/jobs/${encodeURIComponent(job.id)}/${KIND}`);
+      if (answer && typeof answer === 'object') {
+        structureKey = key;
+        structureRecord = answer;
+      }
+      return answer;
+    } catch (error) {
+      // While the attempt is still running, its absence is the same answer until its status moves.
+      if (error.status === 404 && task && UNSETTLED.includes(task.status)) {
+        structureKey = key;
+        structureRecord = null;
+      }
+      throw error;
+    }
   }
 
   async function readInteraction(job, tasks) {
     const task = newestTask(tasks, INTERACTION);
-    if (!task) return {missing: true};
-    if (UNSETTLED.includes(task.status)) return {missing: true, pending: task};
-    if (task.status !== 'completed') return {missing: true, failed: task};
-    try {
-      return {task, data: await api(`/api/jobs/${encodeURIComponent(job.id)}/${INTERACTION}`)};
-    } catch (error) {
-      if (error.status === 404) return {missing: true};
-      return {missing: true, error: `The interaction energy could not be read: ${error.message}`};
+    const key = `${job.id}\u0000${taskSignature(task)}`;
+    if (interactionKey === key) return interactionState;
+    let state;
+    if (!task) state = {missing: true};
+    else if (UNSETTLED.includes(task.status)) state = {missing: true, pending: task};
+    else if (task.status !== 'completed') state = {missing: true, failed: task};
+    else {
+      try {
+        state = {task, data: await api(`/api/jobs/${encodeURIComponent(job.id)}/${INTERACTION}`)};
+      } catch (error) {
+        if (error.status === 404) return {missing: true};
+        return {missing: true, error: `The interaction energy could not be read: ${error.message}`};
+      }
     }
+    interactionKey = key;
+    interactionState = state;
+    return state;
   }
 
   async function readOverview(job, tasks) {
     const task = newestTask(tasks, OVERVIEW);
-    if (!task) return {missing: true};
-    if (UNSETTLED.includes(task.status)) return {missing: true, pending: task};
-    if (task.status !== 'completed') return {missing: true, failed: task};
-    const directory = String(task.directory || '').replace(/\/+$/, '');
-    if (!directory) return {missing: true, error: 'The overview attempt records no directory.'};
-    try {
-      const result = JSON.parse(await artifactText(job.id, `${directory}/result.json`, {strict: true}));
-      const directoryName = String(result.output_directory || '').replace(/^\.\/?$/, '');
-      const output = [directory, directoryName].filter(Boolean).join('/');
-      const data = JSON.parse(await artifactText(job.id, `${output}/trajectory-overview.json`, {strict: true}));
-      return {task, data, jsonPath: `${output}/trajectory-overview.json`,
-              pngPath: `${output}/trajectory-overview.png`};
-    } catch (error) {
-      return {missing: true, error: `The published overview could not be read: ${error.message}`};
+    const key = `${job.id}\u0000${taskSignature(task)}`;
+    if (overviewKey === key) return overviewState;
+    let state;
+    if (!task) state = {missing: true};
+    else if (UNSETTLED.includes(task.status)) state = {missing: true, pending: task};
+    else if (task.status !== 'completed') state = {missing: true, failed: task};
+    else {
+      const directory = String(task.directory || '').replace(/\/+$/, '');
+      if (!directory) {
+        state = {missing: true, error: 'The overview attempt records no directory.'};
+      } else {
+        try {
+          const result = JSON.parse(await artifactText(job.id, `${directory}/result.json`, {strict: true}));
+          const directoryName = String(result.output_directory || '').replace(/^\.\/?$/, '');
+          const output = [directory, directoryName].filter(Boolean).join('/');
+          const data = JSON.parse(await artifactText(job.id, `${output}/trajectory-overview.json`, {strict: true}));
+          state = {task, data, jsonPath: `${output}/trajectory-overview.json`,
+                   pngPath: `${output}/trajectory-overview.png`};
+        } catch (error) {
+          return {missing: true, error: `The published overview could not be read: ${error.message}`};
+        }
+      }
     }
+    overviewKey = key;
+    overviewState = state;
+    return state;
   }
 
   function schedule(job, mine) {
     clearTimer();
     if (!attempts.some(task => UNSETTLED.includes(task.status)
             && (task.kind === KIND || task.kind === OVERVIEW || task.kind === INTERACTION))) return;
+    if (!liveVisible()) return;
     timer = setTimeout(() => {
       timer = null;
-      if (mine === token && current && current.id === job.id) refresh(mine).catch(() => {});
+      if (mine === token && current && current.id === job.id && liveVisible()) refresh(mine).catch(() => {});
     }, Number(window.__pdcAnalysisPollMs) || pollMilliseconds(2000));
+  }
+
+  function resume() {
+    if (!current || !liveVisible()) return;
+    if (!attempts.some(task => UNSETTLED.includes(task.status)
+            && (task.kind === KIND || task.kind === OVERVIEW || task.kind === INTERACTION))) return;
+    clearTimer();
+    refresh(token).catch(() => {});
   }
 
   // ------------------------------------------------------------------------------------------------ the queue
@@ -645,6 +716,7 @@ export function createPdcAnalysis() {
       return;
     }
     busy = false;
+    lastRender = null;
     const mine = token;
     await refresh(mine);
   }
@@ -1195,12 +1267,11 @@ export function createPdcAnalysis() {
     document.addEventListener('click', (event) => {
       if (!event.target.closest?.('.pdc-analysis .field-help')) closeInfoTips();
     });
-    // Back on the tab: the same read the poll would make, so a reader who left while an attempt ran sees its
-    // result without waiting for the next tick. A hidden tab keeps its own timer -- the attempt settles by itself.
+    // Back on the tab or the page: the same read the poll would make, so a reader who left while an attempt ran sees
+    // its result without waiting for the next tick. A hidden tab pauses its timer and re-arms through whenLive.
+    whenLive(resume);
     document.addEventListener('dashboard:tab', (event) => {
-      if (event.detail?.id === $('#pdc')?.id) {
-        if (current && attempts.some(task => UNSETTLED.includes(task.status))) refresh(token);
-      }
+      if (event.detail?.id === $('#pdc')?.id) resume();
     });
     wired = true;
   }

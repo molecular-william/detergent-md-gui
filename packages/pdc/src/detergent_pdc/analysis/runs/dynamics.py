@@ -39,6 +39,7 @@ from dashboard.analysis import progress
 from dashboard.analysis.runs import layout, readers
 from dashboard.execution import tools
 from detergent_pdc.analysis.runs import protein_surface
+from detergent_pdc.models.molecules.detergent_cg import run_name
 
 from . import comparison, structure
 
@@ -469,7 +470,8 @@ def terminal_bead(model):
     than a bead name: the non-tail, non-virtual bead farthest from the tail group's centre of mass in the model's
     reference geometry. The rule is the approved one, and a new detergent needs no code change.
 
-    Answers `{'name', 'type'}`, or `None` when the model states no bead it can choose between.
+    Answers `{'name', 'run_name', 'type'}`, or `None` when the model states no bead it can choose between. `name` is
+    the mapping's label and `run_name` the run-layout atom name the trajectory carries.
     """
     beads = model.get('beads') if isinstance(model, dict) else None
     if not isinstance(beads, list) or not beads:
@@ -486,12 +488,13 @@ def terminal_bead(model):
         if name.upper().startswith('TAIL'):
             tails.append(point)
         elif not bead.get('virtual_site'):
-            head.append((name, str(bead.get('type') or ''), point))
+            head.append({'name': name, 'run_name': run_name(bead),
+                         'type': str(bead.get('type') or ''), 'point': point})
     if not tails or not head:
         return None
     centre = np.mean(tails, axis=0)
-    name, kind, point = max(head, key=lambda entry: float(np.linalg.norm(entry[2] - centre)))
-    return {'name': name, 'type': kind}
+    chosen = max(head, key=lambda entry: float(np.linalg.norm(entry['point'] - centre)))
+    return {'name': chosen['name'], 'run_name': chosen['run_name'], 'type': chosen['type']}
 
 
 def draw_molecules(count, run_id, draw=MOBILITY_MOLECULES):
@@ -515,7 +518,7 @@ def _draw_detergents(universe, selection, model, run_id):
         return [], np.array([], dtype=int), len(residues), None
     atoms = []
     for residue in residues:
-        found = [atom for atom in residue.atoms if str(atom.name).strip() == bead['name']]
+        found = [atom for atom in residue.atoms if str(atom.name).strip() == bead['run_name']]
         if len(found) != 1:
             return [], np.array([], dtype=int), len(residues), None
         atoms.append(int(found[0].index))

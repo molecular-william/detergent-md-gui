@@ -8,7 +8,6 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from detergent_pdc.execution import pdc_preview
 from detergent_pdc.execution.adapters import pdc, pdc_box, pdc_placement
 from micelle import radii, registry
 
@@ -71,12 +70,12 @@ def test_the_torus_cell_is_the_papers_formula_and_a_stated_axis_is_a_floor():
 
 
 def test_the_preview_and_the_build_share_the_torus_cell_rule():
-    """The preview's `_box` is the build's rule, not a second one: the same record gives the same cell."""
+    """The one `pdc_box.placement_cell` rule both the preview and the build call: the same record gives the same cell."""
     placement = {'torus': {'rm_nm': 2.0, 'rp_nm': 1.0, 'max_abs_axial_nm': 5.0}, 'band': None,
                  'centers': [[0.0, 0.0, 0.0]]}
-    box = pdc_preview._box([[0.0, 0.0, 0.0]], placement, None, 2.0, None, shape='rectangular',
-                           water_thickness_nm=1.5)
-    assert box['lengths'] == [13.0, 13.0, 13.0]
+    box, initial = pdc_box.placement_cell([[0.0, 0.0, 0.0]], placement, None, 2.0, None, shape='rectangular',
+                                          water_thickness_nm=1.5)
+    assert box['lengths'] == [13.0, 13.0, 13.0] and initial == [13.0, 13.0, 13.0]
     with pytest.raises(ValueError, match='water thickness'):
-        pdc_preview._box([[0.0, 0.0, 0.0]], placement, None, 2.0, None, shape='rectangular',
-                         water_thickness_nm=None)
+        pdc_box.placement_cell([[0.0, 0.0, 0.0]], placement, None, 2.0, None, shape='rectangular',
+                               water_thickness_nm=None)

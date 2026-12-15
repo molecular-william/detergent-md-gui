@@ -79,7 +79,7 @@ CACHE_DIRECTORY = 'preview/cg'
 CACHE_FORMAT = 3
 
 
-def _refusal(step, reasons, basis, cost, *, subject=None):
+def _refusal(step, reasons, basis, cost, *, subject=None, started=None):
     """The builder's answer when nothing can be drawn: its own sentences, the step that refused, and no coordinates.
 
     The sentences the builder gave are handed back exactly as it wrote them. What this adds is the step they belong
@@ -87,8 +87,11 @@ def _refusal(step, reasons, basis, cost, *, subject=None):
     with nothing to add. A refusal that cannot say why is not the "answer, not a failure" this module promises, so
     the sentence then names the step and the file or command it was working on. The panel renders that rather than
     inventing a sentence of its own; the phrase it used to fall back on ("the build gave no reason") named nothing,
-    which is how the user's 4iar refusal arrived on screen with no reason in it.
+    which is how the user's 4iar refusal arrived on screen with no reason in it. With `started`, the refusal records
+    its own elapsed seconds in `cost`.
     """
+    if started is not None:
+        cost['seconds'] = time.perf_counter() - started
     sentences = []
     for reason in reasons or []:
         if reason is None:
@@ -149,6 +152,32 @@ def protein_structure_basis(key, entry):
     return {'key': token, 'url': f'{PROTEIN_STRUCTURE_ROUTE}?key={token}'}
 
 
+#: File contents read for a cache key, keyed by path, size and mtime so unchanged files are not re-read
+#: on every preview; bounded so a long-lived dashboard does not accumulate every input it has seen.
+_FILE_BYTES: dict[tuple[str, int, int], bytes] = {}
+_FILE_MEMO_LIMIT = 8
+
+
+def _file_key(path):
+    stat = Path(path).stat()
+    return (str(path), stat.st_size, stat.st_mtime_ns)
+
+
+def _file_bytes(path):
+    key = _file_key(path)
+    data = _FILE_BYTES.get(key)
+    if data is None:
+        data = Path(path).read_bytes()
+        if len(_FILE_BYTES) >= _FILE_MEMO_LIMIT:
+            _FILE_BYTES.pop(next(iter(_FILE_BYTES)))
+        _FILE_BYTES[key] = data
+    return data
+
+
+def _file_digest(path):
+    return hashlib.sha256(_file_bytes(path)).hexdigest()
+
+
 def cache_key(protein_path, chains, executable, *, prepare=False, prepare_executable=None) -> str:
     """The cache entry a protein-and-selection belongs to, from the things that decide the beads.
 
@@ -169,18 +198,18 @@ def cache_key(protein_path, chains, executable, *, prepare=False, prepare_execut
     """
     digest = hashlib.sha256()
     digest.update(str(CACHE_FORMAT).encode())
-    digest.update(Path(protein_path).read_bytes())
+    digest.update(_file_bytes(protein_path))
     digest.update(b'\0' + ','.join(str(chain) for chain in (chains or [])).encode())
     digest.update(b'\0prepare:' + (b'1' if prepare else b'0'))
     if prepare:
         preparer = str(prepare_executable or '')
         digest.update(b'\0' + preparer.encode())
         if preparer and Path(preparer).is_file():
-            digest.update(b'\0' + files.sha256(preparer).encode())
+            digest.update(b'\0' + _file_digest(preparer).encode())
     executable = str(executable or '')
     digest.update(b'\0' + executable.encode())
     if executable and Path(executable).is_file():
-        digest.update(b'\0' + files.sha256(executable).encode())
+        digest.update(b'\0' + _file_digest(executable).encode())
     digest.update(f'\0{pdc_protein.DEFAULT_FORCE_FIELD}|{pdc_protein.FORCE_CONSTANT}'
                   f'|{pdc_protein.UPPER_BOUND_NM}'.encode())
     return digest.hexdigest()[:CACHE_KEY_LENGTH]
@@ -364,72 +393,13 @@ def _wrap(atoms, origin, box):
     return atoms, shifts
 
 
-def _box(points, placement, frame, margin_nm, initial_z_nm, initial_x_nm=None, initial_y_nm=None,
-         shape=pdc_box.DEFAULT_SHAPE, water_thickness_nm=None):
-    """The box the build writes, by the build's own rule (`pdc_build.build`), and no second rule here.
-
-    A band is the one case where the box is built in the membrane frame: z clears the protein and the slab it sits
-    in, and x/y are widened to the belt's radial reach (its band's furthest local surface plus the detergent's own
-    length). Everything else -- a protein-free build, a protein that states no membrane, a stated membrane holding
-    none of the protein's atoms -- is `extended_box` over the box the placement was built for.
-
-    A stated initial x/y/z is the cell's dimension, exactly as the build reads it: the preview's basis box and the
-    cell the stage writes are then the same number. A value too small to hold the protein or the belt is widened to
-    the requirement, and `basis['box_notes']` carries the sentence the panel shows under the box. `None` is the
-    derived value exactly; the insertion box's own z keeps the reviewed default when nothing is stated.
-    """
-    if placement.get('torus') is not None:
-        # The paper's cell replaces the derived one: one edge from `rm`, `rp`, the protein's reach and `tw`.
-        torus = placement['torus']
-        if water_thickness_nm is None:
-            raise ValueError('a CHARMM-GUI torus cell needs the water thickness')
-        lengths = pdc_box.torus_box(torus['rm_nm'], torus['rp_nm'], torus['max_abs_axial_nm'],
-                                    float(water_thickness_nm),
-                                    initial_x_nm=initial_x_nm, initial_y_nm=initial_y_nm,
-                                    initial_z_nm=initial_z_nm)
-        return pdc_box.cell(shape, lengths)
-    insertion_z = 6.0 if initial_z_nm is None else initial_z_nm
-    if shape != pdc_box.DEFAULT_SHAPE:
-        # A shaped cell's one edge is derived; the three stated insertion numbers describe the rectangular cell.
-        initial_x_nm = initial_y_nm = initial_z_nm = None
-    initial = pdc_box.initial_box(points or placement['centers'], margin_nm=margin_nm, initial_z_nm=insertion_z,
-                                  initial_x_nm=initial_x_nm, initial_y_nm=initial_y_nm)
-    if frame is not None and placement['band'] is not None:
-        band = placement['band']
-        lengths = pdc_box.membrane_box(points, half_thickness_nm=frame.half_thickness_nm, margin_nm=margin_nm,
-                                       initial_z_nm=initial_z_nm,
-                                       belt_reach_nm=band.get('belt_reach_nm') or 0.0,
-                                       belt_radius_nm=(band.get('radius_max_nm') or 0.0)
-                                       + (band.get('detergent_length_nm') or 0.0),
-                                       initial_x_nm=initial_x_nm, initial_y_nm=initial_y_nm)
-    else:
-        lengths = pdc_box.extended_box(initial[:2], placement['centers'], margin_nm=margin_nm,
-                                       initial_z_nm=initial_z_nm)
-    return pdc_box.cell(shape, lengths)
-
-
-def _box_notes(box, initial_x_nm, initial_y_nm, initial_z_nm):
-    """The stated box dimensions the written cell had to widen, as one sentence per axis.
-
-    A stated number is used exactly when it holds the system; one too small is widened rather than refused (a stale
-    preset must not fail a run), so the picture and its note say what the cell actually is.
-    """
-    notes = []
-    for position, axis, stated in ((0, 'x', initial_x_nm), (1, 'y', initial_y_nm), (2, 'z', initial_z_nm)):
-        if stated is None or float(stated) + pdc_box.TOLERANCE_NM >= float(box[position]):
-            continue
-        notes.append(f'the stated {axis} box ({float(stated):g} nm) is smaller than this system needs '
-                     f'({float(box[position]):g} nm); the cell is written at {float(box[position]):g} nm')
-    return notes
-
-
 def _record_box(basis, box, initial_x_nm, initial_y_nm, initial_z_nm):
     """Put the cell and its vector triplet on the basis, and the stated-dimension notes beside them."""
     basis['box_nm'] = list(box['lengths'])
     basis['box_vectors_nm'] = [list(vector) for vector in box['vectors']]
     basis['box_minimum_image_nm'] = box['minimum_image_nm']
     basis['box_shape'] = box['shape']
-    basis['box_notes'] = _box_notes(box['lengths'], initial_x_nm, initial_y_nm, initial_z_nm)
+    basis['box_notes'] = pdc_box.box_notes(box['lengths'], initial_x_nm, initial_y_nm, initial_z_nm)
 
 
 def _translated_problems(problems, truncated, *, shift_nm, wrap_shifts, detergent_residue,
@@ -750,19 +720,18 @@ def preview(*, project_root, cache_root, template, seed, protein=None, chains=No
             # The plan's step 1 refused, and its sentence is the tool's own. A refusal from *this* step is not a
             # coarse-graining failure: it is the answer to "this structure could not be prepared", and the card says
             # which step it came from.
-            cost['seconds'] = time.perf_counter() - started
             return _refusal('protein preparation', [str(error)], basis, cost,
-                            subject=f'{protein_path} ({prepare_executable or pdc_preparation.TOOL})')
+                            subject=f'{protein_path} ({prepare_executable or pdc_preparation.TOOL})',
+                            started=started)
         except (OSError, subprocess.SubprocessError, ValueError, SystemExit) as error:
             # A cache entry that cannot be read is removed rather than left to fail identically forever.
             discarded = _discard_unreadable(cache_root, protein_path, selected_chains, executable,
                                             prepare=prepare_protein, prepare_executable=prepare_executable)
-            cost['seconds'] = time.perf_counter() - started
             detail = '; its cached entry was unreadable and has been discarded, so the next derive builds it again' \
                 if discarded else ''
             return _refusal('coarse-graining',
                             [f'the coarse-graining step could not build this protein: {error}{detail}'], basis, cost,
-                            subject=f'{protein_path} ({executable or "martinize2"})')
+                            subject=f'{protein_path} ({executable or "martinize2"})', started=started)
         cost.update({'cg_cached': cg['cached'], 'coarse_graining_seconds': round(cg['seconds'], 3),
                      'cg_bytes': cg['beads_bytes'], 'cg_key': cg['key'],
                      'prepare_seconds': cg.get('prepare_seconds', 0.0)})
@@ -778,29 +747,36 @@ def preview(*, project_root, cache_root, template, seed, protein=None, chains=No
                   if (Path(cg['path']) / pdc_build.SELECTED_PROTEIN).is_file() else protein_path))
     basis['protein_beads'] = len(beads)
 
-    # A conformation library is drawn at the sites, so it resolves before the placement -- and it is matched against
-    # the run's own detergent, so the model it is matched against is derived here rather than after the placement.
-    # `None` is today's derive: nothing about it moves, and the model is still derived below on that path.
+    # The detergent model is derived **before** the placement: the clearance and packing gates and the belt's own
+    # stand-off measure the beads the build actually stamps, so gating on the template's all-atom file would refuse a
+    # belt whose stamped bodies fit. A conformation library is matched against that model, so it is derived before the
+    # library resolves; a build with no mapping has no model -- an explicit `None` body profile is its centres-only
+    # answer.
     library, conformations, spec = None, None, None
-    model, model_seconds, mapping_path = None, 0.0, None
+    conformations_package = None
     if conformation_library is not None:
         from detergent_pdc import conformations as conformations_package
         # A malformed spec is a question that cannot be asked, so it stays a `ValueError` the route answers with 400:
         # the package's sentence names the field that is wrong.
         spec = conformations_package.normalise_spec(conformation_library)
         if not mapping:
-            cost['seconds'] = time.perf_counter() - started
             return _refusal('conformation library',
                             ['the form names a conformation library and no detergent mapping: the library is matched '
                              'bead for bead against the mapping\u2019s model, so there is nothing to shape or to match '
-                             'it against'], basis, cost, subject=template_path)
+                             'it against'], basis, cost, subject=template_path, started=started)
+    model, model_seconds, mapping_path = None, 0.0, None
+    if mapping:
         mapping_path = resolve_mapping(mapping, root)
         if not mapping_path.is_file():
             raise ValueError(f'the detergent mapping is not a file: {mapping_path}')
         model, model_seconds = detergent_model(mapping_path, root / 'molecules', root)
+        # A mapping is a mapping *of* a molecule, and the picture is drawn from the mapping's own beads. A form that
+        # offers one detergent with another's mapping would draw the other molecule while saying this one, so the two
+        # have to agree before anything is derived.
         if molecule_id and str(model['molecule_id']) != str(molecule_id):
             raise ValueError(f'the mapping {mapping_path.name} is of {model["molecule_id"]}, not of {molecule_id}')
         basis['mapping'] = mapping_path.name
+    if conformations_package is not None:
         workspace_root = Path(workspace) if workspace is not None else paths.current().workspace
         store = conformations_package.store_root(workspace_root)
         held = {path.resolve() for path in store.glob('*/*')} if store.is_dir() else set()
@@ -808,8 +784,8 @@ def preview(*, project_root, cache_root, template, seed, protein=None, chains=No
         try:
             library = conformations_package.resolve(workspace_root, spec, build=True)
         except (OSError, ValueError) as error:
-            cost['seconds'] = time.perf_counter() - started
-            return _refusal('conformation library', [str(error)], basis, cost, subject=workspace_root)
+            return _refusal('conformation library', [str(error)], basis, cost, subject=workspace_root,
+                            started=started)
         cost['conformations_seconds'] = round(time.perf_counter() - started_library, 3)
         # The store already holding the key is what a cached resolve is: it re-read and verified the copy instead of
         # reading the source trajectories. A resolve that had to repair a corrupt copy pays the build and says so in
@@ -820,30 +796,13 @@ def preview(*, project_root, cache_root, template, seed, protein=None, chains=No
                                    beads=[bead['name'] for bead in model['beads']],
                                    mapping_sha256=files.sha256(mapping_path))
         except ValueError as error:
-            cost['seconds'] = time.perf_counter() - started
-            return _refusal('conformation library', [str(error)], basis, cost, subject=workspace_root)
+            return _refusal('conformation library', [str(error)], basis, cost, subject=workspace_root,
+                            started=started)
         conformations = library.conformations()
         # The resolved copy, never its coordinates: what the card prints, and what a reader needs to find the same
         # library again. `mode` is how the run named it; `sources` are the runs the stored file itself names.
         basis['conformations'] = {'key': library.key, 'size': library.size, 'mode': spec['mode'],
                                   'sources': [entry['run_id'] for entry in library.sources]}
-
-    # The detergent model is derived **before** the placement: the clearance and packing gates and the belt's own
-    # stand-off measure the beads the build actually stamps, so gating on the template's all-atom file would refuse a
-    # belt whose stamped bodies fit. The library's branch above may already have derived it, and a build with no
-    # mapping has no model -- an explicit `None` body profile is its centres-only answer.
-    if model is None and mapping:
-        if mapping_path is None:
-            mapping_path = resolve_mapping(mapping, root)
-        if not mapping_path.is_file():
-            raise ValueError(f'the detergent mapping is not a file: {mapping_path}')
-        model, model_seconds = detergent_model(mapping_path, root / 'molecules', root)
-        # A mapping is a mapping *of* a molecule, and the picture is drawn from the mapping's own beads. A form that
-        # offers one detergent with another's mapping would draw the other molecule while saying this one, so the two
-        # have to agree before anything is derived.
-        if molecule_id and str(model['molecule_id']) != str(molecule_id):
-            raise ValueError(f'the mapping {mapping_path.name} is of {model["molecule_id"]}, not of {molecule_id}')
-        basis['mapping'] = mapping_path.name
     body_profile = pdc_placement.detergent_profile_from_model(model, record) if model is not None else None
 
     # The membrane the belt is placed in is the protein file's own statement of it, read through `micelle.frame` --
@@ -855,8 +814,8 @@ def preview(*, project_root, cache_root, template, seed, protein=None, chains=No
     basis['torus_residue'] = detergent_residue
     basis['micelle_radius_nm'] = torus_radius
     if mode == pdc_placement.CHARMM_GUI and torus_radius is None:
-        cost['seconds'] = time.perf_counter() - started
-        return _refusal('micelle radius', [torus_reason], basis, cost, subject=template_path)
+        return _refusal('micelle radius', [torus_reason], basis, cost, subject=template_path,
+                        started=started)
     started_placement = time.perf_counter()
     placement = pdc_placement.place_detergents(points, record, aggregation_number, seed, radius_nm=radius, mode=mode,
                                               margin_nm=margin, initial_z_nm=stated_z,
@@ -925,50 +884,40 @@ def preview(*, project_root, cache_root, template, seed, protein=None, chains=No
                   'torus': placement.get('torus'),
                   'water_thickness_nm': None if placement.get('torus') is None else water_thickness_nm,
                   'box_rule': 'charmm-gui-torus' if placement.get('torus') is not None else None})
-    if not placement['valid']:
-        # A placement the gates refused is still drawn when it produced a geometry: its own frame, built by the same
-        # machinery a valid derive uses, with the marks the gates recorded. The run still refuses -- the preview is
-        # not a gate -- and a refusal with no centres (a template, a preparation, an unplaced protein) keeps the
-        # text-only answer.
-        if placement['centers']:
-            try:
-                box = _box(points, placement, frame, margin, stated_z, initial_x, initial_y, shape=box_shape,
-                           water_thickness_nm=water)
-            except ValueError as error:
-                cost['seconds'] = time.perf_counter() - started
-                return _refusal('box', [str(error)], basis, cost, subject='the starting box')
-            _record_box(basis, box, initial_x, initial_y, stated_z)
-            basis['belt_offset_nm'] = float(belt_offset_nm)
-            basis['detergents_placed'] = len(placement['centers'])
-            basis['detergents_requested'] = aggregation_number
-            pdb, stamp_error = _frame(beads=beads, placement=placement, box=box, model=model,
-                                      library=library, record=record, cg=cg, basis=basis, cost=cost,
-                                      started=started, model_seconds=model_seconds,
-                                      title=f'refused placement preview ({record.name}, '
-                                            f'AN={aggregation_number}, mode={mode}, seed={seed})',
-                                      problems=placement.get('problems') or [],
-                                      problems_truncated=placement.get('problems_truncated') or 0)
-            if pdb is not None:
-                return {'valid': False, 'step': 'placement', 'reasons': list(placement['issues']),
-                        'pdb': pdb, 'basis': basis, 'cost': cost}
-            if stamp_error is not None:
-                return _refusal('detergent model', [stamp_error], basis, cost, subject=mapping_path)
-        cost['seconds'] = time.perf_counter() - started
-        return _refusal('placement', placement['issues'], basis, cost, subject=protein_path or f'{mode} placement')
-
+    refused = not placement['valid']
+    # A placement the gates refused is still drawn when it produced a geometry: its own frame, built by the same
+    # machinery a valid derive uses, with the marks the gates recorded. The run still refuses -- the preview is not a
+    # gate -- and a refusal with no centres (a template, a preparation, an unplaced protein) keeps the text-only
+    # answer.
+    if refused and not placement['centers']:
+        return _refusal('placement', placement['issues'], basis, cost,
+                        subject=protein_path or f'{mode} placement', started=started)
     try:
-        box = _box(points, placement, frame, margin, stated_z, initial_x, initial_y, shape=box_shape,
-                           water_thickness_nm=water)
+        box, _ = pdc_box.placement_cell(points, placement, frame, margin, stated_z, initial_x,
+                                               initial_y, shape=box_shape, water_thickness_nm=water)
     except ValueError as error:
-        cost['seconds'] = time.perf_counter() - started
-        return _refusal('box', [str(error)], basis, cost, subject='the starting box')
+        return _refusal('box', [str(error)], basis, cost, subject='the starting box', started=started)
     _record_box(basis, box, initial_x, initial_y, stated_z)
     basis['belt_offset_nm'] = float(belt_offset_nm)
+    if refused:
+        basis['detergents_placed'] = len(placement['centers'])
+        basis['detergents_requested'] = aggregation_number
+    title = (f'refused placement preview ({record.name}, AN={aggregation_number}, mode={mode}, seed={seed})'
+             if refused else
+             f'placement preview ({record.name}, AN={aggregation_number}, mode={mode}, seed={seed})')
     pdb, stamp_error = _frame(beads=beads, placement=placement, box=box, model=model, library=library,
                               record=record, cg=cg, basis=basis, cost=cost, started=started,
-                              model_seconds=model_seconds,
-                              title=f'placement preview ({record.name}, AN={aggregation_number}, mode={mode}, '
-                                    f'seed={seed})')
+                              model_seconds=model_seconds, title=title,
+                              problems=(placement.get('problems') or []) if refused else None,
+                              problems_truncated=(placement.get('problems_truncated') or 0) if refused else 0)
+    if refused:
+        if pdb is not None:
+            return {'valid': False, 'step': 'placement', 'reasons': list(placement['issues']),
+                    'pdb': pdb, 'basis': basis, 'cost': cost}
+        if stamp_error is not None:
+            return _refusal('detergent model', [stamp_error], basis, cost, subject=mapping_path)
+        return _refusal('placement', placement['issues'], basis, cost,
+                        subject=protein_path or f'{mode} placement', started=started)
     if stamp_error is not None:
         return _refusal('detergent model', [stamp_error], basis, cost, subject=mapping_path)
     return {'valid': True, 'step': None, 'reasons': [], 'pdb': pdb, 'basis': basis, 'cost': cost}

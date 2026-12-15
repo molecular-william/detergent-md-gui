@@ -87,10 +87,10 @@ def composition(topology: Path) -> list[tuple[str, int]]:
     return topology_reader.molecule_rows(topology.read_text())
 
 
-def counts(topology: Path) -> dict[str, int]:
+def counts(topology: Path, rows=None) -> dict[str, int]:
     """Molecule counts summed over rows: `genion` appends its own row rather than editing the existing one."""
     totals: dict[str, int] = {}
-    for name, number in composition(topology):
+    for name, number in (composition(topology) if rows is None else rows):
         totals[name] = totals.get(name, 0) + number
     return totals
 
@@ -108,11 +108,12 @@ def charge_of(path: Path) -> float:
     return total
 
 
-def total_charge(root: Path) -> tuple[float, dict[str, float]]:
+def total_charge(root: Path, *, defined=None, rows=None) -> tuple[float, dict[str, float]]:
     """The system's net charge, and each moleculetype's share of it."""
-    defined = moleculetypes(root)
+    defined = moleculetypes(root) if defined is None else defined
+    rows = composition(root / 'topol_final.top') if rows is None else rows
     per: dict[str, float] = {}
-    for name, count in composition(root / 'topol_final.top'):
+    for name, count in rows:
         path = resolve(defined, name)
         if path is None:
             raise SystemExit(f'the topology names {name}, which no itp in {root} defines')
@@ -120,10 +121,10 @@ def total_charge(root: Path) -> tuple[float, dict[str, float]]:
     return sum(per.values()), per
 
 
-def water_name(root: Path) -> str:
+def water_name(root: Path, *, defined=None, rows=None) -> str:
     """The moleculetype that is the solvent: the one with the most molecules that is not an ion."""
-    defined = moleculetypes(root)
-    rows = composition(root / 'topol_final.top')
+    defined = moleculetypes(root) if defined is None else defined
+    rows = composition(root / 'topol_final.top') if rows is None else rows
     # The most numerous molecule that is not an ion. Counting its atoms instead would fail here: CG2AT2's TIP3P itp lists
     # seven `[ atoms ]` rows for a three-site water, so a size test excludes the solvent it is looking for.
     candidates = [(count, name) for name, count in rows
@@ -133,12 +134,12 @@ def water_name(root: Path) -> str:
     return max(candidates)[1]
 
 
-def rename_water(root: Path, wanted: str = WATER_RESIDUE) -> dict:
+def rename_water(root: Path, wanted: str = WATER_RESIDUE, *, defined=None, rows=None) -> dict:
     """Make the solvent's moleculetype and its `[ molecules ]` row carry the residue name `genion` is asked for."""
-    name = water_name(root)
+    name = water_name(root, defined=defined, rows=rows)
     if name == wanted:
         return {'renamed': None}
-    path = resolve(moleculetypes(root), name)
+    path = resolve(moleculetypes(root) if defined is None else defined, name)
     text = path.read_text()
     out = []
     in_type = False
@@ -179,9 +180,11 @@ def neutralise(root: Path, stage: Path, *, water: str = WATER_RESIDUE) -> dict:
     if not topology.is_file():
         raise SystemExit(f'{topology} is missing: the conversion did not finish')
 
-    before, per = total_charge(root)
-    molecules_before = counts(topology)
-    renamed = rename_water(root, water)
+    defined = moleculetypes(root)
+    rows = composition(topology)
+    before, per = total_charge(root, defined=defined, rows=rows)
+    molecules_before = counts(topology, rows=rows)
+    renamed = rename_water(root, water, defined=defined, rows=rows)
     (stage / 'ions.mdp').write_text(IONS_MDP)
     commands = []
 

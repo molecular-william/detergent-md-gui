@@ -2,6 +2,7 @@ import { $, storage, setText, notice, api, post, cachedApi, invalidateResource, 
 import { createGpuDevice } from '/static/js/gpu-device.js';
 import { ensureNgl } from '/static/js/ngl-loader.js';
 import { BEAD_FAMILY_PARAMETERS, BEAD_RADIUS_PARAMETERS, applyBeadRadii, renderBeadLegend } from '/static/js/ngl-beads.js';
+import { addBoxShape } from '/static/js/ngl-box.js';
 import { attachHelpIcons, registerNewRunExtension, writeReadiness } from '/static/js/new-run.js';
 
 // The protein-detergent feature's New run extension: the whole of the pdc workspace's form.
@@ -1049,7 +1050,10 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
       : "Empty micelle: step 3 is the micelle on its own, and step 5's protein clause does not apply.";
   }
   function setProtocolMode(mode, {persist = true} = {}) {
-    for (const radio of form.querySelectorAll('input[name="pdc_protocol_mode"]')) radio.checked = radio.value === mode;
+    for (const radio of form.querySelectorAll('input[name="pdc_protocol_mode"]')) {
+      radio.checked = radio.value === mode;
+      radio.closest('.mode-card')?.classList.toggle('is-selected', radio.checked);
+    }
     // A replica family posts only the seed, the count and the length, so the build controls' native `required`
     // validation must not run: a hidden empty detergent field would otherwise block the submit with no visible
     // control to fill in. The build modes keep the browser's own validation.
@@ -1062,11 +1066,10 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
     for (const block of form.querySelectorAll('[data-protocol-block]')) block.hidden = block.dataset.protocolBlock !== mode;
     // The seed carries what the build cards configure. Hiding them (rather than disabling each control) also takes
     // their `required` fields out of the reader's way; `noValidate` is what keeps them from blocking the submit.
-    for (const card of form.querySelectorAll(
-      '.new-pdc-detergent-card, .new-pdc-protein-card, .new-pdc-system-step, .new-pdc-placement, '
-      + '.new-pdc-shape, .new-pdc-advanced, .new-pdc-stages, .new-pdc-name')) {
-      card.hidden = replicas;
-    }
+    for (const card of form.querySelectorAll('.new-run-system, .new-run-box')) card.hidden = replicas;
+    // The run name and the physics are hidden for a replica family, but its workflow stays: the family chain is
+    // what that launch is, and the replica block above is only its seed/count/length summary.
+    for (const block of form.querySelectorAll('.new-pdc-name, .new-pdc-advanced')) block.hidden = replicas;
     const allowed = SUMMARY_ROWS[mode] || SUMMARY_ROWS.single;
     for (const row of form.querySelectorAll('[data-summary-row]')) row.hidden = !allowed.has(row.dataset.summaryRow);
     // A seed's production length is the seed duration and its extension never runs: the two durations and their
@@ -1818,36 +1821,9 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
     component.addRepresentation('ball+stick', {sele: detergent, ...beads});
   }
 
-  // The box the build writes, as twelve lines. NGL's own `unitcell` representation needs a file-level cell record;
-  // this is the span the preview already states numerically, drawn around the frame on screen. Box lengths are nm,
-  // NGL's coordinates are Angstrom, so the edges are the nm length times ten.
+  // The box the build writes, as twelve lines, drawn around the frame on screen by the shared helper.
   function addPreviewBox(stage, boxNm, originNm, vectorsNm) {
-    const lengths = (boxNm || []).slice(0, 3).map(Number);
-    const origin = (originNm || [0, 0, 0]).slice(0, 3).map(Number);
-    const vectors = (Array.isArray(vectorsNm) && vectorsNm.length === 3
-      && vectorsNm.every(row => Array.isArray(row) && row.length === 3))
-      ? vectorsNm.map(row => row.map(Number)) : null;
-    if (!vectors && (lengths.length !== 3 || lengths.some(value => !Number.isFinite(value) || value <= 0))) return null;
-    // A corner is the origin plus one of the eight sums of the cell's three vectors; a rectangular cell is just the
-    // diagonal case. The origin is kept explicit for a cell written elsewhere; it is zero today.
-    const vectorsAngstrom = vectors
-      ? vectors.map(row => row.map(value => value * 10))
-      : [[lengths[0] * 10, 0, 0], [0, lengths[1] * 10, 0], [0, 0, lengths[2] * 10]];
-    const base = origin.map(value => value * 10);
-    const cornersExact = [];
-    for (const z of [0, 1]) for (const y of [0, 1]) for (const x of [0, 1]) {
-      cornersExact.push([0, 1, 2].map(axis => base[axis] + x * vectorsAngstrom[0][axis]
-        + y * vectorsAngstrom[1][axis] + z * vectorsAngstrom[2][axis]));
-    }
-    const shape = new NGL.Shape('unit cell');
-    const colour = [0.34, 0.37, 0.42];
-    for (let first = 0; first < 8; first += 1) for (let bit = 0; bit < 3; bit += 1) {
-      const second = first | (1 << bit);
-      if (second !== first) shape.addCylinder(cornersExact[first], cornersExact[second], colour, 0.25);
-    }
-    const box = stage.addComponentFromObject(shape);
-    box.addRepresentation('buffer');
-    return box;
+    return addBoxShape(stage, {lengthsNm: boxNm, originNm, vectorsNm});
   }
 
   // The refused placement's marks -------------------------------------------------------------------------------
@@ -2337,6 +2313,7 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
   // is still a run setting a preset carries, so it is read from its own row too.
   const PDC_PRESET_FIELDS = () => [
     ...(pdcNode('fieldset.new-pdc-stages')?.querySelectorAll('[name]') || []),
+    ...(pdcNode('.new-pdc-box-card')?.querySelectorAll('[name]') || []),
     ...(pdcNode('.new-pdc-placement')?.querySelectorAll('[name]') || []),
   ].filter(control => !PRESET_NOT_A_SETTING.has(control.name));
   function presetSettings() {
@@ -2774,7 +2751,6 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
     },
     clearDeletedClone: () => {},
     setCloneSource: () => {},
-    openComposition: () => {},
   };
 }
 

@@ -116,12 +116,14 @@ def test_the_card_follows_run_configuration_and_shows_only_the_chosen_body(dashb
     serve(page)
     open_panel(page, live_page.base_url)
 
-    # The compact order: What to launch, Detergent, Membrane protein, Detergent shape, then Advanced settings (the
-    # run configuration and the starting box are groups inside that closed block).
+    # The shared four-card order: What this run does, System (with Detergent shape inside), Box, Run and stages.
     cards = page.locator('.new-run-inputs > .card')
+    expect(cards).to_have_count(4)
     expect(cards.nth(0)).to_have_class(re.compile(r'new-pdc-protocol'))
-    expect(cards.nth(3)).to_have_class(re.compile(r'new-pdc-shape'))
-    expect(cards.nth(4)).to_have_class(re.compile(r'new-pdc-advanced'))
+    expect(cards.nth(1)).to_have_class(re.compile(r'new-pdc-system'))
+    expect(cards.nth(2)).to_have_class(re.compile(r'new-pdc-box-card'))
+    expect(cards.nth(3)).to_have_class(re.compile(r'new-pdc-run-card'))
+    expect(cards.nth(1).locator('.new-pdc-shape')).to_be_visible()
     expect(page.locator('.new-pdc-shape')).to_be_visible()
     # A stored library for this detergent is the default: its body is the one shown, and the other two wait. The
     # availability default never overrides a reader who moves the mode.

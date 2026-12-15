@@ -204,6 +204,13 @@ def test_available_lists_only_verified_libraries(tmp_path):
     assert available(wrong) == []
 
 
+def test_available_rechecks_a_library_when_its_sidecar_changes(tmp_path):
+    workspace, library = built(tmp_path)
+    assert [entry['key'] for entry in available(workspace)] == [library.key]
+    (store_dir(workspace, 'DDM', library.key) / 'library.sha256').write_text('tampered\n')
+    assert available(workspace) == []
+
+
 def test_the_store_refuses_to_replace_a_valid_library(tmp_path):
     workspace, library = built(tmp_path)
     changed = {**library.document, 'pool': library.document['pool'] + 1}

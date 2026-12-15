@@ -27,6 +27,11 @@ def _write(path: Path, data: dict) -> Path:
     return path
 
 
+def test_run_name_is_the_export_name_or_the_label_for_a_draft_that_states_none():
+    assert detergent_cg.run_name({'name': 'BEAD01', 'export_name': 'B01'}) == 'B01'
+    assert detergent_cg.run_name({'name': 'BEAD01'}) == 'BEAD01'
+
+
 def test_a_mapping_without_beads_or_a_molecule_is_refused_with_the_reason(tmp_path):
     with pytest.raises(ValueError, match='carries no beads'):
         detergent_cg.candidate(_write(tmp_path / 'empty.json', {'beads': []}))
@@ -114,6 +119,10 @@ def test_the_derivation_against_the_repositorys_own_ddm(tmp_path):
 
     assert draft['residue'] == 'DDM' and draft['molecule_id'] == 'DDM'
     assert [bead['name'] for bead in draft['beads']] == ['A', 'B']
+    assert [bead['export_name'] for bead in draft['beads']] == ['B01', 'B02']
+    assert [fields(line)[4] for line in draft['topology'].splitlines()
+            if line.strip() and not line.lstrip().startswith((';', '[')) and len(line.split()) >= 5][:2] == \
+        ['B01', 'B02'], 'the draft topology names its atoms the run layout does'
     assert all(bead['residue'] == 'DDM' for bead in draft['beads'])
     assert draft['terms'] == draft['reference_terms'] + draft['fallback_terms'] > 0
     assert '[ moleculetype ]\nDDM 1' in draft['topology']
@@ -159,10 +168,11 @@ DDM 1
 
 def fitted_draft() -> dict:
     """The mapping's side of the same molecule: five beads, in this order, with the mapping's own names."""
+    beads = [{'name': 'S1A', 'type': 'SP1r'}, {'name': 'S1B', 'type': 'SP1r'},
+             {'name': 'S1VS', 'type': 'TC4'}, {'name': 'S2A', 'type': 'SN6'},
+             {'name': 'TAIL1', 'type': 'C1'}]
     return {'residue': 'DDM', 'molecule_id': 'DDM',
-            'beads': [{'name': 'S1A', 'type': 'SP1r'}, {'name': 'S1B', 'type': 'SP1r'},
-                      {'name': 'S1VS', 'type': 'TC4'}, {'name': 'S2A', 'type': 'SN6'},
-                      {'name': 'TAIL1', 'type': 'C1'}]}
+            'beads': [{**bead, 'export_name': f'B{index:02d}'} for index, bead in enumerate(beads, 1)]}
 
 
 def revision(topology: str = FITTED, **overrides) -> dict:
@@ -175,22 +185,25 @@ def fields(line: str) -> list[str]:
     return line.split(';', 1)[0].split()
 
 
-def test_adopting_a_fit_renames_the_atoms_and_changes_nothing_else():
-    """The one transformation the build needs: `grompp` matches topology to coordinates by atom name."""
+def test_adopting_a_fit_keeps_the_run_layout_names_and_changes_nothing_else():
+    """A fit already names its atoms the run way; the adopt step must leave them `B01`.. and change nothing else."""
     adopted = detergent_cg.adopt(fitted_draft(), revision())
 
     assert adopted['topology'].startswith('; This file was generated using the following command:'), \
         'the fit\'s header is not the run\'s to rewrite'
     assert adopted['molecule'] == 'DDM' and '[ moleculetype ]\nDDM 1' in adopted['topology']
-    assert adopted['bead_names'] == ['S1A', 'S1B', 'S1VS', 'S2A', 'TAIL1']
+    assert adopted['bead_names'] == ['B01', 'B02', 'B03', 'B04', 'B05']
     assert adopted['terms'] == {'bonds': 2, 'constraints': 1, 'angles': 1, 'virtual_sitesn': 1}
     rows = atom_rows(adopted['topology'])
     assert [row[1] for row in rows] == ['SP1r', 'SP1r', 'TC4', 'SN6', 'C1'], 'the types are the fit\'s'
-    assert [row[4] for row in rows] == ['S1A', 'S1B', 'S1VS', 'S2A', 'TAIL1'], 'and the names are the mapping\'s'
+    assert [row[4] for row in rows] == ['B01', 'B02', 'B03', 'B04', 'B05'], 'and the names are the run layout\'s'
 
 
-def test_adopting_a_fit_touches_only_the_name_column_of_the_atom_rows():
-    before, after = FITTED.splitlines(), detergent_cg.adopt(fitted_draft(), revision())['topology'].splitlines()
+def test_adopting_a_fit_that_names_its_atoms_another_way_renames_only_the_name_column():
+    """A fit from another tool states its own spelling; `grompp` needs the run layout's."""
+    other = FITTED.replace(' B01 ', ' S1A ').replace(' B02 ', ' S1B ').replace(' B03 ', ' S1VS ')\
+                 .replace(' B04 ', ' S2A ').replace(' B05 ', ' TAIL1 ')
+    before, after = other.splitlines(), detergent_cg.adopt(fitted_draft(), revision(other))['topology'].splitlines()
 
     assert len(before) == len(after), 'a line was added or lost'
     changed = [index for index, (old, new) in enumerate(zip(before, after)) if old != new]

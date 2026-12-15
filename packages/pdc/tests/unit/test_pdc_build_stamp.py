@@ -421,12 +421,13 @@ def test_the_build_stamps_the_librarys_drawn_entries(tmp_path, monkeypatch):
     atoms = gro_atoms(stage / 'system.gro')
     protein = [atom for atom in atoms if atom['residue'] == 'PRO']
     detergents = [atom for atom in atoms if atom['residue'] == 'DDM']
-    assert len(protein) == 3 and [atom['name'] for atom in detergents] == ['TAIL1', 'HEAD'] * 2
+    assert len(protein) == 3 and [atom['name'] for atom in detergents] == ['B01', 'B02'] * 2, \
+        'the coordinates carry the run-layout names, not the mapping labels'
     middle = np.mean([atom['position'] for atom in protein], axis=0)
     radius = report['placement_shell']['radius_nm']
     entry = np.asarray(LIBRARY_ENTRIES[0], dtype=float)
-    heads = [atom['position'] for atom in detergents if atom['name'] == 'HEAD']
-    tails = [atom['position'] for atom in detergents if atom['name'] == 'TAIL1']
+    heads = [atom['position'] for atom in detergents if atom['name'] == 'B02']
+    tails = [atom['position'] for atom in detergents if atom['name'] == 'B01']
     for index, (head, tail) in enumerate(zip(heads, tails)):
         span = np.linalg.norm(head - middle)
         assert span == pytest.approx(radius, abs=1e-3), 'the head end is the site the placement chose'

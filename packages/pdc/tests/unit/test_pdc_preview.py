@@ -222,6 +222,26 @@ def test_the_cache_key_is_the_protein_the_selection_and_the_tool(tmp_path):
     assert pdc_preview.cache_key(protein_path, ['A'], tool) != pdc_preview.cache_key(protein_path, ['A'], None)
 
 
+def test_the_cache_key_does_not_re_read_unchanged_protein_or_tool(tmp_path, monkeypatch):
+    protein_path = protein(tmp_path)
+    tool = tmp_path / 'martinize2'
+    tool.write_text('#!/bin/sh\n')
+    reads = []
+    original_read = Path.read_bytes
+
+    def read_bytes(path):
+        reads.append(Path(path))
+        return original_read(path)
+
+    monkeypatch.setattr(Path, 'read_bytes', read_bytes)
+    first = pdc_preview.cache_key(protein_path, ['A'], tool)
+    second = pdc_preview.cache_key(protein_path, ['A'], tool)
+
+    assert first == second
+    assert reads.count(protein_path) == 1, 'the unchanged protein bytes are remembered, not re-read'
+    assert reads.count(tool) == 1, 'the unchanged tool bytes are remembered and its digest is computed from them'
+
+
 def test_a_coarse_graining_step_that_fails_is_a_refusal_rather_than_a_traceback(tmp_path, monkeypatch):
     """A tool that cannot run is the builder's problem to report, and the panel renders the sentence it gets back."""
     def broken(command, **kwargs):
@@ -606,7 +626,7 @@ def molecule_pairs(pdb, beads=len(BEADS)):
 
 
 def test_a_fitted_mapping_is_drawn_with_the_fits_bonds(tmp_path):
-    """The frame draws the fit's bond set, under the mapping's bead names, and the basis names the parameterization.
+    """The frame draws the fit's bond set, under the run-layout names, and the basis names the parameterization.
 
     The fit's topology is deliberately different from the derivation's: `TAIL1`-`S1A` is not a pair the derivation
     bonds, and `TAIL2`-`S1A` is not a pair the fit carries. A frame that drew the derivation here would show the
@@ -623,12 +643,12 @@ def test_a_fitted_mapping_is_drawn_with_the_fits_bonds(tmp_path):
     assert len(per_molecule) == 40 * 2, 'one bond and one constraint per detergent molecule'
     # The derivation's own pairs are the ones a preview that still derived would have drawn.
     assert (1, 2) not in set(per_molecule) and (2, 3) not in set(per_molecule)
-    # And the atoms are the mapping's names, adopted from `ff_inter`'s export names -- what `grompp` matches the
-    # stamped coordinates by, and what makes these bonds this molecule's. The name column is four characters, so the
-    # two tail beads both read `TAIL` here; what the rows show is that the fit's `B01`..`B04` are not what got drawn.
+    # And the atoms are the run-layout names the fit and the coordinates share -- what `grompp` matches the stamped
+    # coordinates by, and what makes these bonds this molecule's. The PDB's name column is four characters, so `B01`
+    # is written whole; the mapping's `TAIL1`/`HEAD` labels are the card's vocabulary, not the run's.
     names = [line[12:16].strip() for line in answer['pdb'].splitlines()
              if line.startswith('HETATM') and line[17:20].strip() == 'DET']
-    assert names[:len(BEADS)] == [str(bead['name'])[:4] for bead in BEADS], names[:len(BEADS)]
+    assert names[:len(BEADS)] == [f'B{index:02d}' for index in range(1, len(BEADS) + 1)], names[:len(BEADS)]
     assert "BONDS ARE THE MODEL'S OWN, NOT GUESSED: 1 [ bonds ] + 1 [ constraints ]" in answer['pdb']
     assert answer['basis']['detergent_terms'] == {'source': "the mapping's current parameterization", 'terms': 2,
                                                   'revision': revision['revision']}

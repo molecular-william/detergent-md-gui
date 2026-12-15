@@ -40,6 +40,7 @@ from dashboard.analysis import progress
 from dashboard.analysis.runs import layout, readers, structures, trajectory_header
 from dashboard.analysis.runs import segments as engine_segments
 from dashboard.analysis.runs.statistics import block_summary
+from detergent_pdc.models.molecules.detergent_cg import run_name
 from scipy.spatial import cKDTree
 
 MAX_FRAMES = readers.MAX_FRAMES
@@ -408,7 +409,7 @@ def _staged_detergent_bead_types(work):
         data = json.loads(path.read_text())
     except (OSError, ValueError):
         return {}
-    return {str(bead['name']): str(bead.get('type') or '')
+    return {run_name(bead): str(bead.get('type') or '')
             for bead in data.get('beads') or () if bead.get('name')}
 
 
@@ -592,6 +593,22 @@ def _model_beads(path):
     return beads, positions
 
 
+def _run_tail_names(work, tails):
+    """The run's atom names for the recorded tail beads: the model's export names, or the labels when it states none.
+
+    `tails` is the manifest's tail list, which names the mapping's beads (`TAIL1`, `BEAD02`). The run's atoms are the
+    export names (`B08`, `B02`); a two-character difference, and a GROMACS selection over the trajectory needs the
+    second. An older run whose model states no export name, or a run with no model, keeps the labels, which is what
+    its coordinates carry.
+    """
+    path = Path(work) / 'inputs' / 'detergent_CG.json'
+    beads, _ = _model_beads(path) if path.is_file() else (None, None)
+    if not beads:
+        return [str(name) for name in tails]
+    by_label = {str(bead['name']): run_name(bead) for bead in beads}
+    return [by_label.get(str(name), str(name)) for name in tails]
+
+
 def edge_tail_bead(work, tails):
     """`(edge bead name, source sentence, head bead names)` from the run's own detergent model geometry.
 
@@ -612,9 +629,9 @@ def edge_tail_bead(work, tails):
         return None, 'the detergent model has no usable head/tail geometry, so the tail keeps every recorded tail bead', []
     centre = np.mean([positions[str(bead['name'])] for bead in head], axis=0)
     edge = max(tail, key=lambda bead: float(np.linalg.norm(positions[str(bead['name'])] - centre)))
-    return (str(edge['name']),
+    return (run_name(edge),
             'the tail bead farthest from the head-group centre of mass in the run\'s own detergent model',
-            [str(bead['name']) for bead in head])
+            [run_name(bead) for bead in head])
 
 
 #: The Martini 3 polarity families a head bead may name to be a *polar* bead. `C` is apolar and `unstated` names no
@@ -650,7 +667,7 @@ def terminal_head_bead(work, tails):
                       'mass')
     centre = np.mean([positions[str(bead['name'])] for bead in tail], axis=0)
     bead = max(polar, key=lambda bead: float(np.linalg.norm(positions[str(bead['name'])] - centre)))
-    return (str(bead['name']),
+    return (run_name(bead),
             "the polar head bead farthest from the tail-group centre of mass in the run's own detergent model")
 
 
@@ -782,7 +799,7 @@ def _measure(work, structure, trajectory, criterion, contact_nm, water_cutoff_nm
     mass are aligned to the first sampled frame on the protein backbone. Neither measurement re-reads the trajectory.
     """
     residue = criterion['detergent_residue']
-    tails = set(criterion['tail_beads'])
+    tails = set(_run_tail_names(work, criterion['tail_beads']))
     with tempfile.TemporaryDirectory(prefix='pdc-structure-reader-') as directory:
         linked_structure = Path(directory) / f'structure{structure.suffix or ".gro"}'
         linked_sample = Path(directory) / f'sample{trajectory.suffix or ".xtc"}'
@@ -1526,7 +1543,7 @@ def rdf_pairs(criterion, head_present, edge_tail=None, edge_head=None):
     edge-most tail bead when the model identifies one (`edge_tail`), else the whole recorded tail group. The
     detergent–detergent curves (head–head, tail–tail) are not reported.
     """
-    residue, tails = criterion['detergent_residue'], criterion['tail_beads']
+    residue, tails = criterion['detergent_residue'], criterion.get('run_tail_beads', criterion['tail_beads'])
     head = _head_point_selection(residue, tails, edge_head)
     tail = _tail_edge_selection(residue, edge_tail) if edge_tail else _tail_selection(residue, tails)
     receptor = f'com of {_protein_selection(residue)} pbc'
@@ -1604,7 +1621,7 @@ def contact_group_plan(criterion, head_present, water_present):
     no protein means no protein–detergent interface, no tail beads means no tail group, and no `W` bead means no
     water group. A zero would claim a measurement this run never made.
     """
-    residue, tails = criterion['detergent_residue'], criterion['tail_beads']
+    residue, tails = criterion['detergent_residue'], criterion.get('run_tail_beads', criterion['tail_beads'])
     head = _head_selection(residue, tails)
     tail = _tail_selection(residue, tails)
     plan = []
@@ -1742,6 +1759,7 @@ def run(work, payload=None):
     trajectory, structure = _leg(work)
     manifest = _manifest(work)
     criterion = _criterion(manifest, _staged_assessment(work))
+    criterion['run_tail_beads'] = _run_tail_names(work, criterion['tail_beads'])
     edge_tail, edge_source, head_beads = edge_tail_bead(work, criterion['tail_beads'])
     edge_head, head_source = terminal_head_bead(work, criterion['tail_beads'])
     run_input = _run_input(work, trajectory)
@@ -1922,13 +1940,13 @@ def run(work, payload=None):
                                 "from the tail-group centre of mass in the run's model" if edge_head else head_source),
                  'bead': edge_head,
                  'beads': head_beads,
-                 'selection': _head_point_selection(criterion['detergent_residue'], criterion['tail_beads'],
-                                                    edge_head)},
+                 'selection': _head_point_selection(criterion['detergent_residue'],
+                                                    criterion['run_tail_beads'], edge_head)},
         'tail': {'definition': (f'the edge-most tail bead ({edge_tail}) — the one farthest from the head-group '
                                 "centre of mass in the run's model" if edge_tail else edge_source),
                  'bead': edge_tail,
                  'selection': (_tail_edge_selection(criterion['detergent_residue'], edge_tail) if edge_tail else
-                               _tail_selection(criterion['detergent_residue'], criterion['tail_beads']))},
+                               _tail_selection(criterion['detergent_residue'], criterion['run_tail_beads']))},
     }
 
     sasa = None

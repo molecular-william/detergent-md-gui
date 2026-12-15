@@ -238,6 +238,8 @@ def test_the_two_columns_are_still_side_by_side_at_the_wide_viewport(dashboard, 
     inputs = page.locator('.new-run-inputs').bounding_box()
     settings = page.locator('.new-run-settings').bounding_box()
     browser.assert_side_by_side(page, '.new-run-inputs', '.new-run-settings')
-    assert abs(inputs['width'] - form['width'] / 2) <= 20, (inputs['width'], form['width'])
-    assert abs(settings['width'] - form['width'] / 2) <= 20, (settings['width'], form['width'])
+    gap = page.locator('#run-form').evaluate("el => parseFloat(getComputedStyle(el).columnGap) || 0")
+    column = (form['width'] - gap * 11) / 12
+    assert abs(inputs['width'] - (column * 7 + gap * 6)) <= 2, (inputs['width'], form['width'], gap)
+    assert abs(settings['width'] - (column * 5 + gap * 4)) <= 2, (settings['width'], form['width'], gap)
     assert errors == [], errors

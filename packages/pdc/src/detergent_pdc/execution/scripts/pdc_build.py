@@ -45,6 +45,7 @@ from dashboard import files, martini3
 from detergent_pdc.execution.adapters import pdc, pdc_box, pdc_import, pdc_placement, pdc_preparation, pdc_protein
 from detergent_pdc.execution.adapters.pdc import DETERGENT_GEOMETRY, DETERGENT_TOPOLOGY, REPORT_NAME, SETTINGS_NAME
 from detergent_pdc.execution.scripts import topology as topology_reader
+from detergent_pdc.models.molecules.detergent_cg import run_name
 from micelle import frame as micelle_frame
 from micelle import output as micelle_output
 from micelle import registry as micelle_registry
@@ -112,6 +113,13 @@ def select_protein(stage: Path, protein_path: Path, chains) -> tuple[Path, list[
 
 def write_report(stage: Path, report: dict) -> None:
     (stage / REPORT_NAME).write_text(json.dumps(report, indent=2, default=str))
+
+
+def _refuse(stage: Path, report: dict, reasons, **fields) -> int:
+    """Write a refused build's report and answer the stage's refusal exit code."""
+    report.update({'valid': False, 'box_nm': None, 'reasons': list(reasons), **fields})
+    write_report(stage, report)
+    return 2
 
 
 def centre_shift(points, detergent_positions, box):
@@ -195,9 +203,11 @@ def stamp(draft: dict, centres, directions, *, first_residue: int = 900, entries
     convention on the sphere, whose sites are its shell. Measured before this: the molecule's bead *mean* was put at
     the site, which left every head bead 0.25 nm past a site that was meant to be its own end.
 
-    Every copy keeps the bead names the topology declares -- `grompp` reconciles topology and coordinates by atom
+    Every copy keeps the atom names the topology declares -- `grompp` reconciles topology and coordinates by atom
     name, so a per-molecule name would break the pair -- and each copy gets its own residue number, which is how a
-    reader tells eight detergents apart.
+    reader tells eight detergents apart. The name is the draft's run-layout `export_name` (`B01`...); the
+    mapping's display label is not a GROMACS atom name (the `.gro` field is five characters, so a longer label
+    is truncated there and `grompp` warns about every bead).
 
     `entries` and `twists` are a conformation library's draw: one `(n, 3)` array of head-anchored, +z offsets and one
     azimuth per molecule, in site order. A bead then lands at `centre + R @ Rz(twist) @ bead`, with `R` this module's
@@ -248,7 +258,8 @@ def stamp(draft: dict, centres, directions, *, first_residue: int = 900, entries
             for bead in beads:
                 position = np.asarray(centre, dtype=float) + rotation @ (positions[bead['name']] - middle) \
                     - head_end * target
-                atoms.append({'residue_id': residue_id, 'residue': draft['residue'], 'name': bead['name'],
+                atoms.append({'residue_id': residue_id, 'residue': draft['residue'],
+                              'name': run_name(bead),
                               'position': [round(float(value), 5) for value in position]})
         return atoms
 
@@ -265,7 +276,8 @@ def stamp(draft: dict, centres, directions, *, first_residue: int = 900, entries
         residue_id = first_residue + index
         for bead, offset in zip(beads, np.asarray(entry, dtype=float)):
             position = np.asarray(centre, dtype=float) + rotation @ offset
-            atoms.append({'residue_id': residue_id, 'residue': draft['residue'], 'name': bead['name'],
+            atoms.append({'residue_id': residue_id, 'residue': draft['residue'],
+                          'name': run_name(bead),
                           'position': [round(float(value), 5) for value in position]})
     return atoms
 
@@ -650,19 +662,6 @@ def prepared_protein(stage: Path) -> Path | None:
     return path if path.is_file() else None
 
 
-def _belt_half_height(settings):
-    """The belt's half-height the placement reads, from the run's own spellings.
-
-    `belt_vertical_spread_nm` is the band's total height (4 nm is +/-2 nm), `belt_vertical_half_nm` is the retired
-    half-height and `belt_vertical_spread` the oldest multiple of the detergent length. The adapter's one rule picks:
-    the total wins when stated, then the retired half-height, and a stated multiple stays `None`, which the placement
-    reads as that multiple. `prepare` has already filled the default total for a run that states no spelling.
-    """
-    return pdc.band_half_height(settings.get('belt_vertical_spread_nm'),
-                                settings.get('belt_vertical_half_nm'),
-                                settings.get('belt_vertical_spread'))
-
-
 def build(stage: Path) -> int:
     settings = topology_reader.read_settings(stage / SETTINGS_NAME)
     # The CG protein's own directory, created for every build -- including one with no protein, which coarse-grains
@@ -707,9 +706,7 @@ def build(stage: Path) -> int:
     # A template that cannot build a system stops the stage before anything is placed, so the run's record says
     # what a reader would have to fix rather than what a half-built system looks like.
     if template_issues:
-        report.update({'valid': False, 'box_nm': None, 'protein_beads': 0, 'reasons': template_issues})
-        write_report(stage, report)
-        return 2
+        return _refuse(stage, report, template_issues, protein_beads=0)
 
     # The detergent's derived model, read here because a conformation library is matched against the beads it names;
     # the stamping reads the same file later. A library that cannot be read or does not match this run's detergent
@@ -724,9 +721,7 @@ def build(stage: Path) -> int:
     try:
         library = _conformation_library(settings, model, template)
     except (ImportError, ValueError, OSError) as exc:
-        report.update({'valid': False, 'box_nm': None, 'protein_beads': 0, 'reasons': [str(exc)]})
-        write_report(stage, report)
-        return 2
+        return _refuse(stage, report, [str(exc)], protein_beads=0)
 
     beads, command, secondary = ([], None, None)
     # The membrane the belt is placed in: the statement the file this stage was handed makes about itself, read
@@ -759,9 +754,7 @@ def build(stage: Path) -> int:
     report['torus_residue'] = detergent_residue
     report['micelle_radius_nm'] = torus_radius
     if mode == pdc_placement.CHARMM_GUI and torus_radius is None:
-        report.update({'valid': False, 'box_nm': None, 'protein_beads': 0, 'reasons': [torus_reason]})
-        write_report(stage, report)
-        return 2
+        return _refuse(stage, report, [torus_reason], protein_beads=0)
     # A blank starting-box z states nothing: the insertion box keeps the reviewed 6.0 nm, and only a *stated* z is
     # a floor under the box the stage writes (the form's blank field posts no key).
     shape = settings.get('box_shape', pdc_box.DEFAULT_SHAPE)
@@ -772,7 +765,6 @@ def build(stage: Path) -> int:
     stated_x = settings.get('initial_x_nm') if shape == pdc_box.DEFAULT_SHAPE else None
     stated_y = settings.get('initial_y_nm') if shape == pdc_box.DEFAULT_SHAPE else None
     stated_z = settings.get('initial_z_nm') if shape == pdc_box.DEFAULT_SHAPE else None
-    insertion_z = float(stated_z) if stated_z is not None else pdc_placement.DEFAULT_INITIAL_Z_NM
     placement = pdc_placement.place_detergents(points, template, settings['aggregation_number'],
                                                settings['seed'], radius_nm=settings['radius_nm'], mode=mode,
                                                margin_nm=settings['box_margin_nm'],
@@ -794,7 +786,10 @@ def build(stage: Path) -> int:
                                                vertical_spread=settings.get(
                                                    'belt_vertical_spread',
                                                    pdc_placement.DEFAULT_BELT_VERTICAL_SPREAD),
-                                               vertical_half_nm=_belt_half_height(settings),
+                                               vertical_half_nm=pdc.band_half_height(
+                                                   settings.get('belt_vertical_spread_nm'),
+                                                   settings.get('belt_vertical_half_nm'),
+                                                   settings.get('belt_vertical_spread')),
                                                belt_offset_nm=settings.get('belt_offset_nm', 0.0),
                                                far_radial_nm=settings.get(
                                                    'belt_outlier_distance_nm',
@@ -825,34 +820,28 @@ def build(stage: Path) -> int:
                                    'mode': settings.get('conformations_mode'),
                                    'sources': list(settings.get('conformations_runs') or [])}
     if not placement['valid']:
-        report.update({'valid': False, 'box_nm': None, 'box_nm_initial': None, 'reasons': placement['issues']})
-        write_report(stage, report)
-        return 2
+        return _refuse(stage, report, placement['issues'], box_nm_initial=None)
 
     # The box is measured on whatever the system actually has: the protein's beads, or -- for an empty micelle --
     # the placed detergents, because a box around no coordinates is not a box. It is computed here rather than
     # before the placement so that a failed placement is reported as a placement failure and not as a box error.
     torus = placement.get('torus')
     try:
+        initial = pdc_box.insertion_box(points, placement, settings['box_margin_nm'], stated_z,
+                                        stated_x, stated_y, shape=shape,
+                                        water_thickness_nm=settings.get('water_thickness_nm'))
         if torus is not None:
             # The paper's cell: `L = max(2(rm+rp), 2 max(rm, max|Z|)) + 2 tw`. `initial` is that rule before the
             # reader's stated axes, so `box_widening_nm` still says what a stated number changed.
             water = float(settings['water_thickness_nm'])
-            initial = pdc_box.torus_box(torus['rm_nm'], torus['rp_nm'], torus['max_abs_axial_nm'], water)
             report['box_rule'] = 'charmm-gui-torus'
             report['torus_box_nm'] = {'L_XY': round(2 * (torus['rm_nm'] + torus['rp_nm']), 6),
                                       'L_Z': round(2 * max(torus['rm_nm'], torus['max_abs_axial_nm']), 6),
                                       'water_thickness_nm': water, 'edge_nm': initial[0]}
-        else:
-            initial = pdc_box.initial_box(points or placement['centers'], margin_nm=settings['box_margin_nm'],
-                                          initial_z_nm=insertion_z,
-                                          initial_x_nm=stated_x, initial_y_nm=stated_y)
     except ValueError as error:
         # A stated box that cannot hold the protein is the form's own mistake, not a placement failure: it is reported
         # as a refusal with that sentence, and no frame is written.
-        report.update({'valid': False, 'box_nm': None, 'box_nm_initial': None, 'reasons': [str(error)]})
-        write_report(stage, report)
-        return 2
+        return _refuse(stage, report, [str(error)], box_nm_initial=None)
     report['box_nm_initial'] = initial
 
     # A tube is the one case where the box is built in the membrane frame: z clears the protein, the slab it sits in
@@ -866,31 +855,11 @@ def build(stage: Path) -> int:
     # initial x/y is a floor in both calls: `initial_box` and `membrane_box` take the larger of it and the derived
     # value, so a stated number can never put a face through the protein or the belt.
     try:
-        if torus is not None:
-            box = pdc_box.torus_box(torus['rm_nm'], torus['rp_nm'], torus['max_abs_axial_nm'],
-                                    float(settings['water_thickness_nm']),
-                                    initial_x_nm=stated_x, initial_y_nm=stated_y, initial_z_nm=stated_z)
-        elif frame is not None and placement['band'] is not None:
-            band = placement['band']
-            box = pdc_box.membrane_box(points, half_thickness_nm=frame.half_thickness_nm,
-                                       margin_nm=settings['box_margin_nm'], initial_z_nm=stated_z,
-                                       belt_reach_nm=band.get('belt_reach_nm') or 0.0,
-                                       belt_radius_nm=(band.get('radius_max_nm') or 0.0)
-                                       + (band.get('detergent_length_nm') or 0.0),
-                                       initial_x_nm=stated_x, initial_y_nm=stated_y)
-        else:
-            box = pdc_box.extended_box(initial[:2], placement['centers'], margin_nm=settings['box_margin_nm'],
-                                       initial_z_nm=stated_z)
+        cell, _ = pdc_box.placement_cell(points, placement, frame, settings['box_margin_nm'], stated_z,
+                                         stated_x, stated_y, shape=shape,
+                                         water_thickness_nm=settings.get('water_thickness_nm'), initial=initial)
     except ValueError as error:
-        report.update({'valid': False, 'box_nm': None, 'box_nm_initial': initial, 'reasons': [str(error)]})
-        write_report(stage, report)
-        return 2
-    try:
-        cell = pdc_box.cell(shape, box)
-    except ValueError as error:
-        report.update({'valid': False, 'box_nm': None, 'box_nm_initial': initial, 'reasons': [str(error)]})
-        write_report(stage, report)
-        return 2
+        return _refuse(stage, report, [str(error)], box_nm_initial=initial)
     vectors = cell['vectors']
     box = cell['lengths']
     report.update({'box_vectors_nm': vectors, 'box_minimum_image_nm': cell['minimum_image_nm'],
@@ -902,12 +871,7 @@ def build(stage: Path) -> int:
                                  round(float(box[1]) - float(initial[1]), 6)]
     # A stated dimension too small to hold the system is widened, not refused: a stale preset's box cannot fail a
     # run, and the difference is recorded rather than left invisible. The preview carries the same sentences.
-    stated = {'x': stated_x, 'y': stated_y, 'z': stated_z}
-    report['box_notes'] = [f'the stated {axis} box ({float(value):g} nm) is smaller than this system needs '
-                           f'({float(box[position]):g} nm); the cell is written at {float(box[position]):g} nm'
-                           for position, axis in enumerate('xyz')
-                           for value in (stated[axis],)
-                           if value is not None and float(value) + pdc_box.TOLERANCE_NM < float(box[position])]
+    report['box_notes'] = pdc_box.box_notes(box, stated_x, stated_y, stated_z)
     atoms = [{'residue_id': bead['residue_id'], 'residue': bead['residue'], 'name': bead['name'],
               'position': bead['position']} for bead in beads]
     if model is None:

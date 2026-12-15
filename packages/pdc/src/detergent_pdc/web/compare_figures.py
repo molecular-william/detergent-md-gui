@@ -31,12 +31,11 @@ import textwrap
 
 import numpy as np
 from detergent_pdc import palettes
-from detergent_pdc.analysis.runs import protein_surface
+from detergent_pdc.analysis.runs import comparison, protein_surface
 from detergent_pdc.web import compare
 
-#: The chart kinds, one function each. The pinned comparison's `CHART_KINDS` is the same list; both have to name what
-#: the page offers, and a chart added here is a chart the page can ask for.
-CHART_KINDS = ('contacts', 'rdf', 'energy', 'shape', 'distributions', 'motion', 'convergence', 'mobility')
+#: The chart kinds, one function each: defined once by the pinned comparison, which the page and this producer share.
+CHART_KINDS = comparison.CHART_KINDS
 
 #: One style family per detergent: the colour is the detergent's, the rest distinguishes two families of one detergent.
 LINE_STYLES = ('-', '--', ':', '-.')
@@ -411,15 +410,6 @@ def _energy_points(prepared, measured):
         points.append({'key': group.get('key'), 'label': group.get('label'),
                        'x': summary['mean'], 'y': float(value), 'style': group['style']})
     return points
-
-
-def energy_points(rows, groups, measured=None):
-    """The scatter's points, exposed so the typed-value rule can be tested without a figure.
-
-    Only a group key in `measured` places a point; a key naming no selected ensemble places nothing. A boolean or a
-    non-number is not a typed measurement.
-    """
-    return _energy_points(_prepared(rows, groups), _measured(measured))
 
 
 def _fit(points):
@@ -821,13 +811,12 @@ def _pearson_matrix(replicas, component):
     return matrix
 
 
-def convergence_families(rows, groups, dynamics):
-    """The drawable seeded families, their rotated PC vectors and Pearson matrices, and the names left out.
+def _selected_families(rows, groups, dynamics, member, *, max_families, max_replicas):
+    """The drawable seeded families after each member's acceptance, ordering, subject match and the caps.
 
-    Only a seeded family with two or more selected members and at least two members carrying a full record with a
-    `pca` block is drawable. Members are ordered by replica index then run id; the first member's reference is the
-    common frame and every loading is rotated into it before the coefficient. Exposed so the superposition, the
-    ordering and the caps can be asserted without a figure.
+    `member(record)` returns the extra fields a member contributes, or `None` when its record cannot be drawn.
+    Every member must share the first member's subject atom count and backbone-name digest; families past the caps
+    are reported in `skipped_families`/`skipped_replicas` instead of drawn.
     """
     prepared = _prepared(rows, groups)
     records = _dynamics_records(dynamics)
@@ -839,11 +828,11 @@ def convergence_families(rows, groups, dynamics):
         members = []
         for row in group['members']:
             record = records.get(str(row.get('run')))
-            pca = _pca(record) if record else None
-            if pca is None:
+            extra = member(record) if record else None
+            if extra is None:
                 missing.append(_member_label(row))
                 continue
-            members.append({'row': row, 'record': record, 'pca': pca})
+            members.append({'row': row, 'record': record, **extra})
         if len(members) < 2:
             continue
         members.sort(key=lambda member: (_replica_index(member['row']) is None,
@@ -851,30 +840,53 @@ def convergence_families(rows, groups, dynamics):
                                         str(member['row'].get('run'))))
         first_subject = _subject(members[0]['record'])
         kept = []
-        for member in members:
-            subject = _subject(member['record'])
+        for entry in members:
+            subject = _subject(entry['record'])
             if subject['atoms'] != first_subject['atoms'] or subject['names_sha256'] != first_subject['names_sha256']:
-                mismatched.append(_member_label(member['row']))
+                mismatched.append(_member_label(entry['row']))
                 continue
-            kept.append(member)
+            kept.append(entry)
         if len(kept) < 2:
             continue
-        if len(families) >= CONVERGENCE_MAX_FAMILIES:
+        if len(families) >= max_families:
             skipped_families.append(_group_name(group))
             continue
-        if len(kept) > CONVERGENCE_MAX_REPLICAS:
-            skipped_replicas.extend(_member_label(member['row']) for member in kept[CONVERGENCE_MAX_REPLICAS:])
-            kept = kept[:CONVERGENCE_MAX_REPLICAS]
+        if len(kept) > max_replicas:
+            skipped_replicas.extend(_member_label(entry['row']) for entry in kept[max_replicas:])
+            kept = kept[:max_replicas]
+        families.append((group, kept, first_subject))
+    return {'families': families, 'missing': missing, 'mismatched': mismatched,
+            'skipped_families': skipped_families, 'skipped_replicas': skipped_replicas}
+
+
+def _pca_member(record):
+    pca = _pca(record)
+    return None if pca is None else {'pca': pca}
+
+
+def convergence_families(rows, groups, dynamics):
+    """The drawable seeded families, their rotated PC vectors and Pearson matrices, and the names left out.
+
+    Only a seeded family with two or more selected members and at least two members carrying a full record with a
+    `pca` block is drawable. Members are ordered by replica index then run id; the first member's reference is the
+    common frame and every loading is rotated into it before the coefficient. Exposed so the superposition, the
+    ordering and the caps can be asserted without a figure.
+    """
+    selected = _selected_families(rows, groups, dynamics, _pca_member,
+                                  max_families=CONVERGENCE_MAX_FAMILIES,
+                                  max_replicas=CONVERGENCE_MAX_REPLICAS)
+    families = []
+    for group, kept, _first_subject in selected['families']:
         common = np.asarray(kept[0]['pca']['reference_nm'], dtype=float)
         common_centred = common - common.mean(axis=0)
         replicas = []
-        for index, member in enumerate(kept):
-            pca = member['pca']
+        for index, entry in enumerate(kept):
+            pca = entry['pca']
             reference = pca['reference_nm']
             rotation = protein_surface.kabsch(reference - reference.mean(axis=0), common_centred)
             rotated = pca['loadings'].reshape(len(pca['loadings']), len(reference), 3) @ rotation
-            replicas.append({'run': str(member['row'].get('run')),
-                             'label': _member_label(member['row']),
+            replicas.append({'run': str(entry['row'].get('run')),
+                             'label': _member_label(entry['row']),
                              'colour': REPLICA_COLOURS[index % len(REPLICA_COLOURS)],
                              'fraction': pca['fraction'], 'cumulative': pca['cumulative'],
                              'loadings': rotated.reshape(len(rotated), -1)})
@@ -882,8 +894,7 @@ def convergence_families(rows, groups, dynamics):
                          'detergent': group.get('detergent'), 'replicas': replicas,
                          'labels': [f'Run {index + 1}' for index in range(len(replicas))],
                          'matrices': [_pearson_matrix(replicas, component) for component in (0, 1)]})
-    return {'families': families, 'missing': missing, 'mismatched': mismatched,
-            'skipped_families': skipped_families, 'skipped_replicas': skipped_replicas}
+    return {**selected, 'families': families}
 
 
 def convergence_note(convergence):
@@ -1070,6 +1081,14 @@ def _backbone(axis, points):
         axis.plot(segment[:, 0], segment[:, 1], segment[:, 2], color=MOBILITY_PROTEIN, linewidth=2.3, alpha=0.95)
 
 
+def _mobility_member(record):
+    molecules = _mobility_molecules(record)
+    reference = _reference(record)
+    if molecules is None or reference is None:
+        return None
+    return {'molecules': molecules, 'reference': reference}
+
+
 def mobility_families(rows, groups, dynamics):
     """The drawable seeded families, their panels' rotated protein and clouds, and the names left out.
 
@@ -1079,76 +1098,43 @@ def mobility_families(rows, groups, dynamics):
     the protein backbone names digest and atom count agree. Exposed so the ordering, the superposition and the caps
     can be asserted without a figure.
     """
-    prepared = _prepared(rows, groups)
-    records = _dynamics_records(dynamics)
-    families, missing, mismatched = [], [], []
-    skipped_families, skipped_replicas = [], []
+    selected = _selected_families(rows, groups, dynamics, _mobility_member,
+                                  max_families=MOBILITY_MAX_FAMILIES,
+                                  max_replicas=MOBILITY_MAX_REPLICAS)
+    families = []
     shared = None
-    for group in prepared:
-        if not group.get('seed_run_id') or len(group['members']) < 2:
-            continue
-        members = []
-        for row in group['members']:
-            record = records.get(str(row.get('run')))
-            molecules = _mobility_molecules(record) if record else None
-            reference = _reference(record) if record else None
-            if molecules is None or reference is None:
-                missing.append(_member_label(row))
-                continue
-            members.append({'row': row, 'record': record, 'molecules': molecules, 'reference': reference})
-        if len(members) < 2:
-            continue
-        members.sort(key=lambda member: (_replica_index(member['row']) is None,
-                                        _replica_index(member['row']) or 0,
-                                        str(member['row'].get('run'))))
-        first_subject = _subject(members[0]['record'])
-        kept = []
-        for member in members:
-            subject = _subject(member['record'])
-            if subject['atoms'] != first_subject['atoms'] or subject['names_sha256'] != first_subject['names_sha256']:
-                mismatched.append(_member_label(member['row']))
-                continue
-            kept.append(member)
-        if len(kept) < 2:
-            continue
-        if len(families) >= MOBILITY_MAX_FAMILIES:
-            skipped_families.append(_group_name(group))
-            continue
-        if len(kept) > MOBILITY_MAX_REPLICAS:
-            skipped_replicas.extend(_member_label(member['row']) for member in kept[MOBILITY_MAX_REPLICAS:])
-            kept = kept[:MOBILITY_MAX_REPLICAS]
+    for group, kept, first_subject in selected['families']:
         common = np.asarray(kept[0]['reference'], dtype=float)
         common_centred = common - common.mean(axis=0)
         cross = None
         if shared is not None and len(common) == len(shared['reference']):
             cross = protein_surface.kabsch(common_centred, shared['centred'])
         panels = []
-        for member in kept:
-            reference = np.asarray(member['reference'], dtype=float)
+        for entry in kept:
+            reference = np.asarray(entry['reference'], dtype=float)
             rotation = protein_surface.kabsch(reference - reference.mean(axis=0), common_centred)
             protein = (reference - reference.mean(axis=0)) @ rotation
-            clouds = [molecule['positions'] @ rotation for molecule in member['molecules']]
+            clouds = [molecule['positions'] @ rotation for molecule in entry['molecules']]
             if cross is not None:
                 protein = protein @ cross
                 clouds = [cloud @ cross for cloud in clouds]
             # `subject.chain_backbone` states each chain's backbone count; the figure needs the index groups.
-            counts = (member['record'].get('subject') or {}).get('chain_backbone')
+            counts = (entry['record'].get('subject') or {}).get('chain_backbone')
             chains = None
             if isinstance(counts, list) and counts and sum(int(value) for value in counts) == len(protein):
                 chains, start = [], 0
                 for count in counts:
                     chains.append(np.arange(start, start + int(count)))
                     start += int(count)
-            panels.append({'run': str(member['row'].get('run')), 'label': _member_label(member['row']),
-                           'replica_index': _replica_index(member['row']), 'molecules': member['molecules'],
+            panels.append({'run': str(entry['row'].get('run')), 'label': _member_label(entry['row']),
+                           'replica_index': _replica_index(entry['row']), 'molecules': entry['molecules'],
                            'protein': protein, 'clouds': clouds, 'chains': chains})
         if shared is None:
             shared = {'reference': common, 'centred': common_centred, 'atoms': first_subject['atoms'],
                       'names_sha256': first_subject['names_sha256']}
         families.append({'group': group, 'label': _group_name(group), 'detergent': group.get('detergent'),
                          'panels': panels})
-    return {'families': families, 'missing': missing, 'mismatched': mismatched,
-            'skipped_families': skipped_families, 'skipped_replicas': skipped_replicas}
+    return {**selected, 'families': families}
 
 
 def mobility_note(mobility):

@@ -313,14 +313,15 @@ def test_the_axis_text_is_black():
 
 
 def test_the_energy_scatter_places_only_ensembles_with_a_typed_measured_value():
-    points = compare_figures.energy_points(selected_runs(), selected_groups(),
-                                           {'seed:seed-1': 40.0, 'run:og': 55.0})
+    prepared = compare_figures._prepared(selected_runs(), selected_groups())
+    points = compare_figures._energy_points(prepared, compare_figures._measured(
+        {'seed:seed-1': 40.0, 'run:og': 55.0}))
 
     assert [point['key'] for point in points] == ['seed:seed-1', 'run:og']
     assert points[0]['x'] == pytest.approx(-310.0), 'the group mean of the two replicas'
     assert points[0]['y'] == 40.0
-    assert compare_figures.energy_points(selected_runs(), selected_groups(),
-                                         {'seed:seed-1': True, 'run:og': '55', 'nope': 2.0}) == []
+    assert compare_figures._energy_points(prepared, compare_figures._measured(
+        {'seed:seed-1': True, 'run:og': '55', 'nope': 2.0})) == []
 
 
 def test_the_radial_figure_is_one_panel_per_ensemble_with_both_the_head_and_tail_curves():

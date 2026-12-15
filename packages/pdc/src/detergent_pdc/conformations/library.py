@@ -46,6 +46,10 @@ DOCUMENT = 'library.json'
 SIDECAR = 'library.sha256'
 #: The directory the store lives in, under the workspace.
 STORE = 'conformations'
+#: Verified library listings by directory path, keyed by the document and sidecar identities/sizes/mtimes, bounded:
+#: listing, deleting or cleanup should not reload and re-hash every stored library whose files have not changed.
+_LISTED: dict[str, tuple[tuple, dict]] = {}
+_LISTED_LIMIT = 256
 
 
 @dataclass
@@ -415,6 +419,14 @@ def delete(workspace, key):
     return {'key': key, 'residue': residue, 'path': str(document)}
 
 
+def _listing_signature(directory):
+    try:
+        files = [(directory / DOCUMENT).stat(), (directory / SIDECAR).stat()]
+    except OSError:
+        return None
+    return tuple((stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns) for stat in files)
+
+
 def available(workspace, residue=None):
     """The stored libraries a caller may select, newest-agnostic and sorted: only readable, verified directories."""
     root = store_root(workspace)
@@ -425,15 +437,28 @@ def available(workspace, residue=None):
         for directory in sorted(detergent.glob('*')):
             if not directory.is_dir():
                 continue
-            try:
-                library = load(directory / DOCUMENT)
-                verify(library, key=directory.name)
-            except (OSError, ValueError):
+            signature = _listing_signature(directory)
+            if signature is None:
+                _LISTED.pop(str(directory), None)
                 continue
-            found.append({'key': library.key, 'residue': library.residue, 'size': library.size,
-                          'sha256': library.sha256, 'mapping_sha256': library.mapping_sha256,
-                          'sources': [entry['run_id'] for entry in library.sources],
-                          'path': str(directory / DOCUMENT)})
+            cached = _LISTED.get(str(directory))
+            if cached is not None and cached[0] == signature:
+                entry = cached[1]
+            else:
+                try:
+                    library = load(directory / DOCUMENT)
+                    verify(library, key=directory.name)
+                except (OSError, ValueError):
+                    _LISTED.pop(str(directory), None)
+                    continue
+                entry = {'key': library.key, 'residue': library.residue, 'size': library.size,
+                         'sha256': library.sha256, 'mapping_sha256': library.mapping_sha256,
+                         'sources': [source['run_id'] for source in library.sources],
+                         'path': str(directory / DOCUMENT)}
+                if len(_LISTED) >= _LISTED_LIMIT:
+                    _LISTED.pop(next(iter(_LISTED)))
+                _LISTED[str(directory)] = (signature, entry)
+            found.append({**entry, 'sources': list(entry['sources'])})
     return found
 
 

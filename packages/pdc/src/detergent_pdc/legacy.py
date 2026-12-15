@@ -5,8 +5,7 @@ does not carry a table of one feature's stage names. These are the pre-numbering
 moves them; `layout.STAGE_DIRECTORIES` names the numbered spelling each one resolves to.
 """
 
+from .layout import STAGE_DIRECTORIES
+
 #: The stage directories a legacy pdc run leaves at its root, named as that run's manifest named them.
-LEGACY_STAGES = (
-    '0_prepare', '1_system', '2_minimisation', '3_nvt', '4_npt',
-    '2_assessment', '3_assessment', '4_extension', '5_assessment', '6_backmap',
-)
+LEGACY_STAGES = tuple(directories[1] for directories in STAGE_DIRECTORIES.values() if len(directories) > 1)

@@ -89,7 +89,7 @@ def row(run_id, label, manifest, assessment, record, attempt, energy=None, energ
         'label': str(label or run_id),
         'seed_run_id': seed,
         'family_key': f'seed:{seed}' if seed else f'run:{run_id}',
-        'replica_index': _integer(_manifest_field(manifest, 'replica_index')),
+        'replica_index': _integer(manifest_field(manifest, 'replica_index')),
         'detergent': criterion['detergent_residue'],
         'aggregation_number': criterion['aggregation_number'],
         'protein': Path(protein).stem if protein else '',
@@ -138,17 +138,19 @@ def _leg(leg):
     return {'name': name, 'stage': stage}
 
 
-def _manifest_field(manifest, key):
+def manifest_field(manifest, key):
     """One family field: the manifest's top level first, then the run's `settings`.
 
-    `convergence._replica_row` reads a replica's index this way; this module cannot import it (it imports this one),
-    so the rule is restated here and the two must agree. `None` and `''` both mean absent.
+    The run model states a replica's family fields beside its id and status; the engine may instead persist them as
+    settings, and a reader that only looked in one place would find no family at all. `None` and `''` both mean
+    absent, so a field that was never set is not mistaken for a value.
     """
     manifest = manifest if isinstance(manifest, dict) else {}
     value = manifest.get(key)
     if value in (None, ''):
-        value = (manifest.get('settings') or {}).get(key)
-    return value
+        settings = manifest.get('settings')
+        value = settings.get(key) if isinstance(settings, dict) else None
+    return None if value == '' else value
 
 
 def _integer(value):

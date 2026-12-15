@@ -12,7 +12,7 @@ file someone might edit.
 
 There is one thing a mapping may carry that is *not* derived: a fitted parameterization (`bonded.parameterization`),
 the mapping's own bonded terms with a revision behind them. `adopt` takes that topology instead of generating one,
-renaming its atoms to the mapping's own bead names and refusing a fit of a different molecule; `adopt_stored` resolves
+renaming its atoms to the run-layout export names (`B01`…) and refusing a fit of a different molecule; `adopt_stored` resolves
 which revision that is from the mapping's content identity. A run that has been fitted must simulate the fit, and one
 that has not must say it did not -- `terms_source` is the sentence both of them record.
 """
@@ -25,6 +25,16 @@ from pathlib import Path
 from dashboard.models.bonded import generation, parameterization
 from dashboard.models.mappings.context import as_structure, build_context
 from dashboard.models.sugars.units import angstrom_factor
+
+
+def run_name(bead: dict) -> str:
+    """The name a run's topology and coordinates give this bead: its export name, or its label for an older model.
+
+    A mapping's `name` is a human label (`BEAD01`, `S1A`); the run-layout name is the positional `B01` that the fit,
+    the `cg` run type and every analysis already use. The draft carries both, so a reader that touches the run's
+    atoms picks this one and a reader that draws the model keeps `name`.
+    """
+    return str(bead.get('export_name') or bead.get('name') or '')
 
 
 def candidate(path) -> dict:
@@ -71,6 +81,35 @@ def bead_centres(data: dict, structure: dict) -> dict[str, list[float]]:
             raise ValueError(f'{bead["name"]}: its parents {parents} are not beads placed before it')
         centres[bead['name']] = [sum(centres[name][axis] for name in parents) / len(parents) for axis in range(3)]
     return centres
+
+
+def rename_atoms(text: str, names: list[str]) -> str:
+    """Rewrite the `[ atoms ]` name column, by row, leaving every other column and comment as written.
+
+    The generated topology and a fit both address atoms by number in every other section, so a bond, an angle and a
+    ring constraint survive a rename unchanged. A topology whose atom count disagrees with `names` is refused here,
+    before a misnamed row can reach `grompp`.
+    """
+    lines = text.splitlines()
+    section = ''
+    rows: list[int] = []
+    for index, line in enumerate(lines):
+        content = line.split(';', 1)[0].strip()
+        if content.startswith('[') and content.endswith(']'):
+            section = content[1:-1].strip().lower()
+            continue
+        if section == 'atoms' and content:
+            rows.append(index)
+    if len(rows) != len(names):
+        raise ValueError(f'the topology declares {len(rows)} atoms and {len(names)} names were given')
+    for index, name in zip(rows, names):
+        body, separator, comment = lines[index].partition(';')
+        fields = list(re.finditer(r'\S+', body))
+        if len(fields) < 5:
+            raise ValueError(f'the topology\'s atom row {index + 1} has fewer than five columns')
+        start, end = fields[4].span()
+        lines[index] = f'{body[:start]}{name}{body[end:]}{separator}{comment}'
+    return '\n'.join(lines) + ('\n' if text.endswith('\n') else '')
 
 
 def named_topology(text: str, residue: str) -> str:
@@ -122,11 +161,13 @@ def derive(candidate_path, molecule_root, project_root) -> dict:
     generated = generation.generate(data, structure, Path(project_root))
     centres = bead_centres(data, structure)
     provenance = [term.get('provenance') or {} for term in generated['interactions']]
-    beads = [{'name': bead['name'], 'residue': residue, 'type': bead.get('type'),
-              'position': centres[bead['name']], 'virtual_site': bool(bead.get('virtual_site'))}
-             for bead in data['beads']]
+    beads = [{'name': bead['name'], 'export_name': f'B{index:02d}', 'residue': residue,
+              'type': bead.get('type'), 'position': centres[bead['name']],
+              'virtual_site': bool(bead.get('virtual_site'))}
+             for index, bead in enumerate(data['beads'], 1)]
+    run_names = [f'B{index:02d}' for index in range(1, len(beads) + 1)]
     return {'molecule_id': data['molecule_id'], 'residue': residue, 'beads': beads,
-            'topology': named_topology(generated['topology'], residue),
+            'topology': rename_atoms(named_topology(generated['topology'], residue), run_names),
             'terms': len(generated['interactions']),
             'reference_terms': sum(1 for entry in provenance if not entry.get('fallback')),
             'fallback_terms': sum(1 for entry in provenance if entry.get('fallback')),
@@ -135,14 +176,14 @@ def derive(candidate_path, molecule_root, project_root) -> dict:
 
 
 def adopt(draft: dict, revision: dict) -> dict:
-    """A parameterization revision's topology, with its atoms named the way the mapping names them.
+    """A parameterization revision's topology, with its atoms named the way the run names them.
 
-    The fit's own topology names its beads `B01`..`B11`: those are the export names `bonded.generation` writes, not
-    the mapping's (`S1A`, `TAIL1`). `pdc_build.stamp` writes the mapping's names into `system.gro`, and `grompp`
-    reconciles a topology with its coordinates by atom name, so the two spellings are a build that fails eleven times
-    over at the first stage that runs `grompp`. Only the `[ atoms ]` name column is rewritten -- every other section
-    addresses atoms by number, so a bond, an angle and a ring constraint are the same term afterwards -- and the
-    comment header, the molecule type and every parameter line are left byte-for-byte as the fit wrote them.
+    The fit's own topology names its beads `B01`..`B11`: those are the export names `bonded.generation` writes, and
+    `run_name` answers the same spelling from the draft. `pdc_build.stamp` writes the draft's run names into
+    `system.gro`, and `grompp` reconciles a topology with its coordinates by atom name, so the two spellings must
+    agree. Only the `[ atoms ]` name column is rewritten -- every other section addresses atoms by number, so a bond,
+    an angle and a ring constraint are the same term afterwards -- and the comment header, the molecule type and
+    every parameter line are left byte-for-byte as the fit wrote them.
 
     What it refuses, and why here rather than at `grompp`: a topology whose atom count, bead types or molecule name
     disagree with this mapping is a fit of a *different* model, and adopting it would simulate one molecule under
@@ -155,7 +196,7 @@ def adopt(draft: dict, revision: dict) -> dict:
     if not topology.strip():
         raise ValueError('the parameterization revision carries no topology to adopt')
     beads = list(draft.get('beads') or [])
-    names = [str(bead.get('name') or '') for bead in beads]
+    targets = [run_name(bead) for bead in beads]
     types = [str(bead.get('type') or '') for bead in beads]
     lines = topology.splitlines()
     section = ''
@@ -181,24 +222,22 @@ def adopt(draft: dict, revision: dict) -> dict:
     if molecule is not None and residue and molecule != residue:
         raise ValueError(f"the parameterization's topology names its molecule {molecule} and the mapping's residue "
                          f'is {residue}: grompp matches a topology to its coordinates by name')
-    for position, (index, name, type_) in enumerate(zip(atoms, names, types), start=1):
-        body, separator, comment = lines[index].partition(';')
-        fields = list(re.finditer(r'\S+', body))
+    for position, (index, type_) in enumerate(zip(atoms, types), start=1):
+        fields = list(re.finditer(r'\S+', lines[index].split(';', 1)[0]))
         if len(fields) < 5:
             raise ValueError(f"the parameterization's topology declares atom {position} with fewer than five "
                              'columns, so it has no name to adopt')
         declared = fields[1].group()
         if declared != type_:
             raise ValueError(f'atom {position} is {declared} in the parameters and {type_} in the mapping')
-        start, end = fields[4].span()
-        lines[index] = f'{body[:start]}{name}{body[end:]}{separator}{comment}'
+    topology = rename_atoms(topology, targets)
     counts = revision.get('terms')
     counts = dict(counts) if isinstance(counts, dict) and counts else parameterization.term_counts(revision)
     source = (f"the mapping's current parameterization: revision {revision.get('revision')}, "
               f"engine {revision.get('engine')}, content hash {revision.get('mapping_content_hash')}")
-    return {'topology': '\n'.join(lines) + ('\n' if topology.endswith('\n') else ''),
+    return {'topology': topology,
             'terms': counts, 'total': parameterization.total_terms(revision),
-            'bead_names': names, 'molecule': molecule, 'source': source}
+            'bead_names': targets, 'molecule': molecule, 'source': source}
 
 
 def adopt_stored(draft: dict, candidate: dict) -> dict | None:

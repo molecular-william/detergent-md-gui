@@ -455,20 +455,24 @@ def _bead_gate_sentence(profile) -> str | None:
             'only and not against the detergent\'s own beads')
 
 
-def body_clearance(site, direction, profile, points, twist=0.0) -> float:
+def body_clearance(site, direction, profile, points, twist=0.0, *, offsets=None, squared=None) -> float:
     """The closest approach of one placed detergent's own beads to any protein point, in nm.
 
     `twist` is the conformation library's drawn azimuth, so a body the stage stamps is measured as it will stand.
     `inf` when there is nothing to measure against (no protein, or a template with no profile) -- which is the value
-    that reads as "this gate has nothing to say", not the value that reads as "clear".
+    that reads as "this gate has nothing to say", not the value that reads as "clear". `offsets` and `squared` let a
+    caller that already measured `points - site` reuse those values instead of computing them again.
     """
     if profile is None or points is None or not len(points):
         return float('inf')
-    offsets = np.asarray(points, dtype=float) - np.asarray(site, dtype=float)
+    if offsets is None:
+        offsets = np.asarray(points, dtype=float) - np.asarray(site, dtype=float)
+    if squared is None:
+        squared = np.einsum('ij,ij->i', offsets, offsets)
     # Only a protein point within the molecule's own reach plus the gate can be within the gate of any bead, and the
     # triangle inequality makes that exact -- so a draw far from the protein costs one distance per point.
     limit = profile['reach_nm'] + BEAD_CLEARANCE_NM
-    near = offsets[np.einsum('ij,ij->i', offsets, offsets) <= limit * limit]
+    near = offsets[squared <= limit * limit]
     if not len(near):
         return float('inf')
     # Both sides in the site's own frame, so the comparison is bead-to-point and not offset-to-offset.
@@ -1796,6 +1800,7 @@ def _self_assemble(points, count, seed, *, radius_nm, min_clearance_nm, margin_n
         span = float(np.linalg.norm(drawn))
         direction = drawn / span if span > 1e-12 else np.array([0.0, 0.0, 1.0])
         nearest, nearest_point = None, None
+        offsets = distances = None
         if points is not None and len(points):
             offsets = points - candidate
             distances = np.einsum('ij,ij->i', offsets, offsets)
@@ -1812,7 +1817,8 @@ def _self_assemble(points, count, seed, *, radius_nm, min_clearance_nm, margin_n
         away = (candidate - nearest_point) if nearest_point is not None else (candidate - middle)
         if float(np.dot(direction, away)) < 0:
             direction = -direction
-        if body_clearance(candidate, direction, profile, points) < BEAD_CLEARANCE_NM:
+        if body_clearance(candidate, direction, profile, points, offsets=offsets,
+                          squared=distances) < BEAD_CLEARANCE_NM:
             continue
         accepted.append(candidate)
         headings.append(direction)

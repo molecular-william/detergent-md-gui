@@ -23,6 +23,7 @@ from pathlib import Path
 
 import numpy as np
 from dashboard import files
+from detergent_pdc.web import compare
 
 from . import comparison, structure
 
@@ -82,19 +83,6 @@ def validate_payload(payload):
 # Sources: the seed's family, resolved from the manifests
 
 
-def _field(manifest, key):
-    """One family field: the manifest's top level first, then the run's `settings`.
-
-    The run model states a replica's family fields beside its id and status; the engine may instead persist them as
-    settings, and a reader that only looked in one place would find no family at all. `None` and `''` both mean
-    absent, so a field that was never set is not mistaken for a value.
-    """
-    value = manifest.get(key)
-    if value in (None, ''):
-        value = (manifest.get('settings') or {}).get(key)
-    return value
-
-
 def _text(value):
     return None if value in (None, '') else str(value)
 
@@ -112,7 +100,7 @@ def _family(run_dir, seed_id):
         manifest = files.read_json(path)
         if not isinstance(manifest, dict):
             continue
-        if _text(_field(manifest, 'seed_run_id')) != seed_id:
+        if _text(compare.manifest_field(manifest, 'seed_run_id')) != seed_id:
             continue
         family.append((path.parent, manifest))
     return family
@@ -338,9 +326,10 @@ def _staged_replicas(work):
             raise ValueError(f'replica {directory.name} structure record is not readable; convergence cannot read it')
         rows.append({'id': str(manifest.get('id') or directory.name), 'manifest': manifest, 'record': record,
                      'attempt': records[-1].parent.name,
-                     'seed_run_id': _text(_field(manifest, 'seed_run_id'))})
-    rows.sort(key=lambda row: (_integer(_field(row['manifest'], 'replica_index')) is None,
-                               _integer(_field(row['manifest'], 'replica_index')) or 0, row['id']))
+                     'seed_run_id': _text(compare.manifest_field(manifest, 'seed_run_id'))})
+    rows.sort(key=lambda row: (_integer(compare.manifest_field(row['manifest'], 'replica_index')) is None,
+                               _integer(compare.manifest_field(row['manifest'], 'replica_index')) or 0,
+                               row['id']))
     return rows
 
 
@@ -363,10 +352,10 @@ def _digest_columns(result):
 def _replica_row(row):
     manifest, record = row['manifest'], row['record']
     return {'id': row['id'], 'label': str(manifest.get('label') or row['id']),
-            'index': _integer(_field(manifest, 'replica_index')),
-            'count': _integer(_field(manifest, 'replica_count')),
-            'velocity_seed': _integer(_field(manifest, 'replica_seed')),
-            'ns': _rounded(_field(manifest, 'replica_ns')),
+            'index': _integer(compare.manifest_field(manifest, 'replica_index')),
+            'count': _integer(compare.manifest_field(manifest, 'replica_count')),
+            'velocity_seed': _integer(compare.manifest_field(manifest, 'replica_seed')),
+            'ns': _rounded(compare.manifest_field(manifest, 'replica_ns')),
             'structure_attempt': row['attempt'],
             'frames_sampled': (record.get('sampling') or {}).get('frames_sampled'),
             'leg': (record.get('leg') or {}).get('name')}

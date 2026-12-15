@@ -598,6 +598,25 @@ def test_the_edge_tail_is_the_recorded_tail_farthest_from_the_head_centre(tmp_pa
         None, 'the run stages no detergent model, so the tail keeps every recorded tail bead', [])
 
 
+def test_the_edge_tail_and_its_selections_use_the_run_layout_names(tmp_path):
+    """The model labels its beads H1/T1; the run's topology and trajectory carry B01.., and a GROMACS selection
+    names the run's atoms, not the labels."""
+    (tmp_path / 'inputs').mkdir()
+    (tmp_path / 'inputs' / 'detergent_CG.json').write_text(json.dumps({'beads': [
+        {'name': 'H1', 'export_name': 'B01', 'type': 'SP1r', 'position': [0.0, 0.0, 0.0]},
+        {'name': 'H2', 'export_name': 'B02', 'type': 'SP4r', 'position': [0.2, 0.0, 0.0]},
+        {'name': 'T1', 'export_name': 'B03', 'type': 'C1', 'position': [1.0, 0.0, 0.0]},
+        {'name': 'T2', 'export_name': 'B04', 'type': 'C1', 'position': [0.4, 0.0, 0.0]},
+    ]}))
+
+    edge, _, head = structure.edge_tail_bead(tmp_path, ['T1', 'T2'])
+
+    assert edge == 'B03' and head == ['B01', 'B02']
+    assert structure._run_tail_names(tmp_path, ['T1', 'T2']) == ['B03', 'B04']
+    assert structure._staged_detergent_bead_types(tmp_path) == {'B01': 'SP1r', 'B02': 'SP4r',
+                                                                'B03': 'C1', 'B04': 'C1'}
+
+
 def test_the_terminal_head_is_the_polar_head_bead_farthest_from_the_tail_centre(tmp_path):
     """The head point is one real polar bead at the head group's outer end, not the head-group centre of mass."""
     (tmp_path / 'inputs').mkdir()

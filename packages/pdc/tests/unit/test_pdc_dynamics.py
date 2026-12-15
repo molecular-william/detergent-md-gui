@@ -429,13 +429,25 @@ def mobility_molecules():
 def test_the_terminal_bead_is_the_head_bead_farthest_from_the_tail_centre():
     bead = dynamics.terminal_bead(TWO_RING_MODEL)
 
-    assert bead == {'name': 'S2B', 'type': 'SP4r'}
+    assert bead == {'name': 'S2B', 'run_name': 'S2B', 'type': 'SP4r'}
 
 
 def test_the_terminal_bead_ignores_the_virtual_site_and_the_tails():
     bead = dynamics.terminal_bead(ONE_RING_MODEL)
 
-    assert bead == {'name': 'S1C', 'type': 'SP1r'}, 'the virtual site is farther but is not a bead a reader can follow'
+    assert bead == {'name': 'S1C', 'run_name': 'S1C', 'type': 'SP1r'}, \
+        'the virtual site is farther but is not a bead a reader can follow'
+
+
+def test_the_terminal_bead_matches_the_run_layout_name_not_the_mapping_label():
+    model = {'beads': [{'name': 'S1A', 'export_name': 'B01', 'type': 'SP1r',
+                        'position': [0.0, 0.0, 0.0], 'virtual_site': False},
+                       {'name': 'TAIL1', 'export_name': 'B05', 'type': 'C1',
+                        'position': [1.0, 0.0, 0.0], 'virtual_site': False}]}
+
+    bead = dynamics.terminal_bead(model)
+
+    assert bead == {'name': 'S1A', 'run_name': 'B01', 'type': 'SP1r'}
 
 
 def test_a_model_with_no_head_bead_has_no_terminal_bead():

@@ -8,7 +8,7 @@
 // Four states, drawn differently: nothing computed yet (a 404 from the route), published, a run with no protein
 // (the protein–detergent interface is null, never a zero), and a run whose production leg is the fallback
 // assessment leg. An empty state is not a failure and nothing here is called validated.
-import { api, cell, extensionLeg, fixed, number, plural, shortTime, thousands } from '/static/js/shared.js';
+import { api, cell, extensionLeg, fixed, number, paragraph, plural, shortTime, thousands } from '/static/js/shared.js';
 import { registerRunViewAnalysisSection } from '/static/js/run-view.js';
 
 const KIND = 'pdc-structure';
@@ -23,13 +23,6 @@ async function load(host, job, isCurrent) {
     host.replaceChildren(paragraph('hint', `${error.message}. The structure analysis could not be read.`));
     return {failed: true};
   }
-}
-
-function paragraph(className, text) {
-  const line = document.createElement('p');
-  line.className = className;
-  line.textContent = text;
-  return line;
 }
 
 //: One queue button for this section's one kind. It is disabled while its request is in flight, so a double press

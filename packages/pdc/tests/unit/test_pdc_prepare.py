@@ -254,7 +254,7 @@ def test_the_catalogue_says_what_the_template_lacks_not_that_the_pipeline_is_a_p
 def test_the_entry_point_applies_the_builders_rather_than_restating_them():
     source = Path(pdc_build.__file__).read_text()
 
-    for call in ('pdc_box.initial_box', 'pdc_box.extended_box', 'pdc_placement.place_detergents',
+    for call in ('pdc_box.insertion_box', 'pdc_box.placement_cell', 'pdc_placement.place_detergents',
                  'pdc_protein.martinize_command', 'pdc_import.structure_atoms'):
         assert call in source, f'{call} is the rule this stage must apply, not re-implement'
     assert '+ 2 *' not in source, 'the box arithmetic belongs to pdc_box'
