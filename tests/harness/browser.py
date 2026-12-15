@@ -73,50 +73,6 @@ def seed_mapping_candidate(dashboard, molecule):
     return context, response.get_json()
 
 
-#: The bead editor's 3D overlay -- the seam both mapping overlay files read.
-MAPPING_OVERLAY = '#mapping-editor-overlay3d'
-
-
-def open_mapping_editor(page, base_url, molecule, *, ready=True):
-    """Open the bead editor on `molecule`, selecting it the way a reader does.
-
-    `ready=True` waits for the editor's own busy attributes to clear and for the 3D overlay to hold the molecule and
-    its beads. `ready=False` is the bond overlay's wait instead: the same two components, but only once the drawn
-    structure carries the model's own bonds (`bondStore`), because that file reads them.
-    """
-    page.goto(f'{base_url}/detergent-validation/bead-assignment')
-    # The mapping tab carries aria-label="CG mappings", so its accessible name is not the text on the button. The
-    # id is the one handle that does not depend on how it is labelled.
-    page.locator('#tab-mappings').click()
-    page.wait_for_function("() => document.querySelector('#mapping-molecule')?.options.length > 0", timeout=30000)
-    page.locator('#mapping-molecule').select_option(molecule)
-    if ready:
-        # The overlay still holds the previously selected molecule until the load answers: wait for the editor's own
-        # busy state rather than for a stage the old molecule is already drawing.
-        expect(page.locator('.molecule-mapping-workspace')).to_have_attribute('aria-busy', 'false')
-        expect(page.locator(MAPPING_OVERLAY)).to_have_attribute('aria-busy', 'false')
-        check = (f"() => document.querySelector('{MAPPING_OVERLAY}')?.overlayStage"
-                 f" && document.querySelector('{MAPPING_OVERLAY}').overlayStage.compList.length >= 2")
-    else:
-        check = (f"() => document.querySelector('{MAPPING_OVERLAY}')?.overlayStage"
-                 f" && document.querySelector('{MAPPING_OVERLAY}').overlayStage.compList.length >= 2"
-                 f" && document.querySelector('{MAPPING_OVERLAY}').overlayStage.compList[0]?.structure?.bondStore")
-    page.wait_for_function(check, timeout=60000)
-
-
-def choose_fit_target(page, file, molecule=None):
-    """Point the merged fit card at one mapping: its own molecule select, then its own mapping select."""
-    page.wait_for_function(
-        "() => document.querySelectorAll('#bonded-fit-molecule option').length > 0", timeout=30000)
-    if molecule:
-        page.locator('#bonded-fit-molecule').select_option(molecule)
-    page.wait_for_function(
-        """(file) => Array.from(document.querySelectorAll('#bonded-fit-mapping option'))
-          .some(option => option.value === file)""", arg=file, timeout=30000)
-    if page.locator('#bonded-fit-mapping').input_value() != file:
-        page.locator('#bonded-fit-mapping').select_option(file)
-
-
 def seed_pdc_run(dashboard, job_id, *, created):
     """A completed pdc run with one production stage, so the monitor has a run to open."""
     prod = dashboard.coordinator.RUNS / job_id / 'stages/06_assessment/prod'
@@ -127,20 +83,6 @@ def seed_pdc_run(dashboard, job_id, *, created):
     dashboard.coordinator.database().insert({'id': job_id, 'run_type': 'pdc', 'status': 'completed',
                                              'stage': 'complete', 'molecule_id': 'DDM', 'label': 'A pdc run',
                                              'created': created})
-
-
-def open_compositions(page, base_url):
-    """The Molecule Combination panel, mounted with the catalogue its form is built from.
-
-    The form's controls are real only once that catalogue has arrived: until then the selects are empty and a click
-    would post an empty fragment.
-    """
-    def ready(page):
-        page.wait_for_function(
-            "() => document.querySelector('#composition-molecule-name').value !== ''"
-            " && document.querySelectorAll('#composition-head-molecule option').length > 1", timeout=30000)
-
-    return open_panel(page, base_url, '/detergent-validation/combinations', tab='Combinations', ready=ready)
 
 
 def serve_json(page, pattern, payload=None):
@@ -208,6 +150,11 @@ def open_pdc_new_run(page, base_url, *, protein=None, chains=False, open_advance
     return open_panel(page, base_url, '/protein-detergent/new-run', tab='New run', ready=ready)
 
 
+def choose_run_type(page, value):
+    """Click the shared New run mode card for a run type, the way a reader does."""
+    page.locator(f'label.mode-card:has(input[name=run_type][value={value}])').click()
+
+
 def assert_side_by_side(page, left_selector, right_selector):
     """Assert the two boxes do not overlap: the right one starts at or after the left one ends.
 
@@ -221,12 +168,33 @@ def assert_side_by_side(page, left_selector, right_selector):
         f'{right_selector} overlaps {left_selector}: they are not side by side: {left} {right}')
 
 
+#: The dashboard's declared minimum width (`layout.css`): below it the page keeps this width and scrolls, instead
+#: of squeezing the forms into an unusable single column.
+DASHBOARD_MIN_WIDTH = 768
+
+
 def assert_no_horizontal_scroll(page):
     """Assert the document does not widen past the viewport at the current width."""
     measured = page.evaluate(
         '() => ({content: document.documentElement.scrollWidth, viewport: innerWidth})')
     assert measured['content'] <= measured['viewport'], (
         f'the page scrolls sideways: {measured["content"]}px of content in a {measured["viewport"]}px viewport')
+
+
+def assert_dashboard_minimum_width(page):
+    """Assert the page keeps its minimum width and nothing inside it widens the document past that width.
+
+    At a viewport below the minimum the document is expected to scroll; at or above it this is the ordinary
+    no-horizontal-scroll assertion.
+    """
+    measured = page.evaluate("""() => ({content: document.documentElement.scrollWidth, viewport: innerWidth,
+                                        minimum: parseFloat(getComputedStyle(document.body).minWidth) || 0})""")
+    assert measured['minimum'] >= DASHBOARD_MIN_WIDTH, (
+        f'the dashboard minimum width is {measured["minimum"]}px, expected at least {DASHBOARD_MIN_WIDTH}px')
+    expected = max(measured['viewport'], measured['minimum'])
+    assert measured['content'] <= expected, (
+        f'the page scrolls past its {expected}px usable width: {measured["content"]}px of content in a '
+        f'{measured["viewport"]}px viewport')
 
 
 def wait_for_traces(page, selector, count=1, timeout=30000, *, ready=None):

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 AA_VALUES = {'aa_nvt_ps': 100, 'aa_npt_ps': 1000, 'aa_production_ps': 10000, 'temperature_k': 300,
-               'pressure_bar': 1, 'output_interval_ps': 10, 'box_nm': 2.5, 'aa_seed': 12345,
+               'pressure_bar': 1, 'output_interval_ps': 10, 'box_nm': 2.5, 'salt_molar': 0.0, 'aa_seed': 12345,
                'mdrun_ntomp': 8, 'mdrun_ranks': 1, 'mdrun_gpu': 0, 'mdrun_cpt': 10,
                'mdrun_stepout': 100, 'mdrun_nb': 'auto', 'mdrun_pme': 'auto', 'constraints': 'all-bonds',
                'force_field': 'charmm36-jul2022', 'vsite': 'none',
@@ -19,7 +19,7 @@ AA_VALUES = {'aa_nvt_ps': 100, 'aa_npt_ps': 1000, 'aa_production_ps': 10000, 'te
                'aa_production_tau_p': 5, 'aa_production_compressibility': 4.5e-5,
                # The shared section's reviewed prefills.
                'rlist': 1.2, 'rcoulomb': 1.2, 'rvdw': 1.2, 'rvdw_switch': 1.0, 'vdwtype': 'cutoff',
-               'vdw_modifier': 'force-switch'}
+               'vdw_modifier': 'force-switch', 'coulombtype': 'pme'}
 
 CG_VALUES = {'cg_equil_ps': 5000, 'cg_production_ps': 10000, 'temperature_k': 300,
                'output_interval_ps': 10, 'cg_seed': 12345, 'mdrun_ntomp': 8, 'mdrun_ranks': 1,

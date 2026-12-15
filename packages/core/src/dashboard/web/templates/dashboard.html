@@ -11,8 +11,6 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='runs.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='new-run.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='mappings.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='compositions.css') }}">
   {% for sheet in feature_styles %}<link rel="stylesheet" href="{{ sheet }}">
   {% endfor %}{# The Run view panel's own sheet. It goes after the other per-panel sheets and *before* `layout.css`,
      which is deliberate and load-bearing: this sheet states the panel's own two-column grid, and
@@ -94,7 +92,7 @@
     <span class="tab-glyph" aria-hidden="true">{{ panel_info[slug][1] }}</span><span class="tab-text">{{ panel_info[slug][0] }}</span></a>
   {% endfor %}
 </nav>
-{# The previous navigation wrote its panel into the fragment -- `/#bonded` -- and a fragment never reaches a server,
+{# The previous navigation wrote its panel into the fragment -- `/#tab` -- and a fragment never reaches a server,
    so the shell is the only thing that can answer those links. The map is generated from the registry. #}
 <script type="application/json" id="legacy-tabs">{{ legacy_tabs | tojson }}</script>
 {# The DOM id each panel's section carries, from the same registry: the modules read their own ids here rather than
@@ -147,7 +145,7 @@
     <button class="secondary" id="adopt-runs" type="button">Register copied runs…</button>
   </div>
   <div class="run-table-scroll" tabindex="0" aria-label="Run table; scroll horizontally on smaller screens">
-    <table id="jobs" class="run-table"><caption class="sr-only">Simulation runs and their resources</caption><colgroup><col class="col-identity"><col class="col-status"><col class="col-molecule"><col class="col-method"><col class="col-created"><col class="col-duration"><col class="col-actions"></colgroup><thead><tr><th scope="col">Run</th><th scope="col">Status</th><th scope="col">Molecule</th><th scope="col">Method</th><th scope="col">Started</th><th scope="col">Duration</th><th scope="col"><span class="sr-only">Open</span></th></tr></thead><tbody id="empty-jobs"><tr><td colspan="7">Loading runs…</td></tr></tbody></table>
+    <table id="jobs" class="run-table"><caption class="sr-only">Simulation runs and their resources</caption><colgroup><col class="col-identity"><col class="col-status"><col class="col-molecule"><col class="col-method"><col class="col-created"><col class="col-duration"><col class="col-actions"></colgroup><thead><tr><th scope="col">Run</th><th scope="col">Status</th><th scope="col">Molecule</th><th scope="col">Method</th><th scope="col">Started</th><th scope="col">Duration</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead><tbody id="empty-jobs"><tr><td colspan="7">Loading runs…</td></tr></tbody></table>
   </div>
   {# The LINCS warning frame. One dialog for the whole table: the card fills its title, frame buttons and caption,
      and the viewer is created only while it is open. The tables in the row remain the text alternative to the 3D
@@ -204,8 +202,8 @@
             aria-controls="run-view-monitors">Hide second monitor</button>
     <span id="run-view-note" class="hint" role="status">Reading the run list…</span>
   </div>
-  {# The selected run's own actions. The ledger keeps one Open; this is where Clone, Rename, Cancel, Retry, Resume,
-     Restart and Delete live for the run drawn in the first monitor. #}
+  {# The selected run's own actions. The ledger keeps Open, Continue, a queued run's Cancel and Delete; the Run view
+     additionally offers Clone, Rename, Cancel, Retry, Resume, Restart and Delete for the run in the first monitor. #}
   <div id="run-view-actions" class="run-view-actions" hidden></div>
   <div id="run-view-monitors" class="run-view-monitors"></div>
 </section>
@@ -222,8 +220,24 @@
      route is the validator for the values the payload actually carries. #}
   <form id="run-form" class="new-run-layout" novalidate>
     <div class="new-run-inputs">
-    <section class="card" id="molecule-panel" aria-labelledby="molecule-title">
-      <span class="eyebrow">MOLECULE INPUTS</span><h3 id="molecule-title">Choose a molecule directory</h3>
+    <section class="card new-run-what" aria-labelledby="run-what-title">
+      <div class="card-head"><h3 id="run-what-title">What this run does</h3></div>
+      <div class="mode-grid" role="radiogroup" aria-label="Run type">
+        <label class="mode-card is-selected">
+          <input type="radio" name="run_type" value="cg" checked>
+          <span class="mode-mark" aria-hidden="true"></span>
+          <span class="mode-text"><span class="mode-title">CG run</span><span class="mode-copy">Runs the coarse-grained model from a saved parameterization and compares it with its AA source.</span></span>
+        </label>
+        <label class="mode-card">
+          <input type="radio" name="run_type" value="aa_only">
+          <span class="mode-mark" aria-hidden="true"></span>
+          <span class="mode-text"><span class="mode-title">AA run</span><span class="mode-copy">Publishes the atomistic reference the next fit is checked against.</span></span>
+        </label>
+      </div>
+      <p class="hint" id="run-type-help">A CG run consumes an existing parameterization of one molecule; an AA run publishes the reference a later fit can use.</p>
+    </section>
+    <section class="card new-run-system" id="molecule-panel" aria-labelledby="molecule-title">
+      <h3 id="molecule-title">System</h3>
       <p class="hint">Select a folder under <code>molecules/</code> containing an ITP and matching GRO or PDB, including nested SwissParam output. Missing metadata is generated automatically; PDB is converted to GRO before simulation.</p>
       <label>Molecule<select name="molecule_id" id="molecule-directory" required aria-describedby="molecule-inputs-status"><option value="">Loading molecule directories…</option></select></label>
       <button type="button" id="refresh-molecules" class="secondary">Refresh directories</button>
@@ -247,34 +261,39 @@
       </details>
       <input type="hidden" name="detergent" value="DDM">
       <p class="hint">AA runs accept supplied CHARMM36 July 2022 topologies with CHARMM TIP3P water. GROMACS checks parameter compatibility before simulation. A recognised sugar can also run CG-only from the published Martini 3 sugar reference.</p>
-    </section>
-    <section class="card" aria-labelledby="execution-title">
-    <span class="eyebrow">RUN CONFIGURATION</span><h3 id="execution-title">CG run settings</h3>
-    <p class="hint" id="run-type-help">A CG run consumes an existing parameterization of one molecule; an AA run publishes the reference a later fit can use.</p>
-    <div class="run-config-row">
-    <label>Run type<select name="run_type" id="run-type"><option value="cg">CG run</option><option value="aa_only">AA run</option></select></label>
-    <label>Force field<select name="force_field" id="force-field"><option value="charmm36-feb2026_cgenff-4.6">CHARMM36m (Feb 2026, CGenFF 4.6)</option><option value="charmm36-jul2022">CHARMM36 (Jul 2022)</option></select></label>
-  </div>
-    <input type="hidden" name="clone_of"><p id="clone-notice" class="hint" role="status"></p><button id="leave-clone" type="button" class="secondary" hidden>Use settings for a new run</button>
-    <p class="hint cg-setting">A CG run compares a parameterization against its source; uncalibrated bead types and a published reference are sources, not validation.</p>
     <div class="cg-only" id="cg-inputs">
     {# One selector, grouped by mapping: every revision of every saved mapping, each mapping's draft connectivity when
        it has no revision yet, and the molecule's published Martini 3 reference when the route answers one. The select
        carries no `name`: the payload's `parameterization` is built from it by `new-run.js`, never submitted raw. #}
     <label>Parameterization<select id="run-parameterization" aria-describedby="parameterization-help"><option value="">Select a molecule first</option></select></label>
-    <p id="parameterization-help" class="hint">A CG run consumes one parameterization of the selected molecule. A saved mapping's revision is fitted in CG Bond Interactions; a published Martini 3 reference is read-only, and a saved composition's derived model is read-only until its bonded terms are edited in Combinations; a run consumes its current revision.</p>
-    <div class="toolbar parameterization-actions"><a class="button secondary" id="open-bonded" href="#">Open in CG Bond Interactions</a></div>
+    <p id="parameterization-help" class="hint">A CG run consumes one parameterization of the selected molecule. A saved mapping's revision is built and refined in Auto Param. or Manual Param.; a published Martini 3 reference is read-only, and a saved composition's derived model is read-only. A run consumes the current revision.</p>
     {# The revision kind's second choice. A revision that predates the stored frame cannot start from it, and the option
        says so rather than letting readiness refuse the default silently. #}
     <label id="starting-coordinates-field">Starting coordinates<select id="starting-coordinates" aria-describedby="starting-coordinates-note"><option value="stored">Stored with this parameterization · default</option><option value="remap">Re-map the AA reference</option></select></label>
     <p id="starting-coordinates-note" class="hint">The fit saved its starting frame with the revision, so the run starts from it. Re-map when you need the mapped trajectory itself, or when the revision records no frame.</p>
     <p class="hint">The AA source is not chosen here: the parameterization names the run it was fitted against.</p>
     </div>
-
-    <label>Run label<span class="setting-control"><input name="label" maxlength="160" placeholder="Optional label for this run"><button type="button" class="secondary" id="suggest-label">Suggest</button></span></label>
-    </section></div>
-    <aside class="new-run-settings">
-    <fieldset class="run-settings card"><legend>Stage settings</legend>
+    <label>Force field<select name="force_field" id="force-field"><option value="charmm36-feb2026_cgenff-4.6">CHARMM36m (Feb 2026, CGenFF 4.6)</option><option value="charmm36-jul2022">CHARMM36 (Jul 2022)</option></select></label>
+    <input type="hidden" name="clone_of"><p id="clone-notice" class="hint" role="status"></p><button id="leave-clone" type="button" class="secondary" hidden>Use settings for a new run</button>
+    <p class="hint cg-setting">A CG run compares a parameterization against its source; uncalibrated bead types and a published reference are sources, not validation.</p>
+    </section>
+    <section class="card new-run-box" aria-labelledby="run-box-title">
+      <h3 id="run-box-title">Box</h3>
+      <div class="aa-setting">
+        <div class="settings-grid">
+          <label>Box edge d<span class="setting-control"><span class="unit-field"><input name="box_nm" type="number" min="1" max="20" step="0.1"><span class="unit">nm</span></span><button type="button" class="secondary use-default" data-field="box_nm">Default</button></span></label>
+          <label>Box shape<span class="setting-control"><select name="box_shape"><option value="cubic">Cube · protocol default · 1.000 d³</option><option value="dodecahedron">Rhombic dodecahedron (xy-square) · 0.707 d³</option><option value="dodecahedron-hexagon">Rhombic dodecahedron (xy-hexagon) · 0.707 d³</option><option value="octahedron">Truncated octahedron · 0.770 d³</option></select><button type="button" class="secondary use-default" data-field="box_shape">Default</button></span></label>
+          <label>Salt concentration<span class="setting-control"><span class="unit-field"><input name="salt_molar" type="number" min="0" max="5" step="0.01"><span class="unit">M</span></span><button type="button" class="secondary use-default" data-field="salt_molar">Default</button></span></label>
+        </div>
+        <p class="hint">AA runs only. <b>d</b> is the minimum image distance and is the same quantity for every shape: all three box vectors have length d, and the cut-off stays below d/2. Salt concentration adds NaCl pairs during solvation; 0 keeps counterions only. A CG run's box is the one its AA reference already ran; pdc and osmotic derive or fix their own.</p>
+      </div>
+      <p class="box-readonly cg-setting"><strong>Cell from the stored model.</strong> This CG run keeps the cell its mapped coordinates record: <span class="run-preview-cell">—</span>. A CG run does not rebuild its box; the Box fields are offered for an AA run.</p>
+      <p class="hint">The preview draws the dry cell and molecule. Water and ions are added when the run builds the system.</p>
+    </section>
+    <section class="card new-run-stage" aria-labelledby="run-stage-title">
+      <h3 id="run-stage-title">Run and stages</h3>
+      <label>Run label<span class="setting-control"><input name="label" maxlength="160" placeholder="Optional label for this run"><button type="button" class="secondary" id="suggest-label">Suggest</button></span></label>
+      <fieldset class="run-settings"><legend>Stage settings</legend>
       {# A preset bar at the top of the settings it applies: Load fills the numeric and choice controls, Save
          stores them under a name, and Set as default is what the form applies on mount and on a run-type change.
          The select carries no `name`, so it is never submitted as a run setting. #}
@@ -288,7 +307,7 @@
         </div>
         <span id="preset-marker" class="hint" role="status"></span>
       </div>
-      <p class="hint">One molecule in water: AA minimisation → NVT → NPT → NPT production; CG minimisation → equilibration → production. Charged molecules receive counterions, with no added salt. Default durations are starting points, not a convergence guarantee.</p>
+      <p class="hint">One molecule in water: AA minimisation → NVT → NPT → NPT production; CG minimisation → equilibration → production. Charged molecules receive counterions; a salt concentration in Ensemble and box also adds salt pairs during solvation. Default durations are starting points, not a convergence guarantee.</p>
       {# The three AA stages are minimisable editors: a native <details> per stage, with the numbers a reader most
          often changes inside and a facts line in the summary so a collapsed stage still says what it holds. They are
          `aa-setting` because only an AA run has these stages; a CG run consumes a reference that already ran. #}
@@ -301,121 +320,106 @@
          GROMACS' own spellings, so the MDP writer can state them verbatim. #}
       {% macro aa_coupling_fields(stage, pressure, production=false) -%}
           <label>Thermostat<span class="setting-control"><select name="aa_{{ stage }}_tcoupl"><option value="V-rescale">V-rescale · velocity rescaling</option><option value="Nose-Hoover">Nose-Hoover</option><option value="Berendsen">Berendsen</option><option value="no">no · no temperature coupling</option></select><button type="button" class="secondary use-default" data-field="aa_{{ stage }}_tcoupl">Default</button></span></label>
-          <label>Thermostat coupling (ps)<span class="setting-control"><input name="aa_{{ stage }}_tau_t" type="number" min="0.01" max="100" step="0.01"><button type="button" class="secondary use-default" data-field="aa_{{ stage }}_tau_t">Default</button></span></label>
+          <label>Thermostat coupling<span class="setting-control"><span class="unit-field"><input name="aa_{{ stage }}_tau_t" type="number" min="0.01" max="100" step="0.01"><span class="unit">ps</span></span><button type="button" class="secondary use-default" data-field="aa_{{ stage }}_tau_t">Default</button></span></label>
           {% if pressure %}
           <label>Barostat<span class="setting-control"><select name="aa_{{ stage }}_pcoupl">{% if production %}<option value="Parrinello-Rahman">Parrinello-Rahman</option><option value="C-rescale">C-rescale · stochastic volume</option>{% else %}<option value="C-rescale">C-rescale · stochastic volume</option><option value="Parrinello-Rahman">Parrinello-Rahman</option>{% endif %}<option value="Berendsen">Berendsen</option><option value="no">no · fixed box</option></select><button type="button" class="secondary use-default" data-field="aa_{{ stage }}_pcoupl">Default</button></span></label>
           <label>Pressure coupling type<span class="setting-control"><select name="aa_{{ stage }}_pcoupltype"><option value="isotropic">isotropic</option><option value="semiisotropic">semiisotropic</option><option value="anisotropic">anisotropic</option><option value="surface-tension">surface-tension</option></select><button type="button" class="secondary use-default" data-field="aa_{{ stage }}_pcoupltype">Default</button></span></label>
-          <label>Barostat coupling (ps)<span class="setting-control"><input name="aa_{{ stage }}_tau_p" type="number" min="0.01" max="100" step="0.01"><button type="button" class="secondary use-default" data-field="aa_{{ stage }}_tau_p">Default</button></span></label>
-          <label>Compressibility (bar⁻¹)<span class="setting-control"><input name="aa_{{ stage }}_compressibility" type="number" min="0" max="1" step="any"><button type="button" class="secondary use-default" data-field="aa_{{ stage }}_compressibility">Default</button></span></label>
+          <label>Barostat coupling<span class="setting-control"><span class="unit-field"><input name="aa_{{ stage }}_tau_p" type="number" min="0.01" max="100" step="0.01"><span class="unit">ps</span></span><button type="button" class="secondary use-default" data-field="aa_{{ stage }}_tau_p">Default</button></span></label>
+          <label>Compressibility<span class="setting-control"><span class="unit-field"><input name="aa_{{ stage }}_compressibility" type="number" min="0" max="1" step="any"><span class="unit">bar⁻¹</span></span><button type="button" class="secondary use-default" data-field="aa_{{ stage }}_compressibility">Default</button></span></label>
           {% endif %}
       {%- endmacro %}
       {# Masses are the topology's, not a stage's, so this is one factor for the whole run: every dynamics leg states
          the same masses, and a blank box writes no `mass-repartition-factor` line at all. #}
-      <label class="aa-setting stage-hmr">Hydrogen mass repartitioning factor <span class="hint">blank = off ·
-        applied to all three dynamics stages</span><span class="setting-control"><input name="mass_repartition_factor"
-        type="number" min="1" max="10" step="0.1" placeholder="off"><button type="button"
+      <label class="aa-setting stage-hmr">Hydrogen mass repartitioning factor<span class="setting-control"><input name="mass_repartition_factor"
+        type="number" min="1" max="10" step="0.1"><button type="button"
         class="secondary use-default" data-field="mass_repartition_factor">Default</button></span></label>
       {# The first dynamics stage a reader can change is the minimisation it starts from. Its three numbers are the
          reviewed aa-em-v1 profile's own; an untouched run still writes that profile byte for byte. #}
       <details class="stage-editor aa-setting" id="stage-aa-minimization" name="aa-stages" open>
         <summary><span class="stage-name">Energy minimization</span><span class="stage-facts" id="stage-aa-minimization-facts"></span></summary>
         <div class="stage-body"><div class="settings-grid">
-          <label>Maximum steps<span class="setting-control"><input name="aa_minimization_steps" type="number" min="1" max="1000000" step="1"><button type="button" class="secondary use-default" data-field="aa_minimization_steps">Default</button></span></label>
-          <label>Force tolerance <span class="hint">kJ mol⁻¹ nm⁻¹</span><span class="setting-control"><input name="aa_minimization_emtol" type="number" min="0.001" max="100000" step="0.001"><button type="button" class="secondary use-default" data-field="aa_minimization_emtol">Default</button></span></label>
-          <label>Initial step <span class="hint">nm · steepest descents</span><span class="setting-control"><input name="aa_minimization_emstep" type="number" min="0.0001" max="1" step="0.0001"><button type="button" class="secondary use-default" data-field="aa_minimization_emstep">Default</button></span></label>
+          <label>Step cap<span class="setting-control"><span class="unit-field"><input name="aa_minimization_steps" type="number" min="1" max="1000000" step="1"><span class="unit">steps</span></span><button type="button" class="secondary use-default" data-field="aa_minimization_steps">Default</button></span></label>
+          <label>Force tolerance<span class="setting-control"><span class="unit-field"><input name="aa_minimization_emtol" type="number" min="0.001" max="100000" step="0.001"><span class="unit">kJ/mol/nm</span></span><button type="button" class="secondary use-default" data-field="aa_minimization_emtol">Default</button></span></label>
+          <label>Initial step<span class="setting-control"><span class="unit-field"><input name="aa_minimization_emstep" type="number" min="0.0001" max="1" step="0.0001"><span class="unit">nm</span></span><button type="button" class="secondary use-default" data-field="aa_minimization_emstep">Default</button></span></label>
         </div></div>
       </details>
       <details class="stage-editor aa-setting" id="stage-aa-nvt" name="aa-stages" open>
         <summary><span class="stage-name">NVT equilibration</span><span class="stage-facts" id="stage-aa-nvt-facts"></span></summary>
         <div class="stage-body"><div class="settings-grid">
-          <label>Duration (ps)<span class="setting-control"><input name="aa_nvt_ps" type="number" min="1" step="1"><button type="button" class="secondary use-default" data-field="aa_nvt_ps">Default</button></span></label>
-          <label>Timestep (fs)<span class="setting-control"><input name="aa_nvt_dt_fs" type="number" min="0.5" step="0.1"><button type="button" class="secondary use-default" data-field="aa_nvt_dt_fs">Default</button></span></label>
-          <label>Neighbour list rebuild (steps)<span class="setting-control"><input name="aa_nvt_nstlist" type="number" min="1" max="10000" step="1"><button type="button" class="secondary use-default" data-field="aa_nvt_nstlist">Default</button></span></label>
-          <label>Verlet buffer tolerance <span class="hint">kJ mol⁻¹ ps⁻¹ · -1 = off</span><span class="setting-control"><input name="aa_nvt_verlet_buffer_tolerance" type="number" min="-1" max="0.1" step="0.001"><button type="button" class="secondary use-default" data-field="aa_nvt_verlet_buffer_tolerance">Default</button></span></label>
+          <label>Duration<span class="setting-control"><span class="unit-field"><input name="aa_nvt_ps" type="number" min="1" step="1"><span class="unit">ps</span></span><button type="button" class="secondary use-default" data-field="aa_nvt_ps">Default</button></span></label>
+          <label>Timestep<span class="setting-control"><span class="unit-field"><input name="aa_nvt_dt_fs" type="number" min="0.5" step="0.1"><span class="unit">fs</span></span><button type="button" class="secondary use-default" data-field="aa_nvt_dt_fs">Default</button></span></label>
+          <label>Neighbour list rebuild<span class="setting-control"><span class="unit-field"><input name="aa_nvt_nstlist" type="number" min="1" max="10000" step="1"><span class="unit">steps</span></span><button type="button" class="secondary use-default" data-field="aa_nvt_nstlist">Default</button></span></label>
+          <label>Verlet buffer tolerance<span class="setting-control"><span class="unit-field"><input name="aa_nvt_verlet_buffer_tolerance" type="number" min="-1" max="0.1" step="0.001"><span class="unit">kJ/mol/ps</span></span><button type="button" class="secondary use-default" data-field="aa_nvt_verlet_buffer_tolerance">Default</button></span></label>
           {{ aa_coupling_fields('nvt', false) }}
         </div></div>
       </details>
       <details class="stage-editor aa-setting" id="stage-aa-npt" name="aa-stages">
         <summary><span class="stage-name">NPT equilibration</span><span class="stage-facts" id="stage-aa-npt-facts"></span></summary>
         <div class="stage-body"><div class="settings-grid">
-          <label>Duration (ps)<span class="setting-control"><input name="aa_npt_ps" type="number" min="1" step="1"><button type="button" class="secondary use-default" data-field="aa_npt_ps">Default</button></span></label>
-          <label>Timestep (fs)<span class="setting-control"><input name="aa_npt_dt_fs" type="number" min="0.5" step="0.1"><button type="button" class="secondary use-default" data-field="aa_npt_dt_fs">Default</button></span></label>
-          <label>Neighbour list rebuild (steps)<span class="setting-control"><input name="aa_npt_nstlist" type="number" min="1" max="10000" step="1"><button type="button" class="secondary use-default" data-field="aa_npt_nstlist">Default</button></span></label>
-          <label>Verlet buffer tolerance <span class="hint">kJ mol⁻¹ ps⁻¹ · -1 = off</span><span class="setting-control"><input name="aa_npt_verlet_buffer_tolerance" type="number" min="-1" max="0.1" step="0.001"><button type="button" class="secondary use-default" data-field="aa_npt_verlet_buffer_tolerance">Default</button></span></label>
+          <label>Duration<span class="setting-control"><span class="unit-field"><input name="aa_npt_ps" type="number" min="1" step="1"><span class="unit">ps</span></span><button type="button" class="secondary use-default" data-field="aa_npt_ps">Default</button></span></label>
+          <label>Timestep<span class="setting-control"><span class="unit-field"><input name="aa_npt_dt_fs" type="number" min="0.5" step="0.1"><span class="unit">fs</span></span><button type="button" class="secondary use-default" data-field="aa_npt_dt_fs">Default</button></span></label>
+          <label>Neighbour list rebuild<span class="setting-control"><span class="unit-field"><input name="aa_npt_nstlist" type="number" min="1" max="10000" step="1"><span class="unit">steps</span></span><button type="button" class="secondary use-default" data-field="aa_npt_nstlist">Default</button></span></label>
+          <label>Verlet buffer tolerance<span class="setting-control"><span class="unit-field"><input name="aa_npt_verlet_buffer_tolerance" type="number" min="-1" max="0.1" step="0.001"><span class="unit">kJ/mol/ps</span></span><button type="button" class="secondary use-default" data-field="aa_npt_verlet_buffer_tolerance">Default</button></span></label>
           {{ aa_coupling_fields('npt', true) }}
         </div></div>
       </details>
       <details class="stage-editor aa-setting" id="stage-aa-production" name="aa-stages">
         <summary><span class="stage-name">NPT production</span><span class="stage-facts" id="stage-aa-production-facts"></span></summary>
         <div class="stage-body"><div class="settings-grid">
-          <label>Duration (ps)<span class="setting-control"><input name="aa_production_ps" type="number" min="1" step="1"><button type="button" class="secondary use-default" data-field="aa_production_ps">Default</button></span></label>
-          <label>Timestep (fs)<span class="setting-control"><input name="aa_production_dt_fs" type="number" min="0.5" step="0.1"><button type="button" class="secondary use-default" data-field="aa_production_dt_fs">Default</button></span></label>
-          <label>Neighbour list rebuild (steps)<span class="setting-control"><input name="aa_production_nstlist" type="number" min="1" max="10000" step="1"><button type="button" class="secondary use-default" data-field="aa_production_nstlist">Default</button></span></label>
-          <label>Verlet buffer tolerance <span class="hint">kJ mol⁻¹ ps⁻¹ · -1 = off</span><span class="setting-control"><input name="aa_production_verlet_buffer_tolerance" type="number" min="-1" max="0.1" step="0.001"><button type="button" class="secondary use-default" data-field="aa_production_verlet_buffer_tolerance">Default</button></span></label>
+          <label>Duration<span class="setting-control"><span class="unit-field"><input name="aa_production_ps" type="number" min="1" step="1"><span class="unit">ps</span></span><button type="button" class="secondary use-default" data-field="aa_production_ps">Default</button></span></label>
+          <label>Timestep<span class="setting-control"><span class="unit-field"><input name="aa_production_dt_fs" type="number" min="0.5" step="0.1"><span class="unit">fs</span></span><button type="button" class="secondary use-default" data-field="aa_production_dt_fs">Default</button></span></label>
+          <label>Neighbour list rebuild<span class="setting-control"><span class="unit-field"><input name="aa_production_nstlist" type="number" min="1" max="10000" step="1"><span class="unit">steps</span></span><button type="button" class="secondary use-default" data-field="aa_production_nstlist">Default</button></span></label>
+          <label>Verlet buffer tolerance<span class="setting-control"><span class="unit-field"><input name="aa_production_verlet_buffer_tolerance" type="number" min="-1" max="0.1" step="0.001"><span class="unit">kJ/mol/ps</span></span><button type="button" class="secondary use-default" data-field="aa_production_verlet_buffer_tolerance">Default</button></span></label>
           {{ aa_coupling_fields('production', true, true) }}
-        </div>
-        {# The production leg's output cadence: the same options the CG production group offers, on the atomistic
-           trajectory. Blank keeps the derived rule -- the trajectory stride from Trajectory interval (ps) above, and
-           energy/log capped at 500 steps -- so an untouched run writes exactly the reviewed MDP. #}
-        <h5 class="new-option-title stage-cadence-title">Output cadence</h5>
-        <p class="hint">Blank keeps the derived rule: the trajectory stride follows <b>Trajectory interval (ps)</b>
-          in Sampling, and energy and log are that stride capped at 500 steps. An explicit trajectory step count
-          overrides the ps interval for production only.</p>
-        <div class="settings-grid">
-          <label>Log interval <span class="hint">steps</span><span class="setting-control"><input name="aa_production_nstlog" type="number" min="1" max="1000000" step="1" placeholder="min(stride, 500)" data-clear-default><button type="button" class="secondary use-default" data-field="aa_production_nstlog">Default</button></span></label>
-          <label>Energy interval <span class="hint">steps</span><span class="setting-control"><input name="aa_production_nstenergy" type="number" min="1" max="1000000" step="1" placeholder="min(stride, 500)" data-clear-default><button type="button" class="secondary use-default" data-field="aa_production_nstenergy">Default</button></span></label>
-          <label>Trajectory interval <span class="hint">steps</span><span class="setting-control"><input name="aa_production_nstxtcout" type="number" min="1" max="1000000" step="1" placeholder="from Trajectory interval (ps)" data-clear-default><button type="button" class="secondary use-default" data-field="aa_production_nstxtcout">Default</button></span></label>
-          <label>Trajectory precision <span class="hint">compressed-x-precision</span><span class="setting-control"><input name="aa_production_xtc_precision" type="number" min="1" max="1000000" step="1" placeholder="GROMACS default" data-clear-default><button type="button" class="secondary use-default" data-field="aa_production_xtc_precision">Default</button></span></label>
-          <label>COM removal <span class="hint">steps</span><span class="setting-control"><input name="aa_production_nstcomm" type="number" min="1" max="1000000" step="1" placeholder="GROMACS default" data-clear-default><button type="button" class="secondary use-default" data-field="aa_production_nstcomm">Default</button></span></label>
         </div>
       </div>
       </details>
-      {# The CG simulation's three legs, in its own editor shells. The CG production leg keeps its output cadence and
-         cutoffs under Other run options, because those are the run's output rather than the leg's physics; every
-         per-leg number lives here. `cg-setting` is what hides the whole group for an AA run. #}
+      {# The CG simulation's three legs, in its own editor shells. The production output cadence is the top-level
+         Output cadence group's, and the shared cutoffs are the Nonbonded and constraints section's; every per-leg
+         number lives here. `cg-setting` is what hides the whole group for an AA run. #}
       <h4 class="new-option-title cg-setting">Stages · CG</h4>
       <p class="hint cg-setting">The CG simulation's minimisation, equilibration and production. Defaults are the
         reviewed Martini 3 values; changing one overrides it for this run only and the manifest records it.</p>
       <details class="stage-editor cg-setting" id="stage-cg-minimization">
         <summary><span class="stage-name">CG minimisation</span><span class="stage-facts" id="stage-cg-minimization-facts"></span></summary>
         <div class="stage-body"><div class="settings-grid">
-          <label>Step cap<span class="setting-control"><input name="cg_minimization_steps" type="number" min="1" max="1000000" step="1"><button type="button" class="secondary use-default" data-field="cg_minimization_steps">Default</button></span></label>
-          <label>Neighbour list rebuild (steps)<span class="setting-control"><input name="cg_minimization_nstlist" type="number" min="1" max="10000" step="1"><button type="button" class="secondary use-default" data-field="cg_minimization_nstlist">Default</button></span></label>
-          <label>Verlet buffer tolerance <span class="hint">kJ mol⁻¹ ps⁻¹</span><span class="setting-control"><input name="cg_minimization_verlet_buffer_tolerance" type="number" min="0.001" max="0.1" step="0.001"><button type="button" class="secondary use-default" data-field="cg_minimization_verlet_buffer_tolerance">Default</button></span></label>
+          <label>Step cap<span class="setting-control"><span class="unit-field"><input name="cg_minimization_steps" type="number" min="1" max="1000000" step="1"><span class="unit">steps</span></span><button type="button" class="secondary use-default" data-field="cg_minimization_steps">Default</button></span></label>
+          <label>Neighbour list rebuild<span class="setting-control"><span class="unit-field"><input name="cg_minimization_nstlist" type="number" min="1" max="10000" step="1"><span class="unit">steps</span></span><button type="button" class="secondary use-default" data-field="cg_minimization_nstlist">Default</button></span></label>
+          <label>Verlet buffer tolerance<span class="setting-control"><span class="unit-field"><input name="cg_minimization_verlet_buffer_tolerance" type="number" min="0.001" max="0.1" step="0.001"><span class="unit">kJ/mol/ps</span></span><button type="button" class="secondary use-default" data-field="cg_minimization_verlet_buffer_tolerance">Default</button></span></label>
         </div></div>
       </details>
       <details class="stage-editor cg-setting" id="stage-cg-equilibration" open>
         <summary><span class="stage-name">CG equilibration</span><span class="stage-facts" id="stage-cg-equilibration-facts"></span></summary>
         <div class="stage-body"><div class="settings-grid">
-          <label>Duration (ps)<span class="setting-control"><input name="cg_equil_ps" type="number" min="1" step="1"><button type="button" class="secondary use-default" data-field="cg_equil_ps">Default</button></span></label>
-          <label>Timestep (fs)<span class="setting-control"><input name="cg_equil_dt_fs" type="number" min="0.5" max="20" step="0.5"><button type="button" class="secondary use-default" data-field="cg_equil_dt_fs">Default</button></span></label>
-          <label>Neighbour list rebuild (steps)<span class="setting-control"><input name="cg_equil_nstlist" type="number" min="1" max="10000" step="1"><button type="button" class="secondary use-default" data-field="cg_equil_nstlist">Default</button></span></label>
-          <label>Verlet buffer tolerance <span class="hint">kJ mol⁻¹ ps⁻¹</span><span class="setting-control"><input name="cg_equil_verlet_buffer_tolerance" type="number" min="0.001" max="0.1" step="0.001"><button type="button" class="secondary use-default" data-field="cg_equil_verlet_buffer_tolerance">Default</button></span></label>
-          <label>Thermostat coupling (ps)<span class="setting-control"><input name="cg_equil_tau_t" type="number" min="0.01" max="100" step="0.01"><button type="button" class="secondary use-default" data-field="cg_equil_tau_t">Default</button></span></label>
+          <label>Duration<span class="setting-control"><span class="unit-field"><input name="cg_equil_ps" type="number" min="1" step="1"><span class="unit">ps</span></span><button type="button" class="secondary use-default" data-field="cg_equil_ps">Default</button></span></label>
+          <label>Timestep<span class="setting-control"><span class="unit-field"><input name="cg_equil_dt_fs" type="number" min="0.5" max="20" step="0.5"><span class="unit">fs</span></span><button type="button" class="secondary use-default" data-field="cg_equil_dt_fs">Default</button></span></label>
+          <label>Neighbour list rebuild<span class="setting-control"><span class="unit-field"><input name="cg_equil_nstlist" type="number" min="1" max="10000" step="1"><span class="unit">steps</span></span><button type="button" class="secondary use-default" data-field="cg_equil_nstlist">Default</button></span></label>
+          <label>Verlet buffer tolerance<span class="setting-control"><span class="unit-field"><input name="cg_equil_verlet_buffer_tolerance" type="number" min="0.001" max="0.1" step="0.001"><span class="unit">kJ/mol/ps</span></span><button type="button" class="secondary use-default" data-field="cg_equil_verlet_buffer_tolerance">Default</button></span></label>
+          <label>Thermostat coupling<span class="setting-control"><span class="unit-field"><input name="cg_equil_tau_t" type="number" min="0.01" max="100" step="0.01"><span class="unit">ps</span></span><button type="button" class="secondary use-default" data-field="cg_equil_tau_t">Default</button></span></label>
           <label class="revision-setting">Barostat<span class="setting-control"><select name="cg_equil_pcoupl"><option value="c-rescale">c-rescale · stochastic volume</option><option value="no">no · fixed box</option><option value="berendsen">berendsen</option><option value="parrinello-rahman">parrinello-rahman</option></select><button type="button" class="secondary use-default" data-field="cg_equil_pcoupl">Default</button></span></label>
           <label class="revision-setting">Pressure coupling type<span class="setting-control"><select name="cg_equil_pcoupltype"><option value="isotropic">isotropic</option><option value="semiisotropic">semiisotropic</option><option value="anisotropic">anisotropic</option><option value="surface-tension">surface-tension</option><option value="volumetric">volumetric</option></select><button type="button" class="secondary use-default" data-field="cg_equil_pcoupltype">Default</button></span></label>
-          <label>Barostat coupling (ps)<span class="setting-control"><input name="cg_equil_tau_p" type="number" min="0.1" max="100" step="0.1"><button type="button" class="secondary use-default" data-field="cg_equil_tau_p">Default</button></span></label>
-          <label>Compressibility (bar⁻¹)<span class="setting-control"><input name="cg_equil_compressibility" type="number" min="0" max="1" step="any"><button type="button" class="secondary use-default" data-field="cg_equil_compressibility">Default</button></span></label>
-          <label class="revision-setting">Target pressure (bar)<span class="setting-control"><input name="cg_equil_ref_p" type="number" min="0.1" max="100" step="0.1"><button type="button" class="secondary use-default" data-field="cg_equil_ref_p">Default</button></span></label>
+          <label class="revision-setting">Target pressure<span class="setting-control"><span class="unit-field"><input name="cg_equil_ref_p" type="number" min="0.1" max="100" step="0.1"><span class="unit">bar</span></span><button type="button" class="secondary use-default" data-field="cg_equil_ref_p">Default</button></span></label>
+          <label>Barostat coupling<span class="setting-control"><span class="unit-field"><input name="cg_equil_tau_p" type="number" min="0.1" max="100" step="0.1"><span class="unit">ps</span></span><button type="button" class="secondary use-default" data-field="cg_equil_tau_p">Default</button></span></label>
+          <label>Compressibility<span class="setting-control"><span class="unit-field"><input name="cg_equil_compressibility" type="number" min="0" max="1" step="any"><span class="unit">bar⁻¹</span></span><button type="button" class="secondary use-default" data-field="cg_equil_compressibility">Default</button></span></label>
         </div></div>
       </details>
       <details class="stage-editor cg-setting" id="stage-cg-production" open>
         <summary><span class="stage-name">CG production</span><span class="stage-facts" id="stage-cg-production-facts"></span></summary>
         <div class="stage-body"><div class="settings-grid">
-          <label>Duration (ps)<span class="setting-control"><input name="cg_production_ps" type="number" min="1" step="1"><button type="button" class="secondary use-default" data-field="cg_production_ps">Default</button></span></label>
-          <label>Timestep (fs)<span class="setting-control"><input name="cg_production_dt_fs" type="number" min="0.5" max="50" step="0.5"><button type="button" class="secondary use-default" data-field="cg_production_dt_fs">Default</button></span></label>
-          <label>Neighbour list rebuild (steps)<span class="setting-control"><input name="nstlist" type="number" min="1" max="10000" step="1"><button type="button" class="secondary use-default" data-field="nstlist">Default</button></span></label>
-          <label>Verlet buffer tolerance <span class="hint">kJ mol⁻¹ ps⁻¹</span><span class="setting-control"><input name="verlet_buffer_tolerance" type="number" min="0.001" max="0.1" step="0.001"><button type="button" class="secondary use-default" data-field="verlet_buffer_tolerance">Default</button></span></label>
-          <label>Thermostat coupling (ps)<span class="setting-control"><input name="tau_t" type="number" min="0.01" max="100" step="any"><button type="button" class="secondary use-default" data-field="tau_t">Default</button></span></label>
-          <label>Barostat coupling (ps)<span class="setting-control"><input name="tau_p" type="number" min="0.1" max="100" step="0.1"><button type="button" class="secondary use-default" data-field="tau_p">Default</button></span></label>
-          <label>Compressibility (bar⁻¹)<span class="setting-control"><input name="compressibility" type="number" min="0" max="1" step="any"><button type="button" class="secondary use-default" data-field="compressibility">Default</button></span></label>
+          <label>Duration<span class="setting-control"><span class="unit-field"><input name="cg_production_ps" type="number" min="1" step="1"><span class="unit">ps</span></span><button type="button" class="secondary use-default" data-field="cg_production_ps">Default</button></span></label>
+          <label>Timestep<span class="setting-control"><span class="unit-field"><input name="cg_production_dt_fs" type="number" min="0.5" max="50" step="0.5"><span class="unit">fs</span></span><button type="button" class="secondary use-default" data-field="cg_production_dt_fs">Default</button></span></label>
+          <label>Neighbour list rebuild<span class="setting-control"><span class="unit-field"><input name="nstlist" type="number" min="1" max="10000" step="1"><span class="unit">steps</span></span><button type="button" class="secondary use-default" data-field="nstlist">Default</button></span></label>
+          <label>Verlet buffer tolerance<span class="setting-control"><span class="unit-field"><input name="verlet_buffer_tolerance" type="number" min="0.001" max="0.1" step="0.001"><span class="unit">kJ/mol/ps</span></span><button type="button" class="secondary use-default" data-field="verlet_buffer_tolerance">Default</button></span></label>
+          <label>Thermostat coupling<span class="setting-control"><span class="unit-field"><input name="tau_t" type="number" min="0.01" max="100" step="any"><span class="unit">ps</span></span><button type="button" class="secondary use-default" data-field="tau_t">Default</button></span></label>
+          <label>Barostat coupling<span class="setting-control"><span class="unit-field"><input name="tau_p" type="number" min="0.1" max="100" step="0.1"><span class="unit">ps</span></span><button type="button" class="secondary use-default" data-field="tau_p">Default</button></span></label>
+          <label>Compressibility<span class="setting-control"><span class="unit-field"><input name="compressibility" type="number" min="0" max="1" step="any"><span class="unit">bar⁻¹</span></span><button type="button" class="secondary use-default" data-field="compressibility">Default</button></span></label>
         </div></div>
       </details>
       {# One shared Nonbonded and constraints section: the AA half's PME runs and the CG half's reaction-field legs
          expose the same knobs, and a run applies one set to every dynamics leg (NVT/NPT/production, CG equilibration
          and production). Minimisation keeps its reviewed values. The reviewed values prefill the boxes; an option a
          profile does not state stays blank and writes no line, which leaves GROMACS' own rule in force. #}
-      <section class="new-option-group" aria-labelledby="new-nonbonded-title">
+      <section class="new-option-group nonbonded" id="new-nonbonded" aria-labelledby="new-nonbonded-title">
         <h4 id="new-nonbonded-title" class="new-option-title">Nonbonded and constraints</h4>
         <p class="hint">One set for every dynamics leg of this run. A blank box keeps the reviewed force-field or
           profile value; where the profile states none, blank writes no line and GROMACS' default applies. The
@@ -424,37 +428,55 @@
           <code>rvdw</code>, <code>epsilon-rf</code> outside reaction-field, and a cut-off that cannot fit the AA
           box). The LINCS values are inert for a CG model, whose molecules carry no distance constraints.</p>
         <div class="settings-grid">
-          <label>Neighbour cut-off <span class="hint">nm</span><span class="setting-control"><input name="rlist" type="number" min="0.1" max="5" step="0.05" placeholder="sized from the Verlet tolerance" data-clear-default><button type="button" class="secondary use-default" data-field="rlist">Default</button></span></label>
-          <label>Coulomb cut-off <span class="hint">nm</span><span class="setting-control"><input name="rcoulomb" type="number" min="0.1" max="5" step="0.05"><button type="button" class="secondary use-default" data-field="rcoulomb">Default</button></span></label>
-          <label>van der Waals cut-off <span class="hint">nm</span><span class="setting-control"><input name="rvdw" type="number" min="0.1" max="5" step="0.05"><button type="button" class="secondary use-default" data-field="rvdw">Default</button></span></label>
-          <label>LJ switch start <span class="hint">nm · switched potentials</span><span class="setting-control"><input name="rvdw_switch" type="number" min="0" max="5" step="0.05" placeholder="only for a switched potential" data-clear-default><button type="button" class="secondary use-default" data-field="rvdw_switch">Default</button></span></label>
+          <label>Neighbour cut-off<span class="setting-control"><span class="unit-field"><input name="rlist" type="number" min="0.1" max="5" step="0.05" data-clear-default><span class="unit">nm</span></span><button type="button" class="secondary use-default" data-field="rlist">Default</button></span></label>
+          <label>Coulomb cut-off<span class="setting-control"><span class="unit-field"><input name="rcoulomb" type="number" min="0.1" max="5" step="0.05"><span class="unit">nm</span></span><button type="button" class="secondary use-default" data-field="rcoulomb">Default</button></span></label>
+          <label>van der Waals cut-off<span class="setting-control"><span class="unit-field"><input name="rvdw" type="number" min="0.1" max="5" step="0.05"><span class="unit">nm</span></span><button type="button" class="secondary use-default" data-field="rvdw">Default</button></span></label>
+          <label>LJ switch start<span class="setting-control"><span class="unit-field"><input name="rvdw_switch" type="number" min="0" max="5" step="0.05" data-clear-default><span class="unit">nm</span></span><button type="button" class="secondary use-default" data-field="rvdw_switch">Default</button></span></label>
           <label>van der Waals type<span class="setting-control"><select name="vdwtype"><option value="cutoff">cut-off</option><option value="pme">PME · LJ-PME</option></select><button type="button" class="secondary use-default" data-field="vdwtype">Default</button></span></label>
           <label>van der Waals modifier<span class="setting-control"><select name="vdw_modifier"><option value="force-switch">Force-switch</option><option value="potential-shift-verlet">Potential-shift-verlet</option><option value="potential-switch">Potential-switch</option><option value="none">none</option></select><button type="button" class="secondary use-default" data-field="vdw_modifier">Default</button></span></label>
-          <label>Thermostat coupling interval <span class="hint">steps · blank = GROMACS</span><span class="setting-control"><input name="nsttcouple" type="number" min="1" max="10000" step="1" placeholder="GROMACS default" data-clear-default><button type="button" class="secondary use-default" data-field="nsttcouple">Default</button></span></label>
-          <label>Barostat coupling interval <span class="hint">steps · blank = GROMACS</span><span class="setting-control"><input name="nstpcouple" type="number" min="1" max="10000" step="1" placeholder="GROMACS default" data-clear-default><button type="button" class="secondary use-default" data-field="nstpcouple">Default</button></span></label>
-          <label>LINCS order <span class="hint">blank = 4</span><span class="setting-control"><input name="lincs_order" type="number" min="1" max="12" step="1" placeholder="GROMACS default" data-clear-default><button type="button" class="secondary use-default" data-field="lincs_order">Default</button></span></label>
-          <label>LINCS warn angle <span class="hint">deg · blank = 30</span><span class="setting-control"><input name="lincs_warnangle" type="number" min="0" max="180" step="1" placeholder="GROMACS default" data-clear-default><button type="button" class="secondary use-default" data-field="lincs_warnangle">Default</button></span></label>
-          <label class="aa-setting">LINCS iterations <span class="hint">blank = 1</span><span class="setting-control"><input name="lincs_iter" type="number" min="1" max="10" step="1" placeholder="GROMACS default" data-clear-default><button type="button" class="secondary use-default" data-field="lincs_iter">Default</button></span></label>
-          <label class="cg-setting">Coulomb type<span class="setting-control"><select name="coulombtype"><option value="reaction-field">reaction-field</option><option value="pme">PME</option><option value="cut-off">cut-off</option></select><button type="button" class="secondary use-default" data-field="coulombtype">Default</button></span></label>
-          <label class="cg-setting">Relative permittivity <span class="hint">epsilon-r</span><span class="setting-control"><input name="epsilon_r" type="number" min="0" max="1000" step="0.1"><button type="button" class="secondary use-default" data-field="epsilon_r">Default</button></span></label>
-          <label class="cg-setting">Reaction-field permittivity <span class="hint">epsilon-rf</span><span class="setting-control"><input name="epsilon_rf" type="number" min="0" max="1000" step="0.1"><button type="button" class="secondary use-default" data-field="epsilon_rf">Default</button></span></label>
+          <label>Coulomb type<span class="setting-control"><select name="coulombtype"><option value="cut-off">Cut-off</option><option value="ewald">Ewald</option><option value="pme">PME</option><option value="reaction-field">Reaction-Field</option></select><button type="button" class="secondary use-default" data-field="coulombtype">Default</button></span></label>
+          <label>Coulomb modifier<span class="setting-control"><select name="coulomb_modifier"><option value="">Default</option><option value="potential-shift-verlet">Potential-shift-Verlet</option><option value="potential-shift">Potential-shift</option><option value="none">None</option></select><button type="button" class="secondary use-default" data-field="coulomb_modifier">Default</button></span></label>
+          <label>Relative permittivity<span class="setting-control"><input name="epsilon_r" type="number" min="0" max="1000" step="0.1"><button type="button" class="secondary use-default" data-field="epsilon_r">Default</button></span></label>
+          <label>Reaction-field permittivity<span class="setting-control"><input name="epsilon_rf" type="number" min="0" max="1000" step="0.1"><button type="button" class="secondary use-default" data-field="epsilon_rf">Default</button></span></label>
+          <label>Thermostat coupling interval<span class="setting-control"><span class="unit-field"><input name="nsttcouple" type="number" min="1" max="10000" step="1" data-clear-default><span class="unit">steps</span></span><button type="button" class="secondary use-default" data-field="nsttcouple">Default</button></span></label>
+          <label>Barostat coupling interval<span class="setting-control"><span class="unit-field"><input name="nstpcouple" type="number" min="1" max="10000" step="1" data-clear-default><span class="unit">steps</span></span><button type="button" class="secondary use-default" data-field="nstpcouple">Default</button></span></label>
+          <label>LINCS order<span class="setting-control"><input name="lincs_order" type="number" min="1" max="12" step="1" data-clear-default><button type="button" class="secondary use-default" data-field="lincs_order">Default</button></span></label>
+          <label>LINCS warn angle<span class="setting-control"><span class="unit-field"><input name="lincs_warnangle" type="number" min="0" max="180" step="1" data-clear-default><span class="unit">deg</span></span><button type="button" class="secondary use-default" data-field="lincs_warnangle">Default</button></span></label>
+          <label class="aa-setting">LINCS iterations<span class="setting-control"><input name="lincs_iter" type="number" min="1" max="10" step="1" data-clear-default><button type="button" class="secondary use-default" data-field="lincs_iter">Default</button></span></label>
         </div>
       </section>
       <section class="new-option-group" aria-labelledby="new-sampling-title">
         <h4 id="new-sampling-title" class="new-option-title">Sampling</h4>
         <div class="settings-grid">
-          <label>Trajectory interval (ps)<span class="setting-control"><input name="output_interval_ps" type="number" min="0.001" step="0.001"><button type="button" class="secondary use-default" data-field="output_interval_ps">Default</button></span></label>
+          <label>Trajectory interval<span class="setting-control"><span class="unit-field"><input name="output_interval_ps" type="number" min="0.001" step="0.001"><span class="unit">ps</span></span><button type="button" class="secondary use-default" data-field="output_interval_ps">Default</button></span></label>
+        </div>
+      </section>
+      <section class="new-option-group" id="new-output-cadence" aria-labelledby="new-output-cadence-title">
+        <h4 id="new-output-cadence-title" class="new-option-title">Output cadence</h4>
+        <p class="hint aa-setting">The production leg's own cadence. Blank keeps the derived rule: the trajectory stride
+          follows <b>Trajectory interval (ps)</b> above, and energy and log are that stride capped at 500 steps. An
+          explicit trajectory step count overrides the ps interval for production only.</p>
+        <p class="hint cg-setting">The CG production leg's cadence. Blank keeps the reviewed profile's own value, and a
+          blank trajectory interval follows <b>Trajectory interval (ps)</b> above.</p>
+        <div class="settings-grid">
+          <label class="aa-setting">Log interval<span class="setting-control"><span class="unit-field"><input name="aa_production_nstlog" type="number" min="1" max="1000000" step="1" data-clear-default><span class="unit">steps</span></span><button type="button" class="secondary use-default" data-field="aa_production_nstlog">Default</button></span></label>
+          <label class="aa-setting">Energy interval<span class="setting-control"><span class="unit-field"><input name="aa_production_nstenergy" type="number" min="1" max="1000000" step="1" data-clear-default><span class="unit">steps</span></span><button type="button" class="secondary use-default" data-field="aa_production_nstenergy">Default</button></span></label>
+          <label class="aa-setting">Trajectory interval<span class="setting-control"><span class="unit-field"><input name="aa_production_nstxtcout" type="number" min="1" max="1000000" step="1" data-clear-default><span class="unit">steps</span></span><button type="button" class="secondary use-default" data-field="aa_production_nstxtcout">Default</button></span></label>
+          <label class="aa-setting">Trajectory precision<span class="setting-control"><input name="aa_production_xtc_precision" type="number" min="1" max="1000000" step="1" data-clear-default><button type="button" class="secondary use-default" data-field="aa_production_xtc_precision">Default</button></span></label>
+          <label class="aa-setting">COM removal<span class="setting-control"><span class="unit-field"><input name="aa_production_nstcomm" type="number" min="1" max="1000000" step="1" data-clear-default><span class="unit">steps</span></span><button type="button" class="secondary use-default" data-field="aa_production_nstcomm">Default</button></span></label>
+          <label class="cg-setting">Log interval<span class="setting-control"><span class="unit-field"><input name="nstlog" type="number" min="1" max="1000000" step="1"><span class="unit">steps</span></span><button type="button" class="secondary use-default" data-field="nstlog">Default</button></span></label>
+          <label class="cg-setting">Energy interval<span class="setting-control"><span class="unit-field"><input name="nstenergy" type="number" min="1" max="1000000" step="1"><span class="unit">steps</span></span><button type="button" class="secondary use-default" data-field="nstenergy">Default</button></span></label>
+          <label class="cg-setting">Trajectory interval<span class="setting-control"><span class="unit-field"><input name="nstxtcout" type="number" min="1" max="1000000" step="1"><span class="unit">steps</span></span></span></label>
+          <label class="cg-setting">Trajectory precision<span class="setting-control"><input name="xtc_precision" type="number" min="1" max="1000000" step="any"><button type="button" class="secondary use-default" data-field="xtc_precision">Default</button></span></label>
+          <label class="cg-setting">Centre-of-mass removal<span class="setting-control"><span class="unit-field"><input name="nstcomm" type="number" min="1" max="1000000" step="1"><span class="unit">steps</span></span><button type="button" class="secondary use-default" data-field="nstcomm">Default</button></span></label>
         </div>
       </section>
       <section class="new-option-group" aria-labelledby="new-ensemble-title">
-        <h4 id="new-ensemble-title" class="new-option-title">Ensemble and box</h4>
+        <h4 id="new-ensemble-title" class="new-option-title">Ensemble</h4>
         <div class="settings-grid">
-          <label>Temperature (K)<span class="setting-control"><input name="temperature_k" type="number" min="200" max="500" step="0.01"><button type="button" class="secondary use-default" data-field="temperature_k">Default</button></span></label>
-          <label>Pressure (bar)<span class="setting-control"><input name="pressure_bar" type="number" min="0.1" max="100" step="0.1"><button type="button" class="secondary use-default" data-field="pressure_bar">Default</button></span></label>
-          <label>Box edge d (nm)<span class="setting-control"><input name="box_nm" type="number" min="1" max="20" step="0.1"><button type="button" class="secondary use-default" data-field="box_nm">Default</button></span></label>
-          <label>Box shape<span class="setting-control"><select name="box_shape"><option value="cubic">Cube · protocol default · 1.000 d³</option><option value="dodecahedron">Rhombic dodecahedron (xy-square) · 0.707 d³</option><option value="dodecahedron-hexagon">Rhombic dodecahedron (xy-hexagon) · 0.707 d³</option><option value="octahedron">Truncated octahedron · 0.770 d³</option></select><button type="button" class="secondary use-default" data-field="box_shape">Default</button></span></label>
+          <label>Temperature<span class="setting-control"><span class="unit-field"><input name="temperature_k" type="number" min="200" max="500" step="0.01"><span class="unit">K</span></span><button type="button" class="secondary use-default" data-field="temperature_k">Default</button></span></label>
+          <label>Pressure<span class="setting-control"><span class="unit-field"><input name="pressure_bar" type="number" min="0.1" max="100" step="0.1"><span class="unit">bar</span></span><button type="button" class="secondary use-default" data-field="pressure_bar">Default</button></span></label>
         </div>
-        <p class="hint aa-setting">AA runs only. <b>d</b> is the minimum image distance and is the same quantity for every shape: all three box vectors have length d, and the cut-off stays below d/2. A CG run's box is the one its AA reference already ran; pdc and osmotic derive or fix their own.</p>
       </section>
       <section class="new-option-group" aria-labelledby="new-seeds-title">
         <h4 id="new-seeds-title" class="new-option-title">Seeds</h4>
@@ -481,42 +503,58 @@
         </div>
       </section>
       {# The form's one folded block, in the pdc panel's shape: groups of options a reader scans, and the execution
-         controls beside them. The CG production overrides start on the reviewed profile's own numbers -- the server
-         sends those from the profile itself -- so an untouched run writes the reviewed file byte for byte. #}
+         controls beside them. The execution controls start on the reviewed profile's own numbers -- the server sends
+         those from the profile itself -- so an untouched run writes the reviewed file byte for byte. #}
       <details id="new-advanced" class="new-advanced">
         <summary>Other run options</summary>
         <div class="new-options">
-          <section class="new-option-group aa-cg-setting" aria-labelledby="new-cadence-title">
-            <h4 id="new-cadence-title" class="new-option-title">CG production output cadence</h4>
-            <div class="settings-grid">
-              <label>Log interval (steps)<span class="setting-control"><input name="nstlog" type="number" min="1" max="1000000" step="1"><button type="button" class="secondary use-default" data-field="nstlog">Default</button></span></label>
-              <label>Energy interval (steps)<span class="setting-control"><input name="nstenergy" type="number" min="1" max="1000000" step="1"><button type="button" class="secondary use-default" data-field="nstenergy">Default</button></span></label>
-              <label>Trajectory interval (steps)<span class="setting-control"><input name="nstxtcout" type="number" min="1" max="1000000" step="1" placeholder="from Trajectory interval (ps)"></span></label>
-              <label>Trajectory precision<span class="setting-control"><input name="xtc_precision" type="number" min="1" max="1000000" step="any"><button type="button" class="secondary use-default" data-field="xtc_precision">Default</button></span></label>
-              <label>Centre-of-mass removal (steps)<span class="setting-control"><input name="nstcomm" type="number" min="1" max="1000000" step="1"><button type="button" class="secondary use-default" data-field="nstcomm">Default</button></span></label>
-            </div>
-          </section>
           <section class="new-option-group" aria-labelledby="new-execution-title">
             <h4 id="new-execution-title" class="new-option-title">Execution</h4>
             <div class="settings-grid">
               <label>mdrun threads<span class="setting-control"><input name="mdrun_ntomp" type="number" min="1" max="72" step="1"><button type="button" class="secondary use-default" data-field="mdrun_ntomp">Default</button></span></label>
               <label>mdrun ranks<span class="setting-control"><input name="mdrun_ranks" type="number" min="1" max="72" step="1"><button type="button" class="secondary use-default" data-field="mdrun_ranks">Default</button></span></label>
-              <label>Checkpoint interval (minutes)<span class="setting-control"><input name="mdrun_cpt" type="number" min="1" max="100000" step="1" value="10"></span></label>
-              <label>Output log interval (steps)<span class="setting-control"><input name="mdrun_stepout" type="number" min="1" max="1000000" step="1" value="100"></span></label>
               <label>GPU device<span class="setting-control"><select name="mdrun_gpu" id="run-gpu-device" aria-describedby="run-gpu-note"></select><button type="button" class="secondary use-default" data-field="mdrun_gpu">Default</button></span></label>
               <label>Nonbonded scheme<span class="setting-control"><select name="mdrun_nb"><option value="auto">auto · profile decides</option><option value="cpu">CPU</option><option value="gpu">GPU</option></select><button type="button" class="secondary use-default" data-field="mdrun_nb">Default</button></span></label>
-              <label class="aa-setting">PME scheme<span class="setting-control"><select name="mdrun_pme"><option value="auto">auto · profile decides</option><option value="cpu">CPU</option><option value="gpu">GPU</option></select><button type="button" class="secondary use-default" data-field="mdrun_pme">Default</button></span></label>
-              <label class="aa-setting">PME FFT scheme<span class="setting-control"><select name="mdrun_pmefft"><option value="auto">auto · profile decides</option><option value="cpu">CPU</option><option value="gpu">GPU</option></select><button type="button" class="secondary use-default" data-field="mdrun_pmefft">Default</button></span></label>
+              <label class="aa-setting pme-setting">PME scheme<span class="setting-control"><select name="mdrun_pme"><option value="auto">auto · profile decides</option><option value="cpu">CPU</option><option value="gpu">GPU</option></select><button type="button" class="secondary use-default" data-field="mdrun_pme">Default</button></span></label>
+              <label class="aa-setting pme-setting">PME FFT scheme<span class="setting-control"><select name="mdrun_pmefft"><option value="auto">auto · profile decides</option><option value="cpu">CPU</option><option value="gpu">GPU</option></select><button type="button" class="secondary use-default" data-field="mdrun_pmefft">Default</button></span></label>
               <label>Update and constraints<span class="setting-control"><select name="mdrun_update"><option value="auto">auto · profile decides</option><option value="cpu">CPU</option><option value="gpu">GPU</option></select><button type="button" class="secondary use-default" data-field="mdrun_update">Default</button></span></label>
-              <label class="aa-setting">PME load tuning<span class="setting-control"><select name="mdrun_tunepme"><option value="auto">auto · GROMACS default (on)</option><option value="on">on</option><option value="off">off</option></select><button type="button" class="secondary use-default" data-field="mdrun_tunepme">Default</button></span></label>
-              <label class="cg-setting">SASA probe (nm)<span class="setting-control"><input name="sasa_probe_nm" type="number" min="0.05" max="0.5" step="0.001"><button type="button" class="secondary use-default" data-field="sasa_probe_nm">Default</button></span></label>
+              <label class="aa-setting pme-setting">PME load tuning<span class="setting-control"><select name="mdrun_tunepme"><option value="auto">auto · GROMACS default (on)</option><option value="on">on</option><option value="off">off</option></select><button type="button" class="secondary use-default" data-field="mdrun_tunepme">Default</button></span></label>
+              <label>Checkpoint interval<span class="setting-control"><span class="unit-field"><input name="mdrun_cpt" type="number" min="1" max="100000" step="1" value="10"><span class="unit">minutes</span></span></span></label>
+              <label>Output log interval<span class="setting-control"><span class="unit-field"><input name="mdrun_stepout" type="number" min="1" max="1000000" step="1" value="100"><span class="unit">steps</span></span></span></label>
+              <label class="cg-setting">SASA probe<span class="setting-control"><span class="unit-field"><input name="sasa_probe_nm" type="number" min="0.05" max="0.5" step="0.001"><span class="unit">nm</span></span><button type="button" class="secondary use-default" data-field="sasa_probe_nm">Default</button></span></label>
             </div>
           </section>
         </div>
-        <p class="hint">The CG stage editors above start on the reviewed profile's own numbers; changing one overrides it for this run and the manifest records what was used. The production output cadence and cutoffs here are overrides too. The scheme choices and the checkpoint cadence apply to the equilibration and production stages; an <b>energy minimisation always runs with them at auto</b> and writes no checkpoint flag. The thread, rank and device settings still apply to every stage, because they say how the leg executes, not what physics it runs. An empty trajectory interval or neighbour cut-off means GROMACS' own rule (the ps interval above, and the Verlet buffer) rather than a pinned value. The info buttons beside a setting quote the GROMACS manual for MDP options and <code>gmx mdrun -h</code> for execution flags.</p>
+        <p class="hint">The CG stage editors above start on the reviewed profile's own numbers; changing one overrides it for this run and the manifest records what was used. The cutoffs and Coulomb type here are overrides too. The scheme choices and the checkpoint cadence apply to the equilibration and production stages; an <b>energy minimisation always runs with them at auto</b> and writes no checkpoint flag. The thread, rank and device settings still apply to every stage, because they say how the leg executes, not what physics it runs. An empty trajectory interval or neighbour cut-off means GROMACS' own rule (the ps interval above, and the Verlet buffer) rather than a pinned value. The info buttons beside a setting quote the GROMACS manual for MDP options and <code>gmx mdrun -h</code> for execution flags.</p>
       </details>
       <p class="hint" id="run-gpu-note" role="status"></p><p id="defaults-source" class="hint" aria-live="polite"></p>
     </fieldset>
+    </section>
+    </div>
+    <aside class="new-run-settings">
+    <section class="card preview-card run-preview" aria-labelledby="run-preview-title">
+      <div class="preview-head">
+        <div>
+          <h3 id="run-preview-title">What these inputs would build</h3>
+          <p class="hint">A dry system and its cell. Water and ions arrive when the run solvates it.</p>
+        </div>
+        <span class="live-pill">Live from the inputs</span>
+      </div>
+      <div class="viewer run-preview-viewer" role="img" aria-label="3D preview of the molecule centred in its cell">
+        <div class="viewer-message run-preview-message">Starting the 3D viewer…</div>
+        <span class="viewer-badge run-preview-box">—</span>
+        <span class="viewer-hint">Drag to rotate · scroll to zoom</span>
+      </div>
+      <p class="preview-warning run-preview-warning" hidden><strong>These inputs would be refused.</strong> <span class="run-preview-warning-text"></span></p>
+      <div class="preview-meta">
+        <div>
+          <p class="preview-fact run-preview-fact">—</p>
+          <p class="preview-note run-preview-note">—</p>
+        </div>
+        <span class="preview-note" style="margin:0">dry system</span>
+      </div>
+      <div class="run-preview-legend-host"></div>
+    </section>
     <section class="card run-review" aria-labelledby="run-checks-title"><div class="review-heading"><h3 id="run-checks-title">Review before launch</h3><span id="review-status" class="review-status" role="status">Checking readiness…</span></div>
     <dl id="run-input-summary" class="review-grid"><dt>Molecule</dt><dd id="run-molecule-summary">Select a molecule</dd><dt>Run type</dt><dd id="run-type-summary">CG run</dd><dt>Parameterization</dt><dd id="run-parameterization-summary">Select a parameterization</dd><dt>AA source</dt><dd id="run-aa-summary">—</dd><dt>Coordinates</dt><dd id="run-coordinates-summary">—</dd><dt>Preset</dt><dd id="run-preset-summary">Profile defaults</dd><dt>Length</dt><dd id="run-length-summary">—</dd><dt>Label</dt><dd id="run-label-summary">—</dd></dl>
     <p class="hint review-note">Execution success does not establish scientific validation.</p>
@@ -530,317 +568,12 @@
   </form>
 {% endif %}
 </section>
-<section id="mappings" class="panel" role="tabpanel" aria-labelledby="tab-mappings"{% if panel != 'bead-assignment' %} hidden{% endif %}>
-  <div class="section-heading"><div><h2>Bead assignment</h2><p>Assign heavy atoms to beads. One bead is one round particle in the coarse-grained model; the table and the structure are the same assignment.</p></div></div>
-  <section class="card molecule-mapping-workspace" aria-labelledby="molecule-mapping-title">
-    <div class="section-heading"><div><h3 id="molecule-mapping-title">Molecule-scoped bead editor</h3><p class="hint">Edit a bead's atoms in the table, and save a new mapping draft when the structure is ready.</p></div></div>
-    <p id="mapping-editor-status" class="hint" role="status">Choose molecule.</p>
-    <p id="mapping-editor-warnings" class="mapping-warning" role="status" hidden></p>
-    <div class="mapping-editor-layout">
-      <div class="mapping-editor-diagram-column">
-        <div class="mapping-selectors">
-          <label>Molecule<select id="mapping-molecule" aria-label="Molecule"></select></label>
-          <label>Candidate<select id="mapping-candidate-filter" aria-label="Candidate"><option value="">New local draft</option></select></label>
-          <button type="button" class="secondary" id="import-molecule">Import molecule…</button>
-        </div>
-        <div class="mapping-selection-row">
-          <p id="mapping-selection-count" role="status">no bead selected</p>
-          <div class="toolbar">
-            <button type="button" class="secondary" id="clear-all-mapping">Clear all</button>
-          </div>
-        </div>
-        <div id="mapping-editor-overlay3d" class="mapping-editor-diagram" aria-label="3D overlay of the molecule and its beads"></div>
-      </div>
-      <div class="mapping-editor-controls">
-        <label>Candidate name<input id="mapping-editor-name" maxlength="160" value="New mapping"></label>
-        <div class="table-scroll"><table><caption>Bead assignments · heavy atom indices</caption><thead><tr><th>Bead</th><th>Size</th><th>Type</th><th>Atoms</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody id="mapping-bead-rows"></tbody></table></div>
-        <div class="toolbar mapping-bead-actions">
-          <button type="button" class="secondary" id="add-bead">Add new bead</button>
-          <button type="button" class="secondary" id="delete-selected-bead" disabled>Delete selected bead</button>
-          <label><input type="checkbox" id="mapping-atom-labels">Number atoms</label>
-        </div>
-        <section class="validation" aria-live="polite"><h3>Checks</h3><p id="mapping-validation-summary" class="validation-summary"></p><ul id="mapping-validation-issues" class="validation-issues"></ul></section>
-        <div class="toolbar mapping-primary-actions">
-          <label class="mapping-algorithm-pick">Algorithm
-            <select id="mapping-algorithm" aria-label="Bead mapping algorithm">
-              <option value="connectivity">Connectivity: sugar templates, then chains</option>
-              <option value="spectral">Spectral: cg_param_m3 partition</option>
-            </select>
-          </label>
-          <button type="button" class="secondary" id="generate-automatic">Generate automatic candidate</button>
-          <button type="button" id="save-mapping-editor" disabled>Save as new</button>
-          <button type="button" class="secondary" id="save-mapping-inplace" disabled>Save in place</button>
-          <button type="button" class="secondary danger" id="delete-mapping" disabled>Delete mapping</button>
-        </div>
-        <p id="automatic-message" class="hint" role="status"></p>
-      </div>
-    </div>
-  </section>
-  <dialog id="import-molecule-dialog" aria-label="Import molecule">
-    <form id="import-molecule-form">
-      <h3>Import a molecule</h3>
-      <p class="hint">A pre-parameterized all-atom topology (ITP + GRO/PDB), or a Martini CG molecule (ITP + GRO).
-        The server validates the files with the catalogue's own checks and never replaces an existing folder.</p>
-      <label>Folder id<input name="id" required maxlength="80" pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,79}"
-        placeholder="LMNG"></label>
-      <label>Kind<select name="kind">
-        <option value="aa">All-atom topology: ITP + GRO/PDB</option>
-        <option value="cg">Martini CG molecule: ITP + GRO</option>
-      </select></label>
-      <label>Topology (.itp)<input type="file" name="topology" accept=".itp" required></label>
-      <label>Coordinates<input type="file" name="coordinates" accept=".gro,.pdb" required></label>
-      <label>metadata.json (optional)<input type="file" name="metadata" accept=".json"></label>
-      <div class="toolbar">
-        <button type="button" class="secondary" id="import-molecule-cancel">Cancel</button>
-        <button type="submit">Import</button>
-      </div>
-      <p id="import-molecule-status" class="hint" role="status"></p>
-    </form>
-  </dialog>
-</section>
 {# A feature's panels come from its own distribution: the loop is the registry, so this file never names a
    feature, and a panel a feature did not ship simply does not exist. A feature with no template for a
    registered panel is skipped rather than an error, because a panel may be mounted from a module that reuses
    the shell's cards. #}
 {% for panel_id in panel_modules %}{% include 'panels/' ~ panel_id ~ '.html' ignore missing %}{% endfor %}
-<section id="compositions" class="panel" role="tabpanel" aria-labelledby="tab-compositions"{% if panel != 'combinations' %} hidden{% endif %}>
-  <div class="section-heading"><div><h2>Combinations</h2><p>Build a coarse-grained detergent from two parts: a sugar head with a mapping to follow, and a carbon tail.</p></div></div>
-  <div class="composition-workspace">
-    <div class="composition-sidebar">
-    <section class="card composition-controls" aria-labelledby="composition-controls-title">
-      <h3 id="composition-controls-title">Build a candidate</h3>
-      <p class="hint">Sources are immutable. A saved composition is a candidate-unvalidated CG model.</p>
-      <label>Sugar headgroup<select id="composition-sugar"></select></label>
-      <label>Tail recipe<select id="composition-tail-recipe"></select></label>
-      <label>Carbon count<input id="composition-carbon-count" type="number" min="2" max="200" step="1" value="12"></label>
-      <label>Head endpoint<select id="composition-head-endpoint"></select></label>
-      <label>Tail endpoint<select id="composition-tail-endpoint"></select></label>
-      <label>Linkage profile<select id="composition-linkage-profile"></select></label>
-      <label>Molecule name<input id="composition-molecule-name" maxlength="160" placeholder="GLC-C12" aria-describedby="composition-name-note"></label>
-      <p id="composition-name-note" class="hint">Shown in Bond Interactions and New run. Defaults to the sugar residue and carbon count, and follows them until you type one.</p>
-      <label>Links to molecule<select id="composition-head-molecule"><option value="">No link (derived only)</option></select></label>
-      <div class="toolbar"><button type="button" id="composition-preview" disabled>Preview composition</button><button type="button" class="secondary" id="composition-save" disabled>Save as new CG molecule</button></div>
-      <p id="composition-panel-status" class="hint" role="status"></p>
-    </section>
-    <aside class="card composition-provenance" aria-labelledby="composition-provenance-title">
-      <h3 id="composition-provenance-title">Saved CG model</h3>
-      <p id="composition-model-summary" class="hint">Preview and save to derive a CG model from this recipe.</p>
-      <dl id="composition-provenance-list"><dt>Molecule id</dt><dd>—</dd><dt>Molecule name</dt><dd>—</dd><dt>Links to</dt><dd>—</dd><dt>Beads</dt><dd>—</dd><dt>Terms</dt><dd>—</dd><dt>Parameterization</dt><dd>—</dd><dt>Status</dt><dd>—</dd></dl>
-      <div class="toolbar"><button type="button" class="secondary" id="composition-open-bonded" disabled>Open in Bond interactions</button><button type="button" class="secondary" id="composition-start-run" disabled>Open the CG run</button></div>
-    </aside>
-    </div>
-    <section class="card composition-preview is-empty" id="composition-preview-panel" aria-labelledby="composition-preview-title">
-      <h3 id="composition-preview-title">Combined geometry</h3>
-      <div class="composition-plots">
-        <div id="composition-plot-head" class="composition-plot" role="img" aria-label="CG sugar headgroup beads"></div>
-        <div id="composition-plot-tail" class="composition-plot" role="img" aria-label="CG tail beads"></div>
-      </div>
-      <div id="composition-plot-joined" class="composition-plot composition-plot-joined" role="img" aria-label="Joined CG beads with the linkage highlighted"></div>
-      <p id="composition-geometry-basis" class="hint"></p>
-      <div id="composition-diagnostics" class="composition-diagnostics" aria-live="polite">Choose the fragments and preview the candidate.</div>
-    </section>
-  </div>
-  <section class="card composition-models" aria-labelledby="composition-models-title">
-    <h3 id="composition-models-title">Saved CG molecules</h3>
-    <p class="hint">Every saved composition is a derived, candidate-unvalidated CG model; these are the rows Bond Interactions and New run read.</p>
-    <div class="table-scroll"><table><caption>One row per saved composition</caption><thead><tr><th>Molecule</th><th>Links to</th><th>Beads</th><th>Terms</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody id="composition-model-rows"></tbody></table></div>
-    <p id="composition-models-status" class="hint" role="status">Loading saved compositions…</p>
-  </section>
-  {# The terms editor is one card for the selected saved model. It is rendered only for a saved composition:
-     a preview has no persistence target, so its table is read-only with the reason. A published Martini 3
-     reference never reaches this card; the rule lives in the shared controller and the Bond Interactions panel. #}
-  <section class="card composition-terms" id="composition-terms" aria-labelledby="composition-terms-title" hidden>
-    <div class="section-heading"><div><span class="eyebrow">Parameterization</span>
-      <h3 id="composition-terms-title">Bonded terms</h3>
-      <p class="hint" id="composition-terms-summary">Select a saved CG molecule.</p></div>
-      <span class="badge" id="composition-terms-badge">derived · revision 0</span></div>
-    <p class="hint" id="composition-terms-note"></p>
-    <div class="table-scroll"><table><caption>One row per bonded interaction of the shown revision</caption>
-      <thead><tr><th>Kind</th><th>Beads</th><th>Function</th><th>Parameters</th><th>Source</th></tr></thead>
-      <tbody id="composition-term-rows"></tbody></table></div>
-    <div class="toolbar"><button type="button" id="composition-save-terms" disabled>Save in place</button></div>
-    <p id="composition-terms-status" class="hint" role="status"></p>
-  </section>
-</section>
-{# The two comparison panes are one macro: the left pane keeps every bare id the browser tier addresses, the right
-   pane carries the same ids with a `-B` suffix. One definition means the panes cannot drift apart, and the hidden
-   `#bonded-mapping-select` bridge below still addresses pane A for the New run door. #}
-{% macro bonded_pane(side) -%}
-{%- set suffix = '' if side == 'A' else '-' ~ side -%}
-  <section class="card bonded-column" data-side="{{ side }}"{% if side == 'B' %} id="bonded-column-B"{% endif %} aria-label="Model {{ side }} workspace">
-    <div class="bonded-column-head">
-      <div class="who">
-        <span class="eyebrow">Model {{ side }}</span>
-        <span class="badge" id="bonded-model-badge{{ suffix }}">no parameterization</span>
-      </div>
-      {% if side == 'B' %}
-      <button type="button" class="secondary" id="bonded-minimize-B" aria-expanded="true"
-              aria-controls="bonded-column-B">Minimize</button>
-      {% endif %}
-    </div>
-    <p class="hint" id="bonded-model-summary{{ suffix }}">Choose a mapping to read its revisions.</p>
-    {# The pane's one display control: the molecule, then the parameterization shown. Its options are the molecule's
-       saved mappings grouped by mapping -- each mapping's revisions, or its draft connectivity when it has none --
-       and the published Martini 3 reference when the route offers one. Choosing an option changes only what this
-       pane's table, diagram and result draw. #}
-    <div class="form-grid">
-      <label>Molecule<select id="bonded-molecule-select{{ suffix }}" aria-describedby="bonded-mapping-facts{{ suffix }}"></select></label>
-      <label>Parameterization shown<select id="bonded-parameterization-display{{ suffix }}" aria-describedby="bonded-mapping-facts{{ suffix }}"></select></label>
-    </div>
-    <p class="hint" id="bonded-mapping-facts{{ suffix }}"></p>
-    <p class="hint" id="bonded-shown-status{{ suffix }}" role="status"></p>
-    <div class="toolbar">
-      <button type="button" class="secondary" id="bonded-make-current{{ suffix }}" disabled>Make current</button>
-      {# This control removes the selected model's *parameterization* -- its revisions, the fits that produced them, the
-         frames those fits built and the reference histograms recorded with them. The saved mapping itself is not
-         touched: deleting a mapping is the editor's own button, and this pane only edits models. #}
-      <button type="button" class="secondary danger" id="bonded-delete-parameterization{{ suffix }}" disabled
-              title="Choose a saved mapping first.">Delete this parameterization</button>
-    </div>
-    {% if side == 'B' %}
-    <p class="hint bonded-same-model" id="bonded-same-model-B" hidden>Model B shows the same parameterization as Model A, so its graph, terms and surface are shown once above. Choose another model here to compare them side by side.</p>
-    {% endif %}
-    <div class="bonded-pane-detail">
-    {# The drawing comes first: a reader recognises the molecule before reading its terms, and the table's rows
-       highlight in it. The two subheads keep the page's scan order, so a collapsed pane still reads top-down. #}
-    <h3 class="bonded-subhead">Molecular connectivity</h3>
-    <p class="hint">Bead centres are measured on the molecule's current coordinates: a revision records terms, not a
-      frame, so the drawing can differ in detail from the frame the terms were fitted to.</p>
-    <p class="hint bonded-selection-status">Select a bead to read its name.</p>
-    <div class="bonded-diagram" role="img" aria-label="Interactive three-dimensional CG bead connectivity diagram"><div class="bonded-plot"></div></div>
-    <h3 class="bonded-subhead">Interactions</h3>
-    <p class="hint">The terms of the parameterization shown above, read from its own topology. A bond's length and force, an angle's angle and force, a dihedral's phase, force and multiplicity, and a rigid constraint's length are editable here; the function form and a virtual site's parents are readings. Editing a constraint overrides the mapping's ring target and marks the term a hand edit. A published Martini 3 reference is read-only and a run consumes it directly. Select a row to highlight it in the diagram.</p>
-    <div class="bonded-interaction-table"><p class="hint">No bonded terms loaded.</p></div>
-    <div class="toolbar bonded-terms-actions">
-      <button type="button" class="secondary" id="bonded-save-terms-inplace{{ suffix }}" disabled
-              aria-describedby="bonded-terms-status{{ suffix }}">Save in place</button>
-      <span class="field-help">
-        <button type="button" class="info-btn" aria-expanded="false"
-                aria-controls="bonded-save-inplace-tip{{ suffix }}" aria-label="About Save in place">i</button>
-        <span class="setting-tip" id="bonded-save-inplace-tip{{ suffix }}" role="tooltip">
-          <b>Save in place</b><br>
-          Rewrites the revision you are showing and keeps the saved mapping's identity. It is offered only when that
-          revision is the one a run consumes and the server's edit gate allows it; an earlier revision must be made
-          current first, or saved as new. A published reference cannot be rewritten.
-        </span>
-      </span>
-      <button type="button" id="bonded-save-terms-new{{ suffix }}" disabled
-              aria-describedby="bonded-terms-status{{ suffix }}">Save as new</button>
-      <span class="field-help">
-        <button type="button" class="info-btn" aria-expanded="false"
-                aria-controls="bonded-save-new-tip{{ suffix }}" aria-label="About Save as new">i</button>
-        <span class="setting-tip" id="bonded-save-new-tip{{ suffix }}" role="tooltip">
-          <b>Save as new</b><br>
-          Clones the shown revision, appends it as the next revision and makes it current. Earlier revisions stay as they
-          were, and a run queued afterwards consumes the clone. A model with no stored revision has nothing to clone.
-        </span>
-      </span>
-    </div>
-    <p class="hint bonded-terms-status" id="bonded-terms-status{{ suffix }}" role="status">Choose a parameterization revision to edit its terms.</p>
-    {# Bulk edits change the table's pending values; Save in place / Save as new is still the one write. Revert
-       restores the engine's fitted value where one is recorded; Scale multiplies bond lengths only. #}
-    <div class="toolbar bonded-bulk-actions" role="group" aria-label="Bulk term edits">
-      <button type="button" class="secondary" id="bonded-revert-terms{{ suffix }}" disabled
-              title="Restore every editable term to the value its engine fitted">Revert to fitted values</button>
-      <label class="bonded-scale">Scale ring constraints ×<input id="bonded-scale-factor{{ suffix }}" type="number"
-        min="0.01" max="100" step="0.01" value="1.00" inputmode="decimal"></label>
-      <button type="button" class="secondary" id="bonded-scale-terms{{ suffix }}" disabled
-              title="Multiply every editable ring constraint length by the factor">Scale ring constraints</button>
-    </div>
-    <p class="hint" id="bonded-bulk-status{{ suffix }}" role="status">Bulk edits change the table; Save writes them.</p>
-    <h3 class="bonded-subhead">Solvent-accessible surface</h3>
-    <p class="hint">AA and mapped-CG envelopes from the molecule's current coordinates, 0.191 nm probe. No
-      simulation is read: a run's surface is the surfaces analysis.</p>
-    <div class="bonded-surface" id="bonded-surface{{ suffix }}"><p class="hint">Choose a model to draw its surface.</p></div>
-    </div>
-  </section>
-{%- endmacro %}
-<section id="bonded" class="panel bonded-workspace" role="tabpanel" aria-labelledby="tab-bonded"{% if panel != 'bond-interactions' %} hidden{% endif %}>
-  <div class="section-heading"><div><h2>Bond interactions</h2><p>Fit a coarse-grained model's bonded terms to its atomistic reference. Both panes are independent: compare a fit against another molecule's or another revision of the same mapping.</p></div></div>
 
-  {# The merged model-and-fit card. The model's own facts and actions live in each pane; this card chooses the fit
-     target and states the settings the next fit uses. Every reading here comes off `/api/bonded-parameterizations`
-     and `/api/bonded-parameterizations/engines`; the card states nothing about a model it did not read. #}
-  <section class="card bonded-fit" aria-labelledby="bonded-fit-title">
-    <div class="section-heading">
-      <div><span class="eyebrow">Fit</span><h3 id="bonded-fit-title">Model and fit</h3>
-        <p class="hint">Choose the molecule and mapping to fit. These settings configure the next fit only; the panes
-          below keep showing whichever revisions you choose for them, and the fitted revision becomes current when
-          the job completes.</p></div>
-    </div>
-    <div class="form-grid bonded-model-fields">
-      <label>Molecule<select id="bonded-fit-molecule" aria-describedby="bonded-fit-mapping-note"></select></label>
-      <label>Mapping to fit<select id="bonded-fit-mapping" aria-describedby="bonded-fit-mapping-note"></select></label>
-      <label>AA reference<select id="bonded-aa-reference" aria-describedby="bonded-aa-facts"></select></label>
-      <label>Fit with<select id="bonded-engine" aria-describedby="bonded-engine-note"></select></label>
-      <label>Constraint threshold <span class="hint">kJ mol⁻¹ nm⁻²</span><input id="bonded-constraints-threshold" type="number" min="1" step="any" value="10000" aria-describedby="bonded-constraints-note"><span class="hint" id="bonded-constraints-note"></span></label>
-      <label>Fit temperature <span class="hint">K · follows the reference</span><input id="bonded-temperature" type="number" min="1" max="1000" step="1" value="300"></label>
-      <label>Torsion model<select id="bonded-torsion-model" class="bonded-torsion-model">
-        <option value="legacy">Legacy — periodic fit, as recorded</option>
-        <option value="circular-harmonic">Circular-harmonic — each torsion fitted to the AA distribution</option>
-      </select></label>
-      <label>Torsion stiffness scale<span class="field-help bonded-torsion-help">
-        <button type="button" class="info-btn" id="bonded-torsion-info" aria-expanded="false"
-                aria-controls="bonded-torsion-tip" aria-label="About torsion refinement">i</button>
-        <span class="setting-tip" id="bonded-torsion-tip" role="tooltip">
-          <b>Torsion refinement · a property of this mapping</b><br>
-          <b>What it is for.</b> In a CG (coarse-grained) model, each bead stands for a group of atoms. A torsion is the twist of four beads in a row. Bonds and angles hold a molecule's local shape; torsions decide how its chain bends and twists, and so which shapes it can take. A set that is too stiff or too soft changes packing and assembly even when every bond and angle is right. The choice is part of the model, not a detail.<br><br>
-          <b>How it works.</b> The Fast-Forward fit measures each torsion's angle in every mapped AA (all-atom) frame, and the refinement reads those angles. Angles repeat every full turn, so the circular-harmonic model averages them on a circle instead of a line, and writes one preferred angle and one stiffness. The stiffness is k = kT / variance: kT is the thermal energy at the fit temperature, and variance is how spread out the angles are, so a narrow spread gives a stiff torsion and a wide one gives a soft torsion. The stiffness scale (0.1–3) multiplies k for every torsion it writes, which softens or stiffens the whole set without editing terms by hand. Legacy changes nothing: the fitted periodic terms stay as recorded.<br><br>
-          <b>What a run needs.</b> A mapping with beads and declared torsions — Save to mapping puts the pair in the mapping file, and a run is queued from that file. An AA reference run with mapped frames: the harmonic fit needs at least three sampled angles per torsion, and a spread with one clear peak — when the angles have no single preferred direction, the fit refuses by name instead of guessing. A Fast-Forward fitted topology that has torsions; a topology with none is refused.<br><br>
-          <span class="caveat"><b>Caveat.</b> A stiffness that looks right is not established by this panel. The dihedral-fit analysis checks a legacy fit; it has no circular-harmonic reading, so no independent check is claimed for this model. Nothing here is scientific validation: a model that runs is not a model that is correct.</span>
-        </span>
-      </span><input id="bonded-torsion-scale" class="bonded-torsion-scale" type="number" min="0.1" max="3" step="0.1" value="1" disabled></label>
-    </div>
-    <p class="hint" id="bonded-fit-mapping-note"></p>
-    <p class="hint" id="bonded-aa-facts"></p>
-    <p class="hint" id="bonded-engine-note"></p>
-    <div class="toolbar">
-      <button type="button" class="secondary bonded-save-torsion" id="bonded-save-torsion" disabled>Save to mapping</button>
-      <button type="button" id="bonded-fit">Fit this model</button>
-    </div>
-    <p class="hint" id="bonded-fit-status" role="status"></p>
-    <p class="bonded-torsion-status hint" id="bonded-torsion-status" role="status">Choose a mapping to read its torsion model.</p>
-    <div class="notice bonded-help"><strong>What a fit is</strong><p>Fast-Forward and BARTENDER build the mapped trajectory from the AA reference first — minutes of CPU and no MD — then fit bonds, angles and dihedrals to it. Generated parameters are hypotheses, and a fit is not scientific approval: the checks below re-derive two of them and report the numbers.</p></div>
-  </section>
-
-  {# Fit and Result share a row, and Job takes the row under them at full width: the result is what a reader has
-     when the fit is over, while the job card is a progress meter whose log grows. Both stay `hidden` until the
-     panel has something to say, and a hidden card leaves no hole -- `dashboard.css` widens the fit card to the
-     measure while the result is hidden. #}
-  <section class="card bonded-result" id="bonded-result" aria-labelledby="bonded-result-title" hidden>
-    <div class="section-heading">
-      <div><span class="eyebrow">Result</span><h3 id="bonded-result-title">No revision yet</h3>
-        <p class="hint" id="bonded-result-summary"></p></div>
-      <span class="badge" id="bonded-result-badge">saved</span>
-    </div>
-    <dl class="review-grid bonded-provenance" id="bonded-result-provenance"></dl>
-    <div class="notice" id="bonded-result-checks"></div>
-  </section>
-
-  <section class="card bonded-job" id="bonded-job" aria-labelledby="bonded-job-title" hidden>
-    <div class="section-heading">
-      <div><span class="eyebrow">Job</span><h3 id="bonded-job-title">No fit queued</h3>
-        <p class="hint" id="bonded-job-detail"></p></div>
-      <span class="badge" id="bonded-job-status">queued</span>
-    </div>
-    <div class="bonded-job-meter" role="progressbar" aria-label="Fit progress" aria-valuemin="0" aria-valuemax="4" aria-valuenow="0"><span id="bonded-job-bar"></span></div>
-    <ol class="bonded-job-steps" id="bonded-job-steps"></ol>
-    <p class="hint" id="bonded-job-error" role="alert" hidden></p>
-    <pre id="bonded-job-log" hidden></pre>
-    <div class="toolbar"><button type="button" class="secondary" id="bonded-job-cancel">Cancel this fit</button></div>
-  </section>
-
-  {# The New run door's hidden bridge: `new-run.js` preselects a saved mapping by setting this select's value and
-     dispatching `change`. It addresses pane A and carries no state of its own. #}
-  <select id="bonded-mapping-select" class="bonded-mapping-select" hidden aria-hidden="true" tabindex="-1"></select>
-
-  <div class="bonded-columns">
-    {{ bonded_pane('A') }}
-    {{ bonded_pane('B') }}
-  </div>
-
-  <p class="bonded-panel-message hint" role="status"></p>
-</section>
 </div>
 </div>
   {# Rename a run's identity: the directory, the job row, the URL segment and every record that names it. The old name
@@ -872,7 +605,7 @@
       <td class="run-summary" data-label="Run"><div class="run-identity"><h3 class="job-title"></h3><span class="job-meta hint"></span></div><ol class="workflow-timeline" aria-label="Workflow stage checkpoints"></ol><span class="job-progress" role="progressbar" aria-label="Stage progress" aria-valuemin="0" aria-valuemax="100" hidden><span class="job-progress-fill"></span></span><span class="job-progress-text hint"></span></td>
       <td class="run-status" data-label="Status"><span class="badge job-status"></span><span class="badge execution-note" hidden></span><span class="job-stage"></span><span class="job-eta hint"></span></td>
       <td class="job-molecule" data-label="Molecule"></td><td class="job-method" data-label="Method"></td><td class="job-created" data-label="Created"></td><td class="job-elapsed" data-label="Duration"></td>
-      <td class="run-actions" data-label="Open"><a class="button secondary job-view-run" href="#">Open</a></td>
+      <td class="run-actions" data-label="Actions"><div class="toolbar"><a class="button secondary job-view-run" href="#">Open</a><button type="button" class="secondary job-continue" disabled>Continue</button><button type="button" class="secondary job-cancel" title="Cancel this queued run before it starts." hidden>Cancel</button><button type="button" class="secondary danger job-delete" hidden>Delete</button></div></td>
     </tr>
     <tr class="run-detail-row"><td colspan="7">
       <p class="job-error notice" hidden></p>

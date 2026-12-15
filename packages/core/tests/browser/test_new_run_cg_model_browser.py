@@ -246,20 +246,3 @@ def test_the_cg_stage_editors_state_their_numbers_and_post_while_collapsed(dashb
     assert body['cg_minimization_steps'] == '20000'
     assert body['cg_seed'] == generated
     assert live_page.errors == []
-
-
-def test_the_door_opens_cg_bond_interactions_on_the_selected_mapping(dashboard, live_page):
-    """The door preselects the model the selector names through the hidden bridge the bonded panel keeps for it."""
-    page = live_page.page
-    stub(page)
-    open_panel(page, live_page.base_url)
-
-    page.locator('#run-parameterization').select_option('revision:ddm-ring.json:2')
-    door = page.locator('#open-bonded')
-    expect(door).to_have_attribute(
-        'href', '/detergent-validation/bond-interactions?mapping_candidate=ddm-ring.json')
-    door.click()
-    expect(page.locator('#bonded')).to_be_visible()
-    expect(page.locator('#bonded-mapping-select')).to_have_value('ddm-ring.json')
-    assert page.url.endswith('/detergent-validation/bond-interactions?mapping_candidate=ddm-ring.json'), page.url
-    assert live_page.errors == []

@@ -2,7 +2,7 @@
 // The record is read only when the row's Diagnostics disclosure is open, and it names its own legs -- a run with one
 // equilibration file is one leg, not the three an AA/pdc run writes. A running run cannot be analysed, so this panel
 // says that instead of offering a request the queue route would refuse.
-import { $, $$, api, post, plotTheme } from './shared.js';
+import { $, $$, api, post, plotTheme, paragraph, liveVisible, whenLive } from './shared.js';
 import { ensurePlotly } from './plotly-loader.js';
 
 //: How often an attempt that has been started is asked whether it published, and the ceiling on those asks. The
@@ -34,6 +34,7 @@ const LEG_ORDER = ['minimisation', 'nvt', 'npt'];
 const LEG_PREFERRED = ['nvt', 'npt'];
 
 const states = new WeakMap();
+const live = new Set();
 
 function stateOf(card) {
   let state = states.get(card);
@@ -76,11 +77,10 @@ function enableRunButton(host) {
   if (button) button.disabled = false;
 }
 
-function paragraph(className, text) {
-  const node = document.createElement('p');
-  node.className = className;
-  node.textContent = text;
-  return node;
+function stop(card, state) {
+  state.polling = false;
+  if (state.timer) { clearTimeout(state.timer); state.timer = null; }
+  live.delete(card);
 }
 
 function header(record) {
@@ -324,12 +324,12 @@ async function load(card, job, host, state, generation) {
   }
   if (generation !== state.generation) return;
   if (answer.published) {
-    state.polling = false;
+    stop(card, state);
     drawRecord(host, answer);
     return;
   }
   if (!answer.run_stopped) {
-    state.polling = false;
+    stop(card, state);
     host.replaceChildren(paragraph('hint', 'This run is still going. Its equilibration traces can be read once it '
       + 'finishes; analyses refuse a running run.'), paragraph('run-equilibration-status hint', statusText(latestTask(job))));
     return;
@@ -339,18 +339,26 @@ async function load(card, job, host, state, generation) {
 
 function schedule(card, job, host, state, generation) {
   clearTimeout(state.timer);
-  state.timer = setTimeout(() => poll(card, job, host, state, generation), POLL_MILLISECONDS);
+  state.timer = null;
+  live.add(card);
+  if (!liveVisible()) return;
+  state.timer = setTimeout(() => {
+    state.timer = null;
+    if (!liveVisible()) return;
+    poll(card, job, host, state, generation);
+  }, POLL_MILLISECONDS);
 }
 
 async function poll(card, job, host, state, generation) {
   if (generation !== state.generation) return;
+  if (!liveVisible()) return;
   const disclosure = $('.job-diagnostics', card);
   if (!disclosure?.open) {
-    state.polling = false;
+    stop(card, state);
     return;
   }
   if (state.polls >= MAX_POLLS) {
-    state.polling = false;
+    stop(card, state);
     enableRunButton(host);
     const status = $('.run-equilibration-status', host);
     if (status) status.textContent = 'The traces have not published yet. The run\'s own updates will keep this '
@@ -363,7 +371,7 @@ async function poll(card, job, host, state, generation) {
     answer = await api(endpoint(job));
   } catch (error) {
     if (generation !== state.generation) return;
-    state.polling = false;
+    stop(card, state);
     enableRunButton(host);
     const status = $('.run-equilibration-status', host);
     if (status) status.textContent = error.message;
@@ -371,13 +379,13 @@ async function poll(card, job, host, state, generation) {
   }
   if (generation !== state.generation) return;
   if (answer.published) {
-    state.polling = false;
+    stop(card, state);
     drawRecord(host, answer);
     return;
   }
   const task = latestTask(card.job);
   if (task?.status === 'failed' || task?.status === 'cancelled') {
-    state.polling = false;
+    stop(card, state);
     await load(card, card.job, host, state, generation);
     return;
   }
@@ -403,9 +411,19 @@ export async function renderRunDiagnostics(card, job) {
   }
   state.key = key;
   const generation = ++state.generation;
-  clearTimeout(state.timer);
-  state.timer = null;
-  state.polling = false;
+  stop(card, state);
   state.polls = 0;
   await load(card, job, host, state, generation);
 }
+
+whenLive(() => {
+  for (const card of [...live]) {
+    const state = states.get(card);
+    const host = $('.run-equilibration-host', card);
+    const job = card.job;
+    if (!state || !host || !job) { live.delete(card); continue; }
+    if (!state.polling) { live.delete(card); continue; }
+    if (!$('.job-diagnostics', card)?.open) { stop(card, state); continue; }
+    if (!state.timer) schedule(card, job, host, state, state.generation);
+  }
+});

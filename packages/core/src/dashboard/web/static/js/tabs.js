@@ -16,7 +16,7 @@ function pathParts() {
   return location.pathname.split('/').filter(Boolean);
 }
 
-// The previous navigation named a panel only in the fragment, so a real bookmark looks like `/#bonded` -- and every
+// The previous navigation named a panel only in the fragment, so a real bookmark looks like `/#tab` -- and every
 // browser test did too. A fragment is never sent to a server, so answering it is the client's job: the shell carries
 // a map from the old name to its address, and this follows it. `replace`, not `assign`, so the old URL does not sit
 // in the history for a person to walk back into.
@@ -87,7 +87,7 @@ function wireKeyboard(list) {
 
 export function initializeTabs() {
   if (redirectLegacyFragment()) return;
-  // A fragment-only navigation -- someone following `/#bonded`, or a test doing the same -- does not reload the
+  // A fragment-only navigation -- someone following `/#tab`, or a test doing the same -- does not reload the
   // page, so nothing above runs again. Without this listener the old links work on a cold load and do nothing on a
   // same-page one, which is the difference between a bookmark and a click.
   window.addEventListener('hashchange', () => {

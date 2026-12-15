@@ -233,8 +233,7 @@ def open_run(dashboard, live_page, run_id, *, identity='latest-copy', tasks=None
     """
     seed(dashboard)
     page, errors = live_page
-    # The build poll is the one thing this panel would otherwise wait two seconds for; the seam is the same one
-    # `bonded-parameterization.js` carries for its own poll.
+    # The build poll is the one thing this panel would otherwise wait two seconds for.
     page.add_init_script('window.__runViewPollMs = 25')
     answer = segments_answer(run_id)
     if raw:
@@ -798,7 +797,7 @@ def test_the_block_fits_a_narrow_window(dashboard, live_page):
     page.set_viewport_size({'width': 390, 'height': 900})
     page.locator('#run-view-build-A').click()
     expect(page.locator('#run-view-form-atoms-A')).to_be_visible()
-    browser.assert_no_horizontal_scroll(page)
+    browser.assert_dashboard_minimum_width(page)
     assert errors == [], errors
 
 

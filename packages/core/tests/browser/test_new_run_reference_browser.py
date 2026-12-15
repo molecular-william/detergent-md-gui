@@ -46,6 +46,12 @@ def test_the_reference_is_a_read_only_model_and_posts_its_own_vocabulary(dashboa
     expect(page.locator('[name=temperature_k]')).to_have_value('310')
     expect(page.locator('[name=label]')).to_have_value(re.compile(r'^Lactose-CG-15ns-\d{8}$'), timeout=SERVER_WAIT)
     expect(page.locator('#start-run')).to_be_enabled(timeout=SERVER_WAIT)
+    # The top-level Output cadence group is visible for a reference run too, not only for a saved revision's CG run.
+    expect(page.locator('#new-output-cadence')).to_be_visible()
+    expect(page.locator('[name=nstenergy]')).to_be_visible()
+    expect(page.locator('[name=nstxtcout]')).to_be_visible()
+    page.locator('[name=nstenergy]').fill('250')
+    page.locator('[name=nstxtcout]').fill('500')
 
     def submit(route):
         submissions.append(route.request.post_data_json)
@@ -60,6 +66,8 @@ def test_the_reference_is_a_read_only_model_and_posts_its_own_vocabulary(dashboa
     assert body['parameterization'] == {'kind': 'reference', 'sugar_entry': 'LAC'}
     assert body['sugar_entry'] == 'LAC'
     assert body['cg_production_ps'] == '10000'
+    # The two output intervals the form now exposes reach the payload like pdc's Energy/Trajectory interval.
+    assert (body['nstenergy'], body['nstxtcout']) == ('250', '500')
     for retired in ('method', 'mapping_candidate', 'reference_run_id', 'aa_nvt_ps', 'pressure_bar'):
         assert retired not in body, f'{retired} is still sent: {body}'
     assert errors == []
@@ -105,7 +113,7 @@ def test_selecting_a_sugar_molecule_switches_the_model_and_the_aa_source(dashboa
 
     expect(page.locator('#run-parameterization')).to_contain_text('Martini 3 reference · LAC', timeout=SERVER_WAIT)
     expect(page.locator('#run-aa-summary')).to_have_text('no AA stage')
-    page.locator('#run-type').select_option('aa_only')
+    browser.choose_run_type(page, 'aa_only')
     expect(page.locator('#cg-inputs')).to_be_hidden()
     expect(page.locator('#run-aa-summary')).to_have_text('this run')
     expect(page.locator('#run-coordinates-summary')).to_have_text('this run')

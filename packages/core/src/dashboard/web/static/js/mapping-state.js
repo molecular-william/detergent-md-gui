@@ -20,13 +20,6 @@ export function createEditor(context, candidate = null) {
   };
 }
 
-export function clearMapping(editor) {
-  editor.candidate = {...editor.candidate, beads: [], rings: [], connections: [], bonded_options: {}, bonded_overrides: []};
-  editor.selectedBead = null;
-  editor.dirty = true;
-  return editor;
-}
-
 export function addBead(editor, name = '') {
   // An empty bead, for a reader who knows the group before they know its atoms. It maps nothing until the table's
   // `atoms` field names some, and the checks say so rather than the save button refusing for an unstated reason.

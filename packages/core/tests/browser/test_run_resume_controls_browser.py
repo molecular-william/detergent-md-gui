@@ -5,8 +5,8 @@
 `POST /api/jobs/<id>/resume`; what the server does with either body is pinned by the route's own tests, and here the
 answer is routed so no run is touched.
 
-The actions are the selected run's, in the Run view now that the Runs row keeps one Open. The jobs list and the job
-detail are both routed: `can_continue` is the server view's field, and this page's job is to honour it -- including
+The actions are the selected run's, in the Run view now that the Runs row keeps Open, Continue and Delete. The jobs
+list and the job detail are both routed: `can_continue` is the server view's field, and this page's job is to honour it -- including
 its absence, which reads as false so the page works before the view grows the field.
 """
 import json

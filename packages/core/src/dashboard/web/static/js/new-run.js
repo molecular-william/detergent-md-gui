@@ -1,5 +1,8 @@
 import { $, $$, storage, setText, notice, api, post, cachedApi, CATALOGUE_MAX_AGE, invalidateResource, guarded, DROP, panelIds, plural } from './shared.js';
 import { createGpuDevice } from './gpu-device.js';
+import { ensureNgl } from './ngl-loader.js';
+import { BEAD_FAMILY_PARAMETERS, BEAD_RADIUS_PARAMETERS, applyBeadRadii, renderBeadLegend } from './ngl-beads.js';
+import { addBoxShape } from './ngl-box.js';
 
 //: `{workspace slug: extension}` -- the panels installed features bring for their own workspaces.
 const extensions = new Map();
@@ -18,7 +21,7 @@ const extensions = new Map();
  *   * mount: fetch what the form needs and mark the panel ready.
  *
  * `context` is `{form, selectTab, refreshJobs, refreshStorage}`; the return value is the panel interface
- * (`mount`, `cloneRun`, `clearDeletedClone`, `setCloneSource`, `openComposition`).
+ * (`mount`, `cloneRun`, `clearDeletedClone`, `setCloneSource`).
  */
 export function registerNewRunExtension(extension) {
   if (!extension || typeof extension !== 'object' || typeof extension.create !== 'function' || !extension.workspace) {
@@ -141,44 +144,40 @@ function syncStageSummaries(form) {
   }
 }
 
-async function preselectBondedMapping(file) {
-  if (!file) return false;
-  // The list is a fetch away and the panel mounts on the tab switch; waiting for the option is what keeps this
-  // from selecting before there is anything to select.
-  for (let attempt = 0; attempt < 120; ++attempt) {
-    const picker = document.querySelector('#bonded-mapping-select');
-    if (picker && [...picker.options].some(option => option.value === file)) {
-      if (picker.value !== file) {
-        picker.value = file;
-        picker.dispatchEvent(new Event('change', {bubbles: true}));
-      }
-      return true;
-    }
-    await new Promise(resolve => setTimeout(resolve, 50));
-  }
-  return false;
-}
-
 // The info buttons: one accessible control per setting the server sent help for, and no help text in this file or
 // in the template. The button is focusable, `aria-describedby` names its tooltip, the tooltip shows on hover or
 // keyboard focus (CSS) and on a click for touch, and Escape closes it. Attached per form, so a feature panel that
-// mounts beside the engine's (or remounts after an import) still gets exactly one icon per setting.
+// mounts beside the engine's (or remounts after an import) still gets exactly one icon per setting. The server
+// also sends each setting's original GROMACS option and its default (or blank rule); a later defaults answer
+// rewrites the tooltip so changing run type keeps the default in step.
 const HELP_ATTACHED = new WeakMap();
 function attachedHelp(form) {
-  let names = HELP_ATTACHED.get(form);
-  if (!names) { names = new Set(); HELP_ATTACHED.set(form, names); }
-  return names;
+  let attached = HELP_ATTACHED.get(form);
+  if (!attached) { attached = new Map(); HELP_ATTACHED.set(form, attached); }
+  return attached;
 }
 function closeHelpTips() {
   document.querySelectorAll('.setting-tip.is-open').forEach(tip => tip.classList.remove('is-open'));
   const active = document.activeElement;
   if (active?.classList?.contains('info-btn')) active.blur();
 }
-export function attachHelpIcons(form, help) {
+export function attachHelpIcons(form, help, meta = {}) {
   if (!form || !help || typeof help !== 'object') return;
   const attached = attachedHelp(form);
+  const labels = meta.options || {}, blanks = meta.blanks || {}, values = meta.values || {};
   for (const [name, text] of Object.entries(help)) {
-    if (attached.has(name) || !text) continue;
+    if (!text) continue;
+    const lines = [];
+    if (labels[name]) lines.push(labels[name]);
+    if (values[name] !== undefined && values[name] !== null && values[name] !== '') {
+      lines.push(`Default: ${values[name]}`);
+    } else if (blanks[name]) {
+      lines.push(`If blank: ${blanks[name]}`);
+    }
+    lines.push(text);
+    const content = lines.join('\n');
+    const existing = attached.get(name);
+    if (existing) { existing.tip.textContent = content; continue; }
     const input = form.elements[name];
     const label = input?.closest?.('label');
     if (!label) continue;
@@ -188,7 +187,7 @@ export function attachHelpIcons(form, help) {
     button.setAttribute('aria-label', `About ${input.name.replace(/_/g, ' ')}`);
     const tip = document.createElement('span');
     tip.className = 'setting-tip'; tip.id = `setting-help-${name}`; tip.setAttribute('role', 'tooltip');
-    tip.textContent = text;
+    tip.textContent = content;
     button.setAttribute('aria-describedby', tip.id);
     button.addEventListener('click', event => {
       event.preventDefault(); event.stopPropagation();
@@ -199,7 +198,7 @@ export function attachHelpIcons(form, help) {
     wrap.append(button, tip);
     const control = label.querySelector('.setting-control');
     if (control) control.before(wrap); else label.append(wrap);
-    attached.add(name);
+    attached.set(name, {tip});
   }
 }
 document.addEventListener('keydown', event => { if (event.key === 'Escape') closeHelpTips(); });
@@ -212,14 +211,6 @@ document.addEventListener('click', event => { if (!event.target.closest?.('.fiel
 // mounts" is the promise, not "before any panel is created". Every method resolves the panel on its first call.
 export function createNewRun({ selectTab, refreshJobs, refreshStorage }) {
   const context = { form: $('#run-form'), selectTab, refreshJobs, refreshStorage };
-  // The door's own address (`?mapping_candidate=`) is this module's to apply, not the New run panel's: a cold load
-  // can open Bond Interactions directly, and on that page the New run panel is never mounted. The path is compared
-  // with the sub-tab's own href -- the same source `bondedPanelHref` reads -- so the two cannot name different panels.
-  const doorTab = document.querySelector(`nav.subtabs [data-tab="${panelIds()['bond-interactions']}"]`);
-  const doorHref = doorTab?.getAttribute('href') || '';
-  const doorMapping = doorHref && location.pathname === doorHref
-    ? new URLSearchParams(location.search).get('mapping_candidate') : '';
-  if (doorMapping) preselectBondedMapping(doorMapping);
   // Which form this is decided by the workspace the page was opened in, not by what is on it. The template renders
   // one fieldset or the other, and neither is a subset of the other: a feature form has no `run_type` and no
   // parameterization select at all, so every AA statement below would throw on its first `form.elements.<name>`.
@@ -233,7 +224,7 @@ export function createNewRun({ selectTab, refreshJobs, refreshStorage }) {
     : createEngineNewRun(context));
   const delegate = name => (...args) => resolve()[name](...args);
   return { mount: delegate('mount'), cloneRun: delegate('cloneRun'), clearDeletedClone: delegate('clearDeletedClone'),
-           setCloneSource: delegate('setCloneSource'), openComposition: delegate('openComposition') };
+           setCloneSource: delegate('setCloneSource') };
 }
 
 // The engine's own panel: the persisted form of the single-molecule workspaces.
@@ -243,6 +234,8 @@ export function createNewRun({ selectTab, refreshJobs, refreshStorage }) {
 // made against. The old combined type, the per-run method and the AA-reference picker are gone: the revision records
 // the reference it was fitted to, so the form states it read-only and cannot point a model outside its ensemble.
 function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
+  //: The two run-type radios; form.elements.run_type is a RadioNodeList, which has a value but no options list.
+  const runTypeInputs = [...form.querySelectorAll('input[name="run_type"]')];
   // The atomistic half's fields. They travel in a CG run too -- the adapter mirrors a few into the CG dialect and
   // records the rest as the reference's provenance -- but only an AA run shows them.
   // Each stage's duration, timestep, neighbour-list rebuild cadence and Verlet buffer tolerance. The timestep changes
@@ -264,8 +257,9 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
   // reference record.
   const GPU_FIELDS = ['mdrun_gpu','mdrun_cpt','mdrun_stepout'];
   // The execution additions and the box shape describe how this run executes and what box it builds. A CG-family
-  // leg is reaction-field, so its dialect carries no PME scheme, FFT scheme or PME load tuning: those controls are
-  // hidden for every non-AA run and the adapter retires them if an old job or preset still names one.
+  // leg keeps the reviewed no-GPU-PME policy, so its dialect carries no PME scheme, FFT scheme or PME load tuning:
+  // those controls are hidden for every non-AA run and for an AA run that picks a non-PME Coulomb type; the adapter
+  // retires them if an old job or preset still names one.
   const RUN_FIELDS = ['box_shape','mdrun_pmefft','mdrun_update','mdrun_tunepme'];
   const CG_RUN_FIELDS = ['mdrun_update'];
   // The CG production options the Other run options fold offers. Each has a `SETTING_SPECS` bound and is written into
@@ -276,13 +270,15 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
   const CG_PRODUCTION_FIELDS = ['nstlog','nstenergy','nstxtcout','xtc_precision','nstcomm','nstlist',
     'verlet_buffer_tolerance','tau_t','tau_p','compressibility'];
   // One shared Nonbonded and constraints section, posted by each kind with the vocabulary its adapter advertises.
-  // The AA half reads the cut-offs and LINCS values; the CG half reads the reaction-field pair and its Coulomb
-  // type. A revision run carries both halves' keys; it runs only the CG half, so an AA-only key it never fills
-  // simply is not posted.
+  // Both halves read the cut-offs, the Coulomb type and modifier and the two permittivity values; only the AA half
+  // reads the LINCS iterations and only the CG half reads the reaction-field defaults. A revision run carries both
+  // halves' keys; it runs only the CG half, so an AA-only key it never fills simply is not posted.
   const SHARED_AA_FIELDS = ['rlist','rcoulomb','rvdw','rvdw_switch','vdwtype','vdw_modifier',
+    'coulombtype','coulomb_modifier','epsilon_r','epsilon_rf',
     'nsttcouple','nstpcouple','lincs_order','lincs_warnangle','lincs_iter'];
   const SHARED_CG_FIELDS = ['rlist','rcoulomb','rvdw','rvdw_switch','vdwtype','vdw_modifier',
-    'nsttcouple','nstpcouple','lincs_order','lincs_warnangle','epsilon_r','epsilon_rf','coulombtype'];
+    'coulombtype','coulomb_modifier','epsilon_r','epsilon_rf',
+    'nsttcouple','nstpcouple','lincs_order','lincs_warnangle'];
   const CG_STAGE_FIELDS = ['cg_minimization_steps','cg_minimization_nstlist','cg_minimization_verlet_buffer_tolerance',
     'cg_equil_dt_fs','cg_equil_nstlist','cg_equil_verlet_buffer_tolerance','cg_equil_tau_t','cg_equil_tau_p',
     'cg_equil_compressibility','cg_production_dt_fs'];
@@ -310,18 +306,18 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
   const AA_PRODUCTION_CADENCE_FIELDS = ['aa_production_nstlog','aa_production_nstenergy','aa_production_nstxtcout',
     'aa_production_xtc_precision','aa_production_nstcomm'];
   const AA_ONLY_FIELDS = [...AA_FIELDS, 'aa_minimization_steps', 'aa_minimization_emtol', 'aa_minimization_emstep',
-    ...GPU_FIELDS, ...RUN_FIELDS, 'force_field', ...AA_TOPOLOGY_FIELDS, ...SHARED_AA_FIELDS,
+    ...GPU_FIELDS, ...RUN_FIELDS, 'salt_molar', 'force_field', ...AA_TOPOLOGY_FIELDS, ...SHARED_AA_FIELDS,
     ...AA_PRODUCTION_CADENCE_FIELDS];
   const REVISION_FIELDS = [...AA_FIELDS.filter(name => name !== 'mdrun_pme'), ...GPU_FIELDS, ...CG_RUN_FIELDS,
     ...CG_FIELDS, 'force_field', ...SHARED_AA_FIELDS];
   // Which controls each run type/kind shows. The hidden ones keep their values -- the payload is filtered by
-  // `fieldsFor` rather than by visibility -- because a preset and a clone must not lose a setting to a toggle.
+  // `presetFields` rather than by visibility -- because a preset and a clone must not lose a setting to a toggle.
   const AA_SAMPLING = ['aa_nvt_ps','aa_npt_ps','aa_production_ps',
     'aa_nvt_dt_fs','aa_npt_dt_fs','aa_production_dt_fs',
     'aa_nvt_nstlist','aa_npt_nstlist','aa_production_nstlist',
     'aa_nvt_verlet_buffer_tolerance','aa_npt_verlet_buffer_tolerance','aa_production_verlet_buffer_tolerance',
     'constraints'];
-  const AA_BUILD = ['pressure_bar','box_nm','box_shape','aa_seed'];
+  const AA_BUILD = ['pressure_bar','box_nm','box_shape','salt_molar','aa_seed'];
   const REFERENCE_HIDES = ['force_field','sasa_probe_nm'];
   const NO_STORED_COORDINATES = 'this parameterization records no starting coordinates; choose Re-map the AA reference';
 
@@ -329,7 +325,9 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
   // types one; a typed label is persisted and posted, a suggested one is neither.
   let labelEdited = !!storage.get('form', {}).label;
   function formValues() {
-    const values = Object.fromEntries([...form.elements].filter(el => el.name).map(el => [el.name, el.value]));
+    const values = Object.fromEntries([...form.elements]
+      .filter(el => el.name && !(el.type === 'radio' && !el.checked))
+      .map(el => [el.name, el.value]));
     // Dropping a label nobody typed is what keeps a suggestion from becoming the reader's own value on reload.
     if (!labelEdited) delete values.label;
     return values;
@@ -518,8 +516,8 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
     const note = document.createElement('p'); note.className = 'hint';
     const revision = model.parameterization?.revision ?? 0;
     note.textContent = revision
-      ? `This run reads the composition's own immutable geometry and parameterization revision ${revision} (its `
-        + 'bonded terms were edited in Combinations). There is no AA stage, no mapping and no fit.'
+      ? `This run reads the composition's own immutable geometry and parameterization revision ${revision}. There is `
+        + 'no AA stage, no mapping and no fit.'
       : "This run reads the composition's own immutable topology and coordinates. There is no AA "
         + 'stage, no mapping and no fit; the parameterization is derived from the recipe and the head reference.';
     panel.replaceChildren(note);
@@ -565,7 +563,7 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
   //
   // A CG run consumes one parameterization of the selected molecule -- a saved mapping's revision, or its published
   // Martini 3 reference. The options are grouped by mapping and carry each revision's engine and date, so one select
-  // answers "which model, which revision". The route shapes are the Bond Interactions panel's own, so the two panels
+  // answers "which model, which revision". The route shapes are Auto Param. and Manual Param.'s own, so the panels
   // name the same models from the same answers.
   const parameterizationSelect = $('#run-parameterization');
   const startingSelect = $('#starting-coordinates');
@@ -654,7 +652,7 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
     fillModels(candidates, records, reference, wanted);
   }
 
-  /** The composition's current parameterization: revision 0 (the derived model), or a revision edited in Combinations. */
+  /** The composition's current parameterization: revision 0 (the derived model), or a stored later revision. */
   function fillCompositionModel(model) {
     const key = `composition:${model.id}`;
     const parameterization = model.parameterization || {};
@@ -830,7 +828,6 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
     setText($('#run-length-summary'), lengthSentence());
     updateSuggestedLabel();
     setText($('#run-label-summary'), labelInput?.value || '');
-    renderDoor();
   }
 
   // The starting-coordinate choice, and the AA source, are the revision kind's own --------------------------------
@@ -865,6 +862,7 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
 
   // Which controls this run type and kind show ----------------------------------------------------------------
   function syncVisibility() {
+    for (const input of runTypeInputs) input.closest('.mode-card')?.classList.toggle('is-selected', input.checked);
     const runType = form.elements.run_type.value, aaOnly = runType === 'aa_only';
     const kind = currentKind(), reference = !aaOnly && kind === 'reference';
     const composition = !aaOnly && kind === 'composition';
@@ -879,7 +877,10 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
     // The stage editors are the atomistic leg's own shells: a CG run consumes a reference that already ran and must
     // not show three empty AA stages.
     $$('.aa-setting').forEach(element => element.classList.toggle('hidden', !aaOnly));
-    $$('.aa-cg-setting').forEach(section => section.classList.toggle('hidden', aaOnly || reference));
+    // The PME schemes are settings only while the run actually computes PME; a non-PME Coulomb type keeps them in
+    // the document for presets and clones but out of the form, and the adapter retires them from the payload.
+    const pme = String(form.elements.coulombtype?.value || 'pme').toLowerCase() === 'pme';
+    $$('.pme-setting').forEach(element => element.classList.toggle('hidden', !aaOnly || !pme));
     const hidden = new Set();
     if (!aaOnly) AA_SAMPLING.forEach(name => hidden.add(name));
     if (!aaOnly) AA_BUILD.forEach(name => hidden.add(name));
@@ -890,9 +891,7 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
     }
     const constraints = $('#new-constraints-group');
     if (constraints) constraints.classList.toggle('hidden', !aaOnly);
-    setText($('#new-ensemble-title'), aaOnly ? 'Ensemble and box' : 'Ensemble');
-    setText($('#execution-title'), aaOnly ? 'AA run settings' : reference ? 'CG reference run settings'
-      : composition ? 'CG composition run settings' : 'CG run settings');
+
     setText($('#run-type-help'), aaOnly
       ? 'Standalone AA execution is selected. It publishes a reference a CG parameterization can later be fitted against; the CG model controls are not needed.'
       : composition
@@ -901,46 +900,6 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
           ? 'CG-only run from the published Martini 3 sugar reference. The AA coordinates place the beads; there is no AA stage, mapping comparison or fit.'
           : 'A CG run consumes an existing parameterization of this molecule. It does not run an AA simulation; the parameterization names the AA reference it was fitted against.');
   }
-
-  // The door into CG Bond Interactions ---------------------------------------------------------------------------
-  //
-  // The two panels are one document (`tabs.js` switches them in place), and the bonded panel's hidden bridge is
-  // filled after that switch -- so the address names the mapping but nothing has read it. The door finishes the job:
-  // it selects the option and fires `change`, which is what a reader picking it from that list does.
-  function bondedPanelHref(mapping) {
-    const tab = document.querySelector(`nav.subtabs [data-tab="${panelIds()['bond-interactions']}"]`);
-    const href = tab?.getAttribute('href');
-    if (!href) return '';
-    return mapping ? `${href}?${new URLSearchParams({mapping_candidate: mapping})}` : href;
-  }
-  function renderDoor() {
-    const door = $('#open-bonded');
-    if (!door) return;
-    const model = selectedModel();
-    // The bonded panel addresses a composition as `composition:<id>`; a revision by its mapping file; a published
-    // reference has no saved model to open.
-    const mapping = form.elements.run_type.value === 'cg' && model
-      ? (model.kind === 'composition' ? `composition:${model.id}`
-        : model.kind === 'reference' ? '' : model.file)
-      : '';
-    const href = bondedPanelHref(mapping);
-    if (href) door.setAttribute('href', href); else door.removeAttribute('href');
-    door.dataset.mapping = mapping;
-    door.title = mapping
-      ? 'Open this model in CG Bond Interactions, where its revisions are fitted and kept.'
-      : 'Open CG Bond Interactions; a published reference is shown there read-only.';
-  }
-  function followBondedLink(event) {
-    const mapping = $('#open-bonded')?.dataset.mapping || '';
-    // A modifier-click is the browser's to answer: the address it opens carries the same key.
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    selectTab(panelIds()['bond-interactions']);
-    const href = bondedPanelHref(mapping);
-    if (href) history.replaceState(null, '', href);
-    if (mapping) preselectBondedMapping(mapping);
-  }
-  $('#open-bonded')?.addEventListener('click', followBondedLink);
 
   // A model change is a new run's model: its defaults, its coordinates, its review row and its readiness ----------
   let lastKind = null;
@@ -988,7 +947,8 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
     if (runType !== form.elements.run_type.value || kind !== currentKind()) return;
     stageDefaults = result;
     fillForceFields(result.force_fields);
-    attachHelpIcons(form, result.help);
+    attachHelpIcons(form, result.help, {options: result.setting_options,
+      blanks: result.setting_blanks, values: result.values});
     for (const [field, value] of Object.entries(result.values)) {
       const input = form.elements[field];
       // A select always holds *some* value (its first option), so it is filled by kind too unless the reader, a
@@ -998,6 +958,7 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
           && (!input.value || input.tagName === 'SELECT')))) input.value = value;
     }
     setText($('#defaults-source'), 'Defaults from ' + Object.values(stageDefaults.sources).join(' · '));
+    syncVisibility();
     syncStageSummaries(form);
     syncRunSummary();
     storage.set('form', formValues());
@@ -1056,7 +1017,7 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
   $('#refresh-molecules').onclick = () => {
     invalidateResource('/api/molecules');
     invalidateResource('/api/mappings');
-    // A composition saved in Combinations is a molecule here, so refreshing this picker reads that catalogue too.
+    // A saved composition is offered here as a CG molecule, so refreshing this picker reads that catalogue too.
     invalidateResource('/api/cg-models');
     mount().catch(error => setText($('#molecule-details'), error.message));
   };
@@ -1083,14 +1044,18 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
     // replaces the durations the form was showing. AA and CG share their own fields, so switching between them keeps
     // the reader's values, which is what the AA half of a CG run is filled from.
     const force = forceDefaults || kind === 'reference' || previous === 'reference';
-    if (force || mounted) {
+    // A switch made while the panel is still mounting is still a new run type: fetch its defaults now and let the
+    // run-type guard in `loadStageDefaults` drop the older answer, rather than leaving the first kind's values.
+    if (force || mounted || mounting) {
       loadStageDefaults(force)
         .then(() => applyDefaultPreset())
         .catch(error => setText($('#defaults-source'), error.message));
     }
     refreshReadiness();
   }
-  form.elements.run_type.addEventListener('change', () => syncRunType());
+  for (const input of runTypeInputs) input.addEventListener('change', () => syncRunType());
+  // A Coulomb type change decides whether the PME scheme controls apply, so their visibility follows it at once.
+  form.elements.coulombtype?.addEventListener('change', () => syncVisibility());
 
   // The GPU device control: the host's options, and the note about a busy device.
   const gpuDevice = createGpuDevice({
@@ -1118,10 +1083,19 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
       syncRunSummary(); refreshReadiness(); storage.set('form', formValues());
     };
   }
+  // The run type is one radio group now: a saved value selects the matching card, and every other named control keeps
+  // the one-value path it always had.
   const savedForm = storage.get('form', {});
   for (const input of [...form.elements].filter(el => el.name)) {
-    if (savedForm[input.name] !== undefined) { input.value = savedForm[input.name]; input.dataset.touched = '1'; }
-    input.addEventListener('input', () => { input.dataset.touched = '1'; storage.set('form', formValues()); });
+    if (savedForm[input.name] !== undefined) {
+      if (input.type === 'radio') input.checked = input.value === String(savedForm[input.name]);
+      else { input.value = savedForm[input.name]; input.dataset.touched = '1'; }
+    }
+    if (input.type === 'radio') {
+      input.addEventListener('change', () => storage.set('form', formValues()));
+    } else {
+      input.addEventListener('input', () => { input.dataset.touched = '1'; storage.set('form', formValues()); });
+    }
   }
   // A collapsed stage still says what it holds: the facts line follows its duration, timestep, neighbour list and
   // (CG minimisation) step cap, and the first paint states the restored numbers before `/api/defaults` answers. The
@@ -1134,8 +1108,9 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
   syncStageSummaries(form);
   // A form saved before the split names the retired `aa_cg` (or `sugar_cg`/`cg_composition`). The select has no such
   // option, so it reads ""; the CG run is the one that kept that workflow.
-  if (![...form.elements.run_type.options].some(option => option.value === form.elements.run_type.value)) {
-    form.elements.run_type.value = 'cg';
+  if (!runTypeInputs.some(input => input.value === form.elements.run_type.value)) {
+    const fallback = runTypeInputs.find(input => input.value === 'cg') || runTypeInputs[0];
+    if (fallback) fallback.checked = true;
   }
 
   // Named stage-setting presets ----------------------------------------------------------------------------------
@@ -1211,6 +1186,7 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
     if ([...select.options].some(option => option.value === preset.id)) select.value = preset.id;
     renderPresetMarker();
     gpuDevice.refresh();
+    syncVisibility();
     syncStageSummaries(form);
     syncRunSummary();
     // A preset changes stage settings, not the inputs readiness asks about (molecule, run type, tool availability),
@@ -1300,6 +1276,219 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
   generateSeed($('#generate-aa-seed'), 'aa_seed');
   generateSeed($('#generate-cg-seed'), 'cg_seed');
 
+  // Preview -------------------------------------------------------------------------------------------------------
+  //
+  // The server owns the scene and the cell: atom positions recentred exactly as editconf -c does, or the selected
+  // revision's stored mapped frame, plus the box vectors. The browser only turns nanometres into NGL's Angstroms and
+  // draws; it does not restate the cell geometry, the cut-off rule or the stored-frame lookup. Warnings are the
+  // server's sentences and are the only preview result that holds a launch button.
+  const previewViewer = form.querySelector('.run-preview-viewer');
+  const previewMessage = form.querySelector('.run-preview-message');
+  const previewBadge = form.querySelector('.run-preview-box');
+  const previewWarning = form.querySelector('.run-preview-warning');
+  const previewWarningText = form.querySelector('.run-preview-warning-text');
+  const previewFact = form.querySelector('.run-preview-fact');
+  const previewNote = form.querySelector('.run-preview-note');
+  const previewLegend = form.querySelector('.run-preview-legend-host');
+  const previewCells = () => [...form.querySelectorAll('.run-preview-cell')];
+  const PREVIEW_BEAD_SCALE = 0.3;
+  const SHAPE_LABELS = {
+    cubic: 'cube',
+    dodecahedron: 'rhombic dodecahedron',
+    'dodecahedron-hexagon': 'rhombic dodecahedron (xy-hexagon)',
+    octahedron: 'truncated octahedron',
+    rectangular: 'rectangular cell',
+    triclinic: 'triclinic cell',
+  };
+  const ELEMENT_COLOURS = {C: '#8a949e', H: '#e7e9ec', O: '#d9483b', N: '#4b6fd6', S: '#c8b400', P: '#e08a00'};
+  const ELEMENT_NAMES = {C: 'carbon', H: 'hydrogen', O: 'oxygen', N: 'nitrogen', S: 'sulfur', P: 'phosphorus'};
+  let previewGeneration = 0, previewTimer = 0, previewController = null, previewStage = null, previewDraw = 0;
+  //: The last preview's blocking sentences. Kept apart from the readiness answer because readiness is about inputs and
+  //: tools, while this is about the cell the inputs would build; both gates hold the same launch buttons.
+  let previewBlockers = [];
+
+  const number = value => (Number.isFinite(Number(value)) ? Number(value) : null);
+  const previewNumber = (value, digits = 2) => {
+    const parsed = number(value);
+    return parsed === null ? '—' : String(Number(parsed.toFixed(digits)));
+  };
+  function shapeLabel(shape) { return SHAPE_LABELS[shape] || 'cell'; }
+  function boxSummary(box) {
+    if (!box) return '—';
+    const d = number(box.minimum_image_nm ?? box.edge_nm);
+    const shape = shapeLabel(box.shape);
+    if (box.shape === 'rectangular' && Array.isArray(box.lengths_nm)) {
+      return box.lengths_nm.map(value => previewNumber(value)).join(' × ') + ' nm rectangular cell';
+    }
+    return (d === null ? 'cell' : `d ${previewNumber(d)} nm`) + ' ' + shape;
+  }
+  function showPreviewMessage(message) {
+    if (previewMessage) {
+      previewMessage.hidden = !message;
+      if (message) setText(previewMessage, message);
+    }
+    if (message && previewBadge) setText(previewBadge, '—');
+  }
+  function fillLegend(scene) {
+    if (!previewLegend) return;
+    if (scene?.kind === 'beads') { renderBeadLegend(previewLegend); return; }
+    const elements = [...new Set((scene?.elements || []).map(element => String(element).toUpperCase()).filter(Boolean))];
+    if (!elements.length) { previewLegend.replaceChildren(); return; }
+    const list = document.createElement('ul');
+    list.className = 'bead-legend-list';
+    for (const element of elements) {
+      const item = document.createElement('li');
+      const swatch = document.createElement('span');
+      swatch.className = 'swatch';
+      swatch.style.backgroundColor = ELEMENT_COLOURS[element] || '#8a949e';
+      if (element === 'H') swatch.style.border = '1px solid var(--rule-strong)';
+      const label = document.createElement('span');
+      label.textContent = ELEMENT_NAMES[element] || element;
+      item.append(swatch, label);
+      list.append(item);
+    }
+    previewLegend.replaceChildren(list);
+  }
+  function fillFacts(data) {
+    const scene = data.scene || {};
+    const box = data.box || {};
+    const solute = data.solute || {};
+    const name = solute.molecule_id || form.elements.molecule_id.value || 'molecule';
+    const count = scene.kind === 'beads'
+      ? `${Number(scene.bead_count || 0).toLocaleString()} CG beads`
+      : `${Number(scene.atom_count || 0).toLocaleString()} atoms`;
+    const spans = Array.isArray(scene.span_nm) ? scene.span_nm.map(value => previewNumber(value)).join(' × ') : '—';
+    if (previewBadge) {
+      const d = number(box.minimum_image_nm ?? box.edge_nm);
+      setText(previewBadge, box.shape === 'rectangular' && Array.isArray(box.lengths_nm)
+        ? `box ${box.lengths_nm.map(value => previewNumber(value)).join(' × ')} nm`
+        : `box d = ${previewNumber(d)} nm`);
+    }
+    if (previewFact) setText(previewFact, `${name} · ${count} · spans ${spans} nm · ${boxSummary(box)}`);
+    for (const cell of previewCells()) setText(cell, boxSummary(box));
+    if (previewNote) {
+      const base = scene.kind === 'beads'
+        ? 'The molecule is recentred in the cell its mapped coordinates store.'
+        : 'The molecule is recentred at the centre of the box the form would build.';
+      const extra = (data.notes || []).filter(Boolean).join(' ');
+      setText(previewNote, extra ? `${base} ${extra}` : base);
+    }
+    fillLegend(scene);
+  }
+  async function drawPreviewScene(data) {
+    const draw = ++previewDraw;
+    if (!data.available || !data.scene?.pdb) {
+      previewStage?.removeAllComponents();
+      showPreviewMessage(data.message || 'This run has no stored frame to preview.');
+      if (previewFact) setText(previewFact, '—');
+      if (previewNote) setText(previewNote, data.message || '—');
+      if (previewLegend) previewLegend.replaceChildren();
+      for (const cell of previewCells()) setText(cell, '—');
+      return;
+    }
+    showPreviewMessage('');
+    try { await ensureNgl(); } catch (error) {
+      showPreviewMessage('The 3D viewer could not start (NGL is not available).');
+      return;
+    }
+    if (draw !== previewDraw || !previewViewer) return;
+    if (!previewStage) previewStage = new NGL.Stage(previewViewer, {backgroundColor: 'white'});
+    previewStage.removeAllComponents();
+    const kind = data.scene.kind === 'beads' ? 'beads' : 'atoms';
+    const blob = new Blob([data.scene.pdb], {type: 'text/plain'});
+    try {
+      const component = await previewStage.loadFile(blob, {ext: 'pdb', inferBonds: kind === 'beads' ? 'none' : undefined});
+      if (draw !== previewDraw) { previewStage.removeComponent(component); return; }
+      if (kind === 'beads') {
+        applyBeadRadii(component.structure, {scale: PREVIEW_BEAD_SCALE});
+        component.addRepresentation('ball+stick', {sele: '*', ...BEAD_RADIUS_PARAMETERS, ...BEAD_FAMILY_PARAMETERS});
+      } else {
+        component.addRepresentation('ball+stick', {sele: '*'});
+      }
+      const box = data.box || {};
+      addBoxShape(previewStage, {
+        lengthsNm: box.lengths_nm, originNm: box.origin_nm, vectorsNm: box.vectors_nm, radius: 0.16,
+      });
+      previewStage.autoView();
+      previewStage.handleResize();
+    } catch (error) {
+      if (draw !== previewDraw) return;
+      showPreviewMessage(`The preview could not be drawn: ${error.message || error}`);
+    }
+  }
+  function renderPreview(data) {
+    const warnings = (data.warnings || []).filter(Boolean);
+    if (previewWarning) previewWarning.hidden = !warnings.length;
+    if (previewWarningText) setText(previewWarningText, warnings.join(' '));
+    fillFacts(data);
+    drawPreviewScene(data);
+  }
+  function renderPreviewFailure(message) {
+    if (previewWarning) previewWarning.hidden = true;
+    if (previewWarningText) setText(previewWarningText, '');
+    previewStage?.removeAllComponents();
+    showPreviewMessage(message || 'The preview could not be read.');
+    if (previewFact) setText(previewFact, '—');
+    if (previewNote) setText(previewNote, message || '—');
+    if (previewLegend) previewLegend.replaceChildren();
+    for (const cell of previewCells()) setText(cell, '—');
+  }
+  function previewQuery() {
+    const runType = form.elements.run_type.value;
+    const query = new URLSearchParams({run_type: runType, molecule_id: form.elements.molecule_id.value});
+    if (runType === 'aa_only') {
+      for (const name of ['force_field', 'box_shape', 'box_nm', 'rlist', 'rcoulomb', 'rvdw']) {
+        const value = form.elements[name]?.value;
+        if (value !== undefined && value !== null && value !== '') query.set(name, value);
+      }
+    } else {
+      query.set('parameterization', JSON.stringify(parameterizationPayload()));
+    }
+    return query;
+  }
+  function refreshPreviewSoon() {
+    clearTimeout(previewTimer);
+    if ($('#' + panelIds()['new-run']).hidden || !mounted || mounting) return;
+    previewTimer = setTimeout(refreshPreview, 150);
+  }
+  function applyPreviewVerdict() {
+    // The readiness writer and this one both own the review's verdict. A preview warning is the more specific answer
+    // while readiness is ready; a readiness blocker is never hidden by a clean preview.
+    if (lastReadiness === true) {
+      const blocker = previewBlockers[0] || '';
+      setText($('#review-status'), blocker ? 'Action required' : 'Inputs ready');
+      $('#review-status').dataset.ready = String(!blocker);
+      setText($('#launch-blocker'), blocker);
+    }
+    syncStartButtons();
+  }
+  async function refreshPreview() {
+    ++previewGeneration;
+    previewController?.abort();
+    previewController = new AbortController();
+    if ($('#' + panelIds()['new-run']).hidden || !mounted || mounting) return;
+    const molecule = form.elements.molecule_id.value;
+    if (!molecule) {
+      previewBlockers = [];
+      renderPreviewFailure('Select a molecule to preview.');
+      applyPreviewVerdict();
+      return;
+    }
+    const generation = previewGeneration;
+    try {
+      const data = await api('/api/new-run/preview?' + previewQuery(), {signal: previewController.signal});
+      if (generation !== previewGeneration) return;
+      previewBlockers = (data.warnings || []).filter(Boolean);
+      renderPreview(data);
+      applyPreviewVerdict();
+    } catch (error) {
+      if (generation !== previewGeneration || error.name === 'AbortError') return;
+      previewBlockers = [];
+      renderPreviewFailure(error.message);
+      applyPreviewVerdict();
+    }
+  }
+
   // Readiness ---------------------------------------------------------------------------------------------------
   let readinessGeneration = 0, readinessTimer, readinessController;
   //: The last answer, so a re-check does not disable a Start that was already usable. A settings or molecule change
@@ -1310,7 +1499,7 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
   /** Hold each launch button by its own gate: readiness and an in-flight submit for Queue, plus an active run on
    * the chosen device for Share. The dashboard's `active` answer, not NVML, is what says a run is already there. */
   function syncStartButtons() {
-    const ready = lastReadiness === true;
+    const ready = lastReadiness === true && previewBlockers.length === 0;
     $('#start-run').disabled = !ready || submitting;
     const share = $('#start-run-share');
     if (share) share.disabled = !ready || submitting || !gpuDevice.hasActiveRun();
@@ -1325,6 +1514,7 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
     syncStartButtons();
     if ($('#' + panelIds()['new-run']).hidden || !mounted || mounting) return;
     readinessTimer = setTimeout(() => checkReadiness(readinessGeneration), 150);
+    refreshPreviewSoon();
   }
   async function checkReadiness(generation) {
     readinessController = new AbortController();
@@ -1351,9 +1541,13 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
       if (ready.molecule) showMolecule(ready.molecule);
       syncRunSummary();
       writeReadiness(ready.checks, ready.blockers);
-      setText($('#review-status'), ready.ready ? 'Inputs ready' : (ready.blockers?.length ? 'Action required' : 'Not ready'));
-      $('#review-status').dataset.ready = String(!!ready.ready);
-      setText($('#launch-blocker'), ready.ready ? '' : ready.blockers?.[0] || 'Inputs are not ready.');
+      const previewWarning = previewBlockers[0] || '';
+      const blocker = ready.ready ? previewWarning : (ready.blockers?.[0] || 'Inputs are not ready.');
+      const launchable = !!ready.ready && !previewWarning;
+      setText($('#review-status'), launchable ? 'Inputs ready'
+        : (ready.ready || ready.blockers?.length ? 'Action required' : 'Not ready'));
+      $('#review-status').dataset.ready = String(launchable);
+      setText($('#launch-blocker'), launchable ? '' : blocker);
       lastReadiness = !!ready.ready;
       syncStartButtons();
     } catch (error) {
@@ -1365,15 +1559,14 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
   }
   form.elements.temperature_k?.addEventListener('input', () => { syncRunSummary(); storage.set('form', formValues()); });
   form.elements.temperature_k?.addEventListener('input', refreshReadiness);
+  // The cell and the cut-offs move the preview without moving the readiness question; both are debounced by the
+  // same timer as a run-type switch.
+  for (const name of ['box_shape', 'box_nm', 'rlist', 'rcoulomb', 'rvdw']) {
+    form.elements[name]?.addEventListener('input', refreshPreviewSoon);
+    form.elements[name]?.addEventListener('change', refreshPreviewSoon);
+  }
 
   // Submission --------------------------------------------------------------------------------------------------
-  /** The settings one kind of run posts: its own vocabulary, and nothing a retired form still carried. */
-  function fieldsFor(runType, kind) {
-    if (runType === 'aa_only') return AA_ONLY_FIELDS;
-    if (kind === 'reference') return REFERENCE_FIELDS;
-    if (kind === 'composition') return COMPOSITION_FIELDS;
-    return REVISION_FIELDS;
-  }
   form.addEventListener('submit', async event => {
     event.preventDefault();
     const sharing = event.submitter?.id === 'start-run-share' ? 'share' : 'queue';
@@ -1382,7 +1575,7 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
       if (!await validateCloneSource()) return;
       const runType = form.elements.run_type.value, kind = currentKind();
       const values = formValues();
-      const fields = fieldsFor(runType, kind);
+      const fields = presetFields(runType, kind);
       const settings = Object.fromEntries(fields.filter(key => values[key] !== '' && values[key] != null)
         .map(key => [key, values[key]]));
       settings.gpu_sharing = sharing;
@@ -1449,8 +1642,12 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
   document.addEventListener('dashboard:tab', event => {
     if (event.detail.id !== panelIds()['new-run']) {
       ++readinessGeneration; clearTimeout(readinessTimer); readinessController?.abort();
+    } else {
+      // A stage built while its tab was hidden has the old drawing size; ask it to recompute when the tab shows.
+      previewStage?.handleResize();
     }
   });
+  window.addEventListener('resize', () => previewStage?.handleResize());
 
   async function cloneRun(source) {
     selectTab('new');
@@ -1465,7 +1662,11 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
         detergent: source.detergent || source.molecule_id,
         label: (source.label || source.id) + ' copy',
         clone_of: source.id})) {
-      if (form.elements[key]) { form.elements[key].value = value; form.elements[key].dataset.touched = '1'; }
+      if (form.elements[key]) {
+        form.elements[key].value = value;
+        // A radio group is a RadioNodeList: setting its value checks the matching card, and it has no dataset.
+        if (form.elements[key].dataset) form.elements[key].dataset.touched = '1';
+      }
     }
     setCloneSource(source.id); syncRunType();
     await mount();
@@ -1483,23 +1684,5 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
     if (form.elements.clone_of.value === id) setCloneSource('', 'Clone source deleted. Your settings are kept for a new run.');
   }
 
-  async function openComposition(compositionId) {
-    // The one door out of Combinations: a saved composition is a CG molecule here, so opening its run selects the
-    // molecule and its derived model. A record whose derived model could not be read is reported rather than shown
-    // as an empty form that would fail at readiness.
-    selectTab(panelIds()['new-run']);
-    await mount();
-    const model = compositionRecords.find(item => item.id === compositionId || item.molecule_id === compositionId);
-    if (!model) {
-      notice(`Composition ${compositionId} is not available as a CG molecule in this workspace.`);
-      return false;
-    }
-    form.elements.run_type.value = 'cg';
-    form.elements.molecule_id.value = model.molecule_id;
-    await updateMolecule();
-    await syncRunType();
-    return true;
-  }
-
-  return { mount, cloneRun, clearDeletedClone, setCloneSource, openComposition };
+  return { mount, cloneRun, clearDeletedClone, setCloneSource };
 }

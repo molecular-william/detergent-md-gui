@@ -7,9 +7,9 @@ A. A page load that plots nothing -- `/detergent-validation/runs`, through the `
    used to be an unconditional `<script>` in the template, so every panel paid for it, including the ones
    that never draw a chart.
 
-B. Opening a panel that plots -- the Bonded workspace, reached by clicking its tab from the load in A --
-   issues that request **exactly one** time, after which `window.Plotly` exists and the host carries
-   Plotly's own `.plotly` class. A re-render (a bead click) must not fetch the bundle again.
+B. Mounting a plotting module after the load in A -- the shared bonded-term plot, on a host the test adds --
+   issues that request **exactly one** time, after which `window.Plotly` exists and the host carries data.
+   A re-render must not fetch the bundle again.
 
 C. Two concurrent callers, from two copies of the module, share **one** script element. This is the case the
    shared `loading` promise cannot cover on its own: `loading` lives in a module instance, and a page can hold
@@ -24,11 +24,8 @@ E. The Run view mapping section's text does not wait for the bundle: the pair ro
 Every assertion about the bundle's URL derives it from `meta[name="plotly-src"]`, which the template writes
 from the route: the URL is defined in one place and the tests read that place rather than repeating it.
 """
-from dashboard.models import mappings
-from dashboard.models.mappings import context as mapping_context
 from playwright.sync_api import expect
 
-from tests.harness.support import automatic_mapping
 from tests.harness.validation_fixtures import publish
 
 
@@ -57,14 +54,8 @@ def test_a_page_that_plots_nothing_fetches_no_plotly(dashboard, live_page):
     assert errors == []
 
 
-def test_the_bonded_panel_fetches_plotly_once_and_draws(dashboard, live_page):
-    """Load B: the same load fetches nothing; opening the plotting panel fetches the bundle exactly once."""
-    # Built through the editor's own construction: the molecule and its snapshot are what the catalogue route
-    # filters on, and a candidate missing either is one no molecule-scoped list can find.
-    context = mapping_context.build_context(dashboard.paths.project_root / 'molecules', 'DDM')
-    candidate = automatic_mapping(mapping_context.as_structure(context), 'DDM')
-    candidate.update(molecule_id='DDM', molecule_snapshot=context['snapshot'])
-    saved = mappings.save_draft(candidate)
+def test_a_plotting_panel_fetches_plotly_once_and_draws(dashboard, live_page):
+    """Load B: the same load fetches nothing; mounting a plotting module fetches the bundle exactly once."""
     page, errors = live_page
     requests = []
     page.on('request', lambda request: requests.append(request.url))
@@ -73,9 +64,22 @@ def test_the_bonded_panel_fetches_plotly_once_and_draws(dashboard, live_page):
     src = bundle_url(page)
     assert not bundle_requests(requests, src), requests
 
-    page.locator('#tab-bonded').click()
-    expect(page.locator('.bonded-mapping-select')).to_have_value(saved['file'])
-    expect(page.locator('.bonded-column[data-side="A"] .bonded-plot .plotly')).to_be_visible(timeout=30000)
+    page.evaluate("""async () => {
+      const {mountBondedPlot} = await import('/static/js/bonded-plot.js');
+      const host = document.createElement('div');
+      host.id = 'plotly-fixture';
+      host.style.width = '600px'; host.style.height = '400px';
+      document.body.append(host);
+      window.__plot = mountBondedPlot(host, {});
+      await window.__plot.render({
+        beads: [{name: 'B01', position: [0, 0, 0], size: 'R', type: 'C1'},
+                {name: 'B02', position: [0.4, 0, 0], size: 'R', type: 'C1'}],
+        edges: [['B01', 'B02']],
+        terms: [{id: 'bonds:1', kind: 'bonds', beads: ['B01', 'B02']}],
+        selectedBeads: [], selectedTermId: '',
+      });
+    }""")
+    page.wait_for_function("() => document.querySelector('#plotly-fixture')?.data?.length > 0", timeout=30000)
 
     assert len(bundle_requests(requests, src)) == 1, requests
     assert page.evaluate('!!window.Plotly') is True, 'the plot appeared without a Plotly global'
@@ -88,24 +92,18 @@ def test_the_bonded_panel_fetches_plotly_once_and_draws(dashboard, live_page):
     }""")
     assert len(bundle_requests(requests, src)) == 1, requests
 
-    # The click wiring moved behind the lazy draw, and a bead click re-renders this module: both have to
-    # survive the bundle arriving late. Plotly drops anything emitted into the div before our handler is
-    # attached, so the wait is for the handler (the module records the moment), then one emission, then the
-    # effect. Emitting from inside the predicate is what re-entered the handler: a poll landing between the
-    # handler's own state and the status text toggled the bead straight back off.
-    page.wait_for_function(
-        "() => document.querySelector('.bonded-column[data-side=A] .bonded-plot')?.dataset.clickReady === 'true'", timeout=30000)
-    page.evaluate("""() => {
-        const host = document.querySelector('.bonded-column[data-side="A"] .bonded-plot');
-        const bead = host.data.find(trace => trace.meta === 'bead');
-        host.emit('plotly_click', {points: [{data: {meta: 'bead'}, customdata: [bead.text[0], 'R']}]});
+    # A re-render after the bundle arrived asks for nothing further: one bundle, one script.
+    page.evaluate("""async () => {
+      await window.__plot.render({
+        beads: [{name: 'B01', position: [0, 0, 0], size: 'R', type: 'C1'},
+                {name: 'B02', position: [0.4, 0, 0], size: 'R', type: 'C1'}],
+        edges: [['B01', 'B02']],
+        terms: [{id: 'bonds:1', kind: 'bonds', beads: ['B01', 'B02']}],
+        selectedBeads: [], selectedTermId: '',
+      });
     }""")
-    expect(page.locator('.bonded-column[data-side="A"] .bonded-selection-status')).to_contain_text('Selected beads:', timeout=30000)
-    expect(page.locator('.bonded-column[data-side="A"] .bonded-plot .plotly')).to_be_visible(timeout=30000)
-    # That re-render asked for nothing further: one bundle, one script.
     assert len(bundle_requests(requests, src)) == 1, requests
     assert errors == []
-
 
 def test_two_copies_of_the_loader_share_one_script_element(dashboard, live_page):
     """Load C: concurrent callers, from two module instances, wait on one element and one request.

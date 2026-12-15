@@ -20,18 +20,11 @@ header,main{max-width:1440px}
 .table-scroll{position:relative}
 .score-figure .figure-viewport{max-width:820px;max-height:58vh}
 #delete-reference{margin-top:6px}
-/* Keep the advanced topology editor readable within the assignment column. */
-/* Bond workspace and compact analysis defaults. */
 .distance-diagnostic{margin:12px 0;background:#fff8e7;border-color:#efdfad}.distance-diagnostic p{margin:6px 0 10px}.distance-diagnostic-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 18px;font-size:13px}.distance-pair-table{max-height:280px;overflow:auto;margin-top:8px}.distance-pair-table table{font-size:12px}@media(max-width:600px){.distance-diagnostic-grid{grid-template-columns:1fr}}
 .analysis-plots .score-figure .figure-viewport{max-width:460px;max-height:460px}
 .analysis-plots .score-figure .figure-media{max-height:420px}
 .figure-caption strong{display:block}.figure-caption small{display:block;color:var(--muted);font-weight:400;margin-top:4px}
-.bonded-columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px}.bonded-diagram{min-height:300px;border:1px solid var(--line);border-radius:8px;background:#f6f8fc;padding:16px;color:var(--muted)}.bonded-interaction-table{max-height:420px;overflow:auto}.bonded-interaction-table tr[aria-selected=true]{background:#e8f0ff}
-@media(max-width:850px){.bonded-columns{grid-template-columns:1fr}}
-.bonded-help{margin:14px 0}.bonded-help p{margin:6px 0}
 nav{max-width:100%;overflow-x:auto;white-space:nowrap}nav button{flex:0 0 auto}
-.bonded-editor-panel{margin:16px 0;padding:16px;background:#f8fafc;box-shadow:none}.bonded-editor-panel:empty{display:none}.bonded-parameter-editor{display:grid;gap:10px}.bonded-parameter-row{display:grid;grid-template-columns:minmax(180px,1fr) minmax(110px,150px) repeat(3,minmax(90px,1fr));gap:8px;align-items:end}.bonded-parameter-row span{font-size:13px;font-weight:600}.bonded-parameter-row label{margin:0;font-size:11px;color:var(--muted)}.bonded-parameter-row input,.bonded-parameter-row select{width:100%;padding:6px}.bonded-parameter-row[aria-disabled=true]{opacity:.65}.bonded-plot{height:620px;min-height:420px;background:#fff}.bonded-diagram{min-height:620px;padding:0;overflow:hidden;background:#fff}.bonded-selection-status{min-height:20px}.bonded-interaction-table{max-height:620px;overflow:auto}.bonded-interaction-table table{font-size:13px}.bonded-interaction-table td,.bonded-interaction-table th{padding:8px 7px;vertical-align:top}.bonded-interaction-table tr{cursor:pointer}.bonded-interaction-table tr[aria-selected=true]{background:#e8f0ff}.bonded-interaction-table tr:focus-visible{outline:3px solid #78a9ec;outline-offset:-2px}@media(max-width:850px){.bonded-plot,.bonded-diagram{height:520px;min-height:360px}.bonded-parameter-row{grid-template-columns:1fr 1fr}.bonded-parameter-row>span{grid-column:1/-1}}
-.bonded-readonly-parameter{display:block;padding:6px;background:#edf1f5;border:1px solid var(--line);border-radius:6px;font-variant-numeric:tabular-nums}
 /* The bead-colour legend. `ngl-beads.js` fills it from its one family table at mount, so a swatch a reader decodes
    a bead with is the colour the representation above it resolved; it sits under the canvas in each bead view. */
 .bead-legend{margin:6px 0 0}
@@ -40,82 +33,6 @@ nav{max-width:100%;overflow-x:auto;white-space:nowrap}nav button{flex:0 0 auto}
 .bead-legend-item{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
 .bead-legend-swatch{width:12px;height:12px;border-radius:3px;border:1px solid #00000026;display:inline-block}
 
-/* Producing a parameterization: the model card, the job box, the result card, and the editable terms table.
- *
- * The panel is the `.panel` grid now, so each of those is a card on the measure rather than a block inside one
- * big card. Three things here are load-bearing: the provenance list states its own columns (it must not depend on
- * `new-run.css` being loaded), the parameter inputs sit in an auto-fit grid so a three-parameter dihedral and a
- * two-parameter bond both stay inside the scrolling table, and the meter has a minimum height so a queued job's
- * 0% is still visible as an empty bar rather than as nothing at all.
- */
-.bonded-model .section-heading, .bonded-job .section-heading, .bonded-result .section-heading { align-items: flex-start }
-.bonded-model-fields { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 18px; margin-top: 6px }
-.bonded-model-fields > label { margin: 0 }
-.bonded-model .badge, .bonded-result .badge, .bonded-job .badge { white-space: nowrap }
-.bonded-help { margin: 14px 0 0 }
-.bonded-help p { margin: 6px 0 }
-.bonded-job-meter { height: 8px; margin: 12px 0 0; border-radius: 999px; background: #e6ecf4; overflow: hidden }
-.bonded-job-meter > span { display: block; width: 0; height: 100%; background: var(--accent); transition: width .3s ease }
-/* The job's four steps, named: a fit spends minutes inside one of them, and a bar alone cannot say which. */
-.bonded-job-steps { display: flex; gap: 4px; margin: 8px 0 0; padding: 0; list-style: none }
-.bonded-job-steps li { flex: 1 1 0; min-width: 0; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px;
-  background: #f6f8fb; color: var(--muted); font-size: 12px; text-align: center; white-space: nowrap;
-  overflow: hidden; text-overflow: ellipsis }
-.bonded-job-steps li[data-state=done] { background: #e6eff9; border-color: #cfe0f2; color: var(--ink) }
-.bonded-job-steps li[data-state=current] { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600 }
-#bonded-job-log { max-height: 220px; margin: 10px 0 0 }
-#bonded-job-error { margin: 8px 0 0; color: var(--danger); font-weight: 600 }
-.bonded-provenance { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 7px 14px; margin: 14px 0 0 }
-.bonded-provenance dt { color: var(--muted); font-size: 12px }
-.bonded-provenance dd { margin: 0; font-size: 13px; font-weight: 600; overflow-wrap: anywhere }
-.bonded-checks-list { margin: 8px 0 0; padding-left: 20px; font-size: 13px }
-.bonded-checks-list li { margin: 4px 0 }
-.bonded-columns > .card { margin: 0 }
-.bonded-interaction-table .bonded-source { color: var(--muted); font-variant-numeric: tabular-nums }
-/* The editable parameter cell: one label+input per parameter, in the function's own order. Auto-fit keeps a two-
- * parameter bond compact and a three-parameter dihedral inside the table; the dirty accent is the only "unsaved"
- * marker inside the row (the status line says it in words). */
-.bonded-term-inputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: 6px }
-.bonded-term-inputs label { margin: 0; font-size: 11px; font-weight: 600; color: var(--muted) }
-.bonded-term-inputs input { width: 100%; margin-top: 3px; padding: 4px 6px; border: 1px solid var(--line);
-  border-radius: 6px; background: #fff; color: var(--ink); font: inherit; font-size: 12.5px;
-  font-variant-numeric: tabular-nums }
-.bonded-term-inputs input[data-dirty=true] { border-color: var(--accent); background: #eef4ff }
-.bonded-terms-actions { margin: 10px 0 0; border-top: 1px solid var(--line); padding-top: 12px }
-#bonded-terms-status[data-state=warn] { color: #8a4a00 }
-#bonded-terms-status[data-state=error] { color: var(--danger); font-weight: 600 }
-@media (max-width: 700px) {
-  .bonded-provenance { grid-template-columns: minmax(0, 1fr) }
-}
-
-/* The fit card, the result and the job are three cards on the panel's own twelve columns: Fit and Result share the
- * first row and Job takes the next one across the measure, because a job card is a progress meter whose log grows and
- * the result card must not stretch to match it. Both trailing cards stay `hidden` until the panel has something to
- * say, and a hidden card leaves no hole: `:has` widens the fit card to the whole measure while the result is hidden,
- * as the run-view sheets do. `layout.css` already gives a `.panel > .card` no margin, which is what makes the first
- * row read as one row rather than as two boxes with a gap between them.
- *
- * The fit card's settings are four to a row. `minmax(0, …)` on every track and `min-width: 0` on the item are both
- * load-bearing -- a `<select>` whose option text is long otherwise sets its track's min-content width and the card
- * overflows the document, the same class of bug `.hint` carries `overflow-wrap` for. The spans are stated through
- * `.bonded-workspace` because `layout.css` is linked after this sheet and its `.panel > *` would otherwise win at
- * equal specificity.
- */
-.bonded-workspace .bonded-fit { grid-column: span 7 }
-.bonded-workspace #bonded-result { grid-column: span 5 }
-.bonded-workspace #bonded-job { grid-column: span 12 }
-.bonded-workspace:has(.bonded-result[hidden]) .bonded-fit { grid-column: span 12 }
-.bonded-model-fields { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 12px }
-.bonded-model-fields > * { min-width: 0 }
-@media (max-width: 1100px) {
-  .bonded-workspace .bonded-fit, .bonded-workspace #bonded-result { grid-column: span 12 }
-  .bonded-model-fields { grid-template-columns: repeat(2, minmax(0, 1fr)) }
-}
-/* `.form-grid` states one column below 520 px earlier in this sheet, and a later rule of equal specificity wins, so
-   the collapse is restated here rather than left to the block above. */
-@media (max-width: 520px) {
-  .bonded-model-fields { grid-template-columns: minmax(0, 1fr) }
-}
 
 /* Installed-module switch: the header popover. The engine's own workspace is always on; a feature's row is a switch
    whose change is saved by `js/modules.js` and applied on the next page load. */
@@ -156,59 +73,3 @@ nav{max-width:100%;overflow-x:auto;white-space:nowrap}nav button{flex:0 0 auto}
    is always a section's first child, so its margin stays small: a table or the analysis tab strip must not move. */
 .panel-loading{color:var(--muted);font-size:12px;margin:4px 0 8px}
 [aria-busy="true"]{opacity:.72;transition:opacity .15s ease}
-
-/* Bond Interactions as two comparison panes. The pane head is the only always-visible part of a minimised pane;
-   the grid falls back to one measure-wide column, so the expanded pane takes the full width and the minimised one
-   is a single header bar underneath. */
-.bonded-column { min-width: 0 }
-.bonded-column-head { display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  margin: -2px 0 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line) }
-.bonded-column-head .who { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
-.bonded-column-head .eyebrow { white-space: nowrap }
-.bonded-column[data-minimized="true"] > :not(.bonded-column-head) { display: none }
-.bonded-column[data-minimized="true"] > .bonded-column-head { margin-bottom: 0; border-bottom: 0; padding-bottom: 0 }
-.bonded-column .bonded-plot { height: 440px; min-height: 320px }
-.bonded-column .bonded-diagram { min-height: 440px }
-.bonded-column .bonded-interaction-table { max-height: 440px }
-.bonded-subhead { margin: 14px 0 4px }
-.bonded-columns.one-column > .bonded-column { grid-column: span 12 }
-@media (max-width: 700px) {
-  .bonded-column .bonded-plot, .bonded-column .bonded-diagram { height: 360px; min-height: 300px }
-}
-/* The torsion explainer's info control: the New run help pattern, scoped to this panel rather than `#run-form`. The
-   text is the approved explainer, written once in the template; the button toggles `.is-open` for touch and Escape. */
-.bonded-workspace .field-help { position: relative; display: inline-flex; margin-left: 4px; vertical-align: middle }
-.bonded-workspace .info-btn { width: 18px; height: 18px; min-width: 18px; padding: 0; border-radius: 50%;
-  border: 1px solid var(--line); background: #eef2f8; color: #33506e; font: 700 11px/1 system-ui, sans-serif;
-  cursor: help }
-.bonded-workspace .info-btn:hover, .bonded-workspace .info-btn:focus-visible { background: #dfe9f6;
-  outline: 2px solid #8fb4da; outline-offset: 1px }
-.bonded-workspace .setting-tip { position: absolute; right: 0; top: 1.7em; z-index: 30;
-  width: min(30rem, 78vw); padding: 10px 12px; border-radius: 8px; background: #0f172a; color: #f8fafc;
-  font-size: 12px; line-height: 1.45; text-align: left; box-shadow: 0 8px 24px rgba(15, 23, 42, .28);
-  display: none }
-.bonded-workspace .field-help:hover .setting-tip, .bonded-workspace .field-help:focus-within .setting-tip,
-.bonded-workspace .setting-tip.is-open { display: block }
-.bonded-workspace .setting-tip dt { font-weight: 700; margin-top: 8px }
-.bonded-workspace .setting-tip dd { margin: 2px 0 0; color: #cbd5e1 }
-.bonded-workspace .setting-tip .caveat { display: block; margin-top: 8px; padding: 6px 8px; border-radius: 6px;
-  background: #3a2f12; color: #fde68a }
-/* The save tips sit at the left of the toolbar, so they open rightwards rather than off the pane. */
-.bonded-workspace .bonded-terms-actions .setting-tip { left: 0; right: auto }
-.bonded-workspace .bonded-source-help { margin-left: 4px }
-.bonded-workspace .bonded-source-help .info-btn::before { content: "i" }
-/* The Source circle is in the table's header, which is inside the scroll container. Its tip lives beside the table and
-   is fixed-positioned under the circle by bonded.js, so the header's overflow cannot clip it. */
-.bonded-workspace .bonded-source-tip-help .setting-tip { position: fixed; top: auto; left: auto; right: auto }
-.bonded-workspace .bonded-bead-names { display: block }
-.bonded-workspace .bonded-bead-types { display: block; margin-top: 2px; color: var(--muted); font-size: 11px;
-  line-height: 1.3; white-space: nowrap }
-.bonded-terms-status[data-state=warn] { color: #8a4a00 }
-.bonded-terms-status[data-state=error] { color: var(--danger); font-weight: 600 }
-
-/* The mapped AA/CG SAS surface: its own Plotly host, the dots switch above it, and the provenance line below. */
-.bonded-surface-plot { height: 360px; background: #fff }
-.bonded-surface-controls { margin: 0 0 8px }
-.bonded-surface-toggle { font-size: 13px; font-weight: 600 }
-.bonded-surface-status { min-height: 20px; margin: 6px 0 0 }
-.bonded-surface-status[data-state=error] { color: var(--danger); font-weight: 600 }

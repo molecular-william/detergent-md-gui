@@ -18,8 +18,8 @@ NARROW = {'width': 820, 'height': 900}
 
 # The panels of each workspace, in its own order, by DOM id. The two navigations are different lists, which is the
 # point of the split: `runs` and `new` appear in both because they are different run lists and different forms.
-VALIDATION = ('runs', 'runview', 'new', 'mappings', 'bonded', 'compositions', 'osmotic-pressure',
-              'water-octanol')
+VALIDATION = ('runs', 'runview', 'new', 'manual-param', 'parameterization',
+              'database', 'osmotic-pressure', 'water-octanol')
 SIMULATIONS = ('runs', 'runview', 'new', 'pdc', 'compare')
 
 
@@ -69,7 +69,8 @@ def test_the_sub_tab_row_changes_with_the_workspace(dashboard, live_page):
     expect(page.locator('#subtabs .subtab')).to_have_count(len(SIMULATIONS))
     assert page.locator('#subtabs .subtab[aria-selected=true]').count() == 1
     # The panels a workspace does not own are absent from its URL space entirely.
-    assert page.locator('a[href="/detergent-validation/bond-interactions"]').count() == 0
+    for retired in ('bead-assignment', 'bond-interactions', 'combinations'):
+        assert page.locator(f'a[href="/detergent-validation/{retired}"]').count() == 0
     assert errors == []
 
 
@@ -82,9 +83,9 @@ def test_the_open_panel_is_the_one_the_server_marked(dashboard, live_page):
     """
     page, errors = live_page
     page.set_viewport_size(WIDE)
-    page.goto(f'{live_page.base_url}/detergent-validation/bond-interactions')
-    expect(page.locator('#bonded:not([hidden])')).to_be_visible()
-    expect(page.locator('#subtabs .subtab[aria-selected=true]')).to_contain_text('Bond interactions')
+    page.goto(f'{live_page.base_url}/detergent-validation/manual-param')
+    expect(page.locator('#manual-param:not([hidden])')).to_be_visible()
+    expect(page.locator('#subtabs .subtab[aria-selected=true]')).to_contain_text('Manual Param.')
     assert errors == []
 
 
@@ -147,14 +148,11 @@ def test_every_panel_is_the_same_width_and_has_no_dead_space_beside_it(dashboard
     # The AA form's stage settings take eight of the twelve columns so four settings fit a row; the inputs half
     # keeps four. `layout.css` scopes that only to the form with the stage editors.
     cases = (('detergent-validation', 'new-run', '.new-run-layout', (4, 8)),
-             ('detergent-validation', 'osmotic-pressure', '.osmotic-layout', (6, 6)),
-             ('detergent-validation', 'bead-assignment', '.mapping-editor-layout', (7, 5)),
-             ('detergent-validation', 'combinations', '.composition-workspace', (3, 9)),
+             ('detergent-validation', 'osmotic-pressure', '.osmotic-layout', (6, 6)))
              # The Run view is not in this table any more: it has no 12-column layout of its own, it is two
              # monitors of equal width side by side. That claim is asserted where the panel's own layout is
              # (`test_run_view_browser.py`), and its children still span the measure at panel level, which the loop
              # above checks for every panel in both workspaces.
-             ('detergent-validation', 'bond-interactions', '.bonded-columns', (6, 6)))
     for workspace, panel, layout, spans in cases:
         # `panel` is the URL *slug*, not the DOM id: the registry keeps those two vocabularies apart on purpose, and
         # using the id here asked for `/detergent-validation/new`, which is not a panel. The diagnostic assertion

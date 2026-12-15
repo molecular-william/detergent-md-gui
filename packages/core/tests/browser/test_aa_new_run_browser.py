@@ -16,7 +16,7 @@ from tests.harness import browser, new_run_defaults
 def stub(page):
     page.route('**/api/defaults?*', lambda route: route.fulfill(
         json={'values': new_run_defaults.values(
-        'aa_only', box_nm=2.4, cg_equil_ps=10, cg_production_ps=50, sasa_probe_nm=0.191,
+        'aa_only', box_nm=4.0, cg_equil_ps=10, cg_production_ps=50, sasa_probe_nm=0.191,
         mass_repartition_factor=None), 'sources': {'AA': 'CHARMM AA protocol v1'}, 'profile': 'draft-smoke',
               'force_fields': []}))
     page.route('**/api/readiness?*', lambda route: route.fulfill(json={'ready': True, 'checks': [], 'blockers': []}))
@@ -33,7 +33,7 @@ def test_an_aa_run_posts_only_its_own_vocabulary_and_says_this_run(dashboard, li
     page.goto(f'{live_page.base_url}/detergent-validation/new-run')
 
     expect(page.locator('[name=aa_nvt_ps]')).to_have_value('100', timeout=30000)
-    expect(page.locator('#run-type')).to_have_value('aa_only')
+    expect(page.locator('#run-form input[name=run_type][value=aa_only]')).to_be_checked()
     expect(page.locator('#cg-inputs')).to_be_hidden()
     expect(page.locator('#run-parameterization-summary')).to_have_text('not needed')
     expect(page.locator('#run-aa-summary')).to_have_text('this run')
@@ -68,13 +68,46 @@ def test_an_aa_run_posts_only_its_own_vocabulary_and_says_this_run(dashboard, li
     assert 'mass_repartition_factor' not in body
     # The AA controls are the ones the run type executes; a CG run's are hidden again.
     page.locator('#tab-new').click()
-    page.locator('#run-type').select_option('cg')
+    browser.choose_run_type(page, 'cg')
     expect(page.locator('#cg-inputs')).to_be_visible()
     expect(page.locator('[name=vsite]')).to_be_hidden()
     expect(page.locator('[name=cg_production_ps]')).to_have_value('250')
     expect(page.locator('#run-aa-summary')).to_have_text('no parameterization selected')
     page.set_viewport_size({'width': 390, 'height': 844})
-    browser.assert_no_horizontal_scroll(page)
+    browser.assert_dashboard_minimum_width(page)
+    assert not errors, errors
+
+
+def test_a_salt_concentration_is_an_aa_only_ensemble_setting_and_posts(dashboard, live_page):
+    from dashboard.execution import settings_help
+
+    dashboard.coordinator.database().replace([])
+    page, errors = live_page
+    page.route('**/api/defaults?*', lambda route: route.fulfill(json={
+        'values': new_run_defaults.values('aa_only'), 'sources': {'AA': 'stub'}, 'profile': 'stub',
+        'force_fields': [], 'help': settings_help.HELP, 'setting_options': settings_help.OPTION_LABELS,
+        'setting_blanks': settings_help.BLANK_DEFAULTS}))
+    page.route('**/api/readiness?*', lambda route: route.fulfill(json={'ready': True, 'checks': [], 'blockers': []}))
+    page.route('**/api/setting-presets?*', lambda route: route.fulfill(json={'presets': [], 'default': None}))
+    page.add_init_script("localStorage.setItem('ddm.form', JSON.stringify({run_type:'aa_only',molecule_id:'DDM'}))")
+    page.goto(f'{live_page.base_url}/detergent-validation/new-run')
+    expect(page.locator('[name=salt_molar]')).to_have_value('0', timeout=30000)
+    label = page.locator('label:has([name=salt_molar])')
+    expect(label.locator('.unit')).to_have_text('M')
+    expect(label.locator('button.info-btn')).to_have_count(1)
+    expect(label.locator('.setting-tip')).to_contain_text('GROMACS genion option: -conc (not an MDP option)')
+    expect(label.locator('.setting-tip')).to_contain_text('Default: 0')
+    page.locator('[name=salt_molar]').fill('0.15')
+
+    submissions = []
+    page.route(f'{live_page.base_url}/', lambda route: (
+        submissions.append(route.request.post_data_json), route.fulfill(status=201, json={'id': '555555555555'}))[1])
+    page.locator('#start-run').click()
+    expect(page.locator('#notice')).to_have_text('Run queued.')
+    assert submissions[0]['salt_molar'] == '0.15'
+
+    browser.choose_run_type(page, 'cg')
+    expect(page.locator('label:has([name=salt_molar])')).to_be_hidden()
     assert not errors, errors
 
 
@@ -148,7 +181,7 @@ def test_the_stage_editors_state_their_numbers_and_post_while_collapsed(dashboar
     # A CG run consumes a reference that already ran: none of the three AA stage editors is offered, and the three
     # CG editors take their place.
     page.locator('#tab-new').click()
-    page.locator('#run-type').select_option('cg')
+    browser.choose_run_type(page, 'cg')
     for stage in ('nvt', 'npt', 'production'):
         expect(page.locator(f'#stage-aa-{stage}')).to_be_hidden()
     for stage in ('minimization', 'equilibration', 'production'):
@@ -198,7 +231,7 @@ def test_the_stage_settings_take_the_wider_half_and_fit_four_in_a_row(dashboard,
       };
       return [box('#run-form > .new-run-inputs'), box('#run-form > .new-run-settings')];
     }""")
-    assert settings['width'] > inputs['width'] + 40, (inputs, settings)
+    assert inputs['width'] > settings['width'] + 40, (inputs, settings)
     browser.assert_no_horizontal_scroll(page)
 
     # Below the breakpoint the scoped spans must not beat the full-width rule: both halves stack.
@@ -241,7 +274,7 @@ def test_the_help_map_renders_accessible_info_buttons(dashboard, live_page):
     with page.expect_response(lambda response: '/api/defaults?' in response.url):
         page.goto(url)
     # The panel opens on a CG run, whose fields are the CG leg's; the AA run is the one that builds a box.
-    page.locator('#run-type').select_option('aa_only')
+    browser.choose_run_type(page, 'aa_only')
     label = page.locator('label:has([name=box_shape])')
     button = label.locator('button.info-btn')
     expect(button).to_have_count(1)
@@ -262,7 +295,9 @@ def test_the_help_map_renders_accessible_info_buttons(dashboard, live_page):
     assert described, 'the info button must name its tooltip'
     tip = page.locator(f'#{described}')
     expect(tip).to_have_attribute('role', 'tooltip')
-    expect(tip).to_have_text('The unit cell the protocol builds (stub text).')
+    # The answer's values also give the tooltip its default line; the stub's help map has no option-label metadata.
+    expect(tip).to_contain_text('Default: cubic')
+    expect(tip).to_contain_text('The unit cell the protocol builds (stub text).')
     expect(tip).to_be_hidden()
     button.focus()
     expect(tip).to_be_visible()
@@ -278,6 +313,77 @@ def test_the_help_map_renders_accessible_info_buttons(dashboard, live_page):
     advanced.locator('> summary').click()
     expect(advanced).to_be_visible()
     expect(page.locator('label:has([name=nstlog]) button.info-btn')).to_have_count(1)
+    assert not errors, errors
+
+
+def test_units_ride_inside_inputs_and_info_circles_carry_the_option_and_default(dashboard, live_page):
+    """Units sit inside every numeric box; the info circle names the original option and its default or blank rule."""
+    from dashboard.execution import settings_help
+
+    dashboard.coordinator.database().replace([])
+    page, errors = live_page
+
+    def defaults(route):
+        run_type = 'cg' if 'run_type=cg' in route.request.url else 'aa_only'
+        route.fulfill(json={'values': new_run_defaults.values(run_type), 'sources': {'stub': 'stub'},
+                            'profile': 'stub', 'force_fields': [],
+                            'help': settings_help.HELP,
+                            'setting_options': settings_help.OPTION_LABELS,
+                            'setting_blanks': settings_help.BLANK_DEFAULTS})
+
+    page.route('**/api/defaults?*', defaults)
+    page.route('**/api/readiness?*', lambda route: route.fulfill(json={'ready': True, 'checks': [], 'blockers': []}))
+    page.route('**/api/setting-presets?*', lambda route: route.fulfill(json={'presets': [], 'default': None}))
+    page.add_init_script("localStorage.setItem('ddm.form', JSON.stringify({run_type:'aa_only',molecule_id:'DDM'}))")
+    page.goto(f'{live_page.base_url}/detergent-validation/new-run')
+
+    expect(page.locator('[name=aa_nvt_ps]')).to_have_value('100', timeout=30000)
+    # Every settings control has one info button, and its tooltip starts with the original option name.
+    controls = page.locator('.run-settings .settings-grid > label').evaluate_all("""els => els.map(el => {
+      const control = el.querySelector('input[name], select[name]');
+      if (!control) return null;
+      return {name: control.name, hasButton: !!el.querySelector('button.info-btn'),
+              text: el.querySelector('.setting-tip')?.textContent || ''};
+    }).filter(Boolean)""")
+    assert controls
+    for row in controls:
+        assert row['hasButton'], row
+        assert row['name'] in settings_help.OPTION_LABELS, row
+        assert row['text'].startswith(settings_help.OPTION_LABELS[row['name']]), row
+
+    # The unit lives in the bordered wrapper with the input, not as a caption hint.
+    label = page.locator('label:has([name=aa_nvt_ps])')
+    assert label.locator('.hint').count() == 0
+    expect(label.locator('.unit-field .unit')).to_have_text('ps')
+    wrapper = label.locator('.unit-field').bounding_box()
+    number = label.locator('[name=aa_nvt_ps]').bounding_box()
+    unit = label.locator('.unit').bounding_box()
+    assert wrapper and number and unit
+    assert number['x'] >= wrapper['x'] - 1 and number['x'] + number['width'] <= unit['x'] + 1
+    assert unit['x'] + unit['width'] <= wrapper['x'] + wrapper['width'] + 1
+
+    # The reviewed default and the blank rule each appear in the info circle.
+    tip = label.locator('.setting-tip')
+    expect(tip).to_contain_text('MDP option: nsteps (duration converted with the timestep)')
+    expect(tip).to_contain_text('Default: 100')
+    expect(page.locator('label:has([name=lincs_order]) .setting-tip')).to_contain_text(
+        'If blank: GROMACS default 4')
+    expect(page.locator('label:has([name=coulomb_modifier]) .setting-tip')).to_contain_text(
+        'MDP option: coulomb-modifier')
+    expect(page.locator('label:has([name=coulomb_modifier]) .setting-tip')).to_contain_text(
+        'If blank: GROMACS default Potential-shift-Verlet')
+    # A blank box has no placeholder repeating its default.
+    assert page.locator('[name=lincs_order]').get_attribute('placeholder') is None
+    assert page.locator('[name=coulomb_modifier]').get_attribute('placeholder') is None
+
+    # Switching run type rewrites the tooltip: the shared neighbour cut-off has a reviewed AA default but the CG
+    # profile leaves it to GROMACS.
+    browser.choose_run_type(page, 'cg')
+    page.wait_for_function("""() => {
+      const tip = document.querySelector('label:has([name=rlist]) .setting-tip');
+      return tip && tip.textContent.includes('If blank: GROMACS sizes the neighbour list');
+    }""", timeout=30000)
+    expect(page.locator('label:has([name=rlist]) .setting-tip')).not_to_contain_text('Default: 1.2')
     assert not errors, errors
 
 
@@ -357,7 +463,7 @@ def test_a_preset_saved_before_the_topology_choice_does_not_inherit_a_stale_vsit
     page.goto(f'{live_page.base_url}/detergent-validation/new-run')
     page.get_by_role('tab', name='New run', exact=True).click()
     expect(page.locator('#new')).to_have_attribute('aria-busy', 'false')
-    page.locator('#run-type').select_option('aa_only')
+    browser.choose_run_type(page, 'aa_only')
     expect(page.locator('[name=vsite]')).to_be_visible()
     page.locator('[name=vsite]').select_option('hydrogens')
     page.locator('#preset-select').select_option('old')
@@ -449,8 +555,11 @@ def test_start_stays_usable_while_a_readiness_recheck_is_slow(dashboard, live_pa
     expect(page.locator('#new')).to_have_attribute('aria-busy', 'false')
     expect(page.locator('#start-run')).to_be_enabled(timeout=15000)
     page.locator('#start-run').scroll_into_view_if_needed()
-    # Changing a setting re-asks readiness; the button must stay usable while that answer is outstanding.
+    # Changing a setting re-asks readiness; the button must stay usable while that answer is outstanding. The fill
+    # scrolls to its own field now that Run and stages is in the left stack, so bring the launch row back into view
+    # before clicking it (the layout move is not what this test measures).
     page.locator('[name=temperature_k]').fill('305')
+    page.locator('#start-run').scroll_into_view_if_needed()
     assert page.locator('#start-run').is_enabled()
     box = page.locator('#start-run').bounding_box()
     page.mouse.click(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2)

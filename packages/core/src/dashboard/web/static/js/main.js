@@ -2,25 +2,21 @@ import { panelIds, cachedApi, storage, CATALOGUE_MAX_AGE } from './shared.js';
 import { initializeTabs, selectTab } from './tabs.js';
 import { createRuns } from './runs.js';
 import { createNewRun } from './new-run.js';
-import { createMappings } from './mappings.js';
-import { createCompositions } from './compositions.js';
 import { createRunView } from './run-view.js';
 import { initModules } from './modules.js';
 import { initTheme } from './theme.js';
 import { setPanelBusy } from './panel-busy.js';
 
-//: The lists New run, Mappings and Bonded read, warmed once the shell is idle. They are catalogues -- changed only by
-//: an action that invalidates them -- so a later panel mount is a cache hit instead of a round trip. `/api/jobs`, the
-//: queue, running progress and generated figures are deliberately absent: those are live and are never prefetched.
-//: The saved form's molecule is the key the New run and Bonded reference lists would ask for.
+//: The lists New run, Auto Param. and Manual Param. read, warmed once the shell is idle. They are catalogues -- changed
+//: only by an action that invalidates them -- so a later panel mount is a cache hit instead of a round trip.
+//: `/api/jobs`, the queue, running progress and generated figures are deliberately absent: those are live and are
+//: never prefetched. The saved form's molecule is the key the New run and reference lists would ask for.
 function prefetchCatalogues() {
   let form = {};
   try { form = storage.get('form', {}) || {}; } catch (error) { form = {}; }
   const molecule = form.molecule_id || form.detergent || 'DDM';
   const paths = [
     '/api/molecules',
-    '/api/mappings?view=summary',
-    '/api/mappings/context',
     '/api/cg-models?view=summary',
     '/api/mappings?view=summary&molecule_id=' + encodeURIComponent(molecule),
     '/api/references?molecule_id=' + encodeURIComponent(molecule),
@@ -69,16 +65,11 @@ export async function boot(specs = {}, extensions = []) {
   // `load` event, so a hook published after an await is missing when a browser test (or a person at a console) calls
   // it from `load`. A feature panel is created after its own import resolves; `pdcSetRun` is promise-backed until
   // then and is replaced by the instance's own method once that instance exists, so both callers see one panel.
-  const runs = createRuns();
+  const runs = createRuns({onDeleted: id => newRun.clearDeletedClone(id)});
   const newRun = createNewRun({
     selectTab,
     refreshJobs: runs.refreshJobs,
     refreshStorage: runs.refreshStorage,
-  });
-  const compositions = createCompositions({
-    selectTab,
-    openBondedModel: model => { selectTab('bonded'); return mappings.openBondedModel(model); },
-    openCompositionRun: model => newRun.openComposition(model.id),
   });
   const runView = createRunView({
     openClone: source => newRun.cloneRun(source),
@@ -86,7 +77,6 @@ export async function boot(specs = {}, extensions = []) {
     onDeleted: id => newRun.clearDeletedClone(id),
     refreshJobs: runs.refreshJobs,
   });
-  const mappings = createMappings();
   const hooks = {
     refreshJobs: runs.refreshJobs,          // re-poll the run list without waiting for the timer
     setCloneSource: newRun.setCloneSource,  // open the clone form on a chosen run
@@ -117,9 +107,8 @@ export async function boot(specs = {}, extensions = []) {
     const loading = id===current.runs?runs.mount()
       : id===current['run-view']?runView.mount()
       : id===current['new-run']?newRun.mount()
-      : id===current.combinations?compositions.mount()
       : specs[id]?featurePanel(id).then(panel => panel.mount())
-      : mappings.mount(id);
+      : Promise.resolve();
     Promise.resolve(loading).catch(error=>{
       const target=document.querySelector(id===current['new-run']?'#launch-blocker':'#notice');
       target.textContent=error.message;target.hidden=false;

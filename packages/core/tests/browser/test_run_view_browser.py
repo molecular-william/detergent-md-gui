@@ -379,9 +379,11 @@ def test_the_panel_renders_in_both_workspaces_and_no_other_label_moved(dashboard
 
     expect(page.locator('#subtabs .subtab')).to_have_count(8)
     expect(page.locator('#subtabs .subtab[aria-selected=true]')).to_contain_text('Run view')
-    for label in ('Runs', 'New run', 'Bead assignment', 'Bond interactions', 'Combinations',
+    for label in ('Runs', 'New run', 'Manual Param.', 'Auto Param.', 'Database',
                   'Osmotic series', 'Water-octanol transfer', 'Run view'):
         expect(page.locator(f'#subtabs .subtab:has-text("{label}")')).to_have_count(1)
+    for retired in ('Bead assignment', 'Bond interactions', 'Combinations'):
+        expect(page.locator(f'#subtabs .subtab:has-text("{retired}")')).to_have_count(0)
     expect(page.locator('#subtabs .subtab:has-text("Mapping Validation")')).to_have_count(0)
 
     open_panel(page, live_page, workspace='protein-detergent')
@@ -1190,10 +1192,10 @@ def test_the_canvas_is_taller_than_the_old_height_and_ngl_fills_its_host(dashboa
     assert abs(measured['canvas']['width'] - measured['host']['width']) <= 2, (
         f'the NGL canvas does not fill the host width: {measured}')
 
-    # The narrow window is the width the panel's own rule is measured at: one column, no sideways scroll.
+    # The narrow window is the width the panel's own rule is measured at: one column, no scroll past the minimum.
     page.set_viewport_size({'width': 390, 'height': 900})
     fills_host()
-    browser.assert_no_horizontal_scroll(page)
+    browser.assert_dashboard_minimum_width(page)
     assert errors == []
 
 

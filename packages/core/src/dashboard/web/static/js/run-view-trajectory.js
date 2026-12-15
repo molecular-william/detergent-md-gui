@@ -34,8 +34,8 @@ const ARGS = ['trajectory', 'structure', 'start_ns', 'end_ns', 'interval_ns', 'a
 //: 2 halves the frame interval and 0.5 doubles it; it is the interval, not a multiplier of anything else.
 const FRAME_MS = 100;
 
-//: How often a queued build is asked whether it has finished. `window.__runViewPollMs` is the one test seam, the way
-//: `bonded-parameterization.js` has one: the browser tier must not wait seconds for a poll it is asserting about.
+//: How often a queued build is asked whether it has finished. `window.__runViewPollMs` is the one test seam: the
+//: browser tier must not wait seconds for a poll it is asserting about.
 const POLL_MS = 2000;
 
 //: The server's own cap and auto cadence; the panel now has the segment's frame count, first time and step, so it can

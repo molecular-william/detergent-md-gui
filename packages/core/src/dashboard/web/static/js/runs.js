@@ -30,7 +30,9 @@ function throughput(value) {
 const pollMilliseconds = () => Number(window.__runsPollMs) || 10000;
 const HIDDEN_WAKE_MS = 30000;
 
-export function createRuns() {
+// `onDeleted` lets the shell clear state that named the run (the New run form's clone source), which a deleted run can
+// no longer supply; the row is the one place a finished run leaves this page's table.
+export function createRuns({ onDeleted } = {}) {
   // The narrowing the table is drawn under: one set per checkbox group. An empty set contributes no clause, which is
   // how "nothing ticked" means "everything in this group"; two values in one set are an OR; the sets are AND-ed by
   // the route. The group names are also the query parameter names, so the state reaches the request with no second
@@ -202,6 +204,29 @@ export function createRuns() {
     return pending;
   }
 
+  // The row's Continue is the shortest recovery path: the stopped stage's checkpoint when the run has one
+  // (`can_continue`), otherwise the last stage the run reached, re-run from that stage's own inputs
+  // (`resume_stages`'s last entry). A working or finished run has nothing to continue, so the button is drawn
+  // disabled with a title saying why rather than disappearing from the row.
+  function continueTarget(job) {
+    if (job.can_continue) return {};
+    if ((job.status === 'failed' || job.status === 'cancelled')
+        && Array.isArray(job.resume_stages) && job.resume_stages.length)
+      return {stage: job.resume_stages[job.resume_stages.length - 1]};
+    return null;
+  }
+
+  function continueTitle(job, target) {
+    if (target && job.can_continue)
+      return `Continue ${job.continue_stage || 'the stopped stage'} from its checkpoint; the trajectory appends to the same run.`;
+    if (target)
+      return `Restart from ${target.stage}: this run has no checkpoint to continue from, so that stage runs again from its inputs.`;
+    if (job.status === 'running' || job.status === 'cancelling') return 'This run is running.';
+    if (job.status === 'completed') return 'This run is finished.';
+    if (job.status === 'queued') return 'This run has not started.';
+    return 'This run has no stage or checkpoint to continue from.';
+  }
+
   // The running run is the page's opening: one stage rail, the stage names written once, and the same elapsed/ETA
   // facts the row carries. Rebuilt from the same jobs answer as the ledger, so a poll cannot leave them disagreeing.
   function renderNow(jobs) {
@@ -341,6 +366,59 @@ export function createRuns() {
         const viewRun = $('.job-view-run', card);
         const workspace = document.body.dataset.workspace || location.pathname.split('/').filter(Boolean)[0] || 'detergent-validation';
         if (viewRun) viewRun.href = `/${workspace}/run-view?run=${job.id}`;
+        // Continue sends the stopped stage's checkpoint when the run has one, and otherwise re-runs the last stage
+        // the run reached. The server's `can_continue`/`resume_stages` are the authority; a run still working has no
+        // target and the button is disabled.
+        const continueButton = $('.job-continue', card);
+        if (continueButton) continueButton.onclick = async () => {
+          const current = card.job || job;
+          const target = continueTarget(current);
+          if (!target) return;
+          continueButton.disabled = true;
+          try {
+            await post(`/api/jobs/${encodeURIComponent(current.id)}/resume`, target);
+            notice(target.stage
+              ? `Run restarting from ${target.stage}; that stage runs again from its inputs.`
+              : 'Run continuing from its checkpoint; the trajectory appends to the same run.');
+            jobsEtag = '';
+            await refreshJobs();
+          } catch (error) {
+            notice(error.message);
+            continueButton.disabled = !continueTarget(card.job || current);
+          }
+        };
+        // A queued run is the only run cancelled from the row: it has not started, so there is either no worker to
+        // signal (a held queue entry) or one that has not reached a stage. Running cancellation stays in the Run view.
+        // The server's `can_cancel` is the authority, and the row draws the button only while the status is queued.
+        const cancelButton = $('.job-cancel', card);
+        if (cancelButton) cancelButton.onclick = async () => {
+          const current = card.job || job;
+          if (current.status !== 'queued' || !current.can_cancel) return;
+          cancelButton.disabled = true;
+          try {
+            const answer = await post(`/control/${encodeURIComponent(current.id)}/cancel`, {});
+            notice(answer?.status === 'cancelled' ? 'Run cancelled.' : 'Cancelling\u2026 the worker stops the run.');
+            jobsEtag = '';
+            await refreshJobs();
+          } catch (error) { notice(error.message); cancelButton.disabled = false; }
+        };
+        // The one row action that must not require opening the run: a finished run is deleted from the table it is
+        // listed in. The server's `can_delete` decides whether the button is shown; the dialog still asks, because the
+        // run directory, its console log and every generated artifact go with it.
+        const rowDelete = $('.job-delete', card);
+        if (rowDelete) rowDelete.onclick = async () => {
+          if (!window.confirm('Delete this run, its console log, and all generated artifacts? This cannot be undone.')) return;
+          rowDelete.disabled = true;
+          try {
+            await api(`/api/jobs/${encodeURIComponent(job.id)}`, {method: 'DELETE'});
+            invalidateResource('/api/references'); invalidateResource('/api/storage');
+            onDeleted?.(job.id);
+            cards.delete(job.id); card.remove();
+            notice('Run deleted.');
+            jobsEtag = '';
+            await refreshJobs();
+          } catch (error) { notice(error.message); rowDelete.disabled = false; }
+        };
       }
       card.job=job;
       if (previousCard.nextElementSibling !== card) previousCard.after(card); previousCard = card;
@@ -372,7 +450,20 @@ export function createRuns() {
       // The whole message, not its first line: a stage's failure now carries the tail of its own log, and the first
       // line names the stage while the tool's error block follows. `runs.css` keeps the line breaks.
       setText($('.job-error', card), job.error || '');
-      // Resume and Restart live in the Run view now; the ledger row carries no stateful control.
+      // Continue, Cancel and Delete are the row's stateful controls: the server decides all three from the run's
+      // record, and a polled update flips them as the run changes. Continue is shown disabled when there is nothing to
+      // continue; Cancel is shown only on a queued run (a running run's cancel belongs beside the run in the Run
+      // view); Delete stays hidden when the run cannot be deleted, because a destructive action is not advertised.
+      const continueButton = $('.job-continue', card);
+      if (continueButton) {
+        const target = continueTarget(job);
+        continueButton.disabled = !target;
+        continueButton.title = continueTitle(job, target);
+      }
+      const cancelButton = $('.job-cancel', card);
+      if (cancelButton) cancelButton.hidden = !(job.status === 'queued' && job.can_cancel);
+      const deleteButton = $('.job-delete', card);
+      if (deleteButton) deleteButton.hidden = !job.can_delete;
       // A polled update reaches an open Stage settings row too: the keyed fetch below is a no-op unless the run moved.
       if ($('.job-stage-settings', card)?.open) refreshStageSettings(card, job).catch(error => notice(error.message));
       // The same for Diagnostics: it is keyed on the run and the attempt, so an unchanged row re-renders nothing.

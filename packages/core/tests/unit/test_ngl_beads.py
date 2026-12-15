@@ -289,14 +289,14 @@ def test_the_scale_knob_defaults_to_the_models_own_radius():
     assert re.search(r'BEAD_RADIUS_SCALE\s*=\s*1\s*;', SOURCE.read_text())
 
 
-#: The four engine views that draw a bead, plus the protein-detergent preview card that is the fifth. Each used to
+#: The three engine views that draw a bead, plus the protein-detergent preview card that is the fourth. Each used to
 #: hold its own numbers -- a table, an element's van der Waals radius to divide by, or a scale of its own -- which is
 #: one model in four places. `ngl-beads.js` is now the one table and the one call for all of them, and this is what
-#: holds that: a fifth copy of either would be a fifth answer. `new-run-pdc.js` is the pdc feature's New Run panel's
+#: holds that: a fourth copy of either would be a fourth answer. `new-run-pdc.js` is the pdc feature's New Run panel's
 #: system preview, which reads the same beads as the run's own viewer, at the one scale the reader asked both for
 #: (0.3).
 JS_DIR = SOURCE.parent
-BEAD_VIEWS = (JS_DIR / 'compositions.js', JS_DIR / 'mapping-ngl.js', JS_DIR / 'run-view-monitor.js',
+BEAD_VIEWS = (JS_DIR / 'mapping-ngl.js', JS_DIR / 'run-view-monitor.js',
               JS_DIR / 'bonded-plot.js', PDC_JS / 'new-run-pdc.js')
 
 
@@ -313,13 +313,9 @@ def test_each_panel_states_its_own_scale_at_the_call():
     """The module's default is the model's own radius, and a panel that reads a bead differently says so where it draws.
 
     Every one of these views passes its scale rather than inheriting it, so the panel's answer is in the panel: `1`
-    is the mapping overlay's, the composition preview reads the model's beads larger than life, and the run view and
-    the New Run preview read them at 0.3 so a bonded pair reads as two beads rather than one lump.
+    is the mapping overlay's, and the run view and the New Run preview read beads at 0.3 so a bonded pair reads as two
+    beads rather than one lump.
     """
-    compositions = (JS_DIR / 'compositions.js').read_text()
-    assert 'applyBeadRadii(item.structure, {scale: BEAD_RADIUS_SCALE})' in compositions
-    assert re.search(r'BEAD_RADIUS_SCALE\s*=\s*3\.75\s*;', compositions), \
-        'the composition preview draws its beads larger than life, and that multiplier is its own'
     assert 'applyBeadRadii(beadStructure, {scale: 1})' in (JS_DIR / 'mapping-ngl.js').read_text()
     view = (JS_DIR / 'run-view-monitor.js').read_text()
     assert 'applyBeadRadii(component.structure, {scale: BEAD_SCALE,' in view, \

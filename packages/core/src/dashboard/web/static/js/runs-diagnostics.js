@@ -1,4 +1,4 @@
-import { $, api } from './shared.js';
+import { $, api, number } from './shared.js';
 
 /**
  * Render the distance diagnostic guidance box inside a run's analysis panel.
@@ -45,11 +45,6 @@ export async function renderDistanceDiagnostics(card, job) {
   const stratified = data.stratified_means_nm || {};
   const groupMeans = data.group_means_nm || {};
   const counts = data.pair_counts || {};
-  const number = (value) => {
-    if (value === null || value === undefined || value === '') return null;
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? parsed : null;
-  };
   const format = (value, suffix = '') => {
     const parsed = number(value);
     return parsed === null ? 'n/a' : parsed.toFixed(3) + suffix;

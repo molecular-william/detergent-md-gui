@@ -7,6 +7,12 @@ const storage = {
 };
 const setText = (node, value) => { const text = String(value ?? ''); if (node.textContent !== text) node.textContent = text; };
 const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+function paragraph(className, text) {
+  const node = document.createElement('p');
+  node.className = className;
+  node.textContent = text;
+  return node;
+}
 
 // Numbers that come from an analysis record: `Number(null)` is 0 and `Number('')` is 0, so a record with no value
 // must stay absent rather than become a zero.
@@ -27,6 +33,11 @@ const thousands = value => {
 // Text that goes into markup: the four characters that would open a tag or end an attribute are escaped.
 const cell = value => String(value ?? '').replace(/[&<>"]/g, character => (
   { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[character]));
+// One CSV field: quoted only when it carries a delimiter, quote or newline, with quotes doubled.
+const csvCell = value => {
+  const text = String(value ?? '');
+  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+};
 // An ISO timestamp as the panel states it: date and minute, with the `T` said as a space.
 const shortTime = value => String(value ?? '').replace('T', ' ').slice(0, 16);
 // The two production legs named as extension legs; a record whose stage directory is any other leg is a fallback.
@@ -154,5 +165,5 @@ const panelIds = () => {
 };
 
 export { loadOnce, cachedApi, fillMoleculeOptions, invalidateResource, guarded, DROP, CATALOGUE_MAX_AGE, liveVisible, whenLive, liveApi, pollMilliseconds, liveShown,
-         $,  $$, storage, setText, notice, api, post, plural, number, fixed, cell, thousands, shortTime, extensionLeg,
+         $,  $$, storage, setText, paragraph, notice, api, post, plural, number, fixed, cell, csvCell, thousands, shortTime, extensionLeg,
          artifactUrl, artifactText, panelIds, plotTheme };

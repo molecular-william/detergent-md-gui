@@ -52,9 +52,9 @@ def test_the_run_type_is_aa_or_cg_and_nothing_else(dashboard, live_page):
     page.goto(f'{live_page.base_url}/detergent-validation/new-run')
     page.get_by_role('tab', name='New run', exact=True).click()
     options = page.evaluate(
-        "Array.from(document.querySelectorAll('#run-type option')).map(o => [o.value, o.textContent.trim()])")
+        "Array.from(document.querySelectorAll('#run-form .mode-card')).map(card => [card.querySelector('input').value, card.querySelector('.mode-title').textContent.trim()])")
     assert options == [['cg', 'CG run'], ['aa_only', 'AA run']], options
-    expect(page.locator('#run-type')).to_have_value('cg')
+    expect(page.locator('#run-form input[name=run_type][value=cg]')).to_be_checked()
     # The controls the retired types carried are gone from the document entirely, not merely hidden.
     for selector in ('#method', '#run-mapping', '#reference-run', '#composition-run-selector', '#sugar-panel'):
         assert page.locator(selector).count() == 0, f'{selector} is still rendered'
@@ -135,7 +135,7 @@ def test_directory_selection_supports_generic_aa_and_cg_pair(dashboard, live_pag
     page.reload()
     expect(page.locator('#molecule-directory')).to_have_value('Other', timeout=SERVER_WAIT)
     # An AA run builds its own reference, so it needs no model and starts from the real route.
-    page.locator('#run-type').select_option('aa_only')
+    browser.choose_run_type(page, 'aa_only')
     expect(page.locator('#cg-inputs')).to_be_hidden()
     expect(page.locator('#start-run')).to_be_enabled(timeout=SERVER_WAIT)
     with page.expect_response(lambda r: r.request.method == 'POST' and r.url.endswith('/')) as response:
@@ -150,15 +150,15 @@ def test_directory_selection_supports_generic_aa_and_cg_pair(dashboard, live_pag
     # A CG run consumes one model; admission refuses a revision with no mapping, so the queue call is answered here
     # and the payload it names is what this test reads.
     page.locator('#tab-new').click()
-    page.locator('#run-type').select_option('cg')
+    browser.choose_run_type(page, 'cg')
     expect(page.locator('#cg-inputs')).to_be_visible()
     expect(page.locator('#start-run')).to_be_enabled(timeout=SERVER_WAIT)
     page.locator('[name=label]').fill('Directory selection test')
-    source = page.locator('#molecule-panel').bounding_box()
-    settings = page.locator('.run-settings').bounding_box()
-    assert settings['x'] > source['x'] + source['width']
+    inputs = page.locator('#run-form > .new-run-inputs').bounding_box()
+    rail = page.locator('#run-form > .new-run-settings').bounding_box()
+    assert rail['x'] > inputs['x'] + inputs['width']
     page.set_viewport_size({'width': 390, 'height': 844})
-    browser.assert_no_horizontal_scroll(page)
+    browser.assert_dashboard_minimum_width(page)
     expect(page.locator('#molecule-directory')).to_be_visible()
     posted = {}
     page.route(re.compile(r'^http://127\.0\.0\.1:\d+/$'), lambda route: (
@@ -193,7 +193,7 @@ def test_the_run_type_shows_only_the_settings_that_leg_builds(dashboard, live_pa
         expect(page.locator(f'#stage-cg-{stage}')).to_be_visible()
     for stage in ('nvt', 'npt', 'production'):
         expect(page.locator(f'#stage-aa-{stage}')).to_be_hidden()
-    page.locator('#run-type').select_option('aa_only')
+    browser.choose_run_type(page, 'aa_only')
     expect(page.locator('#new-constraints-group')).to_be_visible()
     page.locator('#stage-aa-nvt > summary').click()
     expect(page.locator('[name=aa_nvt_ps]')).to_be_visible()
@@ -221,7 +221,7 @@ def test_the_input_check_is_folded_and_keeps_the_readers_state(dashboard, live_p
     expect(page.locator('#molecule-inputs-status')).to_contain_text('atoms', timeout=SERVER_WAIT)
     inputs.locator('> summary').click()
     assert inputs.evaluate('(el) => el.open') is True
-    page.locator('#run-type').select_option('aa_only')
+    browser.choose_run_type(page, 'aa_only')
     assert inputs.evaluate('(el) => el.open') is True, 'a readiness repaint closed the block the reader opened'
     assert errors == []
 
@@ -233,7 +233,7 @@ def test_the_label_is_suggested_until_edited_and_suggest_restores_it(dashboard, 
     page.get_by_role('tab', name='New run', exact=True).click()
     label = page.locator('[name=label]')
     expect(label).to_have_value(re.compile(r'^DDM-CG-\d+(?:\.\d+)?ns-\d{8}$'), timeout=SERVER_WAIT)
-    page.locator('#run-type').select_option('aa_only')
+    browser.choose_run_type(page, 'aa_only')
     expect(label).to_have_value(re.compile(r'^DDM-AA-11\.1ns-\d{8}$'), timeout=SERVER_WAIT)
     label.fill('My own label')
     open_stage(page, 'production')
@@ -256,7 +256,7 @@ def test_generate_sets_an_integer_seed_up_to_today_for_both_halves(dashboard, li
     today = int(date.today().strftime('%Y%m%d'))
     for run_type, button, field in (('aa_only', '#generate-aa-seed', 'aa_seed'),
                                     ('cg', '#generate-cg-seed', 'cg_seed')):
-        page.locator('#run-type').select_option(run_type)
+        browser.choose_run_type(page, run_type)
         expect(page.locator(button)).to_be_visible(timeout=SERVER_WAIT)
         # The old "Default" control is gone: these are the Generate buttons, not the generic `.use-default` ones.
         assert 'use-default' not in (page.locator(button).get_attribute('class') or '')
@@ -267,7 +267,7 @@ def test_generate_sets_an_integer_seed_up_to_today_for_both_halves(dashboard, li
         saved = json.loads(page.evaluate("localStorage.getItem('ddm.form')"))
         assert saved[field] == value, (field, saved.get(field))
     # The CG seed is the CG half's: an AA run does not offer it.
-    page.locator('#run-type').select_option('aa_only')
+    browser.choose_run_type(page, 'aa_only')
     expect(page.locator('#generate-cg-seed')).to_be_hidden()
     expect(page.locator('#generate-aa-seed')).to_be_visible()
     assert errors == []
@@ -278,7 +278,7 @@ def test_a_preset_is_saved_loaded_made_default_and_deleted(dashboard, live_page)
     page, errors = live_page
     page.goto(f'{live_page.base_url}/detergent-validation/new-run')
     page.get_by_role('tab', name='New run', exact=True).click()
-    page.locator('#run-type').select_option('aa_only')
+    browser.choose_run_type(page, 'aa_only')
     open_stage(page, 'production')
     page.locator('[name=aa_production_ps]').fill('4321')
     page.once('dialog', lambda dialog: dialog.accept('Browser preset'))
@@ -347,9 +347,9 @@ def test_the_cg_production_timestep_field_states_the_adapters_own_range(dashboar
 def test_a_saved_composition_is_a_molecule_and_posts_its_derived_model(dashboard, live_page):
     """A composition is offered as a CG molecule, and the run it queues names the derived model, not a mapping.
 
-    The record is built through the route the panel uses, so the catalog row New run reads is the one Combinations
-    saves. The payload is read off the request the form actually makes, and the questions it asks before it --
-    `/api/defaults` and `/api/readiness` -- are held to the composition kind too.
+    The record is built through the API, so the catalog row New run reads is the saved composition. The payload is
+    read off the request the form actually makes, and the questions it asks before it -- `/api/defaults` and
+    `/api/readiness` -- are held to the composition kind too.
     """
     record = dashboard.client.post('/api/compositions', json=COMPOSITION).json
     dashboard.coordinator.database().replace([])

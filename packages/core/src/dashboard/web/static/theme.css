@@ -25,9 +25,6 @@
 #theme-toggle .theme-glyph { margin-right: 6px }
 
 
-:where([data-theme="dark"]) .composition-plot { background:var(--surface-2) }
-:where([data-theme="dark"]) .composition-diagnostics { background:var(--surface-2) }
-:where([data-theme="dark"]) .composition-terms input[data-dirty=true] { background:#123020 }
 
 :where([data-theme="dark"]) .eyebrow { color:var(--accent-ink) }
 :where([data-theme="dark"]) button.secondary, :where([data-theme="dark"]) a.secondary { background:var(--surface); color:var(--accent-ink) }
@@ -44,17 +41,6 @@
 :where([data-theme="dark"]) .figure-tabs button { background:var(--surface-3) }
 :where([data-theme="dark"]) .figure-viewport { background:var(--surface) }
 :where([data-theme="dark"]) .distance-diagnostic { background:#2c2413; border-color:#6b5726 }
-:where([data-theme="dark"]) .bonded-diagram { background:var(--surface-2); background:var(--surface) }
-:where([data-theme="dark"]) .bonded-interaction-table tr[aria-selected=true] { background:#123020 }
-:where([data-theme="dark"]) .bonded-editor-panel { background:var(--surface-2) }
-:where([data-theme="dark"]) .bonded-plot { background:var(--surface) }
-:where([data-theme="dark"]) .bonded-readonly-parameter { background:var(--surface-3) }
-:where([data-theme="dark"]) .bonded-job-meter { background:var(--surface-3) }
-:where([data-theme="dark"]) .bonded-job-steps li { background:var(--surface-2) }
-:where([data-theme="dark"]) .bonded-job-steps li[data-state=done] { background:#123020 }
-:where([data-theme="dark"]) .bonded-term-inputs input { background:var(--surface) }
-:where([data-theme="dark"]) .bonded-term-inputs input[data-dirty=true] { background:#123020 }
-:where([data-theme="dark"]) #bonded-terms-status[data-state=warn] { color:#e0b45f }
 :where([data-theme="dark"]) #modules-button { background:var(--surface); color:var(--accent-ink) }
 :where([data-theme="dark"]) .modules-popover { background:var(--surface) }
 :where([data-theme="dark"]) .module-row:hover { background:var(--surface-2) }
@@ -62,18 +48,10 @@
 :where([data-theme="dark"]) .module-row.is-off .module-glyph { background:var(--surface-2); color:var(--muted) }
 :where([data-theme="dark"]) .module-switch-track::after { background:var(--surface) }
 :where([data-theme="dark"]) .modules-dirty { background:#2c2413; border:1px solid #6b5726 }
-:where([data-theme="dark"]) .bonded-workspace .info-btn { background:var(--surface-3); color:var(--accent-ink) }
-:where([data-theme="dark"]) .bonded-workspace .info-btn:hover, :where([data-theme="dark"]) .bonded-workspace .info-btn:focus-visible { background:#173d2b }
-:where([data-theme="dark"]) .bonded-terms-status[data-state=warn] { color:#e0b45f }
-:where([data-theme="dark"]) .bonded-surface-plot { background:var(--surface) }
 
 :where([data-theme="dark"]) nav[role=tablist] button[aria-selected=true] { color:var(--accent-ink) }
 :where([data-theme="dark"]) nav[role=tablist] button .tab-glyph { color:var(--accent-ink) }
 
-:where([data-theme="dark"]) .mapping-editor-diagram { border:1px solid #263b31; background:var(--surface-2) }
-:where([data-theme="dark"]) .mapping-warning { border:1px solid #6b5726; background:#2c2413; color:#e0b45f }
-:where([data-theme="dark"]) .mapping-editor-controls caption { background:var(--surface-2) }
-:where([data-theme="dark"]) #mapping-bead-rows tr.selected { background:#123020 }
 
 :where([data-theme="dark"]) #molecule-inputs > summary { background:var(--surface-2) }
 :where([data-theme="dark"]) #molecule-details { background:var(--surface-2) }

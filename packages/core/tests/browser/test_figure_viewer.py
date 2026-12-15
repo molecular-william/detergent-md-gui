@@ -11,6 +11,7 @@ from dashboard.models import mappings
 from dashboard.models.mappings import context as mapping_context
 from playwright.sync_api import expect
 
+from tests.harness import browser
 from tests.harness.support import automatic_mapping
 
 A_RUN = 'abcdef123456'
@@ -79,7 +80,7 @@ def test_run_figure_tabs_zoom_and_mapping_display(dashboard, live_page):
     expect(plots(page).locator('.figure-zoom-level')).to_have_text('100%')
     # The card is inside a monitor column, so it must not push the document sideways on a phone.
     page.set_viewport_size({'width': 390, 'height': 844})
-    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    browser.assert_dashboard_minimum_width(page)
     assert errors == [], errors
 
 

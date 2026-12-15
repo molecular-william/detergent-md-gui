@@ -1,4 +1,5 @@
 """Runs layout and inline resources, against an isolated dashboard database."""
+import json
 import re
 
 from dashboard import files
@@ -149,8 +150,8 @@ def test_runs_views_checkpoints_and_stage_settings(dashboard, live_page):
     columns = host.evaluate("el => getComputedStyle(el).gridTemplateColumns.split(' ').length")
     assert columns == 4, columns
     page.set_viewport_size({'width':390, 'height':844})
-    # The table itself scrolls inside its frame; the page must not gain a horizontal scrollbar because of it.
-    browser.assert_no_horizontal_scroll(page)
+    # The table itself scrolls inside its frame; the page must not widen past its own minimum because of it.
+    browser.assert_dashboard_minimum_width(page)
     assert not errors, errors
 
 
@@ -373,32 +374,219 @@ def test_a_run_card_states_how_much_of_it_is_trajectory(dashboard, live_page):
     assert errors == [], errors
 
 
-def test_open_is_the_run_rows_only_visible_door(dashboard, live_page):
-    """The ledger keeps one door per run. Clone, Rename, Delete and Restart move under the one Run actions
-    disclosure below the row; the row's Open link keeps the deep link the Run view already reads."""
+def test_the_run_row_keeps_open_continue_and_delete_when_the_server_allows(dashboard, live_page):
+    """The ledger keeps one door per run, plus Continue, a queued Cancel and Delete.
+
+    Continue is the row's shortcut to the stopped run's recovery path and Delete is how a finished run leaves the
+    table; Clone, Rename, Resume and Restart stay in the Run view. Continue is drawn disabled for a finished or
+    running run, and Delete is the server's `can_delete`, so a running run offers none. The queued-only Cancel is
+    absent here. Opening a run still lands on the full actions block.
+    """
     runs = dashboard.coordinator.RUNS
-    job_id = '00000000000e'
-    dashboard.coordinator.database().replace([{
-        'id': job_id, 'label': 'A run to open', 'detergent': 'DDM', 'method': 'fast_forward',
-        'status': 'completed', 'stage': 'complete', 'created': '2026-09-16T10:00:00+00:00',
-        'started_at': '2026-09-16T10:00:00+00:00', 'layout_version': 2}])
-    (runs / job_id / 'logs').mkdir(parents=True)
+    done, active = '00000000000e', '00000000000f'
+    dashboard.coordinator.database().replace([
+        {'id': job_id, 'label': label, 'detergent': 'DDM', 'method': 'fast_forward',
+         'status': status, 'stage': stage, 'created': '2026-09-16T10:00:00+00:00',
+         'started_at': '2026-09-16T10:00:00+00:00', 'layout_version': 2}
+        for job_id, label, status, stage in [
+            (done, 'A run to open', 'completed', 'complete'),
+            (active, 'A running run', 'running', 'CG simulation')]])
+    (runs / done / 'logs').mkdir(parents=True)
+    (runs / active / 'logs').mkdir(parents=True)
 
     page, errors = live_page
     page.goto(f'{live_page.base_url}/detergent-validation/runs')
 
-    card = page.locator(f'.job[data-id="{job_id}"]')
+    card = page.locator(f'.job[data-id="{done}"]')
     link = card.locator('.run-actions .job-view-run')
     expect(link).to_be_visible()
     expect(link).to_have_text('Open')
-    expect(link).to_have_attribute('href', f'/detergent-validation/run-view?run={job_id}')
+    expect(link).to_have_attribute('href', f'/detergent-validation/run-view?run={done}')
+    delete = card.locator('.run-actions .job-delete')
+    expect(delete).to_be_visible()
+    expect(delete).to_have_text('Delete')
+    # A finished run has nothing to continue: the control is visible, disabled, and says why.
+    cont = card.locator('.run-actions .job-continue')
+    expect(cont).to_be_visible()
+    expect(cont).to_have_text('Continue')
+    expect(cont).to_be_disabled()
+    expect(cont).to_have_attribute('title', 'This run is finished.')
     assert card.locator('.run-summary .job-view-run').count() == 0, 'the link is not riding the title'
-    assert card.locator('.run-actions .toolbar').count() == 0, 'the row has no second door'
-    assert card.locator('.run-actions-more').count() == 0, 'the run actions are not a row disclosure'
-    # The actions are the Run view's. The Open link is the row's one door, and it lands on them.
+    # Continue and Delete are the row's stateful controls; Cancel is queued-only, and the other actions remain the
+    # Run view's.
+    assert card.locator('.run-actions .job-clone, .run-actions .job-rename, '
+                        '.run-actions .job-retry, .run-actions .job-resume, '
+                        '.run-actions .resume-control').count() == 0, 'the row gained another action'
+    expect(card.locator('.run-actions .job-cancel')).to_be_hidden()
+    # A run still going is neither continuable nor deletable, so its row offers no working control.
+    expect(page.locator(f'.job[data-id="{active}"] .run-actions .job-continue')).to_be_disabled()
+    expect(page.locator(f'.job[data-id="{active}"] .run-actions .job-cancel')).to_be_hidden()
+    expect(page.locator(f'.job[data-id="{active}"] .run-actions .job-delete')).to_be_hidden()
+    # The rest of the actions are the Run view's. The Open link is the row's door, and it lands on them.
     link.click()
     expect(page.locator('#run-view-actions')).to_be_visible()
     expect(page.locator('#run-view-actions')).to_contain_text('A run to open')
+    assert errors == [], errors
+
+
+def test_a_rows_delete_asks_before_it_sends_the_one_delete(dashboard, live_page):
+    """Deleting removes the run directory and every artifact, so the row asks first and then sends that run's own id.
+
+    The request is routed: the fixture's workspace is not the developer's, and what this page owns is the confirm, the
+    method and the URL -- the route's own tests own what the server does with it.
+    """
+    job_id = '00000000000d'
+    dashboard.coordinator.database().replace([{
+        'id': job_id, 'label': 'A run to delete', 'detergent': 'DDM', 'method': 'fast_forward',
+        'status': 'completed', 'stage': 'complete', 'created': '2026-09-16T10:00:00+00:00',
+        'started_at': '2026-09-16T10:00:00+00:00', 'layout_version': 2}])
+    (dashboard.coordinator.RUNS / job_id / 'logs').mkdir(parents=True)
+
+    page, errors = live_page
+    asked, messages = [], []
+
+    def answer(route):
+        asked.append({'method': route.request.method, 'url': route.request.url})
+        route.fulfill(json={'deleted': True})
+
+    def accept(dialog):
+        messages.append(dialog.message)
+        dialog.accept()
+
+    page.route(re.compile(rf'/api/jobs/{job_id}$'), answer)
+    page.once('dialog', accept)
+    page.goto(f'{live_page.base_url}/detergent-validation/runs')
+
+    page.locator(f'.job[data-id="{job_id}"] .run-actions .job-delete').click()
+    expect(page.locator('#notice')).to_contain_text('Run deleted.')
+    assert messages == ['Delete this run, its console log, and all generated artifacts? This cannot be undone.'], messages
+    assert asked == [{'method': 'DELETE', 'url': f'{live_page.base_url}/api/jobs/{job_id}'}], asked
+    assert errors == [], errors
+
+
+def test_the_row_continues_from_its_checkpoint_or_last_stage_only_when_stopped(dashboard, live_page):
+    """Continue prefers a checkpoint and falls back to the last stage; running and finished runs offer neither.
+
+    `can_continue` is the server's checkpoint answer; `resume_stages` names the stages this run can be started into,
+    its last entry being the stage that stopped. The row reads both, so the button is the one action a reader needs
+    after a failure -- and it is disabled rather than hidden, so a finished row still shows where the action is.
+    """
+    checkpoint, last_step = '0000000000c1', '0000000000c2'
+    working, done = '0000000000c3', '0000000000c4'
+
+    def record(job_id, status, **overrides):
+        return {
+            'id': job_id, 'label': f'Run {job_id}', 'detergent': 'DDM', 'method': 'fast_forward',
+            'status': status, 'stage': 'CG simulation', 'created': '2026-11-02T09:00:00+00:00',
+            'started_at': '2026-11-02T09:00:00+00:00', 'layout_version': 2,
+            'can_cancel': False, 'can_retry': False, 'can_delete': status in ('failed', 'completed'),
+            'resume_stages': [], 'stages': [], 'workflow_stages': [], 'analyses': [],
+            'elapsed_seconds': 60, 'revision': 1,
+        } | overrides
+
+    state = {'jobs': [
+        record(checkpoint, 'failed', can_continue=True, continue_stage='CG simulation',
+               resume_stages=['01_system', 'CG simulation']),
+        record(last_step, 'failed', can_continue=False,
+               resume_stages=['AA solvation', 'AA minimization']),
+        record(working, 'running'),
+        record(done, 'completed', resume_stages=['AA solvation', 'AA minimization']),
+    ]}
+    asked = []
+
+    def serve_jobs(route):
+        route.fulfill(json={'jobs': state['jobs'], 'total': len(state['jobs']), 'page': 1, 'limit': 20})
+
+    def serve_resume(route):
+        job_id = re.search(r'/api/jobs/([^/]+)/resume$', route.request.url).group(1)
+        asked.append((job_id, json.loads(route.request.post_data or 'null')))
+        state['jobs'] = [{**job, 'status': 'running', 'can_continue': False, 'resume_stages': []}
+                         if job['id'] == job_id else job for job in state['jobs']]
+        route.fulfill(json={'ok': True})
+
+    page, errors = live_page
+    page.route(re.compile(r'/api/jobs\?\S*$'), serve_jobs)
+    page.route(re.compile(r'/api/jobs/[^/]+/resume$'), serve_resume)
+    page.goto(f'{live_page.base_url}/detergent-validation/runs')
+
+    checkpoint_button = page.locator(f'.job[data-id="{checkpoint}"] .run-actions .job-continue')
+    last_step_button = page.locator(f'.job[data-id="{last_step}"] .run-actions .job-continue')
+    expect(checkpoint_button).to_be_enabled()
+    expect(checkpoint_button).to_have_attribute(
+        'title', 'Continue CG simulation from its checkpoint; the trajectory appends to the same run.')
+    expect(last_step_button).to_be_enabled()
+    expect(last_step_button).to_have_attribute(
+        'title', 'Restart from AA minimization: this run has no checkpoint to continue from, so that stage runs again '
+                 'from its inputs.')
+    expect(page.locator(f'.job[data-id="{working}"] .run-actions .job-continue')).to_be_disabled()
+    expect(page.locator(f'.job[data-id="{done}"] .run-actions .job-continue')).to_be_disabled()
+
+    checkpoint_button.click()
+    expect(page.locator('#notice')).to_contain_text('Run continuing from its checkpoint')
+    expect(checkpoint_button).to_be_disabled()
+
+    last_step_button.click()
+    expect(page.locator('#notice')).to_contain_text('restarting from AA minimization')
+    expect(last_step_button).to_be_disabled()
+
+    assert asked == [(checkpoint, {}), (last_step, {'stage': 'AA minimization'})], asked
+    assert errors == [], errors
+
+
+def test_the_row_cancels_a_queued_run_and_only_a_queued_run(dashboard, live_page):
+    """Cancel is the row's queued-only control; a running run keeps its Cancel in the Run view.
+
+    A queued run has not started, so the server can end it without a stage to stop: a held queue entry is cancelled
+    outright and an active one moves to `cancelling` when its worker acknowledges. The row draws the button only while
+    the status is `queued` -- the running record below carries `can_cancel: true` and still gets no button.
+    """
+    queued, running, done = '0000000000d1', '0000000000d2', '0000000000d3'
+
+    def record(job_id, status, **overrides):
+        return {
+            'id': job_id, 'label': f'Run {job_id}', 'detergent': 'DDM', 'method': 'fast_forward',
+            'status': status, 'stage': 'queued' if status == 'queued' else 'CG simulation',
+            'created': '2026-11-02T09:00:00+00:00', 'started_at': '2026-11-02T09:00:00+00:00',
+            'layout_version': 2, 'can_cancel': False, 'can_retry': False,
+            'can_delete': status in ('failed', 'completed'), 'resume_stages': [], 'stages': [],
+            'workflow_stages': [], 'analyses': [], 'elapsed_seconds': 0, 'revision': 1,
+        } | overrides
+
+    state = {'jobs': [
+        record(queued, 'queued', can_cancel=True),
+        record(running, 'running', can_cancel=True),
+        record(done, 'completed'),
+    ]}
+    asked = []
+
+    def serve_jobs(route):
+        route.fulfill(json={'jobs': state['jobs'], 'total': len(state['jobs']), 'page': 1, 'limit': 20})
+
+    def serve_cancel(route):
+        job_id = re.search(r'/control/([^/]+)/cancel$', route.request.url).group(1)
+        asked.append({'method': route.request.method, 'url': route.request.url,
+                      'body': json.loads(route.request.post_data or 'null')})
+        state['jobs'] = [{**job, 'status': 'cancelled', 'can_cancel': False, 'can_delete': True}
+                         if job['id'] == job_id else job for job in state['jobs']]
+        route.fulfill(json={'id': job_id, 'status': 'cancelled'})
+
+    page, errors = live_page
+    page.route(re.compile(r'/api/jobs\?\S*$'), serve_jobs)
+    page.route(re.compile(r'/control/[^/]+/cancel$'), serve_cancel)
+    page.goto(f'{live_page.base_url}/detergent-validation/runs')
+
+    cancel = page.locator(f'.job[data-id="{queued}"] .run-actions .job-cancel')
+    expect(cancel).to_be_visible()
+    expect(cancel).to_have_text('Cancel')
+    expect(cancel).to_be_enabled()
+    expect(page.locator(f'.job[data-id="{running}"] .run-actions .job-cancel')).to_be_hidden()
+    expect(page.locator(f'.job[data-id="{done}"] .run-actions .job-cancel')).to_be_hidden()
+
+    cancel.click()
+    expect(page.locator('#notice')).to_contain_text('Run cancelled.')
+    expect(cancel).to_be_hidden()
+
+    assert asked == [{'method': 'POST', 'url': f'{live_page.base_url}/control/{queued}/cancel', 'body': {}}], asked
     assert errors == [], errors
 
 

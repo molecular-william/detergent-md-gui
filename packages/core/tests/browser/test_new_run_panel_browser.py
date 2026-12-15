@@ -26,16 +26,16 @@ def test_the_panel_offers_two_run_types_and_no_retired_control(dashboard, live_p
     page, errors = live_page
     open_panel(page, live_page.base_url)
 
-    expect(page.locator('#run-type')).to_have_value('cg')
-    expect(page.locator('#run-type option')).to_have_count(2)
+    expect(page.locator('#run-form input[name=run_type][value=cg]')).to_be_checked()
+    expect(page.locator('#run-form input[name=run_type]')).to_have_count(2)
     # The controls that made the retired run types choices are out of the document entirely.
     for name in ('method', 'profile', 'bonded_state_id', 'bonded_intent', 'mapping_candidate',
                  'reference_run_id', 'composition_id', 'sugar_entry'):
         assert page.locator(f'[name={name}]').count() == 0, f'{name} is still offered on the New run panel'
     # The run-configuration row is Run type and Force field only.
-    labels = page.evaluate("Array.from(document.querySelectorAll('#run-form .run-config-row > label'))"
-                           ".map(label => label.firstChild.textContent.trim())")
-    assert labels == ['Run type', 'Force field'], labels
+    labels = page.evaluate("Array.from(document.querySelectorAll('#run-form .mode-card .mode-title'))"
+                           ".map(label => label.textContent.trim())")
+    assert labels == ['CG run', 'AA run'], labels
     # The parameterization is the one CG model selector, and it carries no name: the payload is built from it.
     expect(page.locator('#run-parameterization')).to_be_visible()
     assert page.evaluate("document.querySelector('#run-parameterization').name") == ''
@@ -112,7 +112,7 @@ def test_no_run_type_offers_a_profile_or_method_control(dashboard, live_page):
     open_panel(page, live_page.base_url)
 
     for run_type in ('cg', 'aa_only'):
-        page.locator('#run-type').select_option(run_type)
+        browser.choose_run_type(page, run_type)
         assert page.locator('[name=profile]').count() == 0, f'{run_type} still offers a profile control'
         assert page.locator('[name=method]').count() == 0, f'{run_type} still offers a method control'
         # The two launch choices are the same words for both run types; the type stays visible in the form.

@@ -18,6 +18,8 @@ import re
 import pytest
 from playwright.sync_api import expect
 
+from tests.harness import browser
+
 DEVICES = [{'index': 0, 'name': 'NVIDIA GeForce RTX 4090', 'memory_mib': 24564, 'uuid': 'GPU-aaaa'},
            {'index': 1, 'name': 'NVIDIA A100-SXM4-40GB', 'memory_mib': 40960, 'uuid': 'GPU-bbbb'}]
 SHARING = 'Device 1 is already running 2 compute processes; mdrun will share it.'
@@ -168,8 +170,11 @@ def test_a_cg_run_is_offered_no_pme_scheme(dashboard, live_page):
     `6ed68979edf0`), and the form must not invite the choice the engine now retires.
     """
     page, errors = live_page
-    page.route('**/api/defaults?*', lambda route: route.fulfill(
-        json={'values': {'mdrun_ntomp': 8, 'mdrun_ranks': 1}, 'sources': {'AA': 'test'}, 'profile': 'standard'}))
+    def defaults(route):
+        coulombtype = 'pme' if 'run_type=aa_only' in route.request.url else 'reaction-field'
+        route.fulfill(json={'values': {'mdrun_ntomp': 8, 'mdrun_ranks': 1, 'coulombtype': coulombtype},
+                            'sources': {'AA': 'test'}, 'profile': 'standard'})
+    page.route('**/api/defaults?*', defaults)
     page.route('**/api/readiness?*', lambda route: route.fulfill(json={'ready': True, 'checks': [], 'blockers': []}))
     page.add_init_script("localStorage.setItem('ddm.form', JSON.stringify({run_type:'cg',molecule_id:'DDM'}))")
     page.goto(f'{live_page.base_url}/detergent-validation/new-run')
@@ -179,7 +184,7 @@ def test_a_cg_run_is_offered_no_pme_scheme(dashboard, live_page):
     for control in ('mdrun_pme', 'mdrun_pmefft', 'mdrun_tunepme'):
         expect(page.locator(f'[name={control}]')).to_be_hidden()
 
-    page.locator('#run-type').select_option('aa_only')
+    browser.choose_run_type(page, 'aa_only')
     for control in ('mdrun_pme', 'mdrun_pmefft', 'mdrun_tunepme'):
         expect(page.locator(f'[name={control}]')).to_be_visible()
     assert errors == [], errors
