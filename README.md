@@ -7,9 +7,10 @@ step, and keeping every input, tool version and command that produced a result.
 
 Two workspaces, one for the model and one for the protein:
 
-* **Detergent validation** (`/detergent-validation`) — build a bead assignment, fit and inspect its bonded terms,
-  simulate it, read the results. Panels: Runs, Run view, New run (Single Molecule Simulations), CG Bead Assignment,
-  CG Bond Interactions, Combinations, Mapping validation, Osmotic Series. Run types: `aa_only`, `cg`, `osmotic`.
+* **Detergent validation** (`/detergent-validation`) — build a mapping's parameterization by hand or automatically,
+  refine it, inspect every revision, simulate it, read the results. Panels: Runs, Run view, New run (Single Molecule
+  Simulations), Manual Param., Auto Param., Database, Osmotic Series, Water-octanol transfer. Run types: `aa_only`,
+  `cg`, `osmotic`, `transfer`.
 * **Protein-detergent simulations** (`/protein-detergent`) — set up a protein with its detergent, run the complex, read
   it. Panels: Runs, Run view, New run (Protein-Detergent Simulations), Complexes. Run type: `pdc`.
 
@@ -58,7 +59,7 @@ missing tool is reported by readiness rather than replacing itself with somethin
 | --- | --- | --- | --- |
 | GROMACS 2026.x | every simulation | <https://www.gromacs.org> (or your distribution, Spack, or conda) | any path with a working `gmx`; declare it |
 | Fast-Forward (`ff_map`, `ff_inter`, `ff_assess`) | the AA→CG parameterization | <https://github.com/Martini-Force-Field-Initiative/fast_forward> | `tools/fast_forward` |
-| BARTENDER + xtb | the CG Bond Interactions fit | the CGMartini tutorial archive (URL in the command below) | `tools/bartender/m3_bartender` |
+| BARTENDER + xtb | the Auto Param. and Manual Param. fit | the CGMartini tutorial archive (URL in the command below) | `tools/bartender/m3_bartender` |
 | CG2AT2 | the `pdc` back-mapping stage | <https://github.com/owenvickery/cg2at> | `tools/cg2at` |
 | Insane 1.2.0 (pip) | solvent placement for every CG and pdc run | PyPI; installed by step 1 as a `detergent-core` dependency | `.venv/bin/insane`; declare it as `"insane": "insane"` |
 | Martini 3 force field | every CG run | shipped in this repository (upstream: <https://github.com/Martini-Force-Field-Initiative/M3-Lipid-Parameters>, Apache-2.0) | `references/M3-Lipid-Parameters` |
@@ -66,8 +67,9 @@ missing tool is reported by readiness rather than replacing itself with somethin
 | PLUMED (optional) | the `osmotic` series | <https://www.plumed.org> | any path; declare it |
 
 The Fast-Forward patch is not optional: without it its dihedral membership test is wrong, so restricted bending is
-never assigned. The patch applies to upstream commit `718ce2de`, and the patch file itself is repository source under
-`resources/patches/` -- only the checkout it applies to is provisioned.
+never assigned, and an angle it fits past 160 degrees is written as restricted bending although its own code comment
+says that case must be a harmonic. The patch applies to upstream commit `718ce2de`, and the patch file itself is
+repository source under `resources/patches/` -- only the checkout it applies to is provisioned.
 
 `martinize2` (from the `vermouth` package) and `pdb2pqr` are installed by step 1 and resolve from the venv; they need
 no download or declaration. The DSSP step asks vermouth for `mdtraj`, which step 1 also installs.
@@ -121,7 +123,7 @@ guessing at a substitute. Set `gromacs` to your own `gmx` (the value may also be
 recorded per run, and one test fails when the pin and the checkout disagree. Omit `plumed` if you do not run the
 osmotic series.
 
-### 4. Start
+### 4. Start the dashboard
 
 From the repository root:
 
@@ -129,6 +131,30 @@ From the repository root:
 .venv/bin/python -m dashboard                        # then open http://127.0.0.1:5000
 .venv/bin/python -m dashboard --features validation  # only that feature; the default is every installed one
 ```
+
+That runs in the terminal; closing it stops the dashboard. To keep it running after the terminal closes, start it as
+a transient systemd user service (Linux, with a running systemd user manager):
+
+```bash
+systemd-run --user --unit=detergent-dashboard \
+  --description='Detergent MD dashboard' \
+  --working-directory="$PWD" \
+  "$PWD/.venv/bin/python" -m dashboard
+```
+
+Then open <http://127.0.0.1:5000>.
+
+The absolute interpreter path and `--working-directory` are both needed: systemd starts the unit outside this shell's
+directory and environment. Check the service, stop it, or follow its log with:
+
+```bash
+systemctl --user is-active detergent-dashboard
+systemctl --user stop detergent-dashboard
+journalctl --user -u detergent-dashboard -f
+```
+
+After a reboot the transient unit is gone; run the `systemd-run` command again. A headless host needs
+`loginctl enable-linger <user>` so the user manager (and the service) exists without a login session.
 
 `detergent-dashboard` is the same entry point once the packages are installed. A feature that fails to load is skipped
 and logged rather than stopping the dashboard; a name that matches no installed feature is an error. With no feature
@@ -152,7 +178,7 @@ above say what each needs. Nothing is downloaded or installed by a run.
 
 ## The model a run consumes
 
-1. **A saved mapping** — a bead assignment over the molecule's heavy atoms, saved from CG Bead Assignment. One content
+1. **A saved mapping** — a bead assignment over the molecule's heavy atoms, saved from Manual Param. One content
    identity is one saved mapping: a second save of the same assignment is refused (409) and the editor names the mapping
    that already holds it. A rename is an in-place save and keeps its identity.
 2. **Its parameterization** — revisions of bonds, angles and dihedrals fitted to an AA reference by Fast-Forward
@@ -275,16 +301,16 @@ paths and commits only when both are clean.
 ## Where the project stands
 
 **Implemented and maintained.** The AA and CG adapters, the `pdc` pipeline with CG2AT2 back-mapping, the osmotic series,
-the mapping editor, the CG Bond Interactions panel, and the two-monitor Run view (paired in simulation time, not by
-frame index). The `memembed → martinize → cg2at` chain earlier notes described is gone: `archive/MemProtMD/` is
+Auto Param., Manual Param., Database, and the two-monitor Run view (paired in simulation time, not by frame index). The `memembed → martinize → cg2at` chain earlier notes described is gone: `archive/MemProtMD/` is
 not in this checkout, and `pdc` is what that goal became. Insane remains as the solvent placer, not as that chain.
 
 **Cancelled, not to be rebuilt.** The iterative mapping refinement panel (2026-10-15: the human review gate cost more than
 the decision it supported) and the scheduled cron drivers (2026-10-15). The routes and the `refinement-score` analysis
 that already existed stay.
 
-**Landed after the 2026-10-21 drafts** (working drafts local to the checkout): the CG Bond Interactions two-column
-layout, a choosable mdrun GPU recorded by name, and body-aware, subunit-sized detergent placement.
+**Landed after the 2026-10-21 drafts** (working drafts local to the checkout): a choosable mdrun GPU recorded by name,
+and body-aware, subunit-sized detergent placement. The old Bead assignment, Bond interactions and Combinations panels
+retired on 2026-12-15 and their URLs now answer 404.
 
 **Open items** are not tracked here. The local `docs/HANDOFF.md` holds the list with the measurement behind each
 one, and `AGENTS.md` holds the decisions that closed the rest.

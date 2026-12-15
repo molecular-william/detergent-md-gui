@@ -1,5 +1,5 @@
 diff --git a/fast_forward/interaction_fit.py b/fast_forward/interaction_fit.py
-index 1ed8926..3d2606c 100644
+index 1ed8926..48b33ee 100644
 --- a/fast_forward/interaction_fit.py
 +++ b/fast_forward/interaction_fit.py
 @@ -27,15 +27,15 @@ def _is_part_of_dihedral(angle_atoms, dihedrals):
@@ -35,3 +35,24 @@ index 1ed8926..3d2606c 100644
  
      @dihedrals.setter
      def dihedrals(self, interaction_groups):
+@@ -400,10 +404,17 @@ class InteractionFitter:
+                 if float(center) < 160: # empirically derived. For theta_0 > 160, significant ptl energy for type 10 at equilibrium, so enforce type 1.
+                     func_type_out = 10
+                 else:
++                    # The comment above says "enforce type 1", and this is where that happens: the restricted-bending
++                    # potential of a near-linear angle has a large force at its own equilibrium, and upstream only
++                    # printed a warning while still writing funct 10. A harmonic angle is defined on 0-180, so a
++                    # fitted centre past 180 (the Gaussian fit stops at the top of the histogram, here 187.5) is
++                    # written as its mirror (172.5) before the term becomes harmonic.
++                    if float(center) > 180.0:
++                        center = 360.0 - float(center)
+                     print((f"WARNING: Angle {group_name} is part of a dihedral with equilibrium angle {center:.1f}°. "
+-                           f"For theta_0 > 160°, the system may have high potential even energy at equilibrium. "
+-                           f"This might cause instabilities."))
+-                    func_type_out = 10
++                           f"For theta_0 > 160°, a restricted-bending term has a large potential at equilibrium, so "
++                           f"this angle is written as a harmonic (funct 1) term."))
++                    func_type_out = 1
+             else:
+                 func_type_out = 1
+ 

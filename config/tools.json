@@ -2,7 +2,7 @@
   "gromacs": "/usr/local/gromacs/2026.3/bin/gmx",
   "fast_forward": "ff_map",
   "fast_forward_source": "tools/fast_forward",
-  "fast_forward_commit": "61e407e60ffa0153fb2b5a028b065383619c2586",
+  "fast_forward_commit": "dd05dd15af0d45c7c6cb274519165b9334cdda5e",
   "bartender": "tools/bartender/m3_bartender/bartender",
   "xtb": "tools/bartender/m3_bartender/xtb-6.4.1/bin/xtb",
   "plumed": "/mnt/data/wee/miniconda/envs/plumed/bin/plumed",

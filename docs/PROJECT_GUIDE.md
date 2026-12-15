@@ -55,7 +55,7 @@ how a dashboard gains a workspace; the engine never imports one.
   templates/dashboard.html and the shell's static JS. cli/ owns the `detergent-dashboard` and `detergent-import-run`
   console scripts.
 
-detergent-validation (`packages/validation/src/detergent_validation/`): web/routes/ (bonded, osmotic, targets, the analyses payload and the comparison/diagnostics endpoints), execution/adapters/osmotic.py with
+detergent-validation (`packages/validation/src/detergent_validation/`): web/routes/ (bonded, parameterization, osmotic, targets, the analyses payload and the comparison/diagnostics endpoints), models/parameterization_builder.py (builder v0.1 automatic mapping and initial parameterization), templates/panels/{parameterization,manual-param,database}.html with static/js/{parameterization,database}.js and static/{parameterization,database}.css (Auto Param., Manual Param. and the Database deletion home), execution/adapters/osmotic.py with
 osmotic_box/osmotic_mdp and the series runner,
 analysis/runs/ (mapping_consistency, transferability, overlap, surfaces, refinement, osmotic_pressure, consistency),
 analysis/validation/ (report, targets, osmotic, geometry, transfer), analysis/sugar_ensemble.py, evidence.py (the
@@ -85,8 +85,7 @@ record is the contract: the blueprints to serve, the run types and their protoco
 owns, one workspace with its panels/blurbs/tab ids, recorded-code prefixes, code roots for the analysis fingerprint,
 and the hooks its run type needs (admission, prepare, create_settings, readiness, run_failed, layout, planned_skips,
 protein_topologies, kind_payload). `Feature.priority` decides registration order, because the shell opens on the first
-workspace registered. Discovery reads installed metadata; `KNOWN` in `features.py` is only the fallback for an
-editable checkout whose metadata predates the entry point. A feature that fails to load is skipped and recorded with
+workspace registered. Discovery reads installed metadata only. A feature that fails to load is skipped and recorded with
 its reason rather than stopping the dashboard, and `DASHBOARD_FEATURES` (or `--features`) says which features this
 instance loads; a requested name nothing provides is an error. A feature's browser surface is its own too: `templates` joins the Jinja search path, `static` is served
 under `url_for('feature_asset', ...)`, `styles` are linked before the shell's panel sheets, and `panel_modules` maps a
@@ -116,7 +115,7 @@ git -C tools/fast_forward apply "$PWD/resources/patches/fast_forward-dihedral-me
 
 Fast_Forward also needs lmfit, cgsmiles, matplotlib, MDAnalysis, numba, pbr, pysmiles, tqdm and vermouth; `--no-deps` installs the package alone, so add any that are missing (`pip install lmfit cgsmiles` pulls asteval, dill and uncertainties with lmfit).
 
-`tools/` is gitignored, which means the vendor tree and the installed package are both outside version control. A rebuilt virtualenv therefore loses the local patch and silently runs pristine upstream, where the `dihedrals` getter reports an empty system for every molecule and no angle is ever recognised as part of a dihedral, so restricted bending is never assigned. The tracked patch `resources/patches/fast_forward-dihedral-membership.patch` is the record, `unit/test_carbohydrates.py` fails when the installed fitter is not the vendored source, and the run manifest records the sha256 of the fitted `interaction_fit.py`. The patch was written against upstream commit `718ce2de`; tags `v0.0.2` and `v0.0.3` carry both defects too, so no tag can be pinned instead of patching.
+`tools/` is gitignored, which means the vendor tree and the installed package are both outside version control. A rebuilt virtualenv therefore loses the local patch and silently runs pristine upstream, where the `dihedrals` getter reports an empty system for every molecule and no angle is ever recognised as part of a dihedral, so restricted bending is never assigned, and where an angle fitted past 160 degrees is written as restricted bending (funct 10) although the same comment says it must be a harmonic (funct 1). The tracked patch `resources/patches/fast_forward-dihedral-membership.patch` is the record, `unit/test_carbohydrates.py` fails when the installed fitter is not the vendored source, and the run manifest records the sha256 of the fitted `interaction_fit.py`. The patch was written against upstream commit `718ce2de`; tags `v0.0.2` and `v0.0.3` carry both defects too, so no tag can be pinned instead of patching.
 
 Readiness checks tool executables and imports before launch. Every run captures resolved tool paths, versions, commands, environment, and input/script hashes. No package installation happens inside simulation jobs.
 
@@ -125,7 +124,7 @@ dashboard/paths.py owns application path configuration. A workspace contains job
 
 A run is **two things**: `runs/<id>/` and the job row that lists it, and the dashboard reads the row — the Runs list pages the store, and every panel resolves a run through `Coordinator.lookup`. A directory copied in by hand (`cp -r`, a zip, another checkout) has no row, so it is invisible until registered. `detergent-import-run` moves both when the sender's workspace is at hand; a pasted directory is registered in place with `python -m dashboard.cli.import_run --adopt --workspace <ws> --run <id> [--apply]` or `POST /api/runs/adopt {"run": "<id>"}`, and `GET /api/runs/unregistered` lists directories the workspace holds but no row names; when that list is non-empty the Runs panel shows a banner, and its dialog registers the ticked directories (AA-only first, one `POST /api/runs/adopt` each). Adoption rebuilds the row from the manifest (`execution/adoption.py`), verifies the copy's inputs against this checkout, rebuilds its analysis attempts from `analyses/*/*/*/manifest.json`, and sets `reference_eligible` only when `references.verify` passes. A `cg` run whose `reference_run_id` is not registered is refused by name: adopt the AA source first. The row records `adopted_at`; display fields the manifest never wrote (`label`, `created`, `method`, `profile`) are derived, not recovered.
 
-AA reference records travel: `reference.json`'s `referenced_sources` name each shared source by locator (`root: repo|workspace` + relative path, or an absolute path only when it is outside the checkout) and `references.verify` resolves it through whichever checkout reads the record. A source absent on this host is a `warnings` entry — the run's own artifacts are still hashed run-relative, and that is what the trajectory is read through — while a source that is present and changed is refused. `GET /api/references` returns `unavailable: [{id, reason}]` for a run that fails verification instead of dropping it silently, and each offered reference carries its `warnings` for the Bond Interactions panel.
+AA reference records travel: `reference.json`'s `referenced_sources` name each shared source by locator (`root: repo|workspace` + relative path, or an absolute path only when it is outside the checkout) and `references.verify` resolves it through whichever checkout reads the record. A source absent on this host is a `warnings` entry — the run's own artifacts are still hashed run-relative, and that is what the trajectory is read through — while a source that is present and changed is refused. `GET /api/references` returns `unavailable: [{id, reason}]` for a run that fails verification instead of dropping it silently, and each offered reference carries its `warnings` for the Auto Param. and Manual Param. reference pickers.
 
 The checkout selects workspace/dashboard/ in config/dashboard-paths.json. DASHBOARD_WORKSPACE=/absolute/path overrides that selection for an isolated instance. With neither setting, the legacy dashboard/ workspace is supported. Paths resolve at application construction; changing configuration requires a restart after all workers stop.
 
@@ -255,7 +254,7 @@ the SwissParam topologies — carries that caveat into its readiness report and 
 from it, without blocking the run. Simulation scripts use eight CPU threads. These defaults do not establish
 equilibration or convergence.
 
-An AA run requires no CG mapping or Fast_Forward and publishes the reference a CG parameterization is fitted against. A CG run names a parameterization of the selected molecule: a saved mapping revision, a published Martini 3 reference, or a derived composition. It does not create a second AA run: a revision run reads the AA reference that revision recorded, and readiness refuses a model whose source is missing. `/api/references` lists completed AA-only runs for the Bond Interactions fit. Inherited AA settings are checked server-side and locked in the form.
+An AA run requires no CG mapping or Fast_Forward and publishes the reference a CG parameterization is fitted against. A CG run names a parameterization of the selected molecule: a saved mapping revision, a published Martini 3 reference, or a derived composition. It does not create a second AA run: a revision run reads the AA reference that revision recorded, and readiness refuses a model whose source is missing. `/api/references` lists completed AA-only runs for the Auto Param. and Manual Param. fit. Inherited AA settings are checked server-side and locked in the form.
 
 Publication retains full-system GRO/TPR/XTC/CPT/EDR/log outputs and solute GRO/TPR/XTC. 07_reference/reference.json records atom order, finite frames, time coverage, composition, diagnostics with units, protocol, and artifact hashes. CG consumers read the shared source trajectory and write only their own mapped and CG products. Analysis scratch copies are temporary and counted in resource admission.
 
@@ -346,37 +345,33 @@ Readiness invokes each tool's help to check imports as well as executable discov
 
 ## Dashboard workspace
 
-### Molecule Combination
+### Composition models
+The Molecule Combination tab is retired; saved composition records and the CG composition run kind remain. A saved
+composition is an immutable coarse-grained candidate built by combining one of the 15 reference-backed Martini sugar
+fragments with a named carbon-tail recipe. The old browser form submitted identifiers and choices only; the server
+re-parses `references/martini_v3.0.0_sugars_v2.itp`, checks the source hash, applies the selected linkage profile and
+writes the snapshot. Saved records are reported as `candidate-unvalidated` and are never promoted to scientific
+validation by a successful preview, save, or screening run. A saved record also carries a **molecule name** and an
+optional **head-molecule link**; `/api/cg-models` exposes it as a named CG model with a *derived* parameterization
+(`engine: composition-derivation`, revision 0) built from the recipe and, when linked, the head's published reference.
+It is never called fitted. New run offers it as a CG run's composition parameterization.
 
-The Molecule Combination tab builds an immutable coarse-grained candidate by
-combining one of the 15 reference-backed Martini sugar fragments with a named
-carbon-tail recipe. The browser submits identifiers and choices only; the
-server reparses `references/martini_v3.0.0_sugars_v2.itp`, checks the source
-hash, applies the selected linkage profile, and writes a new composition
-snapshot. The two initial recipes are `Linear C1` and `Linear C1/C2 terminal`.
-Saved records are reported as `candidate-unvalidated` and are never promoted to
-scientific validation by a successful preview, save, or screening run. A saved record also carries a
-**molecule name** and an optional **head-molecule link**; `/api/cg-models` exposes it as a named CG model
-with a *derived* parameterization (`engine: composition-derivation`, revision 0) built from the recipe
-and, when linked, the head's published reference. It is never called fitted. New run offers it as a CG
-run's composition parameterization, and Bond Interactions can open `composition:<id>`.
+The saved model's current revision is what `/api/cg-models` lists and New run offers; revision 0 is the derived model,
+and a saved later revision appends to `workspace/compositions/parameterizations/<id>.json` (a revision stores the
+complete override list applied to the derived base, so it is independently readable and reversible). The composition
+API (`POST /api/compositions`, `POST /api/compositions/preview`, `GET/POST /api/compositions/<id>/parameterizations`)
+remains for those records; no panel calls it now. Constraints and virtual sites are readings, and the derived topology
+today is bonds plus a virtual site. A bond's force constant is capped at 50000 kJ mol⁻¹ nm⁻² — the number the CG stage
+clamps to — so a saved value is the simulated value. A `cg` run names `composition_revision` when it consumes a
+specific revision, otherwise its current revision (then revision 0), and its manifest records that revision with the
+base artifact digest and the staged topology digest. The composition's artifacts stay immutable; only the term overlay
+is versioned. `render_gro` writes the same joined geometry — a pre-2026-11-11 record written with the old placeholder
+stack would need re-derivation, and this workspace holds none.
 
-A saved composition's bonded terms are editable in Combinations. The saved model's current revision is what `/api/cg-models` lists and New run offers; revision 0 is the derived model, and **Save in place** appends a revision to `workspace/compositions/parameterizations/<id>.json` (a revision stores the complete override list applied to the derived base, so it is independently readable and reversible). The table edits bonds, angles and dihedrals; constraints and virtual sites are readings, and the derived topology today is bonds plus a virtual site. A bond's force constant is capped at 50000 kJ mol⁻¹ nm⁻² — the number the CG stage clamps to — so a saved value is the simulated value. A `cg` run names `composition_revision` when it consumes a specific revision, otherwise its current revision (then revision 0), and its manifest records that revision with the base artifact digest and the staged topology digest. The composition's artifacts stay immutable; only the term overlay is versioned. `render_gro` writes the same joined geometry the panel previews — a pre-2026-11-11 record written with the old placeholder stack would need re-derivation, and this workspace holds none.
-
-Saved compositions are available in CG Bond Interactions through the unified CG
-model catalog. A composition is a `cg` run's `composition` kind: one real
-CG simulation stage over the composition's own topology and coordinates, plus a
-`CG assessment` stage that records `skipped` because there is no AA reference to
-score against. It never fabricates a score and never claims to be fitted. Composition artifacts and their hashes
-are immutable, so changing a choice creates another record.
-The web UI is the workspaces the installed features register -- `detergent-validation` and `protein-detergent` in a full install, and the engine's own `dashboard` workspace when no feature is installed (`dashboard/web/sections.py`) -- each a set of panels reachable at its own URL segment (`/<workspace-slug>/<panel>`). `DASHBOARD_TABS` narrows an instance's panels by comma-separated slug; each named slug must exist in every installed workspace, and a name that does not fails when the app is constructed rather than as a 400 on the first page. Validation carries Runs, Run view, Single Molecule Simulations, Bead Assignment, Bond Interactions, Combinations, Osmotic Series and Water–Octanol Transfer; protein-detergent carries Runs, Run view, Protein-Detergent Simulations, Complexes and Compare runs. A header **Modules** switch (`GET`/`PUT /api/modules`) saves `modules.json` in the workspace and filters the
-registry on the next page load: a hidden module's workspaces and New run types are not offered, while its APIs,
-its run types for existing runs and its recorded-code resolvers stay live, so old runs remain readable. A URL into a
-hidden workspace redirects to the Runs front door (an unknown workspace or panel is still a 404). With
-every module hidden the engine's own `dashboard` workspace is what the navigation shows. The template writes
-each section from the registry and `tabs.js` mounts it by DOM id. The rendered workspace is on
-`body[data-workspace]`: client code reads that, not the URL, because the front door `/` renders a workspace without
-naming it in the path (and a remembered workspace a module switch hid is never followed).
+A composition is a `cg` run's `composition` kind: one real CG simulation stage over the composition's own topology
+and coordinates, plus a `CG assessment` stage that records `skipped` because there is no AA reference to score
+against. It never fabricates a score and never claims to be fitted. Composition artifacts and their hashes are
+immutable, so changing a choice creates another record.
 
 ### Runs
 Run admission is per GPU: `Coordinator.admit_device` reads the device the run's own `settings.mdrun_gpu` names and
@@ -389,7 +384,7 @@ and **Start & share** records `'share'`, which buys one slot beyond the ceiling;
 its device is full the prepared run is held (queued, `gpu_queue`, no worker) until `start_queued` finds a slot.
 `reconcile` treats a held resume as never-started, not as a worker that died.
 
-Background polling updates individual status fields every ten seconds. Forms, expanded details, mapping edits, and scroll position are not rebuilt. Terminal runs can be manually deleted from their run card; active workers are protected. Tabs, form values, and mapping drafts are remembered in browser storage. Elapsed time is reported only when recorded; ETA is shown only when present in current GROMACS output. Legacy runs without timestamps show "Not recorded".
+Background polling updates individual status fields every ten seconds. Forms, expanded details, mapping edits, and scroll position are not rebuilt. A run row's **Continue** recovers a stopped run (see *Run controls and persistence*), a queued run's **Cancel** ends it before it starts, and a terminal run can be manually deleted from its row (**Delete** beside **Open**, shown only while the server's `can_delete` allows it) or from the Run view's actions block; active workers are protected. Tabs, form values, and mapping drafts are remembered in browser storage. Elapsed time is reported only when recorded; ETA is shown only when present in current GROMACS output. Legacy runs without timestamps show "Not recorded".
 
 The Runs panel is one dense table — the Table/Grouped layouts and their remembered choice are gone — narrowed by a
 **Filters** disclosure above it (`web/static/js/runs.js`) with four checkbox groups: run type, status, run role and
@@ -900,63 +895,32 @@ the report. Measured facts: `couple-intramol` must be `yes` (reaction field refu
 perturbed pairs), the dhdl file is `prod.xvg`, and a 6 nm octanol box ran at 2,477 ns/day. No timed live run exists
 yet.
 
-### CG Bead Assignment
-Compare two candidates against the original DDM coordinates and bond graph. Drag or use arrow keys to rotate the atom view; edit bead names, sizes, and atom indices; add or remove beads; export JSON or save a new draft. The bead assignment is drawn in three dimensions only — the 3D NGL overlay, one translucent sphere per bead at the mean of its atoms (the 2D depiction went 2026-10-12, `aa318e0`); the server's RDKit depiction stays because the mapping export bundle embeds its SVG. A new draft never overwrites its parent and remains unvalidated.
+### Retired panels
+The Bead assignment, Bond interactions and Combinations tabs were retired on 2026-12-15; their URLs are 404. The
+mapping store and its routes remain because Manual Param. edits mappings through them, and the parameterization store,
+fit routes and New run's entry into them underpin Auto Param., Manual Param. and Database. The old dual-pane UI, old
+term-edit table, preview panes and the panel-only server reads (`/api/bonded-surfaces` and published-lipid display)
+were removed with them; saved parameterization revisions and composition records stay readable.
 
-The automatic candidate is built by a per-mapping algorithm choice (`mappings/algorithms`): `connectivity`, the sugar-template-first
-path, or `spectral`, a port of the cg_param_m3 mapping half (weighted adjacency, eigenvector centrality, three pairing rounds under
-the bead cap, lone-atom contraction; the ring/sugar layer stays authoritative and supplies the virtual sites). Both are gated by
-`graph.validate`: a candidate with a disconnected bead or one its size cannot carry answers `{available: false, reasons}` instead of
-being returned, and the select disables an algorithm the server refuses for the molecule, with its reason. Atoms are no longer
-picked in the 3D view -- the atom field and the row selection are the whole editing surface, and selecting a row draws a halo over
-exactly that bead's atoms. **Import molecule** posts a local ITP plus coordinates to `/api/molecules/import`; the folder appears in
-the select only after the server's own validation accepted it.
+Mapping checks still guard every save through `POST /api/mappings/validate` and Manual Param.'s own check: heavy-atom
+coverage, duplicate assignments, unknown atoms, hydrogens, empty groups, disconnected groups, nominal bead sizes
+(R=4, S=3, T=2), and the ±1 per 10 heavy-atom mismatch guideline. Branching/shape exceptions need scientific
+justification. These checks do not validate bead chemistry, symmetry, bonded parameters, or physical behaviour. The
+original DDM candidates have structural findings; the connected smoke draft fixes coverage and connectivity but is
+still not a production model.
 
-Mapping checks cover heavy-atom coverage, duplicate assignments, unknown atoms, hydrogens, empty groups, disconnected groups, nominal bead sizes (R=4, S=3, T=2), and the ±1 per 10 heavy-atom mismatch guideline. Branching/shape exceptions need scientific justification. These checks do not validate bead chemistry, symmetry, bonded parameters, or physical behaviour. The original DDM candidates have structural findings; the connected smoke draft fixes coverage and connectivity but is still not a production model.
+### Auto Param. and Manual Param.
+Two validation tabs share one saved mapping and one parameterization record. **Auto Param.** (`parameterization`, the former Parameterization panel) writes the read-only `initial` revision from builder v0.1 and refines it. **Manual Param.** (`manual-param`, new) edits the bead mapping through the existing mapping routes and edits constraint, bond, angle and dihedral values seeded from the mapping or copied once from the latest Auto initial variant (`GET /api/parameterization/seed/<file>?source=mapping|initial`); `POST /api/parameterization/manual` validates the rows, rounds lengths to at most 3 decimals and angles/dihedral phase to at most 1, preserves the base provenance and always appends a new revision with source `manual` (never in place; `edit_gate` lets the old table edit it only as Save as new). Both panels share one refine UI and fit path: step-1 Fit boxes put the selected bonds, angles and dihedrals (constraints are fixed and never selectable) into step 2's payload as `base_revision` + `selection` to `POST /api/bonded-parameterizations`, and the starting variant stays. That path stages the base revision's topology as the seed and skips the mapping ring-target pass (`FIT_BASE_REVISION`), so manual constraint edits are kept. Fast-Forward fits only the selected rows, which `models/bonded/selection.py` marks with unique comments, and its circular refinement only rewrites comment-marked dihedrals (`FIT_SELECTION_ONLY`); BARTENDER has no selection flag, so the wrapper hands it only the filtered topology and merges its fitted rows term-by-term over the base, keeping every unticked row and constraint. Independently of the mapping's torsion model, a **pure sugar oligomer** (every massive bead belongs to a ring) has its fitted ring-to-ring dihedral rewritten as one proper periodic term (`funct 1`, multiplicity 1, the published disaccharides' form), fitted from its AA samples by the one-term periodic fit; a mapping override or an unticked row leaves it alone, and detergents with a sugar head (DDM, OM and the other maltosides) keep the mapping's own torsion model. The old payload without `base_revision`/`selection` keeps its prior whole-topology fit. Starting and refined variants stay on the record; Make current still chooses what a run consumes. These panels carry no delete controls: every deletion is in the Database tab. The retired Bead assignment and Bond interactions tabs are gone; Manual Param. is the mapping editor.
 
-### CG Bond Interactions
-The panel is **two independent comparison panes**. Each pane is a complete model workspace — a **Molecule** select (the all-atom catalogue plus the published Martini 3 lipid entries, read-only), a **Parameterization shown** select (each saved mapping's revisions, the mapping's draft connectivity when it has none, and the published Martini 3 reference when one exists), the model facts and badge, **Make current** and **Delete this parameterization**, the Plotly 3D connectivity diagram, the interactions table and the two save controls. The diagram comes before the table: the molecule is recognised first and a selected table row highlights in it. The left pane keeps the panel's original element ids; the right pane is the same markup with a `-B` suffix and a **Minimize** control in its header that collapses it to a header bar and remembers the choice (`ddm.bonded.state` in `localStorage`). Both panes keep their own typed edits, selected term and camera.
+### Database
+The validation tab **Database** (`database`) lists every saved mapping, its parameterization and every revision, grouped by molecule, and is the one place deletion lives. `GET /api/parameterization/database` returns every molecule in the catalogue (including one with no mappings), each saved mapping (an unreadable file is shown with its error so its file can still be deleted; a built-in, unsaved mapping carries `saved: false`), and every stored parameterization record with light revision rows (number, source label, created time, current flag). Records whose name no saved mapping uses are listed under "Unattached parameterizations" rather than hidden. Each record carries `busy`, true while a fit for it is queued or running; the page disables all three delete controls for that record with the reason, and both parameterization delete routes also refuse with `409` while such a fit exists.
 
-A published lipid is a transcription of its moleculetype in `references/M3-Lipid-Parameters/ITPs/`: `GET /api/mappings/references` lists every entry grouped by ITP file, and `GET /api/mappings/reference/<id>` answers a lipid before the sugar/AA path. `models/bonded/lipid_references.py` expands the set's named `b_`/`a_`/`d_` macros from `martini_v3.0.0_ffbonded_v2.itp`, renames atoms to `B01..` while preserving the published type column, and carries no bead coordinates — the model's `structure_note` says so, so the pane reads its terms without drawing a guessed geometry.
+- **Delete mapping** calls `DELETE /api/mappings/drafts/<file>` and removes the mapping and any parameterization stored under its name, unless another mapping holds the same parameterization.
+- **Delete parameterization** calls `DELETE /api/bonded-parameterizations/<slug>` with `{confirm: true, revision: <current>}`; it removes the revisions, fit jobs, work/frames and recorded histograms, and leaves the saved mapping. The route refuses with `409` when the named current revision has moved on since the page read it.
+- **Delete revision** calls `DELETE /api/bonded-parameterizations/<slug>/revisions/<n>` with `{confirm: true, expected_current: <current>}`; it refuses with `409` when `expected_current` no longer matches and `404` for an unknown record or revision. It removes that revision, its `records/<slug>.revisions/<n>` directory and the completed fit job stamped with that name and revision. Deleting the current revision makes the highest remaining revision current; deleting the last revision removes the whole parameterization record, its jobs and work (and purges the saved mapping's feature libraries, as Delete parameterization does). The mapping stays.
+- Revision numbers are never reused. `parameterization._append_revision` numbers the next revision above the stored `revision_high_water` mark (also kept by `make_current`), so deleting the highest revision or making an earlier one current leaves a permanent gap. `delete_revision` lives in `models/bonded/parameterization.py`; the old strip's entries stay readable.
 
-The Interactions table has two bulk actions over the shown revision's editable rows, and both change the table's pending values only — **Save in place** / **Save as new** is still the one write. **Revert to fitted values** restores each term from the revision's recorded `engine_terms`; a term with no engine original (a mapping ring constraint, a mapping override, a geometry fallback, a virtual site) is left untouched and counted. **Scale ring constraints** multiplies ring constraint lengths — the first parameter of `[ constraints ]` rows that the mapping's rings name (or a constraint the mapping itself staged) — by a finite positive factor, leaving bonds, forces, angles and dihedrals alone. The buttons are disabled with the server's reason on a read-only revision or when there is nothing to act on.
-
-Below the table each pane draws the mapped model's solvent-accessible surface. `POST /api/bonded-surfaces` computes the AA envelope (element vdW radii) and the mapped-CG envelope (Martini R/S/T radii) from the molecule's current coordinates through `surfaces.envelope`, with the house probe (0.191 nm); no run, trajectory or GROMACS call is read. Both panes overlay the two meshes in one Plotly scene, state the probe, spacing and counts, and offer a dot overlay. It is a mapping-geometry view, not a simulated surface.
-
-One shared **Model and fit** card chooses the fit target — its own **Molecule** and **Mapping to fit** selects — and holds the AA reference, engine, constraint threshold, fit temperature, torsion model and stiffness scale, **Save to mapping** and **Fit this model**. Its settings sit four to a row in narrow cells. The **Result** card shares that first row (five of the panel's twelve columns) and the **Job** card takes the full-width row beneath; while there is no result yet the fit card widens to the whole measure. The job and result cards are single, and both stay hidden until they have something to say. The fit temperature follows the chosen AA reference's own `settings.temperature_k` by default (300 K when the reference records none or no reference is chosen yet); a value the reader typed survives until they change the reference. The torsion explainer is an **(i)** control beside the stiffness scale. The table's **Source** column names the engine that produced each term (`ff_inter`, `bartender`), the mapping (a ring constraint, a virtual site), a **hand edit**, or the published reference; its header carries an **(i)** circle with the same explanation, and the **Beads** column prints the bead types on a second line under the names. **Save in place** and **Save as new** each carry their own **(i)** circle, so the long save rule is available without occupying the table's hint line.
-
-The interactions table is the model's editor: a bond's length and force, an angle's angle and force, a dihedral's phase, force and multiplicity, and a rigid constraint's length are inputs; the function form and a virtual site's parents are readings and stay read-only. A constraint starts at the mapping's ring target; an edit overrides it in this revision, reads `manual` in Source, and is kept in the `edited_terms` before/after trail.
-
-Editability is the store's rule, `models/bonded/parameterization.edit_gate`, derived at read time and never persisted: a fit's own revision (`fast-forward`/`bartender`) is editable in the table but **Save in place is unavailable until it carries hand edits** — its first edit is **Save as new**, whose clone carries `edited_terms` and becomes current; a revision with hand edits may Save in place (current revision only, digest-checked, `409` on a stale read); a `martini-reference` transcription is read-only in every mode. A published Martini 3 reference is display-only — no inputs, neither save — and a CG run consumes it directly; the former "seed a transcription revision" path is gone. `GET /api/bonded-parameterizations` publishes `parameters_editable`, `save_in_place` and `save_in_place_reason` on every revision and on `summary`, and the client renders those rather than re-deriving the rule. Both saves clear `dihedral-fit`/`bonded-cross-check`, which described the pre-edit terms, and Source reads `manual` for each edited term. There is no revision strip; the display selector is the history, and the panel deletes the parameterization as before.
-
-Only the shown revision drives that pane's table, result card and scene; **Make current** is the mutation that changes what a run consumes. The fit inputs describe the next fit, not the shown model, and the card's own molecule/mapping selects are the fit target. The constraint threshold is forwarded to `ff_inter` as `RUN_SETTING_CONSTRAINTS_THRESHOLD` and is disabled for Bartender, which fits its own bond terms. A published reference is read-only: it carries the entry's own topology, is never fitted, and cannot be made current.
-
-**Fit this model** produces a revision; it makes no MD, so nothing from this panel appears in Runs.
-Fast-Forward (`ff_inter`) and BARTENDER (`-refit -owntraj`, never its own sampling) build the mapped AA
-trajectory from the linked AA-only reference first — minutes of CPU, paid once per (mapping, reference) pair —
-then fit bonds, angles and dihedrals to it. The job box names the four steps (`mapped frames`, `fit`,
-`checks`, `save`), shows the engine's log tail and an elapsed time, and can be cancelled. The two engines and
-their options are read from `GET /api/bonded-parameterizations/engines`; every one of them needs an AA
-reference. The checks — `dihedral-fit` and `bonded-cross-check` — re-derive terms from the same frames and are
-recorded with the revision; a check that cannot run is recorded with its reason rather than failing the fit. A
-Fast-Forward revision also records the AA reference's own interaction histograms (`<group>_<type>_distr.dat`)
-that `refine_bonded` measures while fitting: the CG assessment scores against those files and never computes
-them, so a run that consumes the revision stages them into its `3_initial_CG` — the directory `ff_assess`
-reads as `-d` — verifying each digest. A revision that records none cannot be scored, but the run still
-happens: `prepare` writes the empty inventory with the reason, and the assessment stage records `skipped` with
-it, so the run completes without a score and the stage says why. Bartender measures none, and its own analysis
-is unbuilt. BARTENDER's `-owntraj` is handed a multi-PDB of the heavy atoms (one `MODEL` per frame): goChem's
-DCD reader mistakes a 12-atom frame's 48-byte unit cell for coordinates and panics at EOF, which is why
-glucose's fit died. A failed tool's own last line becomes the record's `error` and its full stderr the job log
-the console shows, not an exit status. Generated parameters are hypotheses, and a fit is not scientific approval.
-
-Revisions accumulate on the mapping; `make current` chooses the one a run consumes, and a run that consumes a revision records that it did not fit. **Save to mapping** writes the torsion model and stiffness scale into the mapping file itself. The save is an explicit act, not a side effect, and it is not a technical requirement of the identity: `bonded_options` is deliberately outside the mapping's identity hash (`_candidate_payload` hashes name, beads, rings, connections, representation mode and the molecule binding), so an in-place save changes the file's bytes and leaves the mapping's content hash — and the revisions keyed by it — intact. Two different readers consume the pair: a fit takes the panel's *current* choice (`readOptions` posts `chosenTorsion`), while a run that fits its own terms takes the mapping's *saved* pair (`refine_bonded.py` reads `2_mapping/model.json`), and a run that consumes a revision takes the terms the fit already wrote. Writing on every control change would therefore change what the next run does with no user action the record can point at, and it would race the mapping editor's own in-place save of the same file. An automatic variant would have to pick a commit point — a successful fit is the natural one — rather than save per keystroke. **Delete this parameterization** removes what this panel is about — the revisions, the fit jobs that produced them, the frames those jobs built and the reference histograms recorded with them — through `DELETE /api/bonded-parameterizations/<slug>`, which needs `confirm: true` and refuses with `409` when the
-revision named is no longer current. A record is `parameterizations/records/<slug>.json` with its revisions under
-`<slug>.revisions/<n>/`; a legacy record addressed by its content hash is still read, and
-`cli/migrate_named_parameterizations.py` moves those (dry-run default, `--apply`) and stamps `legacy_hash`. The saved mapping itself is not touched: deleting a mapping is the editor's button, and this panel edits models.
-A record written now carries no claim list: its name is the answer. A legacy record's `owners` is kept only as the
-deletion fallback, and a rename follows its record and revisions (`mappings.store.save_draft` moves both).
-it, and the revisions go with the last claim.
+Auto Param. and Manual Param. have no delete button; the `DELETE` routes and stores remain the API the Database page calls.
 
 ### Whole trajectory (pdc)
 
@@ -977,7 +941,9 @@ changes no analysis. Measured on `6c36b3c610f3`: 1.60 GB / 45,001 frames at 20 p
 ### Run controls and persistence
 Delete is available only for completed, failed, or cancelled runs. The server checks that no current worker owns the run, removes its run directory and console log, then atomically removes its job record. If file cleanup fails, the record remains available for retry. Deletion is irreversible and confirmed in the browser.
 
-Cancellation sets "Cancelling…" until the worker confirms process termination. The worker terminates only subprocess groups it created, escalating to kill when necessary. Saved PIDs from older sessions are never signalled. Runs whose workers are not owned by the current server cannot be controlled by it.
+Cancellation sets "Cancelling…" until the worker confirms process termination. The worker terminates only subprocess groups it created, escalating to kill when necessary. Saved PIDs from older sessions are never signalled. Runs whose workers are not owned by the current server cannot be controlled by it. On the Runs row, **Cancel** is offered only for a queued run (the server's `can_cancel`); a running run's Cancel stays beside it in the Run view.
+
+On the Runs row, **Continue** picks between the two: it sends Resume's checkpoint body when the run's `can_continue` is true, and otherwise restarts from the last `resume_stages` entry (the stage that stopped). It is shown disabled while the run is running or finished, and when it has no stage to continue from.
 
 Two controls resume an existing run ID, and they are not the same work. **Resume** (the toolbar button beside Delete) is offered only for a `failed` or `cancelled` run whose stopped stage left its own mdrun checkpoint: it keeps that stage directory, hands the stage `MDRUN_CONTINUE=<checkpoint>` and the script runs `mdrun -cpi <checkpoint> -append` (no `grompp`) against the existing `.tpr`, so the trajectory, log and energy file grow. The rule is the stage's **last** mdrun: a stage that died before that mdrun started has no such checkpoint, so Resume is hidden and the button is not offered. **Restart from stage** is the older in-place resume: the selected and downstream stage directories must exist and must not be symlinks, they are archived, and their current launchers, inputs and outputs are executed as found. Both run the same lease, dependency and resource checks; Retry and Clone create new run IDs after readiness checks; original logs and simulation outputs stay intact. In-place resume records its prior manifest and job metadata in `resume_history/` without replacing current stage directories. Job updates use SQLite transactions; immutable model and review records use atomic JSON replacement. Stage failures and cancellations are recorded in manifests.
 **A failed run that the Resume button would offer is continued automatically, up to three times.** After a failed
@@ -994,13 +960,20 @@ Each cycle of a dynamics leg writes `<deffnm>.cpt` (and backs the previous save 
 JSON and log endpoints are under /api/jobs, /api/readiness, /api/mappings, /api/bonded-parameterizations, /api/compositions, /api/cg-models, /api/osmotic and /api/pdc. Mapping edits are stored in the configured workspace's mapping_drafts/ directory; original candidates stay under the canonical molecule source.
 
 ### Mapping diagrams
+Manual Param.'s overlay and Auto Param.'s mapped shape draw the assignment in three dimensions with the vendored NGL
+viewer: the heavy atoms as ball-and-stick, and every bead as a translucent sphere at the centre of the atoms it maps,
+sized by its R/S/T class. Spheres are served as a file of one atom per bead and drawn as one representation per size
+class, because a representation carries a single radius scale. `POST /api/mappings/overlay3d` serves both files; the
+unit conversion (a mapping context holds nanometres, a PDB file angstroms), the centres and the radii live in
+`models/mappings/overlay3d.py` with unit tests, and the browser behavior is covered by
+`packages/validation/tests/browser/test_parameterization_panel_browser.py` and
+`packages/validation/tests/browser/test_parameterization_manual_browser.py`. The SVG depiction from
+`models/mappings/depiction.build_scene` is still returned by `GET /api/mappings/context` for API callers.
+`mappings.export_files` produces the review artifacts (.ndx, .map, .gro, and the model.json) for a candidate: matching
+bead IDs B01, B02, …, original display names in model.json, and no periodic box. These are review artifacts, not fitted
+parameters or a ready-to-run system. Missing, repeated, unknown, or hydrogen assignments block an export.
 
-The editor draws the same assignment in three dimensions with the vendored NGL viewer: the heavy atoms as ball-and-stick, and every bead as a translucent sphere at the centre of the atoms it maps, sized by its R/S/T class. Spheres are served as a file of one atom per bead and drawn as one representation per size class, because a representation carries a single radius scale. Clicking a sphere selects every atom that bead maps and clicking an atom selects that atom, both through the editor's own toggle, so the two views cannot hold different selections. `POST /api/mappings/overlay3d` serves both files; the unit conversion (a mapping context holds nanometres, a PDB file angstroms), the centres and the radii live in `models/mappings/overlay3d.py` with unit tests, and the browser behavior is covered by `packages/core/tests/browser/test_mapping_overlay3d_browser.py`.
-`mappings.export_files` produces the review artifacts (.ndx, .map, .gro, and the model.json) for a candidate: matching bead IDs B01, B02, …, original display names in model.json, and no periodic box. These are review artifacts, not fitted parameters or a ready-to-run system. Missing, repeated, unknown, or hydrogen assignments block an export.
-
-The editor's diagram is the interactive SVG the shell draws from `models/mappings/depiction.build_scene`; it carries atom ids and bead overlays and needs no export step.
-
-Carbohydrate validation is separate from mapping approval and is queued through the API rather than from a dashboard panel: `POST /api/jobs/<id>/carbohydrate-validation` takes the published `tc4` representation or the deterministic `physical_only_ring_constrained` derivative, which removes TC4 sites while retaining physical bead ownership and 1.15-scaled ring constraints. The controls that used to offer this from CG Bead Assignment were removed; the analysis, the queue route and the report endpoints are unchanged. A setup check is diagnostic-only. An evidence run requires cited targets and paper-aligned sampling before it can report `evidence_complete`.
+Carbohydrate validation is separate from mapping approval and is queued through the API rather than from a dashboard panel: `POST /api/jobs/<id>/carbohydrate-validation` takes the published `tc4` representation or the deterministic `physical_only_ring_constrained` derivative, which removes TC4 sites while retaining physical bead ownership and 1.15-scaled ring constraints. The controls that used to offer this in the dashboard were removed; the analysis, the queue route and the report endpoints are unchanged. A setup check is diagnostic-only. An evidence run requires cited targets and paper-aligned sampling before it can report `evidence_complete`.
 
 ### Analysis evidence
 POST /api/jobs/<id>/surfaces runs the local GROMACS sasa -q command on the energy-minimized AA structure and mapped CG frame, preserving both source PDB surfaces, SASA XVG files, checksums, parameters, and an XY comparison SVG. This is a geometric comparison only and remains scientifically unvalidated.
@@ -1012,9 +985,9 @@ POST /api/jobs/<id>/refinement-score persists a versioned evidence breakdown in 
 POST /api/jobs/<id>/carbohydrate-validation creates an immutable validation analysis attempt for a completed source run. The request records the mapping snapshot, representation mode, tier, target dataset, source hashes, tool versions, and protocol. Its report has the three required evidence keys: `mapped_geometry`, `transfer_free_energy`, and `osmotic_pressure`. Metadata-only or missing target datasets, missing octanol parameters, short trajectories, and incomplete concentration series remain `insufficient_data`; validation never changes mapping approval or production authorization.
 
 ### Models, analyses, and browser behavior
-Each tab loads its data when activated, including keyboard and direct-link navigation. After the shell idles it warms the catalogue lists (molecules, mappings, CG models, references, defaults) and those are cached for five minutes (`CATALOGUE_MAX_AGE`); an action that changes one invalidates it. Run state, queue answers and generated figures stay live and are never warmed. Returning to Run view re-reads the live run list but does not rebuild a pair already shown; Bonded mounts once and is invalidated by mappings, CG models or parameterizations. Mapping editors retain unsaved edits across tab changes. New run debounces readiness checks and ignores cancelled or superseded responses.
+Each tab loads its data when activated, including keyboard and direct-link navigation. After the shell idles it warms the catalogue lists (molecules, mappings, CG models, references, defaults) and those are cached for five minutes (`CATALOGUE_MAX_AGE`); an action that changes one invalidates it. Run state, queue answers and generated figures stay live and are never warmed. Returning to Run view re-reads the live run list but does not rebuild a pair already shown. Manual Param. keeps its mapping edits across tab changes, and New run retains its form. New run debounces readiness checks and ignores cancelled or superseded responses.
 
-Every live poller gates its timer on `liveVisible()` (not hidden and online) and resumes through `whenLive()` with the same read, so a returning reader never sees a stale progress line: Runs, the Analysis card, the Trajectory block, pdc's whole-trajectory card and the Bonded fit box. The two Run view pollers that ask the same `/api/jobs/<id>/analyses` share one in-flight request per tick through `liveApi()` (which never serves a settled answer), and the polled URL is `?view=summary` -- the same records without `result`/`environment`/`tools`/`command`, while the default answer stays whole. A panel that is still waiting says so in one `role=status` line (`panel-busy.js`'s `setPanelBusy`) and `aria-busy`; `[aria-busy="true"]` fades the section while it is busy.
+Every live poller gates its timer on `liveVisible()` (not hidden and online) and resumes through `whenLive()` with the same read, so a returning reader never sees a stale progress line: Runs, the Analysis card, the Trajectory block, pdc's whole-trajectory card and the Auto Param. / Manual Param. fit box. The two Run view pollers that ask the same `/api/jobs/<id>/analyses` share one in-flight request per tick through `liveApi()` (which never serves a settled answer), and the polled URL is `?view=summary` -- the same records without `result`/`environment`/`tools`/`command`, while the default answer stays whole. A panel that is still waiting says so in one `role=status` line (`panel-busy.js`'s `setPanelBusy`) and `aria-busy`; `[aria-busy="true"]` fades the section while it is busy.
 
 The full APIs remain available. view=summary on /api/jobs, /api/mappings and /api/bonded-parameterizations returns compact catalogue and polling records; individual record endpoints retain full detail. /api/mappings/context supplies the source molecule and bead types. Mapping validation caches use candidate and source content, so changed scientific inputs invalidate previous results.
 
@@ -1077,7 +1050,7 @@ The selection is ownership, not isolation: every run uses the checkout's install
 The physical half landed on 2026-10-29 (its plan and record are in git, `996990c`):
 every module's tests moved into its package, the ownership table became the tree, and each package's `pyproject.toml`
 carries a dev-only `test` extra. A built wheel carries no tests: `packages.find` scans `src/` only.
-Tiers answer "how expensive", areas answer "what about": `tests/harness/areas.py` holds one table of module patterns per area, applied as markers by `pytest_collection_modifyitems`, so `-m pdc` is the protein-detergent work, `-m 'mapping and not browser'` the bead editor without a browser, and `-m 'pdc and not browser and not slow'` that area's tool-free part. The areas are pdc, runs, bonded, analysis, infra, osmotic, transfer, mapping, carbohydrate, web, molecules and aa; they partition the suite exactly, which `packages/core/tests/unit/test_test_areas.py` enforces -- an unnamed module, a module two areas claim, or an area with no module fails that test. Order in the table decides an ambiguous name (a mapping test named `test_cg_mapping_script.py` is `mapping`, not `runs`), so a new file goes where its subject is, with the pattern that names it. Tier and area counts are measured in `pytest.ini`.
+Tiers answer "how expensive", areas answer "what about": `tests/harness/areas.py` holds one table of module patterns per area, applied as markers by `pytest_collection_modifyitems`, so `-m pdc` is the protein-detergent work, `-m 'mapping and not browser'` the mapping tests without a browser, and `-m 'pdc and not browser and not slow'` that area's tool-free part. The areas are pdc, runs, bonded, analysis, infra, osmotic, transfer, mapping, carbohydrate, web, molecules and aa; they partition the suite exactly, which `packages/core/tests/unit/test_test_areas.py` enforces -- an unnamed module, a module two areas claim, or an area with no module fails that test. Order in the table decides an ambiguous name (a mapping test named `test_cg_mapping_script.py` is `mapping`, not `runs`), so a new file goes where its subject is, with the pattern that names it. Tier and area counts are measured in `pytest.ini`.
 
 Optional process parallelism is provided by `requirements-dashboard-tests.txt`. That file also carries the test-only imports `playwright` (browser tests), `vermouth` (sugar topology) and `mdtraj` (pdc secondary structure; see below), so install it before running the full suite:
 
@@ -1096,12 +1069,13 @@ The two tests that used to skip by design on a missing vendor tree now run, beca
 | Test | Previously | Now |
 | --- | --- | --- |
 | `integration/test_mapping_exports.py::test_fast_forward_parser_reads_names_and_order` | skipped: `map_file_parers.py` absent | passes against the vendored source |
-| `unit/test_carbohydrates.py::test_ff_dihedral_membership_controls_restricted_bending` | skipped: `interaction_fit.py` absent | passes; it pins both local patches |
+| `unit/test_carbohydrates.py::test_ff_dihedral_membership_controls_restricted_bending` | skipped: `interaction_fit.py` absent | passes; it pins the membership and getter patches |
+| `unit/test_carbohydrates.py::test_ff_near_linear_angle_is_written_as_a_harmonic_term` | skipped: `interaction_fit.py` absent | passes; it pins the angle-function patch (funct 1 and the 0-180 mirror above 160 degrees) |
 
 Both still resolve their path through `tests/harness/support.py` instead of a literal path, so a missing vendor tree skips with a reason rather than failing for a reason unrelated to the code under test. Provisioning is not the whole story on its own: pristine upstream passes the parser test and fails the membership test, which is why the tracked patch is part of setup (see Environment). `unit/test_carbohydrates.py::test_installed_fast_forward_is_the_vendored_source` fails when the installed package is not the vendored source, so a rebuilt virtualenv cannot silently revert to upstream behaviour.
 
 Measured toolchain on this machine: GROMACS 2026.3 at `/usr/local/gromacs/2026.3/bin/gmx` (CUDA, OpenMPI),
-Fast_Forward 0.0.1.dev1 built from the patched vendor tree (fitter sha256 `0ab9252d…`), MDAnalysis 2.9.0,
+Fast_Forward 0.0.1.dev2 built from the patched vendor tree (fitter sha256 `8cbe1005…`), MDAnalysis 2.9.0,
 numba 0.61.2, vermouth 0.15.0. `config/tools.json` declares those tools and `dashboard/execution/tools.py` is
 the one resolver: a declared path is verified executable before it is used, a declared command name is
 resolved on the composed search path (the workspace virtualenv, the declared tools' directories, then the
@@ -1393,10 +1367,13 @@ site is never a tail: a ring interaction site is `TC4` and stays on the sugar he
 A mapping that carries a **current parameterization revision** is what a pdc build simulates: `pdc.prepare` resolves
 the record by the content identity of the candidate it derived from (`parameterization.content_identity` /
 `parameterization.one`) and writes that revision's topology as `detergent_CG.itp`. The revision's `[ atoms ]` name
-column is rewritten to the mapping's bead names and nothing else is touched (`detergent_cg.adopt`), because
-`pdc_build.stamp` writes the mapping's names into `system.gro` and `grompp` reconciles the two by name; a topology
-whose atom count, bead types or molecule name disagrees with the mapping is refused there rather than failing three
-stages later. A mapping with no record, or none current, keeps the derivation from the Martini 3 references and the
+column is rewritten to the run-layout export names (`B01`...) and nothing else is touched (`detergent_cg.adopt`),
+because `pdc_build.stamp` writes those names into `system.gro` and `grompp` reconciles the two by name. The
+mapping's display labels (`S1A`, `BEAD01`) are the editor's vocabulary, not GROMACS atom names: the GRO field is five
+characters, so a longer label is truncated there and every bead is reported as a mismatch. The derived topology is
+renamed the same way, and the analyses that select the run's atoms translate the recorded tail labels through
+`detergent_cg.run_name`. A topology whose atom count, bead types or molecule name disagrees with the mapping is
+refused there rather than failing three stages later. A mapping with no record, or none current, keeps the derivation from the Martini 3 references and the
 geometry, and `settings.detergent_model` says which happened: `source` is `the mapping's current parameterization` with
 `parameterization {content_hash, revision, engine, created_at, scientifically_validated, aa_reference}` and
 `term_kinds`, or `the mapping's derived topology: N reference terms, M fallbacks`. `pdc._limitations` states the same
