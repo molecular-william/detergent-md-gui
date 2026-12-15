@@ -56,20 +56,44 @@ def bead_spheres(context, beads):
     """One sphere per bead that maps at least one written atom: where its middle is and how much it covers.
 
     The centre is the unweighted mean of the mapped atoms, which is what the 2D overlay uses, so a bead reads the
-    same in both views. The radius is the distance to its most distant atom plus a small padding, floored by the
-    bead's size class: a bead whose atoms sit on top of each other still reads as a bead.
+    same in both views -- except a frame virtual site (function 4), whose centre is the position its parent beads
+    and coefficients define, the same formula the topology and the mapped trajectory use.
 
-    A bead with no mapped atoms -- a virtual site, which has no coordinates -- is skipped rather than drawn at the
-    origin, where it would look like a bead sitting somewhere in the molecule.
+    The radius is the distance to its most distant atom plus a small padding, floored by the bead's size class: a
+    bead whose atoms sit on top of each other still reads as a bead.
+
+    A bead with no mapped atoms -- the carbohydrate ring site -- is skipped rather than drawn at the origin, where
+    it would look like a bead sitting somewhere in the molecule.
     """
+    from ..sugars.coords import site_position
+
     positions = {int(atom["id"]): angstrom(atom) for atom in context.get("atoms", []) if atom.get("heavy")}
+    centres = {}
+    for bead in beads or []:
+        mapped = [int(atom_id) for atom_id in bead.get("atoms") or [] if int(atom_id) in positions]
+        if mapped and not bead.get("virtual_site"):
+            points = [positions[atom_id] for atom_id in mapped]
+            centres[bead["name"]] = [sum(point[axis] for point in points) / len(points) for axis in range(3)]
     spheres = []
     for bead in beads or []:
         mapped = [int(atom_id) for atom_id in bead.get("atoms") or [] if int(atom_id) in positions]
-        if not mapped:
-            continue
+        site = bead.get("virtual_site") or {}
+        if site:
+            if site.get("function") != 4 or not mapped:
+                continue
+            parents = site.get("parents") or []
+            if not all(parent in centres for parent in parents):
+                continue
+            # `site_position` speaks nanometres (the `c` coefficient is nm^-1); the overlay speaks angstroms.
+            in_nm = {parent: [value / NANOMETRE_TO_ANGSTROM for value in centres[parent]]
+                     for parent in parents}
+            placed = site_position(bead, in_nm)
+            centre = [value * NANOMETRE_TO_ANGSTROM for value in placed]
+        else:
+            if not mapped:
+                continue
+            centre = centres[bead["name"]]
         points = [positions[atom_id] for atom_id in mapped]
-        centre = [sum(point[axis] for point in points) / len(points) for axis in range(3)]
         spread = max((sum((point[axis] - centre[axis]) ** 2 for axis in range(3)) ** 0.5 for point in points),
                      default=0.0)
         floor = SIZE_RADII.get(str(bead.get("size") or "").upper(), SIZE_RADII["T"])

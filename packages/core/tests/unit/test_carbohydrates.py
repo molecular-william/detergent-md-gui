@@ -116,6 +116,33 @@ def test_ff_dihedral_membership_controls_restricted_bending():
     assert not module._is_part_of_dihedral([0,1,6],fitter.dihedrals)
 
 
+def test_ff_near_linear_angle_is_written_as_a_harmonic_term():
+    """An angle the fitter calls out as unstable must not be written as restricted bending.
+
+    The fitter's own comment says a theta_0 above 160 deg "may have high potential energy at equilibrium" and that
+    type 10 is then refused in favour of type 1; upstream printed the warning and wrote type 10 anyway, which left
+    OM's `B01_B02_B05` (fitted centre 187.5, its Gaussian stopping at the top of the histogram) as the stiffest angle
+    in the workspace. The mirror matters too: a harmonic angle lives on 0-180, so 187.5 is written as 172.5.
+    """
+    import importlib.util
+    path = fast_forward_source('interaction_fit.py')
+    if path is None:
+        pytest.skip('Fast_Forward source is not provisioned in this checkout')
+    spec = importlib.util.spec_from_file_location('patched_fitter_angles', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    fitter = module.InteractionFitter(constraint_converter=10000, max_dihedrals=10, temperature=300, precision=3,
+                                      dihedral_scaling=1000)
+    fitter.dihedrals = {'dihedrals': {'a': [[0, 1, 2, 3]]}}
+    fitter.fit_parameters['angles']['near'] = [187.5, 150]
+    fitter.fit_to_gmx('angles', 'near', [[0, 1, 2]], set())
+    near = fitter.interactions_dict['angles'][-1]
+    assert near.parameters[0] == 1 and near.parameters[1] == 172.5
+    fitter.fit_parameters['angles']['bent'] = [120.0, 50]
+    fitter.fit_to_gmx('angles', 'bent', [[0, 1, 2]], set())
+    assert fitter.interactions_dict['angles'][-1].parameters[0] == 10
+
+
 def test_installed_fast_forward_is_the_vendored_source():
     """The interpreter must run the source the other tests pin.
 

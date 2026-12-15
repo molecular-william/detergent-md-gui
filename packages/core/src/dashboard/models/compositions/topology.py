@@ -102,6 +102,7 @@ def load_sugar_catalog(source: Path) -> dict[str, dict]:
             elif section == "virtual_sitesn":
                 for parts in _tokens(rows, 5):
                     current["virtual_sites"].append({"site": int(parts[0]), "parents": [int(x) for x in parts[2:]]})
+    source_sha256 = files.sha256(source)
     for residue, item in catalog.items():
         if not item["atoms"]:
             raise ValueError(f"Sugar residue {residue} has no atoms")
@@ -123,7 +124,7 @@ def load_sugar_catalog(source: Path) -> dict[str, dict]:
         # site with no coordinates drawn as if it were a bead.
         for site in item["virtual_sites"]:
             item["atoms"][site["site"] - 1]["virtual"] = True
-        item["source_sha256"] = files.sha256(source)
+        item["source_sha256"] = source_sha256
         item["source_path"] = str(source)
         item["bead_names"] = [atom["name"] for atom in item["atoms"]]
     return {key: catalog[key] for key in SUGAR_RESIDUES if key in catalog}

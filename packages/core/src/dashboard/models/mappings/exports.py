@@ -26,15 +26,30 @@ def _export_beads(data):
 
 
 def _bead_centres(beads, atoms, factor):
-    """Each bead's own heavy-atom centre of geometry in nm; a virtual site uses its parents."""
-    centres = []
+    """Each bead's own heavy-atom centre of geometry in nm; a virtual site uses its parents.
+
+    A frame site (function 4) is placed by its coefficients, the same arithmetic the topology and the
+    mapped trajectory use; the equal-weight parent mean is the carbohydrate ring site.
+    """
+    centres = {}
     for bead in beads:
-        owned = [atoms[a]['xyz'] for a in bead.get('atoms', []) if a in atoms]
         if bead.get('virtual_site'):
-            parents = {p: next((b for b in beads if b['name'] == p), None) for p in bead['virtual_site'].get('parents', [])}
-            owned = [atoms[a]['xyz'] for parent in parents.values() if parent for a in parent.get('atoms', []) if a in atoms]
-        centres.append([sum(point[d] for point in owned) / len(owned) * factor for d in range(3)] if owned else [0.0, 0.0, 0.0])
-    return centres
+            continue
+        owned = [atoms[a]['xyz'] for a in bead.get('atoms', []) if a in atoms]
+        centres[bead['name']] = ([sum(point[d] for point in owned) / len(owned) * factor for d in range(3)]
+                                 if owned else [0.0, 0.0, 0.0])
+    for bead in beads:
+        if not bead.get('virtual_site'):
+            continue
+        parents = bead['virtual_site'].get('parents', [])
+        if not all(parent in centres for parent in parents):
+            centres[bead['name']] = [0.0, 0.0, 0.0]
+        elif bead['virtual_site'].get('function') == 4:
+            centres[bead['name']] = list(carbohydrates.coords.site_position(bead, centres))
+        else:
+            points = [centres[parent] for parent in parents]
+            centres[bead['name']] = [sum(point[d] for point in points) / len(points) for d in range(3)]
+    return [centres[bead['name']] for bead in beads]
 
 
 def _emit(*, molecule_name, atoms, beads, centres, record, readme, extra=None):
@@ -47,7 +62,10 @@ def _emit(*, molecule_name, atoms, beads, centres, record, readme, extra=None):
     """
     physical = [b for b in beads if not b.get('virtual_site')]
     ndx = ''.join(f'[ {b["export_name"]} ]\n' + ' '.join(map(str, sorted(b['atoms']))) + '\n\n' for b in physical)
-    mapping = f'[ molecule ]\nLIG1 {molecule_name}\n\n[ martini ]\n' + ' '.join(b['export_name'] for b in physical) + '\n\n[ atoms ]\n'
+    # A frame site represents an atom group, so its export name must be named in [ martini ] for the
+    # `[ atoms ]` assignment below to be complete; the ndx stays physical because a site has no atom indices.
+    named = [b for b in beads if b.get('atoms')]
+    mapping = f'[ molecule ]\nLIG1 {molecule_name}\n\n[ martini ]\n' + ' '.join(b['export_name'] for b in named) + '\n\n[ atoms ]\n'
     assignments = {a: b['export_name'] for b in beads for a in b['atoms']}
     for index in sorted(assignments):
         mapping += f'{index}\t{atoms[index]["name"]}\t{assignments[index]}\n'

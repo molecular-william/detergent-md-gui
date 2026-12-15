@@ -49,6 +49,15 @@ def generic_ring_beads(atoms, adjacency, ring, residue_number):
     """
     order = ring_carbon_order(adjacency, atoms, ring)
     groups = [set(pair) for pair in (order[index:index + 2] for index in range(0, len(order), 2))]
+    # A ring is three beads, A/B/C, and carries one virtual site built from those three. A four-carbon
+    # ring's two pairs are split so the site always has three distinct parents.
+    while len(groups) < 3:
+        largest = max(range(len(groups)), key=lambda index: len(groups[index]))
+        ordered = sorted(groups[largest])
+        if len(ordered) < 2:
+            break
+        groups[largest] = {ordered[0]}
+        groups.insert(largest + 1, set(ordered[1:]))
     if ring['oxygen'] is not None:
         neighbours = adjacency[ring['oxygen']] & ring['atoms']
         anchor = next((atom for atom in order[1:] if atom in neighbours), None)
@@ -159,6 +168,44 @@ def _arms(adjacency, component, vertex):
     return arms
 
 
+def connected_chunks(adjacency, component):
+    """One connected component as connected groups of at most four heavy atoms, leaves never stranded.
+
+    The rule that keeps the partition valid on a graph with cycles as well as on a branch: an atom is
+    only added together with every terminal neighbour it would otherwise leave alone (a methyl or
+    terminal halogen whose only heavy neighbour is that atom). A star of five heavy atoms cannot be
+    split into connected groups of two to four, so this is the largest guarantee a cycle can give; the
+    smallest connected groups it returns hold two atoms. Groups come out in growth order, lowest
+    degree first, so a chain is cut from an end and a branch hands its leaves to its vertex.
+    """
+    remaining = set(component)
+    groups = []
+    while remaining:
+        seed = min(remaining, key=lambda atom: (len(adjacency[atom] & remaining), atom))
+        group = {seed}
+        remaining.discard(seed)
+        frontier = set(adjacency[seed] & remaining)
+        while len(group) < 4 and frontier:
+            candidates = []
+            for atom in frontier:
+                if atom not in remaining:
+                    continue
+                leaves = sorted(other for other in adjacency[atom] & remaining
+                                if len(adjacency[other] & remaining) == 1)
+                candidates.append((atom, [atom] + leaves))
+            fits = [(atom, added) for atom, added in candidates if len(group) + len(added) <= 4]
+            if not fits:
+                break
+            atom, added = min(fits, key=lambda item: (len(adjacency[item[0]] & remaining), item[0]))
+            for other in added:
+                group.add(other)
+                remaining.discard(other)
+                frontier.discard(other)
+            frontier |= adjacency[atom] & remaining
+        groups.append(sorted(group))
+    return groups
+
+
 def _chunks(adjacency, component):
     """One connected component as connected chunks of at most four heavy atoms.
 
@@ -172,9 +219,13 @@ def _chunks(adjacency, component):
     """
     edges = sum(len(adjacency[node] & component) for node in component) // 2
     branches = sorted(node for node in component if len(adjacency[node] & component) >= 3)
-    if edges >= len(component) or not branches:
-        # A ring the templates did not cover stays a draft the caller notes; a plain chain is cut into
-        # contiguous pieces of equal size.
+    if edges >= len(component):
+        # A ring the templates did not cover is drafted as a connected partition. The balanced walk
+        # sliced over the concatenation at a fused ring and could return a bead that is not one
+        # connected group, which this project's validator refuses.
+        return connected_chunks(adjacency, component)
+    if not branches:
+        # A plain chain is cut into contiguous pieces of equal size.
         return _balanced(_walk(adjacency, component))
     vertex = branches[0]
     arms = _arms(adjacency, component, vertex)
@@ -250,6 +301,13 @@ def ring_layer(structure, name):
         if atoms[o]['element'] != 'O' or any(o == r['oxygen'] for r in sugars): continue
         neighbors = [c for c in adj[o] if c in position]
         if neighbors:
+            outside = [atom for atom in adj[o] if atom not in position]
+            # A lone substituent (a methyl or a terminal halogen) cannot be a bead on its own, and pairing
+            # it with the ring carbon it hangs from would make that ring bead five atoms. The O travels with
+            # it instead, and the ring carbon keeps the rest of its group: a methyl glycoside gets an
+            # O-Me tiny bead and a three-atom A bead, not a one-atom orphan.
+            if len(outside) == 1 and not (adj[outside[0]] - {o}):
+                continue
             oxygen_owner[o] = max(neighbors, key=lambda c: (position[c][1], -position[c][0]))
     beads, ring_records, assigned = [], [], set()
     for ri, r in enumerate(sugars, 1):
@@ -276,10 +334,16 @@ def ring_layer(structure, name):
         ring_records.append({'beads':names,'virtual_site':vs,'carbons':r['carbons'],
                              'ring_oxygen':r['oxygen'],'scale':1.15})
     # Rings the templates do not cover are still mapped, by the paper's general rules, and the candidate
-    # carries a warning rather than leaving those atoms to the remainder chunker.
+    # carries a warning rather than leaving those atoms to the remainder chunker. A fused system (rings that
+    # share atoms) is not one ring: mapping each cycle separately assigned the same atom to several beads, so
+    # the whole fused system is left to the remainder and drafted as RING beads the warning names.
+    fused = {id(ring) for ring in unclaimed
+             if any(other is not ring and ring['atoms'] & other['atoms'] for other in unclaimed)}
     warnings = []
     residue_number = len(sugars)
     for ring in unclaimed:
+        if id(ring) in fused or ring['atoms'] & assigned:
+            continue
         residue_number += 1
         ring_beads, warning = generic_ring_beads(atoms, adj, ring, residue_number)
         beads.extend(ring_beads)
@@ -322,6 +386,33 @@ def candidate(structure, name):
             # The per-candidate warnings alone, for the interface to show: a ring no template covers is
             # mapped, but the user has to be told that its types may need correcting.
             'warnings': remainder_notes + warnings}
+
+
+def site_position(bead, centers):
+    """The position of one mapping virtual site from its parents' centres.
+
+    Function 1 is the equal-weight parent mean -- the carbohydrate ring site. Function 4 is GROMACS'
+    "3out" construction, the one the published frame models use:
+
+        r_site = r_frame + a*(r_second - r_frame) + b*(r_third - r_frame)
+               + c*((r_second - r_frame) x (r_third - r_frame))
+
+    The parents keep the topology's order (frame, second, third) and the coefficients are raw, so `c`
+    is in nm^-1 because the cross product is not normalised.
+    """
+    site = bead['virtual_site']
+    points = [centers[name] for name in site['parents']]
+    if site.get('function') == 4:
+        origin, second, third = points
+        u = [second[index] - origin[index] for index in range(3)]
+        v = [third[index] - origin[index] for index in range(3)]
+        cross = [u[1] * v[2] - u[2] * v[1],
+                 u[2] * v[0] - u[0] * v[2],
+                 u[0] * v[1] - u[1] * v[0]]
+        a, b, c = site['coefficients']
+        return tuple(origin[index] + a * u[index] + b * v[index] + c * cross[index]
+                     for index in range(3))
+    return tuple(sum(point[index] for point in points) / len(points) for index in range(3))
 
 
 def coordinates(data, positions, atom_ids=None, scaled=False, representation_mode=None):
@@ -372,9 +463,10 @@ def coordinates(data, positions, atom_ids=None, scaled=False, representation_mod
                 place(other,ci)
         for ci in links:
             if ci not in seen: place(ci)
+    centers = {bead['name']: xyz[index] for index, bead in enumerate(beads)}
     for i,b in enumerate(beads):
         if representation_mode == 'tc4' and b.get('virtual_site'):
-            xyz[i] = xyz[[names[n] for n in b['virtual_site']['parents']]].mean(axis=0)
+            xyz[i] = site_position(b, centers)
     return xyz
 
 
@@ -460,8 +552,18 @@ def coordinates_many(data, frames, atom_ids=None, scaled=False, representation_m
             xyz[:, groups[other], :] += delta[:, None, :]
     if representation_mode == 'tc4':
         for i, b in enumerate(beads):
-            if b.get('virtual_site'):
-                xyz[:, i] = xyz[:, [names[n] for n in b['virtual_site']['parents']], :].mean(axis=1)
+            if not b.get('virtual_site'):
+                continue
+            site = b['virtual_site']
+            parents = site['parents']
+            if site.get('function') == 4:
+                origin = xyz[:, names[parents[0]], :]
+                first = xyz[:, names[parents[1]], :] - origin
+                second = xyz[:, names[parents[2]], :] - origin
+                a, b_weight, c = site['coefficients']
+                xyz[:, i, :] = origin + a*first + b_weight*second + c*np.cross(first, second)
+            else:
+                xyz[:, i] = xyz[:, [names[n] for n in parents], :].mean(axis=1)
     return xyz
 
 

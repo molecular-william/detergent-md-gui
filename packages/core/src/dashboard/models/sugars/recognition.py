@@ -6,7 +6,6 @@ deoxy, uronic, N-acetyl, inositol) are rejected rather than guessed at.
 """
 import itertools
 
-PAPER = '10.1021/acs.jctc.2c00757'
 RADII_NM = {'R': 0.264, 'S': 0.230, 'T': 0.191}
 
 

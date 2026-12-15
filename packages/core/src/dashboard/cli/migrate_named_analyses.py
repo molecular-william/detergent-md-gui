@@ -42,7 +42,7 @@ from pathlib import Path
 from dashboard import files, paths
 from dashboard.analysis import kinds
 from dashboard.analysis.runs import figures
-from dashboard.cli._workspace import _read
+from dashboard.cli._workspace import BUSY, _read
 from dashboard.store import Store
 
 TOOL = 'dashboard.cli.migrate_named_analyses'
@@ -50,8 +50,7 @@ TOOL = 'dashboard.cli.migrate_named_analyses'
 VERSION = 2
 #: The backup `--apply` writes and `--rollback` reads, relative to the workspace.
 BACKUP = Path('.named-migration') / 'analyses.json'
-#: Analysis statuses whose worker may still be writing the attempt directory.
-ACTIVE = ('queued', 'running', 'cancelling')
+
 
 
 def _stable(kind):
@@ -99,7 +98,7 @@ def _entry(run_id, run_dir, store):
     if job is not None:
         if job.get('status') == 'running':
             return {**entry, 'status': 'refused', 'why': 'the run is running; stop it before migrating'}
-        busy = next((task for task in job.get('analyses') or [] if task.get('status') in ACTIVE), None)
+        busy = next((task for task in job.get('analyses') or [] if task.get('status') in BUSY), None)
         if busy is not None:
             return {**entry, 'status': 'refused',
                     'why': f'the analysis {busy.get("kind")} is {busy.get("status")}; stop it before migrating'}

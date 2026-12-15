@@ -243,3 +243,13 @@ def test_a_run_with_non_default_stage_settings_renders_them(repo, tmp_path):
     minimization = (run / 'stages/03_minimization/run.mdp').read_text()
     assert 'nsteps = 50' in minimization and 'emtol = 10' in minimization
     assert 'emstep = 0.005' in minimization, 'the Energy minimization editor reaches stage 3'
+
+
+def test_the_composition_record_states_the_added_salt(tmp_path):
+    """The ion count check records the molarity the run actually asked genion for."""
+    topology = tmp_path / 'system.top'
+    topology.write_text('[ molecules ]\nLIG 1\nSOD 1\nCLA 1\n')
+    context = tmp_path / 'context.json'
+    context.write_text(json.dumps({'molecule_snapshot': {'metadata': {'molecule_type': 'LIG', 'net_charge': 0}},
+                                   'settings': {'salt_molar': 0.15}}))
+    assert references.counts(topology, context)['added_salt_molar'] == 0.15

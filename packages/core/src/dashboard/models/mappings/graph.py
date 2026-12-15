@@ -25,8 +25,12 @@ def validate(data, structure=None, *, context=None, allow_partial=False):
     ]:
         if ids:
             issue(code, f'{title}: {", ".join(map(str, ids))}')
+    # A frame document (the M3 sterol model) places sites by a formula from three parents and represents
+    # groups of atoms with them; the four-to-one size convention and the sugar ring rule do not apply.
+    frame = any(b.get('virtual_site', {}).get('function') == 4 for b in data['beads'])
     for i,b in enumerate(data['beads']):
-        if b.get('virtual_site') and not any(r['virtual_site']==b['name'] for r in data.get('rings',[])):
+        if b.get('virtual_site') and b['virtual_site'].get('function') == 1 \
+                and not any(r['virtual_site']==b['name'] for r in data.get('rings',[])):
             issue('virtual_ring',f'{b["name"]}: ring interaction site requires a matching three-bead ring definition',i)
     names = Counter(b['name'] for b in data['beads'])
     for name, count in names.items():
@@ -40,7 +44,7 @@ def validate(data, structure=None, *, context=None, allow_partial=False):
         ids = set(bead['atoms']) & heavy
         sugar_bead = any(bead['name'] in r['beads'] for r in data.get('rings', []))
         allowed = {3,4} if sugar_bead and bead['size'] == 'S' else {SIZES[bead['size']]}
-        if len(ids) not in allowed:
+        if not frame and len(ids) not in allowed:
             issue('size', f'{bead["name"]}: {len(ids)} heavy atoms; {bead["size"]} defaults to {SIZES[bead["size"]]}. Any shape/branching exception needs justification.', i)
         if not ids:
             issue('empty', f'{bead["name"]}: empty heavy-atom group', i)
@@ -76,7 +80,7 @@ def validate(data, structure=None, *, context=None, allow_partial=False):
             issue('connections','Bonded override must follow the saved CG connectivity')
     represented = sum(SIZES[b['size']] for b in data['beads'])
     mismatch = represented - len(heavy)
-    if abs(mismatch) > len(heavy) / 10:
+    if not frame and abs(mismatch) > len(heavy) / 10:
         issue('mismatch', f'Nominal representation is {represented} atoms for {len(heavy)} heavy atoms (difference {mismatch:+}); exceeds ±1 per 10 atoms.')
     centers = []
     atom_lookup = {a['id']:a for a in structure['atoms']}

@@ -42,18 +42,30 @@ ENGINES = ('fast-forward', 'bartender')
 #: but ``validate``/``describe`` still read the records that carry it, and ``edit_gate`` keeps such a revision read-only.
 TRANSCRIPTION_SOURCE = 'martini-reference'
 
-#: What ``validate`` accepts on a stored revision: the two fit engines and the reference transcription.
-REVISION_SOURCES = ENGINES + (TRANSCRIPTION_SOURCE,)
+#: A revision's source when builder v0.1 wrote it from a mapping and the published defaults without fitting. It is
+#: read-only in the edit gate and never a fitting engine, so ``published()`` keeps only the fit engines.
+INITIAL_SOURCE = 'initial'
+
+#: A revision's source when the Manual Param. panel saved edited terms as a new variant. It is editable in the old
+#: table but never in place (a manual variant is always appended), and changed rows carry it as their term source.
+MANUAL_SOURCE = 'manual'
+
+#: What ``validate`` accepts on a stored revision: the two fit engines, the reference transcription, the automatic
+#: initial parameterization and a manual parameterization.
+REVISION_SOURCES = ENGINES + (TRANSCRIPTION_SOURCE, INITIAL_SOURCE, MANUAL_SOURCE)
 
 ENGINE_LABELS = {
     'fast-forward': 'Fast-Forward fit (ff_inter)',
     'bartender': 'BARTENDER fit (-refit -owntraj)',
     TRANSCRIPTION_SOURCE: 'Martini 3 reference transcription',
+    INITIAL_SOURCE: 'Automatic initial parameterization (builder v0.1)',
+    MANUAL_SOURCE: 'Manual parameterization',
 }
 
 #: What each engine's terms are called in the `source` column of the interactions table.
 ENGINE_SOURCES = {'fast-forward': 'ff_inter', 'bartender': 'bartender',
-                  TRANSCRIPTION_SOURCE: TRANSCRIPTION_SOURCE}
+                  TRANSCRIPTION_SOURCE: TRANSCRIPTION_SOURCE, INITIAL_SOURCE: INITIAL_SOURCE,
+                  MANUAL_SOURCE: MANUAL_SOURCE}
 
 
 class StaleRevision(ValueError):
@@ -79,7 +91,6 @@ class NameConflict(ValueError):
 #: The provenance of a term that came from the mapping rather than from an engine, and of one the
 #: automatic draft could not find a reference for. Both are named so a hand-edited row is visible.
 MAPPING_SOURCE = 'mapping'
-MANUAL_SOURCE = 'manual'
 GEOMETRY_SOURCE = 'geometry'
 
 CHECKS = ('dihedral-fit', 'bonded-cross-check')
@@ -528,6 +539,83 @@ def _delete_work(name) -> list:
     return removed
 
 
+def _delete_jobs_for_revision(name, revision) -> list:
+    """The completed fit job that produced this one revision, removed with it; its id is returned.
+
+    A job carries the record name it was queued for and, once completed, the revision number it saved. Both
+    together name one output: two overwritten records can share a number, so the name separates them. Work
+    directories are scratch shared by a mapping's fits and stay for a single-revision delete; removing the last
+    revision removes the whole parameterization and its work through `delete`.
+    """
+    root = storage_root() / 'jobs'
+    if not root.is_dir():
+        return []
+    folded = name.casefold() if isinstance(name, str) else None
+    removed = []
+    for path in sorted(root.glob('*.json')):
+        try:
+            record = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(record, dict) or record.get('revision') != revision:
+            continue
+        stamped = record.get('parameterization_name')
+        if not (folded and isinstance(stamped, str) and stamped.casefold() == folded):
+            continue
+        if isinstance(record.get('id'), str):
+            removed.append(record['id'])
+        path.unlink(missing_ok=True)
+        path.with_suffix('.log').unlink(missing_ok=True)
+    return removed
+
+
+def delete_revision(identifier, revision) -> dict:
+    """Remove one revision, keeping the rest of the parameterization.
+
+    The revision's stored files (`records/<name>.revisions/<n>`) and the completed fit that produced it go with
+    it. If the deleted revision was current, the highest remaining revision becomes current; revision numbers
+    are never reused, so a later append takes the next number after the high-water mark. Deleting the last
+    revision has nothing left to keep and removes the whole parameterization through `delete`, which also
+    removes its fit jobs and work directories. The saved mapping is never this function's to remove.
+    """
+    value = _validate_id(identifier)
+    path = _record_path(value)
+    if not path.is_file():
+        raise KeyError(f'No parameterization is stored as {value}')
+    record = _read(path)
+    revisions = [item for item in record.get('revisions') or [] if isinstance(item, dict)]
+    target = next((item for item in revisions if item.get('revision') == revision), None)
+    if target is None:
+        raise KeyError(f'Unknown parameterization revision: {revision}')
+    name = path.stem
+    if len(revisions) == 1:
+        report = delete(value)
+        report.update(revision=revision, current=None, parameterization_removed=True)
+        return report
+    current = record.get('current') or {}
+    was_current = current.get('revision') == revision
+    remaining = [item for item in revisions if item.get('revision') != revision]
+    record['revisions'] = remaining
+    record['revision_high_water'] = max([*_revision_numbers(record), revision])
+    if was_current:
+        chosen = max(remaining, key=lambda item: item.get('revision') or 0)
+        record['current'] = chosen
+        record['revision'] = chosen.get('revision')
+    record['updated_at'] = files.now_iso()
+    files.atomic_json(path, record)
+    jobs = _delete_jobs_for_revision(name, revision)
+    directory = revisions_root(name) / str(revision)
+    removed_directory = None
+    if directory.is_dir():
+        shutil.rmtree(directory)
+        removed_directory = str(directory.relative_to(storage_root()))
+    return {'name': name, 'revision': revision, 'deleted': True,
+            'current': (record.get('current') or {}).get('revision'),
+            'parameterization_removed': False, 'revisions': [revision], 'jobs': jobs,
+            'revision_directory': removed_directory,
+            'content_hash': record.get('mapping_content_hash')}
+
+
 def matches(record, *, candidate_hash=None, content_hash=None) -> bool:
     """Whether a record belongs to the mapping a caller can name only by its hashes.
 
@@ -632,13 +720,38 @@ def validate(payload) -> dict:
     return dict(payload, checks=checks, sources=None, scientifically_validated=False)
 
 
+def _revision_numbers(record):
+    """Every revision number a record has used, plus its current and high-water fields.
+
+    `revision` is the current revision's number and can be lowered by `make_current`; the stored
+    `revision_high_water` keeps the largest number ever issued, so a deleted or earlier revision's number is
+    never handed to a different set of terms. Old records carry no mark and answer from their own history.
+    """
+    numbers = []
+    for item in record.get('revisions') or []:
+        if isinstance(item, dict):
+            value = item.get('revision')
+            if isinstance(value, int) and not isinstance(value, bool):
+                numbers.append(value)
+    for key in ('revision', 'revision_high_water'):
+        value = record.get(key)
+        if isinstance(value, int) and not isinstance(value, bool):
+            numbers.append(value)
+    return numbers
+
+
+def _next_revision_number(record):
+    return max(_revision_numbers(record) or [0]) + 1
+
+
 def _append_revision(record, mapping, checked, *, work=None, source=None) -> dict:
     """Append one revision and make it current, in one atomic write under the mapping's name.
 
     The one writer for a fit (``save``) and for both term saves: it stamps the identities and the computed
     ``sources``, numbers the revision, and attaches the coordinate/distribution records either
     from ``source`` (a clone of an earlier revision shares them) or from the fit's ``work`` directory.
-    The file it writes is `records/<slug>.json`.
+    The file it writes is `records/<slug>.json`. The number is the next never-used one, not `revision + 1`:
+    a deleted revision or a `make_current` that points at an earlier one must not recycle a number.
     """
     name = address(mapping)
     record['name'] = name
@@ -647,7 +760,7 @@ def _append_revision(record, mapping, checked, *, work=None, source=None) -> dic
     # compares, and `matches` answers from them without holding the mapping.
     checked.update(identities(mapping))
     checked['sources'] = term_sources(checked, mapping)
-    revision = record['revision'] + 1
+    revision = _next_revision_number(record)
     item = {'revision': revision, 'created_at': files.now_iso(), **checked}
     if source is not None:
         for key in ('coordinates', 'distributions'):
@@ -662,10 +775,51 @@ def _append_revision(record, mapping, checked, *, work=None, source=None) -> dic
             item['coordinates'] = stored_coordinates
     record['revisions'].append(item)
     record['revision'] = revision
+    record['revision_high_water'] = revision
     record['current'] = item
     record['updated_at'] = files.now_iso()
     files.atomic_json(_record_path(name), record)
     return item
+
+
+def save_initial(mapping, payload, *, overwrite=False) -> dict:
+    """Append an automatic initial parameterization revision and make it current.
+
+    The initial builder writes terms without fitting anything: it maps the saved model, resolves the published
+    Martini 3 defaults where the bead types match and uses mapped geometry where no published term exists. The
+    revision is therefore not a fit, so this door accepts only `INITIAL_SOURCE`; a fit still goes through `save`.
+    `overwrite` answers a name another model holds the same way `save` does.
+    """
+    if not isinstance(payload, dict) or payload.get('engine') != INITIAL_SOURCE:
+        raise ValueError('save_initial accepts only the automatic initial parameterization engine')
+    existing = conflict(mapping)
+    if existing and not overwrite:
+        raise NameConflict(existing)
+    record = empty_document(mapping) if existing else document(mapping)
+    checked = validate(payload)
+    if checked['engine'] != INITIAL_SOURCE:
+        raise ValueError('save_initial accepts only the automatic initial parameterization engine')
+    return _append_revision(record, mapping, checked)
+
+
+def save_manual(mapping, payload, *, overwrite=False) -> dict:
+    """Append a manual parameterization revision and make it current.
+
+    The Manual Param. panel saves edited starting values as a new variant, never over an existing revision, so this
+    door is append-only like `save_initial` and accepts only `MANUAL_SOURCE`. The payload keeps the base variant's
+    `engine_terms` provenance and `engine_default_source`; its changed rows are recorded in `edited_terms` and read as
+    `manual` by `term_sources`. `overwrite` answers a name another model holds the same way `save` does.
+    """
+    if not isinstance(payload, dict) or payload.get('engine') != MANUAL_SOURCE:
+        raise ValueError('save_manual accepts only the manual parameterization source')
+    existing = conflict(mapping)
+    if existing and not overwrite:
+        raise NameConflict(existing)
+    record = empty_document(mapping) if existing else document(mapping)
+    checked = validate(payload)
+    if checked['engine'] != MANUAL_SOURCE:
+        raise ValueError('save_manual accepts only the manual parameterization source')
+    return _append_revision(record, mapping, checked)
 
 
 def save(mapping, payload, *, expected_revision=None, work=None, overwrite=False) -> dict:
@@ -750,6 +904,36 @@ def _merge_edits(existing, validated):
                            'function': edit['function'], 'before': list(edit['before']),
                            'after': list(edit['parameters']), 'at': at}
     return list(merged.values())
+
+
+def apply_term_edits(topology, edits, *, round_parameters=None):
+    """Validate and rewrite a stored topology's terms through the one range table.
+
+    `edits` is the `[{id, parameters}]` shape a term edit posts: parsed term ids (`bonds:1`, `constraints:2`, ...),
+    each checked against `PARAMETER_RANGES` so constraints, bonds, angles and dihedrals are editable and virtual
+    sites, unknown ids and out-of-range values are refused. When `round_parameters` is given it is called as
+    `(kind, function, parameters)` and its result is validated again before rewriting -- the Manual Param. panel uses
+    it for the starting-value precision caps. Returns `(rewritten_topology, validated_edits)`; the validated map
+    keeps each row's `kind`, `beads`, `function`, `before` and `parameters` for the edit history.
+    """
+    validated = _validated_edits(topology, edits)
+    if round_parameters is not None:
+        validated = {
+            term_id: {**edit,
+                      'parameters': validate_term(
+                          edit['kind'], edit['function'],
+                          round_parameters(edit['kind'], edit['function'], edit['parameters']))}
+            for term_id, edit in validated.items()
+        }
+    rewritten = (rewrite_interactions(topology, {term_id: edit['parameters']
+                                                 for term_id, edit in validated.items()})
+                 if validated else topology)
+    return rewritten, validated
+
+
+def merge_edited_terms(existing, validated):
+    """Fold newly validated edits into a revision's edit history, keeping the values they replaced."""
+    return _merge_edits(existing, validated)
 
 
 def save_terms(mapping, *, mode, edits, revision=None, expected_revision=None, expected_sha256=None) -> dict:
@@ -838,6 +1022,9 @@ def make_current(mapping, revision) -> dict:
     """Point a mapping at an earlier revision without rewriting history."""
     record = document(mapping)
     item = get(mapping, revision)
+    # Keep the high-water number before `revision` follows current: pointing back at revision 1 must not let the
+    # next fit reuse revision 2 after that revision is deleted.
+    record['revision_high_water'] = max([*_revision_numbers(record), item['revision']])
     record['current'] = item
     record['revision'] = item['revision']
     record['updated_at'] = files.now_iso()
@@ -908,17 +1095,41 @@ def rename(old_label, new_label) -> str | None:
 # --- reading a revision: the terms, their sources, and what a run panel prints ----------------------
 
 
+def _export_names(mapping):
+    """Every mapping bead's export name, by bead order: the names a stored revision's topology uses.
+
+    A revision names its beads `B01..` in bead order (virtual sites included) while a saved mapping keeps the
+    editor's own names -- `S1A`, `TAIL1`. The source column is about the mapping's rings and overrides, so a
+    mapping term is recognised under either spelling: old records written in the mapping's own names keep the
+    reading they had, and a revision whose topology uses export names still finds the ring constraints and the
+    overrides they came from.
+    """
+    return {bead.get('name'): f'B{index:02d}'
+            for index, bead in enumerate(mapping.get('beads') or [], 1)
+            if isinstance(bead, dict) and isinstance(bead.get('name'), str)}
+
+
 def _override_keys(mapping):
     keys = set()
+    exported = _export_names(mapping)
     for term in mapping.get('bonded_overrides') or []:
         if isinstance(term, dict) and isinstance(term.get('beads'), list):
             keys.add(canonical_term(term.get('section'), term['beads']))
+            if all(name in exported for name in term['beads']):
+                keys.add(canonical_term(term.get('section'), [exported[name] for name in term['beads']]))
     return keys
 
 
 def _ring_pairs(mapping):
-    return {frozenset(pair) for ring in mapping.get('rings') or []
-            for pair in itertools.combinations(ring.get('beads') or [], 2)}
+    exported = _export_names(mapping)
+    pairs = set()
+    for ring in mapping.get('rings') or []:
+        names = ring.get('beads') or []
+        for pair in itertools.combinations(names, 2):
+            pairs.add(frozenset(pair))
+            if all(name in exported for name in pair):
+                pairs.add(frozenset(exported[name] for name in pair))
+    return pairs
 
 
 def term_sources(revision, mapping) -> list:
@@ -946,7 +1157,8 @@ def term_sources(revision, mapping) -> list:
     rows = []
     for row in parse_interactions(revision.get('topology')):
         kind, beads = row['kind'], row['beads']
-        if kind == 'virtual_sitesn':
+        if kind.startswith('virtual_sites'):
+            # A site's parents are the mapping's, both for a ring centre and for a frame's 3out site.
             source = MAPPING_SOURCE
         elif row['id'] in edited_ids:
             # Before the ring check: a constraint's length is the mapping's *until* a reader edits it, and from then
@@ -975,7 +1187,7 @@ def term_counts(revision) -> dict:
 def total_terms(revision) -> int:
     """The count a panel prints as '34 terms': the fitted interactions, not the atom list."""
     counts = term_counts(revision)
-    return sum(values for kind, values in counts.items() if kind != 'virtual_sitesn')
+    return sum(values for kind, values in counts.items() if not kind.startswith('virtual_sites'))
 
 
 def edit_gate(revision) -> dict:
@@ -992,6 +1204,12 @@ def edit_gate(revision) -> dict:
     if revision.get('engine') == TRANSCRIPTION_SOURCE:
         return {'editable': False, 'save_in_place': False,
                 'reason': 'a Martini 3 reference transcription is read-only'}
+    if revision.get('engine') == INITIAL_SOURCE:
+        return {'editable': False, 'save_in_place': False,
+                'reason': 'an automatic initial parameterization is read-only'}
+    if revision.get('engine') == MANUAL_SOURCE:
+        return {'editable': True, 'save_in_place': False,
+                'reason': 'a manual parameterization is saved as a new revision'}
     if revision.get('edited_terms'):
         return {'editable': True, 'save_in_place': True, 'reason': ''}
     return {'editable': True, 'save_in_place': False,
@@ -1070,6 +1288,20 @@ def describe(revision) -> str:
                      if reference.get('run_id') else '; no AA source recorded')
         return (f"transcribed from the published Martini 3 reference {transcription.get('entry') or 'unknown'}"
                 f"{inherited}, revision {revision['revision']}, hash {revision_sha256(revision)[:12]},"
+                f" torsion model {options.get('torsion_model')}")
+    if engine == INITIAL_SOURCE:
+        builder = revision.get('builder_version')
+        label = f' (builder v{builder})' if builder else ''
+        return (f"an automatic initial parameterization{label} from the mapping's beads and the published Martini 3"
+                f" defaults, with mapped geometry where no published term exists; nothing was fitted and no AA"
+                f" reference was read, revision {revision['revision']},"
+                f" hash {revision_sha256(revision)[:12]}, torsion model {options.get('torsion_model')}")
+    if engine == MANUAL_SOURCE:
+        base = revision.get('base_revision')
+        origin = f' from revision {base}' if base is not None else ''
+        edited = len(revision.get('edited_terms') or [])
+        return (f"a manual parameterization{origin} saved as a new revision with {edited} edited term(s); nothing"
+                f" was fitted, revision {revision['revision']}, hash {revision_sha256(revision)[:12]},"
                 f" torsion model {options.get('torsion_model')}")
     return (f"fitted with {ENGINE_LABELS.get(engine, engine)}"
             f" against {reference.get('run_id') or 'no AA reference'}, revision {revision['revision']},"

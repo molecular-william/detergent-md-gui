@@ -26,6 +26,7 @@ import re
 from pathlib import Path
 
 from dashboard import files, paths
+from dashboard.cli._workspace import summary_line
 from dashboard.models.molecules import aa
 
 TOOL = 'dashboard.cli.migrate_molecule_versions'
@@ -224,13 +225,7 @@ def _line(entries, applied):
 
 
 def summary(entries):
-    counts = {'move': 0, 'unchanged': 0, 'refused': 0}
-    for entry in entries:
-        counts[entry['status']] = counts.get(entry['status'], 0) + 1
-    text = f'move={counts["move"]} unchanged={counts["unchanged"]}'
-    if counts.get('refused'):
-        text += f' refused={counts["refused"]}'
-    return text
+    return summary_line(entries, 'move')
 
 
 def main(argv=None):

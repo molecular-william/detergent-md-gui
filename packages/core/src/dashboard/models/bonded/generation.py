@@ -24,6 +24,7 @@ from pathlib import Path
 from ... import files
 from ..mappings.identity import canonical_sha256
 from ..sugars import angstrom_factor
+from ..sugars import coords as sugar_coords
 from . import FLEXIBLE_WIDTHS, FUNCTIONS, canonical_term
 
 #: One-entry memo for reference_bond_index, keyed on the source stamp. See files.memo.
@@ -40,6 +41,15 @@ def _format(value):
     if not math.isfinite(number):
         raise ValueError('Bonded parameters must be finite numbers')
     return format(number, '.12g')
+
+
+def _format_places(value, places):
+    """A number with at most `places` decimal places, without trailing zeros."""
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError('Bonded parameters must be finite numbers')
+    text = f'{number:.{int(places)}f}'.rstrip('0').rstrip('.')
+    return '0' if text in ('', '-0') else text
 
 
 def _reference_term_key(kind, types):
@@ -103,7 +113,7 @@ def _reference_version(relative: str, path=None) -> int | None:
     return None
 
 
-def _parse_reference(path: Path, root: Path, diagnostics: list[str]):
+def _parse_reference(path: Path, root: Path, diagnostics: list[str], source_hash: str):
     section = ''
     atom_types = {}
     rows = []
@@ -167,7 +177,7 @@ def _parse_reference(path: Path, root: Path, diagnostics: list[str]):
                 'source_rank': _source_rank(relative),
                 'path': relative,
                 'line': line_number,
-                'sha256': files.sha256(path),
+                'sha256': source_hash,
             })
     return rows
 
@@ -183,7 +193,7 @@ NAMED_CONTEXTS = ('mid_5long', 'mid', 'end', 'def')
 NAMED_DEFAULT_RANK = 9
 
 
-def _parse_named_defaults(path: Path, root: Path, diagnostics: list[str]) -> dict:
+def _parse_named_defaults(path: Path, root: Path, diagnostics: list[str], source_hash: str) -> dict:
     """The `#define` rows as `{kind: {key: [record]}}`, with the context kept and the macro named.
 
     This file is a library of named generalised parameters rather than a `[ bondtypes ]` table: `<b|a|d>_<bead
@@ -232,7 +242,7 @@ def _parse_named_defaults(path: Path, root: Path, diagnostics: list[str]) -> dic
         rows[kind][key].append({
             'macro': fields[0], 'context': context, 'function': function, 'parameters': parameters,
             'count': 1, 'source_rank': NAMED_DEFAULT_RANK,
-            'references': [{'path': relative, 'sha256': files.sha256(path), 'line': number}],
+            'references': [{'path': relative, 'sha256': source_hash, 'line': number}],
             'martini_versions': [],
         })
     return rows
@@ -268,13 +278,15 @@ def _build_bond_index(root: Path) -> dict:
     sources = []
     grouped = {kind: defaultdict(list) for kind in ('bonds', 'angles', 'dihedrals')}
     paths = _reference_paths(root)
+    file_hashes = {}
     for path in paths:
         relative = path.relative_to(root).as_posix()
         source_hash = files.sha256(path)
+        file_hashes[path] = source_hash
         version = _reference_version(relative, path)
         sources.append({'path': relative, 'sha256': source_hash, 'rank': _source_rank(relative),
                         'martini_version': version})
-        for record in _parse_reference(path, root, diagnostics):
+        for record in _parse_reference(path, root, diagnostics, source_hash):
             # The record carries its own file's generation, so selection never has to resolve a relative path again.
             record['martini_version'] = version
             grouped[record['kind']][record['key']].append(record)
@@ -316,7 +328,7 @@ def _build_bond_index(root: Path) -> dict:
     dihedrals = pack(grouped['dihedrals'])
     named_defaults = {kind: defaultdict(list) for kind in ('bonds', 'angles', 'dihedrals')}
     for named_path in paths:
-        parsed = _parse_named_defaults(named_path, root, diagnostics)
+        parsed = _parse_named_defaults(named_path, root, diagnostics, file_hashes[named_path])
         for kind, keyed in parsed.items():
             for key, records in keyed.items():
                 named_defaults[kind][key].extend(records)
@@ -363,9 +375,8 @@ def _centers(mapping, structure):
     for name, bead in beads.items():
         if not bead.get('virtual_site'):
             continue
-        points = [centers[parent] for parent in bead['virtual_site'].get('parents', []) if parent in centers]
-        if points:
-            centers[name] = tuple(sum(point[index] for point in points) / len(points) for index in range(3))
+        if all(parent in centers for parent in bead['virtual_site'].get('parents', [])):
+            centers[name] = sugar_coords.site_position(bead, centers)
     return centers
 
 
@@ -431,8 +442,15 @@ def _validate_term(term, physical):
     return kind, list(beads), function, values
 
 
-def topology_from_terms(mapping: dict, structure: dict, terms: list[dict], *, title='Bonded draft') -> str:
-    """Build a complete, mapping-bound topology from editable ordinary terms."""
+def topology_from_terms(mapping: dict, structure: dict, terms: list[dict], *, title='Bonded draft',
+                        residue_name='MOL', constraint_decimals=None) -> str:
+    """Build a complete, mapping-bound topology from editable ordinary terms.
+
+    `residue_name` is the moleculetype and residue the topology writes; it defaults to `MOL`, the name every
+    earlier call produced, and a run's initial builder passes the molecule's own CG residue name so the topology
+    matches the coordinates it starts from. `constraint_decimals`, when given, limits each ring constraint's
+    length to that many decimal places; the initial builder passes 3, and `None` keeps the full formatted value.
+    """
     beads = mapping.get('beads', [])
     physical = {bead['name'] for bead in beads if not bead.get('virtual_site')}
     checked = []
@@ -460,11 +478,12 @@ def topology_from_terms(mapping: dict, structure: dict, terms: list[dict], *, ti
                 continue
             checked.append(('angles', names, 1, [_angle(centers[first], centers[middle], centers[last]), _FALLBACK_ANGLE_FORCE]))
     by_name = {bead['name']: index for index, bead in enumerate(beads, 1)}
-    lines = [f'; {title}', '[ moleculetype ]', 'MOL 1', '', '[ atoms ]']
+    lines = [f'; {title}', '[ moleculetype ]', f'{residue_name} 1', '', '[ atoms ]']
     for index, bead in enumerate(beads, 1):
         size = bead.get('size', 'R')
         mass = 0 if bead.get('virtual_site') else _MASSES.get(size, 72)
-        lines.append(f'{index} {bead.get("type") or "C1"} 1 MOL {bead["name"]} {index} {bead.get("charge", 0)} {mass}')
+        lines.append(f'{index} {bead.get("type") or "C1"} 1 {residue_name} {bead["name"]} {index} '
+                     f'{bead.get("charge", 0)} {mass}')
     ring_pairs = set()
     if mapping.get('rings'):
         lines += ['', '[ constraints ]']
@@ -476,7 +495,9 @@ def topology_from_terms(mapping: dict, structure: dict, terms: list[dict], *, ti
                     continue
                 pair = tuple(sorted((first, second)))
                 ring_pairs.add(pair)
-                lines.append(f'{by_name[first]} {by_name[second]} 1 {_format(_distance(centers[first], centers[second]) * scale)}')
+                length = _distance(centers[first], centers[second]) * scale
+                text = _format(length) if constraint_decimals is None else _format_places(length, constraint_decimals)
+                lines.append(f'{by_name[first]} {by_name[second]} 1 {text}')
     bonds = [(names, function, parameters) for kind, names, function, parameters in checked if kind == 'bonds']
     if bonds:
         lines += ['', '[ bonds ]']
@@ -498,11 +519,23 @@ def topology_from_terms(mapping: dict, structure: dict, terms: list[dict], *, ti
             indices = ' '.join(str(by_name[name]) for name in names)
             lines.append(f'{indices} {function} ' + ' '.join(_format(value) for value in parameters))
     virtual_sites = [(index, bead) for index, bead in enumerate(beads, 1) if bead.get('virtual_site')]
-    if virtual_sites:
+    ring_sites = [(index, bead) for index, bead in virtual_sites
+                  if bead['virtual_site'].get('function') != 4]
+    frame_sites = [(index, bead) for index, bead in virtual_sites
+                   if bead['virtual_site'].get('function') == 4]
+    if ring_sites:
         lines += ['', '[ virtual_sitesn ]']
-        for index, bead in virtual_sites:
+        for index, bead in ring_sites:
             parents = ' '.join(str(by_name[name]) for name in bead['virtual_site']['parents'])
             lines.append(f'{index} 1 {parents}')
+    if frame_sites:
+        lines += ['', '[ virtual_sites3 ]']
+        for index, bead in frame_sites:
+            site = bead['virtual_site']
+            parents = ' '.join(str(by_name[name]) for name in site['parents'])
+            coefficients = ' '.join(_format(value) for value in site['coefficients'])
+            lines.append(f'{index} {parents} 4 {coefficients}')
+    if virtual_sites:
         lines += ['', '[ exclusions ]']
         for index, bead in virtual_sites:
             parents = ' '.join(str(by_name[name]) for name in bead['virtual_site']['parents'])
@@ -626,7 +659,7 @@ def _term_context(physical, names):
     }
 
 
-def generate(mapping: dict, structure: dict, project_root: Path) -> dict:
+def generate(mapping: dict, structure: dict, project_root: Path, *, residue_name='MOL') -> dict:
     """Generate a nonpersistent bonded draft for one mapping."""
     if not isinstance(mapping, dict) or not isinstance(structure, dict):
         raise ValueError('A mapping and molecule structure are required')
@@ -744,7 +777,8 @@ def generate(mapping: dict, structure: dict, project_root: Path) -> dict:
                     ),
                 })
                 term_keys.add(term_key)
-    topology = topology_from_terms(mapping, structure, terms, title='Automatic bonded draft')
+    topology = topology_from_terms(mapping, structure, terms, title='Automatic bonded draft',
+                                   residue_name=residue_name)
     provenance = {
         'algorithm': {'name': 'reference-bond-angle-dihedral-consensus', 'version': '2'},
         'reference_index_sha256': index['index_sha256'],

@@ -2,8 +2,6 @@
 import math
 import xml.etree.ElementTree as ET
 
-COLORS = ['#2864b5', '#169186', '#aa6920', '#8762b6', '#ba4775', '#347844',
-          '#a74b32', '#536697', '#8b751b', '#6754ac', '#287d93', '#ae5486']
 NS = 'http://www.w3.org/2000/svg'
 ET.register_namespace('', NS)
 

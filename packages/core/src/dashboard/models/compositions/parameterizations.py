@@ -64,13 +64,14 @@ def _sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def _derived_sha(composition_id) -> str:
-    return derived_parameterization(composition_id)['topology']['sha256']
+def _derived_sha(composition_id, derived=None) -> str:
+    row = derived if derived is not None else derived_parameterization(composition_id)
+    return row['topology']['sha256']
 
 
-def _derived(composition_id) -> dict:
+def _derived(composition_id, derived=None) -> dict:
     """Revision 0: the immutable derived model, read from the composition's own `.itp`."""
-    row = derived_parameterization(composition_id)
+    row = derived if derived is not None else derived_parameterization(composition_id)
     text = Path(row['topology']['path']).read_text()
     record = get(composition_id)
     return {'revision': 0, 'engine': 'composition-derivation', 'base': 'derived',
@@ -81,16 +82,16 @@ def _derived(composition_id) -> dict:
             'status': record.get('status', STATUS), 'scientifically_validated': False}
 
 
-def _empty(composition_id, record=None) -> dict:
+def _empty(composition_id, record=None, derived=None) -> dict:
     record = record or get(composition_id)
     return {'composition_id': composition_id,
             'composition_identity': record.get('identity'),
             'composition_snapshot_sha256': record.get('snapshot_hash'),
-            'base_sha256': _derived_sha(composition_id),
+            'base_sha256': _derived_sha(composition_id, derived),
             'revision': 0, 'current': 0, 'revisions': []}
 
 
-def _read(composition_id):
+def _read(composition_id, derived=None):
     """The stored document, or None when this composition has no saved revision yet.
 
     A document whose composition or base topology has changed is refused by name rather than read as another
@@ -105,7 +106,7 @@ def _read(composition_id):
         raise ValueError(f'Unreadable composition parameterization record: {path.name}') from exc
     if not isinstance(document, dict) or document.get('composition_id') != composition_id:
         raise ValueError('Composition parameterization record belongs to another composition')
-    if document.get('base_sha256') != _derived_sha(composition_id):
+    if document.get('base_sha256') != _derived_sha(composition_id, derived):
         raise ValueError('Composition parameterization was recorded against a different composition topology')
     if document.get('composition_snapshot_sha256') != get(composition_id).get('snapshot_hash'):
         raise ValueError('Composition parameterization was recorded for a different composition record')
@@ -168,13 +169,14 @@ def save(composition_id, payload, *, expected_revision=None) -> dict:
         raise ValueError('A composition parameterization revision must be an object')
     overrides = _normalise_overrides(payload.get('overrides', []))
     record = get(composition_id)
-    document = _read(composition_id) or _empty(composition_id, record)
+    row = derived_parameterization(composition_id)
+    document = _read(composition_id, row) or _empty(composition_id, record, row)
     if expected_revision is not None:
         if isinstance(expected_revision, bool) or not isinstance(expected_revision, int):
             raise ValueError('expected_revision must be an integer')
         if expected_revision != document['current']:
             raise StaleRevision('This composition parameterization changed; reload it before saving')
-    derived = _derived(composition_id)
+    derived = _derived(composition_id, row)
     topology = _apply(record, derived, overrides)
     beads, terms = term_counts(topology)
     revision = document['revision'] + 1
@@ -189,22 +191,26 @@ def save(composition_id, payload, *, expected_revision=None) -> dict:
     return item
 
 
-def revision(composition_id, wanted=None) -> dict:
+_UNSET = object()
+
+
+def revision(composition_id, wanted=None, *, derived=None, document=_UNSET) -> dict:
     """One revision of a composition's parameterization; `None` is the current one, and 0 is the derived model.
 
     A named revision that the record does not hold is refused rather than falling back to current: a run that
     asked for revision 3 and got revision 1 would simulate a model nobody chose.
     """
-    document = _read(composition_id)
+    if document is _UNSET:
+        document = _read(composition_id, derived)
     if wanted is None:
         wanted = (document or {}).get('current') or 0
     if isinstance(wanted, bool) or not isinstance(wanted, int) or wanted < 0:
         raise ValueError('composition_revision must be a non-negative integer')
     if wanted == 0:
-        return _derived(composition_id)
+        return _derived(composition_id, derived)
     for item in (document or {}).get('revisions') or []:
         if item.get('revision') == wanted:
-            if item.get('base_sha256') != _derived_sha(composition_id):
+            if item.get('base_sha256') != _derived_sha(composition_id, derived):
                 raise ValueError(f'Composition parameterization revision {wanted} was seeded from a different '
                                  'composition topology')
             return item
@@ -214,7 +220,8 @@ def revision(composition_id, wanted=None) -> dict:
 def descriptor(composition_id) -> dict:
     """The current model in the CG catalog's row shape, so the catalogue, the panel and a run agree."""
     row = derived_parameterization(composition_id)
-    item = revision(composition_id, (_read(composition_id) or {}).get('current') or 0)
+    document = _read(composition_id, row)
+    item = revision(composition_id, (document or {}).get('current') or 0, derived=row, document=document)
     if item['revision'] == 0:
         return {**row, 'base': 'derived', 'source': item['source'], 'head_molecule_id': item['head_molecule_id'],
                 'status': item['status'], 'scientifically_validated': False}
@@ -249,9 +256,10 @@ def _term_rows(item) -> list:
 def view(composition_id) -> dict:
     """Everything the terms card reads: history, the current topology text, and the current revision's rows."""
     record = get(composition_id)
-    document = _read(composition_id)
-    derived = _derived(composition_id)
-    current = revision(composition_id, (document or {}).get('current') or 0)
+    row = derived_parameterization(composition_id)
+    document = _read(composition_id, row)
+    derived = _derived(composition_id, row)
+    current = revision(composition_id, (document or {}).get('current') or 0, derived=row, document=document)
     return {'composition_id': composition_id,
             'composition_identity': record.get('identity'),
             'composition_snapshot_sha256': record.get('snapshot_hash'),

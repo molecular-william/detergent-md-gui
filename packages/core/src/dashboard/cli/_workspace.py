@@ -8,7 +8,7 @@ import json
 from contextlib import contextmanager
 from pathlib import Path
 
-from dashboard import paths
+from dashboard import files, paths
 from dashboard.store import Store
 
 #: A status that means a run or an analysis is working. The database is the record of both.
@@ -26,10 +26,7 @@ def _selected(root=None, project_root=None):
 
 def _read(path):
     """The JSON object at `path`, or None when it does not parse as one."""
-    try:
-        record = json.loads(Path(path).read_text())
-    except (OSError, ValueError):
-        return None
+    record = files.read_json(path)
     return record if isinstance(record, dict) else None
 
 
@@ -44,21 +41,34 @@ def _job_rows(workspace):
                 for row in db.execute('SELECT data, revision FROM jobs ORDER BY rowid')]
 
 
-def _busy(workspace, *, stringify=False):
-    """Every working run or analysis, by name, in the order the rows list them.
-
-    `stringify` spells each run id with `str()`, which one driver's messages did and the other's did not; the
-    difference is kept here so neither driver's output changes.
-    """
+def _busy(workspace):
+    """Every working run or analysis, by name, in the order the rows list them."""
     busy = []
     for row in _job_rows(workspace):
         job = row['data']
         if job.get('status') in BUSY:
-            busy.append(str(job.get('id')) if stringify else job.get('id'))
+            busy.append(job.get('id'))
         for task in job.get('analyses') or []:
             if isinstance(task, dict) and task.get('status') in BUSY:
                 busy.append(f'{job.get("id")}/{task.get("id")}')
     return [name for name in busy if name]
+
+
+def _ledger_path(workspace, filename):
+    """The `.named-migration` ledger file a migration names."""
+    return Path(workspace) / '.named-migration' / filename
+
+
+def _ledger(workspace, filename, tool, defaults):
+    """Load a migration's ledger, or a fresh document when it has none yet."""
+    path = _ledger_path(workspace, filename)
+    if not path.is_file():
+        return {'tool': tool, 'version': 1, 'workspace': str(workspace), **defaults}
+    return json.loads(path.read_text())
+
+
+def _save_ledger(workspace, filename, ledger):
+    files.atomic_json(_ledger_path(workspace, filename), ledger)
 
 
 def summary(entries):
@@ -67,3 +77,12 @@ def summary(entries):
     for entry in entries:
         counts[entry['status']] = counts.get(entry['status'], 0) + 1
     return counts
+
+
+def summary_line(entries, verb):
+    """`<verb>=N unchanged=M`, with `refused=R` when any entry was refused."""
+    counts = summary(entries)
+    text = f'{verb}={counts.get(verb, 0)} unchanged={counts.get("unchanged", 0)}'
+    if counts.get('refused'):
+        text += f' refused={counts["refused"]}'
+    return text

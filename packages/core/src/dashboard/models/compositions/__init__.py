@@ -230,11 +230,6 @@ def term_counts(topology):
     return beads, counts
 
 
-def _itp_terms(path):
-    """The bead and term counts of the topology file a composition artifact names."""
-    return term_counts(Path(path).read_text())
-
-
 def derived_parameterization(cid):
     """The composition's derived parameterization, in the shape every CG model is listed in.
 
@@ -246,7 +241,7 @@ def derived_parameterization(cid):
     """
     record = get(cid)
     found = artifacts(record)
-    beads, terms = _itp_terms(found['composition.itp'])
+    beads, terms = term_counts(found['composition.itp'].read_text())
     head = record.get('head_molecule_id')
     return {'kind': 'composition', 'revision': 0, 'engine': 'composition-derivation', 'base': 'derived',
             'source': 'recipe+reference' if head else 'recipe-only',
@@ -267,7 +262,7 @@ def parameterization(cid):
     return parameterizations.descriptor(cid)
 
 
-def composition_detail(cid, project_root=None):
+def composition_detail(cid):
     record = get(cid)
     detail = {**record, **record.get('snapshot', {}), 'composition_id': cid}
     detail['molecule_id'] = molecule_id(record)

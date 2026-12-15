@@ -5,6 +5,8 @@ graph-based validation in mapping_graph.py. The automatic path is
 `algorithms.generate`, which takes a context. Candidate identity lives in
 ``identity.py``, which this module no longer restates.
 """
+import math
+
 from .. import bonded
 
 SIZES = {'R': 4, 'S': 3, 'T': 2}
@@ -41,16 +43,33 @@ def check_schema(data, *, allow_empty=False, representation_mode=None):
             raise ValueError('Atom assignments must be lists of positive integer indices')
         if 'virtual_site' in bead:
             site = bead['virtual_site']
-            if not isinstance(site, dict) or site.get('function') != 1 or bead['atoms']:
-                raise ValueError('Virtual sites require function 1 and no exclusive AA atoms')
+            if not isinstance(site, dict):
+                raise ValueError('A virtual site must be an object')
+            function = site.get('function')
+            if function not in (1, 4):
+                raise ValueError('A virtual site is function 1 (equal-weight ring site) or 4 (frame site)')
             parents = site.get('parents')
             if not isinstance(parents, list) or len(parents) != 3 or any(not isinstance(p, str) for p in parents) or len(set(parents)) != 3:
-                raise ValueError('A ring virtual site needs three distinct parent bead names')
+                raise ValueError('A virtual site needs three distinct parent bead names')
             physical = {b.get('name') for b in beads if not b.get('virtual_site')}
             if not set(parents) <= physical:
                 raise ValueError('Virtual site parent is missing or is itself virtual')
-            if bead.get('type') != 'TC4' or bead['size'] != 'T':
-                raise ValueError('Carbohydrate ring interaction sites must be tiny TC4')
+            if function == 1:
+                # The carbohydrate ring interaction site represents no atoms: the ring's beads do.
+                if bead['atoms']:
+                    raise ValueError('A ring interaction site carries no exclusive AA atoms of its own')
+                if bead.get('type') != 'TC4' or bead['size'] != 'T':
+                    raise ValueError('Carbohydrate ring interaction sites must be tiny TC4')
+            else:
+                coefficients = site.get('coefficients')
+                if (not isinstance(coefficients, list) or len(coefficients) != 3
+                        or any(isinstance(value, bool) or not isinstance(value, (int, float))
+                               or not math.isfinite(value) for value in coefficients)):
+                    raise ValueError('A frame virtual site needs three finite coefficients')
+                if not isinstance(bead.get('type'), str) or not bead['type'].strip():
+                    raise ValueError('A frame virtual site needs a bead type')
+                if not bead['atoms']:
+                    raise ValueError('A frame virtual site must name the heavy atoms it represents')
     connections = data.get('connections', [])
     physical = {b['name'] for b in beads if not b.get('virtual_site')}
     if not isinstance(connections,list) or len(connections)>300: raise ValueError('Invalid CG connections')

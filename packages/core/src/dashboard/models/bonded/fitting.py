@@ -46,6 +46,7 @@ from pathlib import Path
 from ... import files, paths, run_names
 from ..molecules import draft as draft_model
 from . import parameterization as parameterizations
+from . import selection as fit_selection
 
 #: The steps a job passes through, in order, as the panel's progress box names them.
 STEPS = ('mapped frames', 'fit', 'checks', 'save')
@@ -239,7 +240,8 @@ def resolve_reference(aa_reference, *, runs_root=None) -> dict:
 
 
 def start(mapping, *, engine, aa_reference=None, options=None, reference=None, molecule_root=None,
-          runs_root=None, timeout=None, background=True, runner=None, overwrite=False) -> dict:
+          runs_root=None, timeout=None, background=True, runner=None, overwrite=False,
+          base_revision=None, selection=None) -> dict:
     """Queue a fit and return its record.
 
     `reference` is a reference the caller has already resolved (`resolve_reference`, or the
@@ -257,13 +259,34 @@ def start(mapping, *, engine, aa_reference=None, options=None, reference=None, m
     record: the fit replaces it instead of the two models' revisions being mixed. Without it the name
     collision is refused here, before any minutes are spent, rather than at the save that would have to
     choose.
+
+    `base_revision` and `selection` travel together. With them the fit starts from the stored revision's topology
+    and fits only the selected bonds, angles and dihedrals; with neither it keeps the historical fresh-seed,
+    all-terms path. The base revision is resolved and its digest pinned here so execute can refuse a record
+    that moved after queueing.
     """
     if engine not in parameterizations.ENGINES:
         raise ValueError(f'Unknown fitting engine: {engine!r}')
+    if (base_revision is None) != (selection is None):
+        raise ValueError('base_revision and selection must be given together')
     existing = parameterizations.conflict(mapping)
     if existing and not overwrite:
         raise parameterizations.NameConflict(existing)
     loaded = draft_model.load(mapping, molecule_root=molecule_root)
+    base_item = None
+    normalised_selection = None
+    if base_revision is not None:
+        if isinstance(base_revision, bool) or not isinstance(base_revision, int) or base_revision < 1:
+            raise ValueError('base_revision must be a positive integer revision number')
+        try:
+            base_item = parameterizations.get(mapping, base_revision)
+        except KeyError as exc:
+            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else str(exc)
+            raise ValueError(f'Base revision {base_revision} is not available: {message}') from exc
+        topology = base_item.get('topology')
+        if not isinstance(topology, str):
+            raise ValueError(f'Base revision {base_revision} carries no topology')
+        normalised_selection = fit_selection.normalise_selection(topology, selection)
     resolved = reference if reference is not None else (
         resolve_reference(aa_reference, runs_root=runs_root) if aa_reference else None)
     if resolved is None:
@@ -298,6 +321,9 @@ def start(mapping, *, engine, aa_reference=None, options=None, reference=None, m
         'revision': None,
         'cancelled_at': None,
         'scientifically_validated': False,
+        'base_revision': base_revision,
+        'base_revision_sha256': parameterizations.revision_sha256(base_item) if base_item is not None else None,
+        'selection': normalised_selection,
     }
     files.atomic_json(_job_path(job_id), record)
     log_path(job_id).parent.mkdir(parents=True, exist_ok=True)
@@ -515,6 +541,7 @@ def execute(job_id, *, mapping, loaded=None, reference=None, runner=None, timeou
     timeout = timeout or record.get('timeout') or DEFAULT_TIMEOUT
     loaded = loaded if loaded is not None else draft_model.load(mapping, molecule_root=record.get('molecule_root'))
     reference = reference if reference is not None else _stored_reference(record)
+    base_item = _verified_base_revision(mapping, record)
     engine, options = record['engine'], record['options']
     log = record.get('log')
 
@@ -523,7 +550,7 @@ def execute(job_id, *, mapping, loaded=None, reference=None, runner=None, timeou
 
     # For its effect, not its return: `_frames` writes the mapped frames beside the revision, and the record of what
     # it wrote is already in `record`.
-    _frames(job_id, loaded, reference, engine, record, call)
+    _frames(job_id, loaded, reference, engine, record, call, base_item=base_item)
     _check_cancel(job_id)
 
     _step(job_id, 'fit', f'{engine} reads the mapped frames')
@@ -553,6 +580,9 @@ def execute(job_id, *, mapping, loaded=None, reference=None, runner=None, timeou
         'checks': checks,
         'notes': extra.get('notes') or [],
     }
+    if record.get('base_revision') is not None:
+        payload['base_revision'] = record['base_revision']
+        payload['selection'] = record.get('selection')
     revision = parameterizations.save(mapping, payload, expected_revision=record.get('expected_revision'),
                                       work=record.get('work'), overwrite=bool(record.get('overwrite')))
     _finished(job_id, 'save', f'revision {revision["revision"]}')
@@ -581,7 +611,25 @@ def _stored_reference(record):
 # --- the engines ----------------------------------------------------------------------------------
 
 
-def _frames(job_id, loaded, reference, engine, record, call) -> bool:
+def _verified_base_revision(mapping, record):
+    """The stored base revision a job pinned, refusing one that disappeared or changed after queueing."""
+    number = record.get('base_revision')
+    if number is None:
+        return None
+    try:
+        item = parameterizations.get(mapping, number)
+    except KeyError as exc:
+        message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else str(exc)
+        raise ValueError(f'Base revision {number} is no longer available: {message}') from exc
+    except ValueError as exc:
+        raise ValueError(f'Base revision {number} cannot be read: {exc}') from exc
+    expected = record.get('base_revision_sha256')
+    if not isinstance(expected, str) or parameterizations.revision_sha256(item) != expected:
+        raise ValueError(f'Base revision {number} changed after the fit was queued; reload before fitting')
+    return item
+
+
+def _frames(job_id, loaded, reference, engine, record, call, base_item=None) -> bool:
     """Stage the pair's working directory, and build the mapped trajectory if it has none.
 
     The frame builder is `sugar_mapping.py`, the one mapper, run with the reference as its
@@ -601,6 +649,16 @@ def _frames(job_id, loaded, reference, engine, record, call) -> bool:
     names = _names_for(loaded, record.get('molecule_root'))
     cg.stage_mapping(mapping_dir, loaded)
     cg.stage_parameterization(stage_dir, loaded, names=names, molecule_root=record.get('molecule_root'))
+    if record.get('base_revision') is not None:
+        if base_item is None:
+            base_item = _verified_base_revision(loaded, record)
+        base_topology = base_item.get('topology')
+        if not isinstance(base_topology, str):
+            raise ValueError(f"Base revision {record.get('base_revision')} carries no topology")
+        if engine == 'fast-forward' and record.get('selection'):
+            # Fast-Forward fits comment-marked rows and retains un-commented ones; comment only the selection.
+            base_topology = fit_selection.commented_topology(base_topology, record['selection'])
+        (stage_dir / names.initial_itp).write_text(base_topology)
     directory = (reference or {}).get('directory')
     if directory is None:
         raise ValueError('This engine fits to an ensemble; no AA reference directory was resolved')
@@ -641,25 +699,32 @@ def _fast_forward(loaded, names, record, options, call, timeout) -> dict:
     The script is the repository's `dashboard/execution/scripts/fit_topology.sh`, run in this fit's
     stage directory with the fit's temperature in `RUN_SETTING_TEMPERATURE_K` exactly as a run's
     executor hands a stage its settings -- one definition of the invocation, so a panel fit and a
-    run's stage 3 cannot drift apart. `refine_bonded.py` then replaces the declared torsions with the
-    circular model when the mapping asks for one, and writes `bonded_fit.json` either way.
+    run's stage 3 cannot drift apart. `refine_bonded.py` then applies the mapping's torsion model (the
+    circular model when it asks for one, and a pure sugar oligomer's ring-to-ring dihedral always as one
+    proper periodic term), and writes `bonded_fit.json` either way.
     """
     from ...execution.adapters import cg
 
     work = Path(record['work'])
     stage = work / '3_initial_CG'
     command = ['bash', '-e', '-o', 'pipefail', str(cg.SCRIPTS / 'fit_topology.sh')]
-    call(command, stage, env={'MOLECULE_TYPE': names.residue_name, 'INITIAL_ITP': names.initial_itp,
-                              'FINAL_ITP': names.final_itp,
-                              'RUN_SETTING_TEMPERATURE_K': str(options['temperature_k']),
-                              'RUN_SETTING_CONSTRAINTS_THRESHOLD': str(options['constraints_threshold']),
-                              'PYTHON': sys.executable,
-                              'PYTHONPATH': str(paths.current().project_root)}, limit=timeout)
+    environment = {'MOLECULE_TYPE': names.residue_name, 'INITIAL_ITP': names.initial_itp,
+                   'FINAL_ITP': names.final_itp,
+                   'RUN_SETTING_TEMPERATURE_K': str(options['temperature_k']),
+                   'RUN_SETTING_CONSTRAINTS_THRESHOLD': str(options['constraints_threshold']),
+                   'PYTHON': sys.executable,
+                   'PYTHONPATH': str(paths.current().project_root)}
+    if record.get('base_revision') is not None:
+        # The base variant owns its constraints and edited values: skip the mapping's ring-target pass and make the
+        # circular refinement touch only the comment-marked dihedrals of the selection.
+        environment['FIT_BASE_REVISION'] = '1'
+        environment['FIT_SELECTION_ONLY'] = '1'
+    call(command, stage, env=environment, limit=timeout)
     final = stage / names.final_itp
     if not final.is_file():
         raise RuntimeError(f'ff_inter did not write {names.final_itp}; there is no fit to store')
     topology = final.read_text()
-    report = _read_json(stage / 'bonded_fit.json')
+    report = files.read_json(stage / 'bonded_fit.json')
     return {
         'topology': topology,
         'terms': _term_rows(topology),
@@ -691,22 +756,39 @@ def _bartender(loaded, names, record, call, timeout) -> dict:
 
     work = Path(record['work'])
     stage = work / '3_initial_CG'
-    _ring_constraints(work, names, call)
+    base_revision = record.get('base_revision')
+    if base_revision is None:
+        _ring_constraints(work, names, call)
     # BARTENDER writes `gmx_out.itp` in the directory it runs in, which is the fit's work root (it needs the
     # `1_AA-reference/` and `2_mapping/` trees there). Reading it from `stage` was the reason a successful Glucose
     # fit still failed with "did not write gmx_out.itp".
     fitted = work / bartender_fit.FITTED
+    if base_revision is not None and fitted.is_file():
+        # The pair's work directory is reused across fits. A fitted topology from an earlier BARTENDER run must
+        # not be merged into a new base revision or selection; remove it so this job always runs the tool.
+        fitted.unlink()
     if not fitted.is_file():
         # The tool's stdout/stderr and its input writer's go to the job's log through the same cancellable
         # runner every other command uses; `subprocess.run(capture_output=True)` is what dropped
         # `panic: dcd file  error: EOF` and left the panel with an empty log.
         def tool(command, cwd, timeout=None, env=None):
             return call(command, cwd, env=env, limit=timeout)
-        bartender_fit.run(work, {'cpus': 8, 'timeout': timeout}, runner=tool)
+        payload = {'cpus': 8, 'timeout': timeout}
+        if base_revision is not None:
+            # Name the staged base topology explicitly: a reused work directory may still hold a fitted
+            # `*_ff_inter.itp` from another run, and BARTENDER must fit the base variant's terms.
+            payload['topology'] = str(stage / names.initial_itp)
+            payload['selection'] = record.get('selection')
+        bartender_fit.run(work, payload, runner=tool)
     if not fitted.is_file():
         raise RuntimeError('BARTENDER did not write gmx_out.itp; there is no fit to store')
     terms = bartender_fit.fitted_terms(fitted.read_text())
-    topology = bartender_fit.topology_from_fit((stage / names.initial_itp).read_text(), terms, loaded['beads'])
+    base_topology = (stage / names.initial_itp).read_text()
+    if base_revision is not None and record.get('selection'):
+        topology = bartender_fit.topology_from_fit(base_topology, terms, loaded['beads'],
+                                                   selection=record['selection'])
+    else:
+        topology = bartender_fit.topology_from_fit(base_topology, terms, loaded['beads'])
     (stage / names.final_itp).write_text(topology)
     # The fit's interaction topology, under the name the run's own readers look for. For Fast-Forward
     # that is `refine_bonded.py`'s preserved `*_ff_inter.itp`; the name says "the fit's terms", not
@@ -785,16 +867,9 @@ def _word(report):
     return 'published'
 
 
-def _read_json(path):
-    try:
-        return json.loads(Path(path).read_text())
-    except (OSError, ValueError):
-        return None
-
-
 def _frames_built(work):
     """How many frames the mapped trajectory has, from the mapper's own record of it."""
-    record = _read_json(Path(work) / '2_mapping' / 'mapping_validation.json') or {}
+    record = files.read_json(Path(work) / '2_mapping' / 'mapping_validation.json') or {}
     frames = record.get('frames')
     return int(frames) if isinstance(frames, int) else None
 

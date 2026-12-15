@@ -34,18 +34,9 @@ LEGACY_IDENTITY_VERSION = 3
 CHEMISTRY = ('force_field', 'water_model', 'molecule_type', 'net_charge')
 
 
-def canonical_json(payload):
-    """The one serialization identities are computed from -- `files.canonical_json`.
-
-    This module used to restate the separators, beside a `files.json_sha256` that used different ones, so one document
-    had two digests and only this one was ever compared. Delegating means there is nothing to keep in step.
-    """
-    return files.canonical_json(payload)
-
-
 def canonical_sha256(payload):
     """Deterministic 64-hex digest of a JSON-serializable value."""
-    return hashlib.sha256(canonical_json(payload).encode()).hexdigest()
+    return hashlib.sha256(files.canonical_json(payload).encode()).hexdigest()
 
 
 def binds_molecule(candidate):

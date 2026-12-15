@@ -7,7 +7,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from functools import lru_cache
 
-from ... import paths, run_names
+from ... import files, paths, run_names
 from ..molecules.packaged import SOURCE, molecule
 from ..repository import JsonRepository
 from . import verdict
@@ -39,8 +39,8 @@ def _validate_filename(value):
     return value
 
 
-def _repository(root=None):
-    return JsonRepository(root or storage_root(), '{id}', _validate_filename)
+def _repository():
+    return JsonRepository(storage_root(), '{id}', _validate_filename)
 
 
 def candidate_paths():
@@ -59,10 +59,7 @@ def sha256_for_parameterization(name):
     wanted = run_names.slug(name)
     digests = []
     for path in candidate_paths().values():
-        try:
-            data = json.loads(path.read_text())
-        except (OSError, ValueError):
-            continue
+        data = files.read_json(path)
         if not isinstance(data, dict):
             continue
         if run_names.slug(data.get('name') or path.name) != wanted:
@@ -163,10 +160,7 @@ def save_draft(data, *, context=None, in_place=False):
 
 def _stored_name(filename):
     """The display name a saved draft had before an in-place save, for the parameterization it belongs to."""
-    try:
-        data = json.loads((storage_root() / filename).read_text())
-    except (OSError, ValueError):
-        return None
+    data = files.read_json(storage_root() / filename)
     return data.get('name') if isinstance(data, dict) else None
 
 
@@ -225,10 +219,7 @@ def _draft_data(path):
     would answer an error about a file this store is deleting either way. An unreadable draft answers
     None -- nothing addresses its bond interactions, so nothing is removed and the report says so.
     """
-    try:
-        data = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return None
+    data = files.read_json(path)
     return data if isinstance(data, dict) else None
 
 
@@ -242,10 +233,7 @@ def _content_holders(content):
     """
     holders = []
     for name, path in candidate_paths().items():
-        try:
-            data = json.loads(path.read_text())
-        except (OSError, ValueError):
-            continue
+        data = files.read_json(path)
         if not isinstance(data, dict):
             continue
         try:

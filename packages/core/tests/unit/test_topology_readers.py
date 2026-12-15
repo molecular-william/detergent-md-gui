@@ -66,7 +66,8 @@ def test_the_aa_itp_reader_is_unchanged():
 
 def test_the_reference_index_reader_is_unchanged(monkeypatch):
     monkeypatch.chdir(PROJECT_ROOT)
-    records = mapping_references._parse_itp(Path("references") / SugarReference.name, 1, "sugars")
+    path = Path("references") / SugarReference.name
+    records = mapping_references._parse_itp(path, 1, "sugars", hashlib.sha256(path.read_bytes()).hexdigest())
 
     assert len(records) == 50
     assert digest(records) == "bf136347b2ea3c4d60d501cf349e24a62aa3549c2982b10e2b1d041620b27f77"

@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from dashboard import files, paths
+from dashboard.cli._workspace import BUSY
 from dashboard.store import Store
 
 TOOL = 'dashboard.cli.migrate_run_types'
@@ -33,9 +34,6 @@ HISTORY = 'migration_history'
 RETIRED = {'aa_cg': ('revision', 'cg-v1'),
            'sugar_cg': ('reference', 'cg-reference-v1'),
            'cg_composition': ('composition', 'cg-composition-v1')}
-
-ACTIVE = ('queued', 'running', 'cancelling')
-
 
 def _status(run_id, run_dir, status, *, why=None, old=None, kind=None):
     return {'id': run_id, 'run': str(run_dir), 'status': status, 'why': why,
@@ -72,7 +70,7 @@ def _entry(run_id, run_dir, store):
     record = store.get(run_id)
     if record is None:
         return _status(run_id, run_dir, 'refused', why='the job record is missing', old=old)
-    if record.get('status') in ACTIVE:
+    if record.get('status') in BUSY:
         return _status(run_id, run_dir, 'refused', why=f'the run is {record["status"]}; stop it before migrating',
                        old=old)
     kind, workflow_version = RETIRED[old]

@@ -7,8 +7,8 @@ picked there is a run that cannot be built. This module is the single reader of 
 
 **What an entry's abbreviation is.** The registry writes it in the parentheses at the end of the entry's name
 ("n-Dodecyl-β-D-maltoside (DDM)"), and a molecule directory is named after it. Two shapes do not have one: an entry
-whose parentheses hold the whole chemical name instead ("CHAPS (3-[(3-Cholamidopropyl)dimethylammonio]-1-
-propanesulfonate)") and one that puts a size range there ("Triton X-100 (~7-8 EO)"). Neither can be picked, and
+whose parentheses hold the whole chemical name instead ("CHAPSO (3-[(3-Cholamidopropyl)dimethylammonio]-2-
+hydroxy-1-propanesulfonate)") and one that puts a size range there ("Triton X-100 (~7-8 EO)"). Neither can be picked, and
 neither should be: an abbreviation has to be usable as a directory name, which is exactly the bar applied below.
 
 An entry whose whole name is already an abbreviation ("Anapoe-C12E8") is filed under it. Nothing is guessed from a

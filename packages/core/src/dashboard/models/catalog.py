@@ -3,8 +3,8 @@
 A composition is listed as a **named CG model**: its row carries the molecule it is listed under (`molecule_id`),
 the name it was saved with (`molecule_name`), the atomistic molecule its head came from (`head_molecule_id`), its
 status, and the parameterization a CG run consumes: the composition's **current** revision, which is the derived
-model until a reader edits its bonded terms in Combinations. `compositions.parameterization` is the one answer the
-catalogue, the panel and a run read.
+model until a reader saves a later revision. `compositions.parameterization` is the one answer the catalogue,
+New run and a run read.
 """
 from . import compositions, mappings
 

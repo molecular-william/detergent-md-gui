@@ -535,3 +535,105 @@ def test_a_stored_transcription_is_validated_and_described_but_a_fit_no_longer_c
     assert 'transcribed from the published Martini 3 reference SUCR' in parameterization.describe(stored)
     assert [item['value'] for item in parameterization.published()] == list(parameterization.ENGINES)
     assert parameterization.ENGINES == ('fast-forward', 'bartender')
+
+
+# --- deleting one revision -------------------------------------------------------------------------
+
+
+def test_deleting_an_earlier_revision_removes_only_it_and_its_files():
+    candidate = mapping()
+    parameterization.save(candidate, revision())
+    parameterization.save(candidate, revision(engine='bartender'))
+    name = parameterization.address(candidate)
+    directory = parameterization.revisions_root(name) / '1'
+    directory.mkdir(parents=True)
+    (directory / 'recorded.dat').write_text('x')
+    jobs = parameterization.storage_root() / 'jobs'
+    jobs.mkdir(parents=True)
+    (jobs / '0123456789abcdef.json').write_text(json.dumps(
+        {'id': '0123456789abcdef', 'parameterization_name': name, 'revision': 1}))
+    (jobs / '0123456789abcdef.log').write_text('first')
+    (jobs / 'fedcba9876543210.json').write_text(json.dumps(
+        {'id': 'fedcba9876543210', 'parameterization_name': name, 'revision': 2}))
+
+    report = parameterization.delete_revision(name, 1)
+
+    assert report['deleted'] is True and report['parameterization_removed'] is False
+    assert report['revision'] == 1 and report['current'] == 2
+    assert report['revisions'] == [1] and report['jobs'] == ['0123456789abcdef']
+    assert report['revision_directory'] == f'records/{name}.revisions/1'
+    assert [item['revision'] for item in parameterization.document(candidate)['revisions']] == [2]
+    assert parameterization.current(candidate)['revision'] == 2
+    assert not directory.exists()
+    assert not (jobs / '0123456789abcdef.json').exists()
+    assert not (jobs / '0123456789abcdef.log').exists()
+    assert (jobs / 'fedcba9876543210.json').is_file(), "another revision's fit job stays"
+    assert parameterization.exists(name)
+
+
+def test_deleting_the_current_revision_makes_the_highest_remaining_current_and_never_reuses_its_number():
+    candidate = mapping()
+    parameterization.save(candidate, revision())
+    parameterization.save(candidate, revision(engine='bartender'))
+    parameterization.save(candidate, revision())
+    name = parameterization.address(candidate)
+
+    report = parameterization.delete_revision(name, 3)
+
+    assert report['current'] == 2
+    record = parameterization.document(candidate)
+    assert [item['revision'] for item in record['revisions']] == [1, 2]
+    assert record['current']['revision'] == 2 and record['revision'] == 2
+    assert parameterization.save(candidate, revision())['revision'] == 4, 'the deleted number is not reused'
+
+
+def test_deleting_a_non_current_revision_after_make_current_keeps_the_gap_and_current():
+    candidate = mapping()
+    parameterization.save(candidate, revision())
+    parameterization.save(candidate, revision(engine='bartender'))
+    parameterization.save(candidate, revision())
+    parameterization.make_current(candidate, 2)
+    name = parameterization.address(candidate)
+
+    report = parameterization.delete_revision(name, 3)
+
+    assert report['current'] == 2
+    assert [item['revision'] for item in parameterization.document(candidate)['revisions']] == [1, 2]
+    assert parameterization.save(candidate, revision())['revision'] == 4
+
+
+def test_deleting_the_last_revision_removes_the_parameterization_and_keeps_the_mapping():
+    candidate = mapping()
+    parameterization.save(candidate, revision())
+    name = parameterization.address(candidate)
+
+    report = parameterization.delete_revision(name, 1)
+
+    assert report['parameterization_removed'] is True and report['revision'] == 1
+    assert report['current'] is None and report['revisions'] == [1]
+    assert not parameterization.exists(name)
+    assert parameterization.current(candidate) is None
+    assert parameterization.document(candidate)['revisions'] == []
+    assert candidate['name'] == 'DDM', 'the saved mapping is not removed or changed'
+
+
+def test_deleting_an_unknown_revision_refuses_and_writes_nothing():
+    candidate = mapping()
+    parameterization.save(candidate, revision())
+    name = parameterization.address(candidate)
+
+    with pytest.raises(KeyError, match='Unknown parameterization revision: 7'):
+        parameterization.delete_revision(name, 7)
+
+    assert [item['revision'] for item in parameterization.document(candidate)['revisions']] == [1]
+    with pytest.raises(KeyError, match='No parameterization is stored'):
+        parameterization.delete_revision('no-such-model', 1)
+
+
+def test_make_current_does_not_let_a_later_revision_reuse_a_number():
+    candidate = mapping()
+    parameterization.save(candidate, revision())
+    parameterization.save(candidate, revision(engine='bartender'))
+    parameterization.make_current(candidate, 1)
+
+    assert parameterization.save(candidate, revision())['revision'] == 3, 'revision 2 still exists and is not reused'

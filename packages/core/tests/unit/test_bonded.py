@@ -2,6 +2,7 @@ import json
 
 import numpy as np
 import pytest
+from dashboard.analysis.runs import dihedral_fit
 from dashboard.execution.adapters import cg
 from dashboard.models import bonded, mappings
 from dashboard.models.mappings import store as mapping_store
@@ -112,6 +113,84 @@ def test_legacy_keeps_every_fitted_harmonic_line(tmp_path):
 
     assert result == seed, 'legacy must write the fitted lines unchanged'
     assert report['torsions'] == []
+
+
+# --- a pure sugar's ring-to-ring dihedral is always one proper periodic term ---------------------------------
+
+PURE_SUGAR_LINK = {
+    'beads': [
+        {'name': 'B01'}, {'name': 'B02'}, {'name': 'B03'}, {'name': 'B04', 'virtual_site': True},
+        {'name': 'B05'}, {'name': 'B06'}, {'name': 'B07'}, {'name': 'B08', 'virtual_site': True},
+    ],
+    'rings': [{'beads': ['B01', 'B02', 'B03']}, {'beads': ['B05', 'B06', 'B07']}],
+    'connections': [['B01', 'B02'], ['B01', 'B03'], ['B02', 'B03'], ['B02', 'B05'],
+                    ['B05', 'B06'], ['B05', 'B07'], ['B06', 'B07']],
+    'bonded_options': {'torsion_model': 'legacy'},
+}
+SUGAR_LINK_SAMPLES = np.concatenate([np.linspace(-150, -60, 91), np.linspace(150, 179, 16)])
+
+
+def _sugar_topology(*dihedrals):
+    return '[ dihedrals ]\n' + '\n'.join(dihedrals) + '\n'
+
+
+def test_a_future_pure_sugar_fit_writes_one_proper_periodic_link_dihedral(tmp_path):
+    np.savetxt(tmp_path / 'B01_B02_B05_B06_dihedrals.dat', SUGAR_LINK_SAMPLES)
+    seeded = _sugar_topology('1 2 5 6 2 -113.331 23.139 ; fit_1')
+    expected = dihedral_fit.fit_dihedral(SUGAR_LINK_SAMPLES, 300, max_terms=1)['dihedrals'][0]
+
+    result, report = bonded.refine(seeded, PURE_SUGAR_LINK, tmp_path, 300)
+
+    dihedrals = [line for line in result.split('[ dihedrals ]')[1].splitlines() if line.strip()]
+    assert len(dihedrals) == 1
+    fields = dihedrals[0].split(';')[0].split()
+    assert fields[:4] == ['1', '2', '5', '6']
+    assert fields[4] == '1' and fields[7] == '1', 'one proper periodic term, multiplicity one'
+    assert float(fields[5]) == pytest.approx(expected['phase_deg'], abs=1e-5)
+    assert float(fields[6]) == pytest.approx(expected['force_constant_kj_mol'], abs=1e-4)
+    assert '; fit_1' in dihedrals[0]
+    assert report['torsions'] == []
+    periodic = report['periodic_torsions'][0]
+    assert periodic['beads'] == [1, 2, 5, 6]
+    assert periodic['multiplicity'] == 1 and periodic['function'] == 1
+    assert periodic['frames'] == len(SUGAR_LINK_SAMPLES)
+    assert periodic['phase_deg'] == pytest.approx(expected['phase_deg'])
+    assert periodic['force_constant_kj_mol'] == pytest.approx(expected['force_constant_kj_mol'])
+
+
+def test_a_sugar_link_ff_series_becomes_one_function_1_line(tmp_path):
+    np.savetxt(tmp_path / 'B01_B02_B05_B06_dihedrals.dat', SUGAR_LINK_SAMPLES)
+    seeded = _sugar_topology('1 2 5 6 9 0.1 2.0 1 ; fit_1', '1 2 5 6 9 0.2 3.0 2 ; fit_1')
+
+    result, report = bonded.refine(seeded, PURE_SUGAR_LINK, tmp_path, 300, selection_only=True)
+
+    dihedrals = [line for line in result.split('[ dihedrals ]')[1].splitlines() if line.strip()]
+    assert len(dihedrals) == 1
+    fields = dihedrals[0].split(';')[0].split()
+    assert fields[4] == '1' and fields[7] == '1'
+    assert report['torsions'] == [] and len(report['periodic_torsions']) == 1
+
+
+def test_selection_only_leaves_an_unselected_sugar_link_dihedral_for_its_existing_model(tmp_path):
+    seeded = _sugar_topology('1 2 5 6 2 -113.331 23.139')
+
+    result, report = bonded.refine(seeded, PURE_SUGAR_LINK, tmp_path, 300, selection_only=True)
+
+    assert result == seeded
+    assert report['periodic_torsions'] == []
+
+
+def test_a_detergent_with_a_sugar_head_keeps_its_own_torsion_model(tmp_path):
+    np.savetxt(tmp_path / 'B01_B02_B05_B06_dihedrals.dat', SUGAR_LINK_SAMPLES)
+    seeded = _sugar_topology('1 2 5 6 2 -113.331 23.139 ; fit_1')
+    detergent = {**PURE_SUGAR_LINK,
+                 'beads': PURE_SUGAR_LINK['beads'] + [{'name': 'TAIL1'}],
+                 'connections': PURE_SUGAR_LINK['connections'] + [['B03', 'TAIL1']]}
+
+    result, report = bonded.refine(seeded, detergent, tmp_path, 300)
+
+    assert result == seeded
+    assert report['periodic_torsions'] == []
 
 
 def test_two_molecule_blocks_keep_their_own_torsions(tmp_path):
@@ -240,3 +319,46 @@ def test_rewrite_interactions_keeps_every_digit_it_was_given():
 
     row = next(row for row in bonded.parse_interactions(rewritten) if row['id'] == 'constraints:1')
     assert row['parameters'] == ['0.40181805']
+
+
+def test_a_virtual_sites3_row_keeps_gromacs_column_order():
+    """`site p1 p2 p3 function coefficients` -- the frame form; a virtual_sitesn row is `site function parents`."""
+    topology = '\n'.join([
+        '[ atoms ]',
+        '1 P1 1 CHOL B01 1 0 0',
+        '2 SC4 1 CHOL B02 2 0 159.8',
+        '3 SC3 1 CHOL B03 3 0 157.0',
+        '4 SC3 1 CHOL B04 4 0 0',
+        '5 SC3 1 CHOL B05 5 0 0',
+        '8 C2 1 CHOL B08 8 0 115.2',
+    ]) + '\n'
+    topology += '\n'.join([
+        '[ virtual_sites3 ]',
+        '1 8 3 2 4 1.08999 0.35891 0.22947',
+        '[ virtual_sitesn ]',
+        '4 1 1 2 3',
+    ]) + '\n'
+
+    rows = bonded.parse_interactions(topology)
+    frame = next(row for row in rows if row['kind'] == 'virtual_sites3')
+    assert frame['id'] == 'virtual_sites3:1'
+    assert frame['beads'] == ['B01'] and frame['parent_beads'] == ['B08', 'B03', 'B02']
+    assert frame['function'] == '4'
+    assert frame['parameters'] == ['1.08999', '0.35891', '0.22947']
+    ring = next(row for row in rows if row['kind'] == 'virtual_sitesn')
+    assert ring['beads'] == ['B04'] and ring['parent_beads'] == ['B01', 'B02', 'B03']
+    assert ring['function'] == '1' and ring['parameters'] == []
+
+
+def test_a_placement_site_is_not_counted_as_an_interaction():
+    """A site is where a bead sits, not an interaction: `total_terms` counts the flexible terms only."""
+    from dashboard.models.bonded import parameterization
+
+    topology = '\n'.join([
+        '[ atoms ]', '1 P1 1 CHOL B01 1 0 0', '2 SC4 1 CHOL B02 2 0 159.8',
+        '3 SC3 1 CHOL B03 3 0 157.0', '8 C2 1 CHOL B08 8 0 115.2',
+        '[ virtual_sites3 ]', '1 8 3 2 4 1.08999 0.35891 0.22947',
+    ]) + '\n'
+
+    assert parameterization.total_terms({'topology': topology}) == 0
+    assert parameterization.term_counts({'topology': topology}) == {'virtual_sites3': 1}

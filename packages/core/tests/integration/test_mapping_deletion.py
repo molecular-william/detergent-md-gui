@@ -1,9 +1,9 @@
 """Deleting a saved mapping's draft takes its bond interactions with it, and the route says so.
 
 The owner's rule: "when a CG mapping is deleted, all its corresponding bond interactions are also
-deleted." The read side of that rule is `GET /api/bonded-parameterizations?name=`, which is what the
-CG Bond interactions panel asks: after the mapping is deleted it must answer nothing for that name, and
-its recorded content identity is gone with it.
+deleted." The read side of that rule is `GET /api/bonded-parameterizations?name=`, which the parameterization
+panels ask: after the mapping is deleted it must answer nothing for that name, and its recorded content identity
+is gone with it.
 
 These tests drive the real store and the real route -- no stubbed deletion -- in the workspace the
 `dashboard` fixture built under `tmp_path`; the developer's `workspace/` is never read.

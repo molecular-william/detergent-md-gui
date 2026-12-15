@@ -37,7 +37,7 @@ from pathlib import Path
 
 from dashboard import files, martini3, paths
 from dashboard.analysis.runs import references
-from dashboard.cli._workspace import _busy, _job_rows, _selected
+from dashboard.cli._workspace import _busy, _job_rows, _ledger, _ledger_path, _save_ledger, _selected
 from dashboard.execution import protocol, run_inputs, run_scripts
 from dashboard.models.molecules import aa as aa_molecules
 from dashboard.store import Store
@@ -65,31 +65,8 @@ def _read_json(path):
     return json.loads(Path(path).read_text())
 
 
-def _read_json_quiet(path):
-    try:
-        return _read_json(path)
-    except (OSError, ValueError):
-        return None
-
-
 # ---------------------------------------------------------------------------
 # The backup ledger
-
-
-def _records_path(workspace):
-    return Path(workspace) / BACKUP_DIRECTORY / RECORDS_NAME
-
-
-def _load_records(workspace):
-    path = _records_path(workspace)
-    if not path.is_file():
-        return {'tool': 'dashboard.cli.migrate_named_records', 'version': 1,
-                'workspace': str(workspace), 'references': {}, 'manifests': {}, 'jobs': {}}
-    return _read_json(path)
-
-
-def _save_records(workspace, records):
-    files.atomic_json(_records_path(workspace), records)
 
 
 def _backup_reference(workspace, entry, records):
@@ -257,10 +234,7 @@ def _store_names(workspace):
     names = {}
     if directory.is_dir():
         for path in sorted(directory.glob('*.json')):
-            try:
-                record = _read_json_quiet(path)
-            except (OSError, ValueError):
-                continue
+            record = files.read_json(path)
             if isinstance(record, dict) and record.get('legacy_hash'):
                 names[str(record['legacy_hash'])] = path.stem
     return names
@@ -469,9 +443,9 @@ def _plan_manifests(workspace, project_root, planned_editions):
             entries.append({**base, 'status': 'blocked', 'reason': str(exc)})
             continue
         provenance_path = run_dir / 'provenance.json'
-        unchanged = (manifest == document and inputs_record == _read_json_quiet(
+        unchanged = (manifest == document and inputs_record == files.read_json(
             run_dir / 'inputs' / run_inputs.RECORD_NAME)
-            and provenance_path.is_file() and _read_json_quiet(provenance_path) == provenance)
+            and provenance_path.is_file() and files.read_json(provenance_path) == provenance)
         if unchanged:
             entries.append({**base, 'status': 'unchanged', 'notes': notes})
             continue
@@ -596,7 +570,8 @@ def apply(entries, root=None, *, project_root=None):
         busy = _busy(workspace)
         if busy:
             raise RuntimeError('a run or analysis is working: ' + ', '.join(busy))
-        records = _load_records(workspace)
+        records = _ledger(workspace, RECORDS_NAME, 'dashboard.cli.migrate_named_records',
+                          {'references': {}, 'manifests': {}, 'jobs': {}})
         before_records = json.dumps(records, sort_keys=True)
         rows = {row['data'].get('id'): row for row in _job_rows(workspace)}
 
@@ -619,7 +594,7 @@ def apply(entries, root=None, *, project_root=None):
         if json.dumps(records, sort_keys=True) != before_records:
             # A second apply over a migrated workspace records nothing new; leaving the ledger's bytes alone is
             # what makes "the second run writes nothing" true rather than nearly true.
-            _save_records(workspace, records)
+            _save_ledger(workspace, RECORDS_NAME, records)
 
         written_references = _apply_references(workspace, entries['references'])
         martini_entry = _apply_martini(workspace, entries['martini'])
@@ -712,7 +687,7 @@ def rollback(root=None, *, project_root=None):
         busy = _busy(workspace)
         if busy:
             raise RuntimeError('a run or analysis is working: ' + ', '.join(busy))
-        path = _records_path(workspace)
+        path = _ledger_path(workspace, RECORDS_NAME)
         if not path.is_file():
             return {'status': 'nothing', 'reason': f'no {RECORDS_NAME} to roll back from'}
         records = _read_json(path)
@@ -776,7 +751,7 @@ def rollback(root=None, *, project_root=None):
             restored['references'].append(run)
 
         records['rolled_back_at'] = files.now_iso()
-        _save_records(workspace, records)
+        _save_ledger(workspace, RECORDS_NAME, records)
         return {'status': 'rolled-back', 'restored': restored, 'warnings': warnings}
 
 

@@ -14,9 +14,8 @@ carries the digest, so a run that consumes it cannot resolve its source. This mi
   it.
 
 A referenced run whose published reference has no edition refuses the migration and writes nothing: there is no
-edition to pin, and rewriting its consumers would let a run claim a pin it does not have. `repair_reference_edition`
-is the tool that gives such a run its edition first. Dry run by default; `--apply` writes. Idempotent: a record
-already pinned by edition is reported unchanged and nothing is written.
+edition to pin, and rewriting its consumers would let a run claim a pin it does not have. Dry run by default;
+`--apply` writes. Idempotent: a record already pinned by edition is reported unchanged and nothing is written.
 """
 from __future__ import annotations
 
@@ -27,6 +26,7 @@ from pathlib import Path
 
 from dashboard import files, paths, run_names
 from dashboard.analysis.runs import references
+from dashboard.cli._workspace import summary_line
 
 TOOL = 'dashboard.cli.migrate_reference_pins'
 VERSION = 1
@@ -263,13 +263,7 @@ def rollback(workspace):
 
 def summary(entries):
     """`write=N unchanged=M`, with `refused` when a record could not be re-pinned."""
-    counts = {'write': 0, 'unchanged': 0, 'refused': 0}
-    for entry in entries:
-        counts[entry['status']] = counts.get(entry['status'], 0) + 1
-    text = f'write={counts["write"]} unchanged={counts["unchanged"]}'
-    if counts['refused']:
-        text += f' refused={counts["refused"]}'
-    return text
+    return summary_line(entries, 'write')
 
 
 def _line(entries, applied):

@@ -142,10 +142,20 @@ def topology(data, structure, *, residue_name='DDM', representation_mode=None, r
         phi = np.degrees(calc_dihedrals(xyz[a-1],xyz[b-1],xyz[c-1],xyz[d-1]))
         lines.append(f'{a} {b} {c} {d} 1 {phi:.5f} 5 1 ; B{a:02d}_B{b:02d}_B{c:02d}_B{d:02d}')
     sites = [(i, b) for i, b in enumerate(beads, 1) if b.get('virtual_site')]
-    if representation_mode == 'tc4' and sites:
+    ring_sites = [(i, b) for i, b in sites if b['virtual_site'].get('function') != 4]
+    frame_sites = [(i, b) for i, b in sites if b['virtual_site'].get('function') == 4]
+    if ring_sites:
         lines += ['', '[ virtual_sitesn ]']
-        for i, b in sites:
+        for i, b in ring_sites:
             lines.append(f'{i} 1 ' + ' '.join(str(names[n]) for n in b['virtual_site']['parents']))
+    if frame_sites:
+        lines += ['', '[ virtual_sites3 ]']
+        for i, b in frame_sites:
+            site = b['virtual_site']
+            parents = ' '.join(str(names[n]) for n in site['parents'])
+            coefficients = ' '.join(f'{value:g}' for value in site['coefficients'])
+            lines.append(f'{i} {parents} 4 {coefficients}')
+    if sites:
         lines += ['', '[ exclusions ]']
         for i, b in sites:
             lines.append(f'{i} ' + ' '.join(str(names[n]) for n in b['virtual_site']['parents']))

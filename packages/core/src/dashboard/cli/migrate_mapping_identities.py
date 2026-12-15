@@ -31,7 +31,7 @@ import json
 from pathlib import Path
 
 from dashboard import files, paths, run_names
-from dashboard.cli._workspace import _busy, _job_rows, _selected
+from dashboard.cli._workspace import _busy, _job_rows, _ledger, _ledger_path, _save_ledger, _selected
 from dashboard.models.bonded import parameterization
 from dashboard.models.mappings import identity
 from dashboard.models.molecules import aa as aa_molecules
@@ -52,26 +52,6 @@ class Refusal(ValueError):
 
 def _read_json(path):
     return json.loads(Path(path).read_text())
-
-
-# ---------------------------------------------------------------------------
-# The backup ledger
-
-
-def _records_path(workspace):
-    return Path(workspace) / BACKUP_DIRECTORY / RECORDS_NAME
-
-
-def _load_records(workspace):
-    path = _records_path(workspace)
-    if not path.is_file():
-        return {'tool': 'dashboard.cli.migrate_mapping_identities', 'version': 1,
-                'workspace': str(workspace), 'drafts': {}, 'records': {}, 'jobs': {}, 'manifests': {}}
-    return _read_json(path)
-
-
-def _save_records(workspace, records):
-    files.atomic_json(_records_path(workspace), records)
 
 
 # ---------------------------------------------------------------------------
@@ -379,7 +359,7 @@ def plan(root=None, *, project_root=None):
         by_slug = _drafts_by_slug(drafts)
         records = _plan_records(workspace, by_slug)
         jobs, manifests = _plan_stamped(workspace, by_slug, _drafts_by_file(drafts), project)
-        return {'workspace': str(workspace), 'project_root': str(project), 'busy': _busy(workspace, stringify=True),
+        return {'workspace': str(workspace), 'project_root': str(project), 'busy': _busy(workspace),
                 'drafts': drafts, 'records': records, 'jobs': jobs, 'manifests': manifests}
 
 
@@ -438,11 +418,12 @@ def apply(entries, root=None, *, project_root=None):
     if entries.get('busy'):
         raise RuntimeError('a run or analysis is working: ' + ', '.join(entries['busy']))
     with _selected(root, project_root) as workspace:
-        records = _load_records(workspace)
+        records = _ledger(workspace, RECORDS_NAME, 'dashboard.cli.migrate_mapping_identities',
+                          {'drafts': {}, 'records': {}, 'jobs': {}, 'manifests': {}})
         before = json.dumps(records, sort_keys=True)
         _backup(records, entries)
         if json.dumps(records, sort_keys=True) != before:
-            _save_records(workspace, records)
+            _save_ledger(workspace, RECORDS_NAME, records)
         written = _write_documents(workspace, entries)
         return {**entries, 'written': written, 'verification': _verify(workspace, entries)}
 
@@ -521,10 +502,10 @@ def _verify(workspace, entries):
 def rollback(root=None, *, project_root=None):
     """Restore every document and job row the ledger recorded."""
     with _selected(root, project_root) as workspace:
-        busy = _busy(workspace, stringify=True)
+        busy = _busy(workspace)
         if busy:
             raise RuntimeError('a run or analysis is working: ' + ', '.join(busy))
-        path = _records_path(workspace)
+        path = _ledger_path(workspace, RECORDS_NAME)
         if not path.is_file():
             return {'status': 'nothing', 'reason': f'no {RECORDS_NAME} to roll back from'}
         records = _read_json(path)
@@ -547,7 +528,7 @@ def rollback(root=None, *, project_root=None):
             files.atomic_text(Path(workspace) / 'runs' / name / entry.get('path', MANIFEST), entry['text'])
             restored['manifests'].append(name)
         records['rolled_back_at'] = files.now_iso()
-        _save_records(workspace, records)
+        _save_ledger(workspace, RECORDS_NAME, records)
         return {'status': 'rolled-back', 'restored': restored}
 
 

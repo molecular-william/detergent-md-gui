@@ -83,3 +83,31 @@ def test_a_component_with_a_cycle_keeps_the_old_draft_path():
     beads, notes = coords.remainder_beads(atoms, adjacency, set())
     assert all(bead['name'].startswith('RING') for bead in beads)
     assert notes
+
+
+def test_a_cyclic_component_is_partitioned_into_connected_groups():
+    """The old balanced walk cut a fused ring across the concatenation; the connected partition may not.
+
+    The fixture is a fused bicyclic core (two six-rings sharing an edge) with a methyl leaf: the exact
+    shape a steroid is drafted from.
+    """
+    bonds = [(1, 2), (2, 3), (3, 4), (4, 5), (5, 6), (6, 1),
+             (3, 7), (7, 8), (8, 9), (9, 4), (2, 10)]
+    atoms, adjacency = graph_of(['C'] * 10, bonds)
+    groups = coords.connected_chunks(adjacency, set(atoms))
+    assert all(2 <= len(group) <= 4 for group in groups), groups
+    for group in groups:
+        assert connected(adjacency, group), group
+    assert sorted(atom for group in groups for atom in group) == list(range(1, 11))
+
+
+def test_a_leaf_is_grouped_with_the_vertex_it_hangs_from():
+    """FC12's connectivity: a nitrogen with three methyl arms at the end of a chain, and no stranded atom."""
+    bonds = [(index, index + 1) for index in range(1, 12)]
+    bonds += [(12, 13), (13, 14), (14, 15), (14, 16), (14, 17), (17, 18), (18, 19),
+              (19, 20), (20, 21), (20, 22), (20, 23)]
+    atoms, adjacency = graph_of(['C'] * 23, bonds)
+    groups = coords.connected_chunks(adjacency, set(atoms))
+    assert all(2 <= len(group) <= 4 for group in groups), groups
+    assert [20, 21, 22, 23] in groups, groups
+    assert all(connected(adjacency, group) for group in groups)

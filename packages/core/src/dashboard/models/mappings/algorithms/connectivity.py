@@ -15,7 +15,13 @@ PARAMETERS = {'max_group_heavy_atoms': 4, 'tie_break': 'ascending-aa-id', 'rings
 
 
 def build(context, structure, index):
-    """The candidate this molecule gets from the sugar layer, or from the fragment fallback."""
+    """The candidate this molecule gets: a derived sterol frame, the sugar layer, or the fragment fallback."""
+    # A steroid's fused carbocyclic core cannot be a four-to-one bead set, so it is drafted as a frame model
+    # before the sugar layer sees it. Other molecules are unaffected.
+    from .. import sterol
+    frame = sterol.candidate(structure, context['molecule_id'])
+    if frame is not None:
+        return frame
     candidate = carbohydrate_candidate(structure, context['molecule_id'])
     if candidate is not None:
         return candidate
@@ -24,16 +30,26 @@ def build(context, structure, index):
 
 def _fragments(context, structure, index):
     """A molecule with no recognised ring: connected fragments, typed from the reference index."""
-    # Deferred: `suggestions` delegates its preview to this package, so it cannot be imported at load time.
-    from .. import suggestions
+    # Deferred so the sugar layer stays out of this module's load-time graph.
+    from ...sugars import coords
+    from .. import fragments
 
+    atoms, adjacency = coords.graph(structure)
+    groups = schema.fragment_groups(structure)
+    if any(len(group) < 2 for group in groups):
+        # The greedy fill can consume a branch atom before its arms and leave a one-atom group, which this
+        # project's validator refuses and no bead size can describe. Re-partition from the leaves instead;
+        # only a draft that was already invalid changes, and a component the greedy grouped correctly is
+        # left alone.
+        groups = [group for component in coords.components(adjacency, set(atoms))
+                  for group in coords.connected_chunks(adjacency, component)]
     beads = []
-    for number, group in enumerate(schema.fragment_groups(structure), 1):
-        suggestion = suggestions.suggest_bead(context, group, index)['suggestions'][0]
-        beads.append({'name': f'BEAD{number:02d}', 'size': suggestion['size'],
+    for number, group in enumerate(groups, 1):
+        suggestion = fragments.classify(context, group, adjacency, index)
+        beads.append({'name': f'B{number:02d}', 'size': suggestion['size'],
                       'type': suggestion['type'], 'atoms': group, 'suggestion': suggestion})
     return {'name': f"{context['molecule_id']} generic graph draft", 'beads': beads,
-            'rings': [], 'connections': [], 'schema_version': 3,
+            'rings': [], 'connections': coords.connections_for(beads, structure), 'schema_version': 3,
             'molecule_id': context['molecule_id'],
             'molecule_snapshot': deepcopy(context['snapshot']),
             'status': 'candidate-unvalidated', 'martini_version': '3',

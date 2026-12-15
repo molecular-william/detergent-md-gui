@@ -6,16 +6,26 @@ lists they had (LMNG, the molecule the splitter changed, is untracked and is not
 result is in the lane's report). Trehalose's list moved once, deliberately, on 2026-11-09: its 1,1 linkage's
 bridging oxygen now belongs to the first ring so the candidate reproduces the published `TREH` entry, which
 `test_sucrose_reference_candidate.py` pins as conforming. The second is the gate: the automatic path answers
-`{available: false, reasons}` instead of handing back a document `mapping_graph.validate` rejects.
+`{available: false, reasons}` instead of handing back a document which `mapping_graph.validate` rejects.
+
+A third class is covered below: the five detergents added 2026-12-11 (HECAMEG, FC12, FC16, CHAPS, GDN) used
+to be refused by the gate for a one-atom bead or an oversized generic ring bead. They are read from the
+molecule library when it carries them, and skipped otherwise, because a fresh clone may not have the new
+folders yet.
 """
-from dashboard.models.mappings import algorithms, identity
+import pytest
+from dashboard.models.mappings import algorithms, graph, identity
 from dashboard.models.mappings.algorithms import spectral
 from dashboard.models.mappings.context import as_structure, build_context
+from dashboard.models.mappings.references import load_index
 from dashboard.models.sugars import coords as sugar_coords
 
 from tests.harness.support import PROJECT_ROOT, automatic_mapping
 
 MOLECULES = PROJECT_ROOT / 'molecules'
+
+#: The detergents added 2026-12-11; their folders are untracked while the change is being reviewed.
+NEW_DETERGENTS = ('HECAMEG', 'FC12', 'FC16', 'CHAPS', 'GDN')
 
 #: The four molecule folders in git, with the beads each produced before the splitter changed. None of
 #: these candidates was invalid then, so none of them is allowed to move.
@@ -133,3 +143,56 @@ def test_the_documents_differ_in_what_produced_them_not_in_identity_alone():
     renamed = {**second, 'name': first['name']}
     assert identity.candidate_identity(first) == identity.candidate_identity(renamed), (
         'the same beads in the same order must hash alike whatever algorithm built them')
+
+
+def _new_detergent(molecule):
+    return pytest.mark.skipif(not (MOLECULES / molecule).is_dir(),
+                              reason=f'molecules/{molecule} is not installed in this checkout')
+
+
+@_new_detergent('FC12')
+@_new_detergent('FC12')
+def test_the_generic_fallback_labels_its_beads_with_the_run_layout_names():
+    """A mapping label becomes a GROMACS atom name in a run: it must fit the five-character `.gro` field."""
+    answer = algorithms.generate(build_context(MOLECULES, 'FC12'), load_index(PROJECT_ROOT))
+    assert answer['available'], answer['reasons']
+    names = [bead['name'] for bead in answer['candidate']['beads']]
+    assert names and all(len(name) <= 5 for name in names), names
+    assert names == [f'B{index:02d}' for index in range(1, len(names) + 1)], names
+
+
+def test_the_phosphocholine_headgroup_uses_the_martini_lipid_beads():
+    """Choline is NC3/Q1 and the phosphate group is PO4/Q5, from the installed M3 lipid set."""
+    context = build_context(MOLECULES, 'FC12')
+    answer = algorithms.generate(context, load_index(PROJECT_ROOT))
+    assert answer['available'], answer['reasons']
+    typed = {bead['type']: bead for bead in answer['candidate']['beads']}
+    assert {'Q5', 'Q1'} <= set(typed), typed.keys()
+    assert typed['Q5']['size'] == typed['Q1']['size'] == 'R'
+    paths = {reference['path'] for reference in typed['Q1']['suggestion']['references']}
+    assert any('M3-Lipid-Parameters' in path for path in paths), paths
+
+
+@_new_detergent('HECAMEG')
+def test_a_methyl_glycoside_keeps_its_methyl_with_the_anomeric_oxygen():
+    """The anomeric O-Me is one tiny bead, not a one-atom orphan and not a five-atom ring group."""
+    context = build_context(MOLECULES, 'HECAMEG')
+    answer = algorithms.generate(context, load_index(PROJECT_ROOT))
+    assert answer['available'], answer['reasons']
+    methyl = [bead for bead in answer['candidate']['beads'] if bead.get('atoms') == [16, 17]]
+    assert methyl and (methyl[0]['size'], methyl[0]['type']) == ('T', 'TP1'), answer['candidate']['beads']
+
+
+@pytest.mark.parametrize('molecule', NEW_DETERGENTS)
+def test_the_new_detergents_get_an_automatic_candidate(molecule):
+    if not (MOLECULES / molecule).is_dir():
+        pytest.skip(f'molecules/{molecule} is not installed in this checkout')
+    context = build_context(MOLECULES, molecule)
+    answer = algorithms.generate(context, load_index(PROJECT_ROOT))
+    assert answer['available'], (molecule, answer['reasons'])
+    candidate = answer['candidate']
+    assert all(len(bead['atoms']) >= 2 for bead in candidate['beads']
+               if not bead.get('virtual_site')), molecule
+    result = graph.validate(candidate, context=context)
+    assert result['can_save'] and result['can_export'], (molecule, result['issues'])
+

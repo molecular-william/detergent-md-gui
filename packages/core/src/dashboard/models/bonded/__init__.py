@@ -1,7 +1,9 @@
 """Validated manual bonded terms, GROMACS interaction I/O, and opt-in circular AA torsion fitting.
 
 GROMACS function 2 uses V = k/2 * wrap(phi - phi0)^2 (radians).
-Only flexible interactions are replaced; paper constraints and sites are immutable.
+Only flexible interactions are replaced; paper constraints and sites are immutable. A pure sugar oligomer's
+ring-to-ring dihedral is the exception to the mapping's torsion model: it is written as one proper periodic term
+(function 1, multiplicity 1), the form the published Martini 3 disaccharides use.
 """
 import itertools
 import math
@@ -150,12 +152,17 @@ def parse_interactions(topology):
             if len(fields) < (3 if section == 'virtual_sitesn' else 5):
                 continue
             try:
-                site, function = int(fields[0]), fields[1]
+                site = int(fields[0])
                 if section == 'virtual_sitesn':
+                    function = fields[1]
                     parents = [int(value) for value in fields[2:]]
                     params = []
                 else:
-                    parents = [int(value) for value in fields[2:5]]
+                    # GROMACS writes `[ virtual_sites3 ]` as site, three parents, function, coefficients. Reading
+                    # fields[1] as the function (as a `virtual_sitesn` row does) takes the first parent for it and
+                    # shifts every parent and parameter by one.
+                    parents = [int(value) for value in fields[1:4]]
+                    function = fields[4]
                     params = fields[5:]
             except ValueError:
                 continue
@@ -315,7 +322,53 @@ def circular_harmonic(degrees, temperature):
     return float(np.degrees(phase)), float(0.008314462618*temperature/variance)
 
 
-def refine(topology, data, directory, temperature):
+def _sugar_ring_links(data):
+    """One-based atom-index pairs that join two sugar rings, for a pure sugar oligomer only.
+
+    A pure sugar's massive beads all belong to rings; a detergent's sugar head carries a tail outside them, so
+    DDM, OM and the other detergents keep their mapping's own torsion model. The indices are the topology's
+    atom numbers, the currency the dihedral rows are matched in.
+    """
+    if not isinstance(data, dict):
+        return set()
+    beads, rings, connections = data.get('beads'), data.get('rings'), data.get('connections')
+    if not isinstance(beads, list) or not isinstance(rings, list) or len(rings) < 2 or not connections:
+        return set()
+    index = {bead['name']: number for number, bead in enumerate(beads, 1)
+             if isinstance(bead, dict) and isinstance(bead.get('name'), str)}
+    ring_of = {}
+    for number, ring in enumerate(rings):
+        if isinstance(ring, dict):
+            for name in ring.get('beads') or []:
+                if name in index:
+                    ring_of[index[name]] = number
+    physical = {index[bead['name']] for bead in beads
+                if isinstance(bead, dict) and not bead.get('virtual_site') and bead.get('name') in index}
+    if not physical or not physical <= set(ring_of):
+        return set()
+    links = set()
+    for connection in connections:
+        if isinstance(connection, (list, tuple)) and len(connection) == 2:
+            first, second = index.get(connection[0]), index.get(connection[1])
+            if first in ring_of and second in ring_of and ring_of[first] != ring_of[second]:
+                links.add(frozenset((first, second)))
+    return links
+
+
+def periodic_harmonic(degrees, temperature):
+    """Fit one proper periodic dihedral, V = k (1 + cos(phi - phi0)), to AA torsion samples.
+
+    Reuses the project's shaker-style distribution fit with exactly one harmonic -- the shape the published
+    Martini 3 disaccharide links use (`funct 1`, multiplicity 1). The result is a starting model; a later fit
+    may refine its phase and stiffness.
+    """
+    from ...analysis.runs import dihedral_fit
+    fitted = dihedral_fit.fit_dihedral(degrees, float(temperature), max_terms=1)
+    term = fitted['dihedrals'][0]
+    return float(term['phase_deg']), float(term['force_constant_kj_mol'])
+
+
+def refine(topology, data, directory, temperature, *, selection_only=False):
     """Rewrite a fitted topology's flexible terms from the mapping's own bonded options.
 
     **One fitted torsion is eight `funct 9` lines, and it is one interaction.** Fast-Forward writes a periodic
@@ -324,19 +377,27 @@ def refine(topology, data, directory, temperature):
     produced eight identical `funct 2` terms, so the stiffness a run simulated was eight times the one that was fitted
     and `bonded_fit.json` counted eight torsions for one (found 2026-11-09, pinned by
     `test_a_fitted_torsion_is_rewritten_once_not_once_per_harmonic`). The legacy model leaves every line as the fit
-    wrote it.
+    wrote it, except that a pure sugar oligomer's dihedral across a ring-to-ring bond is always rewritten to one
+    proper periodic term (function 1, multiplicity 1) fitted from its AA samples. That is the form the published
+    Martini 3 disaccharide links use; a mapping override for the term and an unselected row still take precedence.
 
     Grouping is per `[ dihedrals ]` block, so two molecule types carrying the same atom indices stay separate terms.
+
+    ``selection_only`` is the per-term Fit path: Fast-Forward was given a topology whose selected rows alone carry
+    comments, so circular-harmonic rewriting touches only comment-marked dihedrals and does not fail when the
+    selection named no dihedral. The default call's behaviour is unchanged.
     """
     validate(data)
     names = {b['name']:i for i,b in enumerate(data['beads'],1)}
+    sugar_links = _sugar_ring_links(data)
     overrides = {}
     for term in data.get('bonded_overrides',[]):
         ids = tuple(names[n] for n in term['beads'])
         overrides[(term['section'], min(ids,ids[::-1]))] = term
     options = data.get('bonded_options',{})
-    report = {'temperature_k':temperature, 'options':options, 'torsions':[], 'manual_overrides':[]}
-    section = ''; block = 0; lines = []; applied=set(); rewritten=set()
+    report = {'temperature_k':temperature, 'options':options, 'torsions':[], 'periodic_torsions':[],
+              'manual_overrides':[]}
+    section = ''; block = 0; lines = []; applied=set(); rewritten=set(); encountered=set(); selected_overrides=set()
     for line in topology.splitlines():
         raw = line.split(';',1)[0].strip()
         if raw.startswith('['): section=raw.strip('[] '); block += 1
@@ -344,7 +405,30 @@ def refine(topology, data, directory, temperature):
         if raw and not raw.startswith(('[','#')) and arity:
             fields=raw.split(); ids=tuple(map(int,fields[:arity])); key=(section,min(ids,ids[::-1]))
             suffix = ' ;' + line.split(';',1)[1] if ';' in line else ''
-            if section=='dihedrals' and options.get('torsion_model')=='circular-harmonic' and key not in overrides:
+            if key in overrides: encountered.add(key)
+            marked = bool(line.split(';',1)[1].strip()) if ';' in line else False
+            if selection_only and not marked:
+                # An unselected row is not comment-marked by the selection writer: keep it exactly as the fit
+                # wrote it, without applying a mapping override or reading a `.dat` file for an unselected torsion.
+                lines.append(line)
+                continue
+            if key in overrides: selected_overrides.add(key)
+            linkage = (section=='dihedrals' and key not in overrides and len(ids)==4
+                       and any(frozenset((ids[i], ids[i+1])) in sugar_links for i in range(3)))
+            if linkage:
+                # One proper periodic term (funct 1, multiplicity 1) across a pure sugar's ring-to-ring link, with
+                # the published disaccharides' form; later fits may refine its phase and stiffness.
+                if (block, key) in rewritten: continue
+                rewritten.add((block, key))
+                label = '_'.join(f'B{i:02d}' for i in ids)
+                samples = np.loadtxt(Path(directory)/f'{label}_dihedrals.dat')
+                phase, k = periodic_harmonic(samples, temperature)
+                k *= options.get('torsion_scale',1)
+                line = ' '.join(map(str,ids))+f' 1 {phase:.8g} {k:.8g} 1'+suffix
+                report['periodic_torsions'].append({'beads':list(ids),'phase_deg':phase,
+                                                     'force_constant_kj_mol':k,'multiplicity':1,
+                                                     'frames':len(samples),'function':1})
+            elif section=='dihedrals' and options.get('torsion_model')=='circular-harmonic' and key not in overrides:
                 # The second and later lines of one fitted torsion are the same interaction's other harmonics: the
                 # first line becomes the single harmonic term and these lines are dropped, not rewritten again.
                 if (block, key) in rewritten: continue
@@ -362,7 +446,10 @@ def refine(topology, data, directory, temperature):
                 line=' '.join(map(str,ids))+f' {term["function"]} '+' '.join(f'{v:g}' for v in term['parameters'])+suffix
                 applied.add(key); report['manual_overrides'].append(term)
         lines.append(line)
-    if applied != overrides.keys(): raise ValueError('Override does not match an existing flexible topology term; edit connectivity first')
-    if options.get('torsion_model')=='circular-harmonic' and not report['torsions'] and not any(t['section']=='dihedrals' for t in report['manual_overrides']):
+    expected = (selected_overrides | (set(overrides) - encountered)) if selection_only else set(overrides)
+    if applied != expected: raise ValueError('Override does not match an existing flexible topology term; edit connectivity first')
+    if (options.get('torsion_model')=='circular-harmonic' and not report['torsions']
+            and not report['periodic_torsions']
+            and not any(t['section']=='dihedrals' for t in report['manual_overrides']) and not selection_only):
         raise ValueError('Circular torsion fitting requested but topology has no torsions')
     return '\n'.join(lines)+'\n', report

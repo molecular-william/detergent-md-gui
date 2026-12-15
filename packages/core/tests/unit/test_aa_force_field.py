@@ -159,3 +159,20 @@ def test_the_ion_names_come_from_the_entry(tmp_path, molecule_root, monkeypatch)
     assert f"-pname {forcefields.entry('charmm36-jul2022').cation}" in script
     assert f"-nname {forcefields.entry('charmm36-jul2022').anion}" in script
     assert "printf 'SOL" in script
+
+
+def test_a_salt_concentration_is_written_to_the_genion_step(prepare):
+    """Salt pairs are added at solvation-time ion placement; a neutral solute still gets the -conc request."""
+    script = (prepare({'salt_molar': 0.15}) / 'stages/02_ions/run.sh').read_text()
+    assert 'gmx genion' in script
+    assert '-neutral -conc 0.15' in script
+
+
+def test_salt_concentration_defaults_to_zero_and_is_bounded(prepare):
+    """The reviewed default remains counterions only; the form's 0-5 M range is enforced."""
+    assert aa.stage_defaults()['values']['salt_molar'] == 0.0
+    script = (prepare() / 'stages/02_ions/run.sh').read_text()
+    assert 'gmx genion' not in script
+    for bad in (-0.1, 5.1):
+        with pytest.raises(ValueError, match='salt_molar'):
+            aa.normalize_settings({'salt_molar': bad})
