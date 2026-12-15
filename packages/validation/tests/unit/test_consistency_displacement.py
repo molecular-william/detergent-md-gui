@@ -85,7 +85,7 @@ def test_the_physical_indices_are_the_beads_that_own_atoms():
 
 def test_coarse_grained_mean_positions_are_read_in_nanometres(tmp_path):
     support.cg_fixture_run(tmp_path, POSITIONS, frames=4)
-    result = consistency.cg_bead_means(tmp_path)
+    result = consistency.cg_measure(tmp_path)['means']
     assert result['frames'] == 4
     assert np.allclose(result['mean'][0], [0.0, 0.0, 0.0], atol=1e-6)
     assert np.allclose(result['mean'][1], [0.4, 0.0, 0.0], atol=1e-6), 'the trajectory is in ångström'
@@ -97,10 +97,10 @@ def test_coarse_grained_means_refuse_a_trajectory_of_the_wrong_bead_count(tmp_pa
     (tmp_path / 'stages/3_initial_CG/SUCR_initial.itp').write_text(
         (tmp_path / 'stages/3_initial_CG/SUCR_initial.itp').read_text() + '4 SP1r 1 SUCR D 4 0 54\n')
     with pytest.raises(ValueError, match='not the same system'):
-        consistency.cg_bead_means(tmp_path)
+        consistency.cg_measure(tmp_path)['means']
 
 
 def test_coarse_grained_means_take_the_frames_the_caller_asked_for(tmp_path):
     support.cg_fixture_run(tmp_path, POSITIONS, frames=5)
-    assert consistency.cg_bead_means(tmp_path, limit=2)['frames'] == 2
-    assert consistency.cg_bead_means(tmp_path, stride=2)['frames'] == 3
+    assert consistency.cg_measure(tmp_path, limit=2)['means']['frames'] == 2
+    assert consistency.cg_measure(tmp_path, stride=2)['means']['frames'] == 3

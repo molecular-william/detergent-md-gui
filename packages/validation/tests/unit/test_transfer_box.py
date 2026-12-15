@@ -1,4 +1,4 @@
-"""The transfer run's boxes: the octanol conformer, the counts, the centring and the topology edit.
+"""The transfer run's boxes: the octanol conformer, the counts and the centring.
 
 Every function here is text or arithmetic, so these tests are the place the numbers a run records are decided. The
 solvent model below is a fixture -- a three-bead chain with the installed model's shape -- because the *construction*
@@ -7,6 +7,7 @@ is what the parser reads, not the file's identity.
 import math
 
 import pytest
+from dashboard.analysis.runs import structures
 from detergent_validation.execution.adapters import transfer_box
 
 SOLVENTS = """
@@ -76,26 +77,30 @@ def test_a_solvent_that_is_not_that_chain_is_refused():
         transfer_box.octanol(broken)
 
 
-def test_a_gro_round_trips():
+def test_a_gro_round_trips(tmp_path):
     text = transfer_box.gro([('OCO', 'C1', (0.1, 0.2, 0.3)), ('OCO', 'C2', (0.4, 0.5, 0.6))], 2.5)
-    atoms, box = transfer_box.read_gro(text)
-    assert [atom[1] for atom in atoms] == ['C1', 'C2']
-    assert atoms[0][2] == pytest.approx((0.1, 0.2, 0.3))
-    assert box == (2.5, 2.5, 2.5)
+    atoms = structures.read_gro_text(text)
+    assert [atom['name'] for atom in atoms] == ['C1', 'C2']
+    assert atoms[0]['position'] == pytest.approx((0.1, 0.2, 0.3))
+    path = tmp_path / 'solute.gro'
+    path.write_text(text)
+    assert structures.read_gro_box(path) == pytest.approx([2.5, 2.5, 2.5])
 
 
 def test_a_gro_whose_count_disagrees_with_its_lines_is_refused():
     with pytest.raises(ValueError):
-        transfer_box.read_gro(SOLUTE_GRO.replace('    3', '    4', 1))
+        transfer_box.centered_solute(SOLUTE_GRO.replace('    3', '    4', 1))
 
 
-def test_the_solute_is_centred_in_the_box_it_asked_for():
+def test_the_solute_is_centred_in_the_box_it_asked_for(tmp_path):
     text, facts = transfer_box.centered_solute(SOLUTE_GRO, 6.0)
-    atoms, box = transfer_box.read_gro(text)
-    centroid = [sum(coordinate[axis] for _, _, coordinate in atoms) / len(atoms) for axis in range(3)]
+    atoms = structures.read_gro_text(text)
+    centroid = [sum(atom['position'][axis] for atom in atoms) / len(atoms) for axis in range(3)]
     # The .gro format keeps three decimals, so the centre is exact to its own precision.
     assert centroid == pytest.approx([3.0, 3.0, 3.0], abs=1e-3)
-    assert box == (6.0, 6.0, 6.0)
+    path = tmp_path / 'centred.gro'
+    path.write_text(text)
+    assert structures.read_gro_box(path) == pytest.approx([6.0, 6.0, 6.0])
     assert facts['atoms'] == 3
     assert facts['box_nm'] == [6.0, 6.0, 6.0]
 
@@ -112,14 +117,6 @@ def test_the_octanol_count_is_a_density():
     # The count scales with the volume, and the achieved density does not.
     assert transfer_box.octanol_molecules(8.0) == 1951
     assert transfer_box.achieved_density(8.0, transfer_box.octanol_molecules(8.0)) == pytest.approx(0.824, abs=0.001)
-
-
-def test_the_solvent_row_is_set_and_the_solute_is_kept():
-    topology = '[ molecules ]\nDDM 1\nOCO 12\n'
-    assert transfer_box.add_solvent(topology, 'OCO', 900).split('[ molecules ]')[1].split() == \
-        ['DDM', '1', 'OCO', '900']
-    with pytest.raises(ValueError):
-        transfer_box.add_solvent(topology, 'OCO', 0)
 
 
 def test_the_charge_is_read_from_the_atoms_rows():

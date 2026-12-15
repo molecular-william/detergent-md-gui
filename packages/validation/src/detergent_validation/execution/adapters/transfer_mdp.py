@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from dashboard.execution.mdp import render, write_mdp
+from dashboard.execution.mdp import write_mdp
 
 #: The repository's existing transfer protocol: 19 nonequally spaced windows, 0 to 1. It is the default the panel
 #: fills in, not a law -- a run records the list it used and the analysis validates that list.
@@ -94,15 +94,6 @@ def window_values(*, moleculetype, lambdas, window, temperature=DEFAULT_TEMPERAT
         'production': dict(shared, nsteps=production_steps,
                            nstenergy=min(production_steps, 1000), nstlog=min(production_steps, 1000)),
     }
-
-
-def window_mdps(*, moleculetype, lambdas, window, temperature=DEFAULT_TEMPERATURE_K,
-                production_ps=DEFAULT_PRODUCTION_PS, equilibration_ps=DEFAULT_EQUILIBRATION_PS):
-    """The two dynamic MDP texts for one window, as `{'equilibration': text, 'production': text}`."""
-    values = window_values(moleculetype=moleculetype, lambdas=lambdas, window=window, temperature=temperature,
-                           production_ps=production_ps, equilibration_ps=equilibration_ps)
-    return {'equilibration': render(EQUILIBRATION_PROFILE, values['equilibration']),
-            'production': render(PRODUCTION_PROFILE, values['production'])}
 
 
 def write_window(directory, *, moleculetype, lambdas, window, temperature=DEFAULT_TEMPERATURE_K,

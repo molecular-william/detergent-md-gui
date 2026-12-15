@@ -10,20 +10,9 @@ from .execution.adapters import osmotic as osmotic_adapter
 from .execution.adapters import transfer as transfer_adapter
 from .web.routes import analyses as analyses_routes
 from .web.routes import bonded, osmotic, targets, transfer
+from .web.routes import parameterization as parameterization_routes
 
 PACKAGE = Path(__file__).resolve().parent
-
-
-def _osmotic_protocol():
-    """The osmotic adapter, imported when the registry asks for it rather than while this record is built."""
-    from .execution.adapters import osmotic as adapter
-    return adapter.PROTOCOL
-
-
-def _transfer_protocol():
-    """The transfer adapter, imported when the registry asks for it rather than while this record is built."""
-    from .execution.adapters import transfer as adapter
-    return adapter.PROTOCOL
 
 
 def _prepare_transfer(job, root):
@@ -113,8 +102,9 @@ def _mapping_payload(c, jid, body):
 FEATURE = features.Feature(
     name='validation',
     blueprints=(bonded.blueprint, osmotic.blueprint, transfer.blueprint, targets.blueprint,
-                analyses_routes.blueprint),
-    protocols={'osmotic': _osmotic_protocol, 'transfer': _transfer_protocol},
+                analyses_routes.blueprint, parameterization_routes.blueprint),
+    protocols={'osmotic': lambda: osmotic_adapter.PROTOCOL,
+               'transfer': lambda: transfer_adapter.PROTOCOL},
     # What the Runs filter panel calls this feature's run types.
     run_type_labels={'osmotic': 'Osmotic series', 'transfer': 'Water–octanol transfer'},
     kinds=kind_rows.KINDS,
@@ -125,16 +115,17 @@ FEATURE = features.Feature(
         'slug': 'detergent-validation',
         'label': 'Detergent validation',
         'blurb': "Build and check a detergent's coarse-grained model",
-        'tabs': ('runs', 'run-view', 'new-run', 'bead-assignment', 'bond-interactions', 'combinations',
+        'tabs': ('runs', 'run-view', 'new-run', 'manual-param', 'parameterization', 'database',
                  'osmotic-pressure', 'water-octanol'),
         'run_types': ('aa_only', 'cg', 'osmotic', 'transfer'),
         'panel_labels': {'new-run': 'New run'},
     }),
-    panels=(('bead-assignment', ('Bead assignment', '\u25ce')), ('bond-interactions', ('Bond interactions', '\u21c4')),
-            ('combinations', ('Combinations', '\u29c9')),
+    panels=(('manual-param', ('Manual Param.', '\u270e')), ('parameterization', ('Auto Param.', '\u2697')),
+            ('database', ('Database', '\u25a4')),
             ('osmotic-pressure', ('Osmotic series', '\u25b3')),
             ('water-octanol', ('Water-octanol transfer', '\u2248'))),
-    tab_ids=(('bead-assignment', 'mappings'), ('bond-interactions', 'bonded'), ('combinations', 'compositions'),
+    tab_ids=(('manual-param', 'manual-param'), ('parameterization', 'parameterization'),
+             ('database', 'database'),
              ('osmotic-pressure', 'osmotic-pressure'), ('water-octanol', 'water-octanol')),
     code_prefixes=(('dashboard/execution/scripts/', 'detergent_validation', 'execution/scripts/'),
                    ('dashboard/execution/adapters/', 'detergent_validation', 'execution/adapters/')),
@@ -146,8 +137,11 @@ FEATURE = features.Feature(
     # module and sheet (the Mapping Validation tab is retired; its per-run sections live in Run view).
     templates=PACKAGE / 'templates',
     static=PACKAGE / 'static',
-    styles=('osmotic.css', 'transfer.css', 'run-view-mapping.css'),
+    styles=('osmotic.css', 'transfer.css', 'run-view-mapping.css', 'parameterization.css', 'database.css'),
     extension_modules=('js/run-view-mapping.js', 'js/run-view-mapping-map.js'),
-    panel_modules={'osmotic-pressure': ('js/osmotic.js', 'createOsmoticSeries'),
+    panel_modules={'manual-param': ('js/parameterization.js', 'createManualParameterization'),
+                   'parameterization': ('js/parameterization.js', 'createAutoParameterization'),
+                   'database': ('js/database.js', 'createDatabase'),
+                   'osmotic-pressure': ('js/osmotic.js', 'createOsmoticSeries'),
                    'water-octanol': ('js/transfer.js', 'createWaterOctanol')},
 )

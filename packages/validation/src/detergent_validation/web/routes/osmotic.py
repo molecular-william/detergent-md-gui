@@ -21,7 +21,7 @@ from dashboard.models.mappings import context as mapping_context
 from dashboard.models.molecules import aa as aa_molecules
 from dashboard.web.routes.common import coordinator, json_object
 from detergent_validation.execution.adapters import osmotic, osmotic_box, osmotic_mdp
-from flask import Blueprint, abort, jsonify, request
+from flask import Blueprint, abort, current_app, jsonify, request
 
 blueprint = Blueprint('osmotic', __name__)
 
@@ -211,6 +211,26 @@ def representative(conditions):
                                                     entry['molality_requested'] or 0.0))
 
 
+def _conditions_signature(run_dir):
+    """Fingerprint the files a run's conditions are read from, so unchanged runs are not re-parsed."""
+    stage = layout.stage_root(run_dir) / '01_simulate'
+    series = stage / osmotic.CONDITIONS_DIRECTORY
+    directories = [stage] + ([directory for directory in sorted(series.iterdir()) if directory.is_dir()]
+                             if series.is_dir() else [])
+    signature = []
+    for directory in directories:
+        entries = []
+        for name in ('osmotic_condition.json', 'condition.json', 'osmotic-pressure.json'):
+            try:
+                stat = (directory / name).stat()
+            except OSError:
+                entries.append(None)
+            else:
+                entries.append((stat.st_mtime_ns, stat.st_size))
+        signature.append((directory.name, tuple(entries)))
+    return tuple(signature)
+
+
 @blueprint.get('/api/osmotic/conditions')
 def conditions_api():
     """The series as it stands: one condition per molality, with the paper's own numbers beside them.
@@ -226,10 +246,24 @@ def conditions_api():
     happens to hold. That is the rule every other test in this suite follows, and it is the rule this route broke in
     its first draft.
     """
-    from dashboard.web.routes.common import coordinator
-
     runs = coordinator().RUNS
-    conditions = [condition for run_dir in sorted(runs.iterdir()) for condition in conditions_for(run_dir)]
+    cache = current_app.extensions.setdefault('osmotic_conditions', {})
+    run_dirs = sorted(runs.iterdir())
+    live = {str(run_dir) for run_dir in run_dirs}
+    for key in list(cache):
+        if key not in live:
+            cache.pop(key, None)
+    conditions = []
+    for run_dir in run_dirs:
+        key = str(run_dir)
+        signature = _conditions_signature(run_dir)
+        remembered = cache.get(key)
+        if remembered and remembered[0] == signature:
+            conditions.extend(remembered[1])
+        else:
+            found = conditions_for(run_dir)
+            cache[key] = (signature, found)
+            conditions.extend(found)
     shown = representative(conditions)
     return jsonify({'molecule_id': MOLECULE_FOR_SERIES, 'citation': PAPER_CITATION,
                     'conditions': shown,
@@ -273,11 +307,6 @@ ATTEMPTS_MAX_DEFAULT = 3
 #: The half that acts on the failure choice, named so the catalogue can say where it lives: the run type's own
 #: driver script. `prepare` writes the run's ceiling and policy into the run beside it, and the driver reads them.
 SERIES_DRIVER = 'osmotic_simulation.sh'
-
-
-def _carbohydrate_names(root):
-    """Every carbohydrate the repository names, in the registry's own order, from the run type that gates on it."""
-    return osmotic.carbohydrate_names(root)
 
 
 def _molecule_folders(root):
@@ -404,7 +433,7 @@ def catalogue_api():
     c = coordinator()
     adapter = protocol.adapter_for('osmotic')
     folders = _molecule_folders(c.ROOT)
-    names = _carbohydrate_names(c.ROOT)
+    names = osmotic.carbohydrate_names(c.ROOT)
     known = set(names)
     # The folder order first -- `molecules/` is alphabetical, which puts what can be built above what cannot --
     # then the names the registry carries without a folder.

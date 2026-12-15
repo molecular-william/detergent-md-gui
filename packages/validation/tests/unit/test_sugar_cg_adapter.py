@@ -55,6 +55,18 @@ def test_the_preset_is_the_lead_decided_five_and_ten_nanoseconds():
                                      'inputs/md.mdp': 'cg-production-v1'}
 
 
+def test_the_conformance_rows_name_the_label_and_the_run_layout_separately(tmp_path):
+    """The run's topology carries `B01`..; the record keeps the published bead label in `name`."""
+    run = tmp_path / 'run'
+    _prepare(run)
+    record = json.loads((run / 'inputs' / 'conformance.json').read_text())
+    labels = [bead.get('letter') or bead['name']
+              for bead in sugar_cg.assess('Sucrose', 'SUCR', molecule_root=MOLECULES)['candidate']['beads']]
+
+    assert [row['name'] for row in record['beads']] == labels
+    assert [row['export_name'] for row in record['beads']] == [f'B{index:02d}' for index in range(1, len(labels) + 1)]
+
+
 def test_sucrose_and_trehalose_conform_to_their_published_entries():
     """Trehalose's published atom 8 says residue 1 while its parents are residue 2; the reader takes a site's
     residue from its parents, and a symmetric 1,1 linkage's bridging oxygen follows the published entry's choice

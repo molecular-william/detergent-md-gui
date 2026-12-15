@@ -1,0 +1,147 @@
+{# Auto Param.: one recipe, one saved model, one automatic initial variant. The read-only starting terms carry the
+   shared refine's Fit selection; Manual Param. edits the same record through its own panel. All ids are addressed by
+   js/parameterization.js. #}
+<section id="parameterization" class="panel parameterization-panel" role="tabpanel" aria-labelledby="tab-parameterization"{% if panel != 'parameterization' %} hidden{% endif %}>
+  <div class="section-heading">
+    <div>
+      <h2>Auto Param.</h2>
+      <p>The builder does the first draft: pick a molecule and a saved mapping to get its automatic initial
+      parameters. Refine the ticked terms with Fast-Forward or BARTENDER, or hand-edit the same record in
+      Manual Param.</p>
+    </div>
+    <div class="head-actions"><span class="badge" id="parameterization-state" data-status="blocked">Reading saved models…</span></div>
+  </div>
+
+  <section class="card parameterization-config" aria-label="Recipe">
+    <div class="parameterization-config-bar">
+      <label>Molecule
+        <select id="parameterization-molecule" aria-label="Molecule"></select>
+      </label>
+      <label>Model
+        <select id="parameterization-model" aria-label="Saved model"></select>
+      </label>
+      <button type="button" id="parameterization-generate">Generate initial parameterization</button>
+    </div>
+    <p class="hint" id="parameterization-status" role="status">Reading the molecule catalogue and saved models…</p>
+  </section>
+
+  <ol class="parameterization-steps" aria-label="Steps">
+    <li><a href="#parameterization-initial-section"><span>1</span>Recipe &amp; initial parameters</a></li>
+    <li><a href="#parameterization-refine-section"><span>2</span>Refine (optional) · shared</a></li>
+    <li><a href="#parameterization-adopt-section"><span>3</span>Adopt &amp; record</a></li>
+  </ol>
+
+  <div class="parameterization-stats" aria-label="Summary">
+    <div class="parameterization-stat"><span class="parameterization-k">Family</span><span class="parameterization-v" id="parameterization-stat-family">—</span></div>
+    <div class="parameterization-stat"><span class="parameterization-k">Beads</span><span class="parameterization-v" id="parameterization-stat-beads">—</span></div>
+    <div class="parameterization-stat"><span class="parameterization-k">Initial terms</span><span class="parameterization-v" id="parameterization-stat-terms">—</span></div>
+    <div class="parameterization-stat"><span class="parameterization-k">Current revision</span><span class="parameterization-v" id="parameterization-stat-current">—</span></div>
+  </div>
+
+  <section class="card parameterization-glance" aria-label="Mapped shape and recipe">
+    <div class="parameterization-glance-grid">
+      <div>
+        <h3>Mapped shape <span class="hint">beads over the atomistic molecule · no trajectory frames</span></h3>
+        <div class="parameterization-overlay" id="parameterization-overlay" aria-label="Mapped molecule overlay"></div>
+        <p class="hint">The molecule and its beads; the same overlay the bead editor uses. Nothing is read from an AA
+        trajectory for this figure.</p>
+      </div>
+      <div>
+        <h3>Recipe</h3>
+        <dl class="parameterization-recipe" id="parameterization-recipe"></dl>
+        <p class="hint">The recipe is read from the mapping that was selected. The automatic builder is
+        <strong>v0.1</strong>: published Martini 3 defaults where they match, the head template for ring constraints,
+        mapped geometry for anything unpublished; it fits nothing.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" id="parameterization-initial-section" aria-label="Recipe and initial parameters">
+    <div class="parameterization-section-head">
+      <h3>1 · Recipe and initial parameters</h3>
+      <span class="hint" id="parameterization-initial-meta"></span>
+    </div>
+    <p class="hint">Initial values are read-only; use Manual Param. with the same mapping to edit them by hand. Every
+    bond, angle and dihedral starts ticked in the shared Fit selection; constraints are fixed geometry and have no Fit
+    box. Ticks only choose what a refine fits, they never edit a value in this panel.</p>
+    <div class="parameterization-two-col">
+      <div>
+        <h4>Initial parameterization <span class="hint">read-only · lengths ≤3 decimals, angles ≤1</span></h4>
+        <div class="parameterization-initial-terms parameterization-term-grid" id="parameterization-initial-terms"></div>
+        <details class="parameterization-details">
+          <summary>Beads</summary>
+          <div class="parameterization-terms-scroll" id="parameterization-beads"></div>
+          <p class="hint">Click a bead to light the terms that name it; click a term to mark its beads.</p>
+        </details>
+      </div>
+      <div>
+        <h4>Bonded view <span class="hint">3D view of the initial terms</span></h4>
+        <div class="parameterization-plot" id="parameterization-plot" aria-label="3D bonds and angles"></div>
+        <p class="hint" id="parameterization-plot-status">Select a model to draw its bonds and angles.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" id="parameterization-refine-section" aria-label="Refine and compare">
+    <h3>2 · Refine (optional) <span class="parameterization-badge parameterization-shared">shared module</span></h3>
+    <p class="hint">The same refine component is used in Auto Param. and Manual Param. It starts from this panel's
+    starting variant (<b>initial</b>), fits only the terms marked <b>Fit</b> in step 1, and appends a refined revision.
+    The starting variant stays. Refining queues an analysis job, not a simulation. Both engines fit only the ticked
+    terms; constraints are not refitted.</p>
+    <div class="parameterization-refine-bar">
+      <label>Atomistic reference
+        <select id="parameterization-reference"></select>
+      </label>
+      <label>Fit engine
+        <select id="parameterization-engine"></select>
+      </label>
+      <button type="button" id="parameterization-fit">Refine selected terms</button>
+    </div>
+    <div class="parameterization-fit-summary" id="parameterization-fit-summary">
+      <span><b>Fit selection</b> <b id="parameterization-fit-count">—</b> terms selected</span>
+      <span id="parameterization-fit-kinds"></span>
+      <button type="button" class="text-btn" id="parameterization-select-all">Select all</button>
+    </div>
+    <p class="hint" id="parameterization-fit-status" role="status"></p>
+    <div class="parameterization-job" id="parameterization-job" hidden></div>
+
+    <div class="parameterization-variants">
+      <div class="parameterization-variant" id="parameterization-variant-initial">
+        <span class="parameterization-variant-tag">A · initial (builder v0.1)</span>
+        <strong>No initial revision yet.</strong>
+        <span class="hint">Generate the initial parameterization to create it.</span>
+      </div>
+      <div class="parameterization-variant" id="parameterization-variant-refined">
+        <span class="parameterization-variant-tag">B · refined</span>
+        <strong>No refined revision yet.</strong>
+        <span class="hint">Run a fit to compare.</span>
+      </div>
+    </div>
+
+    <div class="parameterization-filters" id="parameterization-filters" role="group" aria-label="Filter terms">
+      <button type="button" class="parameterization-filter is-active" data-filter="all">All</button>
+      <button type="button" class="parameterization-filter" data-filter="changed">Changed only</button>
+      <span class="hint parameterization-term-meta" id="parameterization-term-meta"></span>
+    </div>
+    <div class="parameterization-term-grid" id="parameterization-term-tables"></div>
+  </section>
+
+  <section class="card" id="parameterization-adopt-section" aria-label="Adopt and record">
+    <h3>3 · Adopt and record</h3>
+    <div class="parameterization-two-col">
+      <div>
+        <div class="parameterization-actions">
+          <button type="button" class="secondary" id="parameterization-current-initial">Make initial current</button>
+          <button type="button" class="secondary" id="parameterization-current-refined">Make refined current</button>
+        </div>
+        <p class="hint">Only the current revision is consumed by a run; both variants stay on the record.</p>
+        <p class="hint" id="parameterization-adopt-status" role="status"></p>
+      </div>
+      <div>
+        <h4>Model record</h4>
+        <dl class="parameterization-record" id="parameterization-record"></dl>
+        <p class="hint">To delete this mapping, its parameterization or a single revision, open the Database panel.</p>
+      </div>
+    </div>
+  </section>
+</section>

@@ -7,6 +7,7 @@ topology into the bead currency a published constraint is keyed by. A report can
 run alone because everything comes from the run's immutable inputs rather than a mutable molecule directory.
 """
 import numpy as np
+from dashboard import itp
 
 
 def pair_plan(keys, pairs):
@@ -61,22 +62,10 @@ def summarise(samples):
 
 
 def sections(text):
-    """A GROMACS topology as `{section: [row, ...]}`, comments stripped and fields split.
-
-    The topology this project generates is written by one function, so a small reader is enough and avoids a
-    dependency on the force-field machinery for a file whose shape is ours.
-    """
-    parsed, current = {}, None
-    for line in text.splitlines():
-        stripped = line.split(';')[0].strip()
-        if not stripped:
-            continue
-        if stripped.startswith('['):
-            current = stripped.strip('[] ').lower()
-            parsed.setdefault(current, [])
-            continue
-        if current is not None:
-            parsed[current].append(stripped.split())
+    """A GROMACS topology as `{section: [row, ...]}`, read through the repository's topology reader."""
+    parsed = {}
+    for name, rows in itp.sections(text):
+        parsed.setdefault(name, []).extend(line.split() for _, line in rows)
     return parsed
 
 

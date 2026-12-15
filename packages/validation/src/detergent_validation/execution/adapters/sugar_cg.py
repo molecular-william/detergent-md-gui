@@ -276,7 +276,7 @@ def assess(molecule_id, entry, *, molecule_root):
 def _bead_rows(candidate):
     rows = []
     for index, bead in enumerate(candidate['beads'], 1):
-        rows.append({'name': f'B{index:02d}', 'export_name': bead.get('letter') or bead['name'],
+        rows.append({'name': bead.get('letter') or bead['name'], 'export_name': f'B{index:02d}',
                      'residue': bead.get('residue', 1), 'type': bead['type'],
                      'atoms': list(bead.get('atoms') or []),
                      'virtual_site': bool(bead.get('virtual_site'))})
@@ -418,10 +418,6 @@ def _protocol_readiness(metadata):
     return {'ready': answer['ready'], 'checks': answer['checks'], 'blockers': answer['blockers']}
 
 
-def _protocol_prepare(run_dir, metadata):
-    return prepare(run_dir, metadata)
-
-
 PROTOCOL = protocol.Protocol(
     name='sugar_cg',
     stage_contract=stage_contract,
@@ -430,6 +426,6 @@ PROTOCOL = protocol.Protocol(
     stage_defaults=lambda: stage_defaults(),
     normalize_settings=lambda settings=None, profile='sugar-cg-v1': normalize_settings(settings, profile),
     readiness=_protocol_readiness,
-    prepare=_protocol_prepare,
+    prepare=prepare,
     choice_specs=lambda: devices.published_choices(CHOICE_SPECS),
 )

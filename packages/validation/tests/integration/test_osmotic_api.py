@@ -402,3 +402,26 @@ def test_a_series_condition_and_a_hand_queued_one_are_one_row_per_molality(dashb
     assert body['total'] == 1, 'one molality is one row'
     assert body['conditions'][0]['run_id'] == 'handmade0001', 'the attempt with a measurement represents it'
     assert body['conditions'][0]['measured']['pressure_bar'] == 15.002
+
+
+def test_the_conditions_reader_rereads_only_changed_runs(dashboard, tmp_path):
+    """The cache keeps readings of unchanged runs, but a changed report and a new run both show up on the next GET."""
+    import json
+    import os
+
+    database, runs = _stores(dashboard, tmp_path)
+    with database, runs:
+        stage = _condition_on_disk(tmp_path / 'runs', 'runa0000001', 0.5,
+                                   measured=_measurement(14.944), written_at=1_700_000_000)
+        with dashboard.client as c:
+            first = c.get('/api/osmotic/conditions').get_json()
+            report = stage / 'osmotic-pressure.json'
+            report.write_text(json.dumps(_measurement(15.944)))
+            os.utime(report, (1_700_000_500, 1_700_000_500))
+            second = c.get('/api/osmotic/conditions').get_json()
+            _condition_on_disk(tmp_path / 'runs', 'runb0000001', 1.0, written_at=1_700_000_600)
+            third = c.get('/api/osmotic/conditions').get_json()
+    assert first['conditions'][0]['measured']['pressure_bar'] == 14.944
+    assert second['conditions'][0]['measured']['pressure_bar'] == 15.944
+    assert third['total'] == 2
+    assert {row['run_id'] for row in third['conditions']} == {'runa0000001', 'runb0000001'}

@@ -122,7 +122,7 @@ def test_a_side_reports_its_own_range_so_one_range_can_cover_both(tmp_path, monk
     histograms are comparable. It is reported rather than only used internally, because the union needs both sides."""
     monkeypatch.chdir(tmp_path)
     topology, trajectory = _bead_universe(FRAMES)
-    measured = overlap.intra_bead_distances(mda.Universe(topology, trajectory), 'DDM')
+    measured = overlap.bead_distance_series(mda.Universe(topology, trajectory), 'DDM')
 
     assert measured['range_nm'] == (0.2, 0.6)
 
@@ -195,8 +195,9 @@ def test_every_intra_residue_pair_is_measured_in_nanometres(tmp_path, monkeypatc
     """Angstroms in the file, nanometres in every builder here -- the conversion is asserted, not assumed."""
     monkeypatch.chdir(tmp_path)
     topology, trajectory = _bead_universe(FRAMES)
-    measured = overlap.intra_bead_distances(mda.Universe(topology, trajectory), 'DDM',
-                                            bins=np.arange(0.0, 0.8, 0.1))
+    measured = overlap.densities(
+        overlap.bead_distance_series(mda.Universe(topology, trajectory), 'DDM'),
+        bins=np.arange(0.0, 0.8, 0.1))
 
     assert measured['bead_names'] == ['B01', 'B02', 'B03']
     assert measured['pairs'] == [('B01', 'B02'), ('B01', 'B03'), ('B02', 'B03')]
@@ -209,7 +210,8 @@ def test_the_histograms_are_densities_over_the_bins_it_was_given(tmp_path, monke
     monkeypatch.chdir(tmp_path)
     topology, trajectory = _bead_universe(FRAMES)
     bins = np.arange(0.0, 0.8, 0.1)
-    measured = overlap.intra_bead_distances(mda.Universe(topology, trajectory), 'DDM', bins=bins)
+    measured = overlap.densities(
+        overlap.bead_distance_series(mda.Universe(topology, trajectory), 'DDM'), bins=bins)
 
     assert measured['hist'].shape == (3, 7)
     assert np.allclose(measured['hist'].sum(axis=1) * 0.1, 1.0)
@@ -220,14 +222,14 @@ def test_a_bead_name_the_residue_does_not_have_is_refused(tmp_path, monkeypatch)
     monkeypatch.chdir(tmp_path)
     topology, trajectory = _bead_universe(FRAMES)
     with pytest.raises(ValueError, match='B99'):
-        overlap.intra_bead_distances(mda.Universe(topology, trajectory), 'DDM', bead_names=['B01', 'B99'])
+        overlap.bead_distance_series(mda.Universe(topology, trajectory), 'DDM', bead_names=['B01', 'B99'])
 
 
 def test_a_residue_name_the_trajectory_does_not_have_is_refused(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     topology, trajectory = _bead_universe(FRAMES)
     with pytest.raises(ValueError, match='no residue named LIG'):
-        overlap.intra_bead_distances(mda.Universe(topology, trajectory), 'LIG')
+        overlap.bead_distance_series(mda.Universe(topology, trajectory), 'LIG')
 
 
 def _multi_residue_universe(tmp_path, monkeypatch, frames=6, residues=3):
@@ -288,7 +290,7 @@ def test_the_vectorised_series_is_the_pair_by_pair_norm(tmp_path, monkeypatch, w
 # --- the matrix ------------------------------------------------------------------------------------------------
 
 def _measured(pairs, histograms, histogram_bins, names=None):
-    """A measurement as `intra_bead_distances` returns it, built by hand so the matrix's arithmetic is the subject."""
+    """A measurement as `densities` returns it, built by hand so the matrix's arithmetic is the subject."""
     return {'bead_names': names or ['B01', 'B02', 'B03'], 'pairs': pairs, 'bins': histogram_bins,
             'hist': np.array(histograms, dtype=float), 'mean_nm': [0.0] * len(pairs), 'frames': 2, 'residues': 1}
 

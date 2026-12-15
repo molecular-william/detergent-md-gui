@@ -8,10 +8,10 @@
 //
 // Nothing here computes a measurement: every number is the published comparison's, and the reading ranks the
 // record's own items rather than combining them into a score.
-import { api, artifactText, plural } from '/static/js/shared.js';
+import { artifactText, fixed, liveApi, number, plural } from '/static/js/shared.js';
 import { mountBondedPlot } from '/static/js/bonded-plot.js';
 import { registerRunViewAnalysisMap } from '/static/js/run-view.js';
-import { observePlotResize } from './run-view-mapping.js';
+import { isComparisonRun, observePlotResize } from './run-view-mapping.js';
 
 const MODES = {
   'mapping-geometry': {title: 'Geometry', label: 'Pairs · displacement'},
@@ -45,27 +45,12 @@ function overlapRamp(ratio) {
   return `rgb(${colour.join(',')})`;
 }
 
-const numeric = (value) => {
-  if (value === null || value === undefined || value === '') return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
-};
 const labelOf = (bead) => (Array.isArray(bead) ? `(${bead[0]},${bead[1]})` : String(bead ?? '—'));
 const beadLabel = (bead) => (bead ? labelOf([bead.residue, bead.letter]) : '—');
-const fixed = (value, digits = 2) => (numeric(value) === null ? '—' : numeric(value).toFixed(digits));
 const signedPercent = (value, digits = 1) => {
-  const parsed = numeric(value);
+  const parsed = number(value);
   return parsed === null ? '' : ` (Δ ${parsed >= 0 ? '+' : ''}${parsed.toFixed(digits)}%)`;
 };
-
-//: The same rule the sections use: a run type is the fast answer, and a published comparison is served even for a
-//: record that predates the type.
-function isComparisonRun(job) {
-  if (!job) return false;
-  const kind = (job.parameterization || {}).kind || job.cg_model_kind || 'revision';
-  if (String(job.run_type || '') === 'cg' && kind === 'revision') return true;
-  return (job.analyses || []).some(task => task.kind === 'mapping-consistency');
-}
 
 //: A run-root path is read through the shared `artifactText`, whose `null` means the file is not on disk rather than
 //: an empty scene.
@@ -112,7 +97,7 @@ function comparisonTerms(comparison, alias) {
   return (comparison.terms || []).map((row, index) => {
     const tokens = String(row.beads || '').split(' - ').map(token => token.trim()).filter(Boolean);
     const beadKeys = tokens.map(alias).filter(Boolean);
-    const overlap = numeric(row.overlap);
+    const overlap = number(row.overlap);
     const compared = row.compared !== false && overlap !== null;
     return {id: `term:${index}`, index, row, label: tokens.join(' – '),
             kind: TERM_KIND[row.section] || row.section, beads: beadKeys,
@@ -128,7 +113,7 @@ function overlapPairs(overlap, alias) {
   return pairs.map((pair, index) => {
     if (!Array.isArray(pair)) return null;
     const a = alias(pair[0]), b = alias(pair[1]);
-    const value = numeric(values[index]);
+    const value = number(values[index]);
     if (!a || !b) return null;
     return {id: `overlap:${index}`, index, a, b, beadKeys: [a, b], value,
             label: `${a} – ${b}`};
@@ -148,11 +133,11 @@ function geometryReading(state) {
   const outside = pairs.filter(pair => pair.status === 'outside');
   const unconstrained = pairs.filter(pair => pair.status === 'unconstrained');
   const displacements = [...state.displacement.entries()]
-    .filter(([, value]) => numeric(value) !== null)
+    .filter(([, value]) => number(value) !== null)
     .sort((first, second) => second[1] - first[1]);
   const largest = displacements[0] || null;
   const largestBead = largest ? state.byKey.get(largest[0]) : null;
-  const rmsd = numeric(state.comparison.displacement?.rmsd_nm);
+  const rmsd = number(state.comparison.displacement?.rmsd_nm);
   const headline = rows.length
     ? `${plural(rows.length, 'pair')} · ${outside.length} outside the AA range · `
       + `${unconstrained.length} unconstrained`
@@ -250,8 +235,6 @@ function readingFor(state) {
 }
 
 // ------------------------------------------------------------------------------------------------------- the scene
-
-const titleText = (value) => String(value ?? '');
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -628,13 +611,13 @@ export async function mount({host, job, side, isCurrent, queue}) {
     state.displacement = new Map();
     for (const entry of comparison.displacement?.per_bead || []) {
       const key = alias(labelOf(entry.bead));
-      const value = numeric(entry.displacement_nm);
+      const value = number(entry.displacement_nm);
       if (key && value !== null) state.displacement.set(key, value * 1000);   // nm -> pm, as the section chart does
     }
     state.overlapByBead = new Map();
     for (const entry of state.body?.overlap?.per_bead_mean || []) {
       const key = alias(entry.bead);
-      const value = numeric(entry.mean);
+      const value = number(entry.mean);
       if (key && value !== null) state.overlapByBead.set(key, value);
     }
     state.pairs = geometryPairs(comparison, alias);
@@ -646,7 +629,7 @@ export async function mount({host, job, side, isCurrent, queue}) {
   async function load(mine) {
     let body;
     try {
-      body = await api(`/api/jobs/${encodeURIComponent(job.id)}/mapping-consistency`);
+      body = await liveApi(`/api/jobs/${encodeURIComponent(job.id)}/mapping-consistency`);
     } catch (error) {
       if (!current(mine)) return;
       state.body = null;
@@ -735,7 +718,7 @@ export async function mount({host, job, side, isCurrent, queue}) {
     if (!state.body) { await load(mine); return; }
     let next;
     try {
-      next = await api(`/api/jobs/${encodeURIComponent(job.id)}/mapping-consistency`);
+      next = await liveApi(`/api/jobs/${encodeURIComponent(job.id)}/mapping-consistency`);
     } catch (error) {
       return;   // the record that was already read stays; a failed re-read does not erase it
     }

@@ -36,7 +36,7 @@ def build_run(root, names=('B01', 'B02', 'B03', 'B04'), topology_names=None, ext
 
 
 def test_a_known_geometry_is_measured_on_the_coarse_grained_trajectory(tmp_path):
-    measured = consistency.cg_samples(build_run(tmp_path), MAPPING)
+    measured = consistency.cg_measure(build_run(tmp_path), MAPPING)['samples']
     assert measured['frames'] == 3
     samples = measured['samples']
     assert np.isclose(np.mean(samples[frozenset((1, 2))]), 0.4, atol=1e-4)
@@ -45,17 +45,17 @@ def test_a_known_geometry_is_measured_on_the_coarse_grained_trajectory(tmp_path)
 
 
 def test_the_first_frame_is_kept_beside_the_samples(tmp_path):
-    measured = consistency.cg_samples(build_run(tmp_path), MAPPING)
+    measured = consistency.cg_measure(build_run(tmp_path), MAPPING)['samples']
     assert np.isclose(measured['first'][frozenset((1, 2))], 0.4, atol=1e-4)
 
 
 def test_the_measured_pairs_are_the_ones_the_mapping_constrains(tmp_path):
-    measured = consistency.cg_samples(build_run(tmp_path), MAPPING)
+    measured = consistency.cg_measure(build_run(tmp_path), MAPPING)['samples']
     assert sorted(tuple(sorted(pair)) for pair in measured['samples']) == [(1, 2), (1, 3), (2, 3)]
 
 
 def test_the_run_and_the_files_it_read_are_recorded(tmp_path):
-    measured = consistency.cg_samples(build_run(tmp_path), MAPPING)
+    measured = consistency.cg_measure(build_run(tmp_path), MAPPING)['samples']
     assert measured['trajectory'].endswith('4_CG_sim/prod/lig_CG.xtc')
     assert measured['topology'].endswith('3_initial_CG/SUCR_initial.itp')
     assert measured['beads'][1] == (1, 'A')
@@ -64,7 +64,7 @@ def test_the_run_and_the_files_it_read_are_recorded(tmp_path):
 def test_a_topology_naming_other_beads_is_refused_rather_than_read(tmp_path):
     root = build_run(tmp_path, topology_names=('X', 'Y', 'Z', 'W'))
     with pytest.raises(ValueError, match='does not describe this mapping'):
-        consistency.cg_samples(root, MAPPING)
+        consistency.cg_measure(root, MAPPING)['samples']
 
 
 def test_a_topology_using_the_reference_letters_is_refused(tmp_path):
@@ -75,33 +75,33 @@ def test_a_topology_using_the_reference_letters_is_refused(tmp_path):
     """
     root = build_run(tmp_path, topology_names=('A', 'B', 'C', 'VS'))
     with pytest.raises(ValueError, match='does not describe this mapping'):
-        consistency.cg_samples(root, MAPPING)
+        consistency.cg_measure(root, MAPPING)['samples']
 
 
 def test_a_topology_with_an_extra_bead_is_refused_rather_than_read(tmp_path):
     """The mapping's beads are all present, so the mismatch is caught by the count rather than the names."""
     root = build_run(tmp_path, extra_atom=True)
     with pytest.raises(ValueError, match='not the same system'):
-        consistency.cg_samples(root, MAPPING)
+        consistency.cg_measure(root, MAPPING)['samples']
 
 
 def test_a_trajectory_of_the_wrong_bead_count_is_refused(tmp_path):
     root = build_run(tmp_path, names=('B01', 'B02', 'B03'), topology_names=('B01', 'B02', 'B03', 'B04'))
     with pytest.raises(ValueError, match='not the same system'):
-        consistency.cg_samples(root, MAPPING)
+        consistency.cg_measure(root, MAPPING)['samples']
 
 
 def test_a_missing_structure_names_the_path_it_looked_for(tmp_path):
     root = build_run(tmp_path)
     (root / 'stages/4_CG_sim/prod/lig_CG.gro').unlink()
     with pytest.raises(ValueError, match='lig_CG.gro'):
-        consistency.cg_samples(root, MAPPING)
+        consistency.cg_measure(root, MAPPING)['samples']
 
 
 def test_stride_and_limit_take_the_frames_the_caller_asked_for(tmp_path):
     root = build_run(tmp_path, frames=6)
-    assert consistency.cg_samples(root, MAPPING, limit=2)['frames'] == 2
-    assert consistency.cg_samples(root, MAPPING, stride=2)['frames'] == 3
+    assert consistency.cg_measure(root, MAPPING, limit=2)['samples']['frames'] == 2
+    assert consistency.cg_measure(root, MAPPING, stride=2)['samples']['frames'] == 3
 
 
 def test_the_expected_currency_is_the_run_own_bead_ids():

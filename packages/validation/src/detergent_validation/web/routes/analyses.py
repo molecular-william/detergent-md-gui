@@ -26,6 +26,19 @@ from flask import Blueprint, abort, jsonify, request
 blueprint = Blueprint('validation_analyses', __name__)
 
 
+def _unavailable(reason):
+    return {'available': False, 'reason': reason}
+
+
+def _published_envelope(attempt, published, source):
+    """The fields every published-analysis card shares; its own fields are added beside them."""
+    return {'available': True,
+            'attempt': attempt.name,
+            'published_at': datetime.fromtimestamp(attempt.stat().st_mtime, timezone.utc).isoformat(),
+            'validated': bool(published.get('scientifically_validated')),
+            'source': source}
+
+
 def payload(c, jid, body):
     """Validate and derive one carbohydrate-validation request; abort with the reason it cannot run."""
     job = c.lookup(jid)
@@ -67,10 +80,9 @@ def mapping_consistency_api(jid):
     # reported as a state rather than left for the card to discover as a broken frame.
     published_surfaces = newest_surfaces(c, job)
     if published_surfaces is None:
-        surfaces = {'available': False,
-                    'reason': 'No solvent-accessible surfaces analysis has been published for this run. It is '
-                              'queued by hand, and it reads the atomistic and the simulated trajectories '
-                              'together.'}
+        surfaces = _unavailable('No solvent-accessible surfaces analysis has been published for this run. It is '
+                                'queued by hand, and it reads the atomistic and the simulated trajectories '
+                                'together.')
     else:
         surfaces_attempt, published, metadata = published_surfaces
         # The attempt's own output directory: `metadata.json`, the per-model `sasa.xvg` and the AA/CG panel data are
@@ -89,32 +101,24 @@ def mapping_consistency_api(jid):
             record = dict(stat)
             record['xvg'] = exposed(record.get('xvg'))
             statistics[model] = record
-        surfaces = {'available': True,
-                    'attempt': surfaces_attempt.name,
-                    'published_at': datetime.fromtimestamp(
-                        surfaces_attempt.stat().st_mtime, timezone.utc).isoformat(),
+        surfaces = {**_published_envelope(surfaces_attempt, published, str(metadata.relative_to(c.RUNS))),
                     'statistics': statistics,
                     'rendering': published.get('rendering'),
                     'probe_nm': published.get('probe_nm'),
-                    'validated': bool(published.get('scientifically_validated')),
                     # The primary AA-vs-Simulated-CG pair as data the card draws itself. Older attempts published
                     # before the pair existed answer None; the section then states that and offers Recalculate.
-                    'aa_cg_comparison': exposed(published.get('aa_cg_comparison')),
-                    'source': str(metadata.relative_to(c.RUNS))}
+                    'aa_cg_comparison': exposed(published.get('aa_cg_comparison'))}
     # The bead-overlap analysis is another separate kind on the same run, read the same way and absent for the same
     # reason most runs have no surfaces analysis at all.
     published_overlap = newest_overlap(c, job)
     if published_overlap is None:
-        overlap = {'available': False,
-                   'reason': 'No bead-overlap analysis has been published for this run. It compares the coarse-grained '
-                             'simulation with the atomistic reference it was built from, bead pair by bead pair, '
-                             'and it is queued by hand.'}
+        overlap = _unavailable('No bead-overlap analysis has been published for this run. It compares the '
+                               'coarse-grained simulation with the atomistic reference it was built from, bead pair '
+                               'by bead pair, and it is queued by hand.')
     else:
         overlap_attempt, overlap_published, overlap_report, overlap_figure = published_overlap
-        overlap = {'available': True,
-                   'attempt': overlap_attempt.name,
-                   'published_at': datetime.fromtimestamp(
-                       overlap_attempt.stat().st_mtime, timezone.utc).isoformat(),
+        overlap = {**_published_envelope(overlap_attempt, overlap_published,
+                                         str(overlap_report.relative_to(c.RUNS))),
                    'residue': overlap_published.get('residue'),
                    'bead_names': overlap_published.get('bead_names') or [],
                    'pairs': overlap_published.get('pairs') or [],
@@ -123,22 +127,17 @@ def mapping_consistency_api(jid):
                    'range_nm': overlap_published.get('range_nm'),
                    'frames': overlap_published.get('frames') or {},
                    'limitations': overlap_published.get('limitations') or [],
-                   'validated': bool(overlap_published.get('scientifically_validated')),
-                   'figure': str(overlap_figure.relative_to(c.run_path(job))) if overlap_figure else None,
-                   'source': str(overlap_report.relative_to(c.RUNS))}
+                   'figure': str(overlap_figure.relative_to(c.run_path(job))) if overlap_figure else None}
     # The bonded cross-check is a third separate kind on the same run, read the same way.
     published_cross_check = newest_cross_check(c, job)
     if published_cross_check is None:
-        bonded_cross_check = {'available': False,
-                              'reason': 'No bonded cross-check has been published for this run. It compares the run\'s '
-                                        'own fitted topology with an independent equipartition estimate taken from '
-                                        'the same frames, and it is queued by hand.'}
+        bonded_cross_check = _unavailable(
+            "No bonded cross-check has been published for this run. It compares the run's own fitted topology "
+            'with an independent equipartition estimate taken from the same frames, and it is queued by hand.')
     else:
         check_attempt, check_published, check_report = published_cross_check
-        bonded_cross_check = {'available': True,
-                              'attempt': check_attempt.name,
-                              'published_at': datetime.fromtimestamp(
-                                  check_attempt.stat().st_mtime, timezone.utc).isoformat(),
+        bonded_cross_check = {**_published_envelope(check_attempt, check_published,
+                                                    str(check_report.relative_to(c.RUNS))),
                               'molecule': check_published.get('molecule'),
                               'temperature': check_published.get('temperature'),
                               'temperature_source': check_published.get('temperature_source'),
@@ -150,22 +149,16 @@ def mapping_consistency_api(jid):
                               'rows': check_published.get('rows') or [],
                               'unmeasured': check_published.get('unmeasured') or [],
                               'disagreements': check_published.get('disagreements') or [],
-                              'limitations': check_published.get('limitations') or [],
-                              'validated': bool(check_published.get('scientifically_validated')),
-                              'source': str(check_report.relative_to(c.RUNS))}
+                              'limitations': check_published.get('limitations') or []}
     # The dihedral fit is a fourth separate kind on the same run, read the same way again.
     published_dihedral_fit = newest_dihedral_fit(c, job)
     if published_dihedral_fit is None:
-        dihedral = {'available': False,
-                    'reason': 'No dihedral fit has been published for this run. It fits every proper dihedral the '
-                              'topology declares and lets a criterion choose how many harmonics each needs, and it '
-                              'is queued by hand.'}
+        dihedral = _unavailable('No dihedral fit has been published for this run. It fits every proper dihedral the '
+                                'topology declares and lets a criterion choose how many harmonics each needs, and it '
+                                'is queued by hand.')
     else:
         fit_attempt, fit_published, fit_report = published_dihedral_fit
-        dihedral = {'available': True,
-                    'attempt': fit_attempt.name,
-                    'published_at': datetime.fromtimestamp(
-                        fit_attempt.stat().st_mtime, timezone.utc).isoformat(),
+        dihedral = {**_published_envelope(fit_attempt, fit_published, str(fit_report.relative_to(c.RUNS))),
                     'molecule': fit_published.get('molecule'),
                     'temperature': fit_published.get('temperature'),
                     'temperature_source': fit_published.get('temperature_source'),
@@ -176,9 +169,7 @@ def mapping_consistency_api(jid):
                     'rows': fit_published.get('rows') or [],
                     'unmeasured': fit_published.get('unmeasured') or [],
                     'disagreements': fit_published.get('disagreements') or [],
-                    'limitations': fit_published.get('limitations') or [],
-                    'validated': bool(fit_published.get('scientifically_validated')),
-                    'source': str(fit_report.relative_to(c.RUNS))}
+                    'limitations': fit_published.get('limitations') or []}
     return jsonify({'run': jid, 'attempt': attempt.name,
                     'published_at': datetime.fromtimestamp(attempt.stat().st_mtime, timezone.utc).isoformat(),
                     'source': str(artifact.relative_to(c.RUNS)),
@@ -245,12 +236,6 @@ def transferability_api():
             'source': str(artifact.relative_to(c.RUNS))}
     return jsonify({**transferability.compare(entries), 'sources': sources, 'runs': ids,
                     'diagnostic_only': True, 'scientifically_validated': False})
-
-
-@blueprint.get('/api/jobs/<jid>/carbohydrate-validation')
-def carbohydrate_validation_api(jid):
-    c = coordinator(); job = c.lookup(jid)
-    return jsonify([task for task in job.get('analyses', []) if task.get('kind') == 'carbohydrate-validation'])
 
 
 @blueprint.get('/api/jobs/<jid>/distance-diagnostics')

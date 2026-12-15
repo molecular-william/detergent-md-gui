@@ -17,6 +17,7 @@ from __future__ import annotations
 import math
 
 from dashboard import itp
+from dashboard.analysis.runs import structures
 
 #: The single-molecule cell. The largest mapped frame among this workspace's parameterized detergents has a radius
 #: under 1.3 nm, so a 6 nm cube leaves more than 1.35 nm between the molecule and its nearest periodic image -- the
@@ -120,30 +121,6 @@ def gro(entries, box_edge_nm, title='Water-octanol transfer'):
     return '\n'.join(lines) + '\n'
 
 
-def read_gro(text):
-    """A `.gro` file's atoms and box: `([(residue, atom, (x, y, z))], (x, y, z))`.
-
-    Only the fixed-column layout GROMACS writes is read, which is the layout `gro` above writes.
-    """
-    lines = text.splitlines()
-    if len(lines) < 3:
-        raise ValueError('a .gro file needs a title, an atom count and a box line')
-    try:
-        count = int(lines[1].strip())
-    except ValueError as exc:
-        raise ValueError(f'a .gro file\'s second line is its atom count, not {lines[1]!r}') from exc
-    if len(lines) != count + 3:
-        raise ValueError(f'the .gro file says {count} atoms but holds {len(lines) - 3} lines of them')
-    atoms = []
-    for line in lines[2:2 + count]:
-        atoms.append((line[5:10].strip(), line[10:15].strip(),
-                      (float(line[20:28]), float(line[28:36]), float(line[36:44]))))
-    box = tuple(float(value) for value in lines[-1].split())
-    if len(box) not in (3, 9):
-        raise ValueError(f'a .gro box line holds three or nine numbers, not {lines[-1]!r}')
-    return atoms, box[:3]
-
-
 def centered_solute(text, box_edge_nm=BOX_EDGE_NM, *, cutoff_nm=CUTOFF_NM):
     """The mapped solute's frame, translated to the centre of a cubic box of the given edge.
 
@@ -151,7 +128,8 @@ def centered_solute(text, box_edge_nm=BOX_EDGE_NM, *, cutoff_nm=CUTOFF_NM):
     box that is too small is refused here -- with the two numbers that decided it -- rather than simulated with the
     solute interacting with itself.
     """
-    atoms, _ = read_gro(text)
+    atoms = [(atom['residue'], atom['name'], atom['position'])
+             for atom in structures.read_gro_text(text, finite_box=True)]
     if not atoms:
         raise ValueError('the mapped solute holds no atoms')
     edge = float(box_edge_nm)
@@ -209,17 +187,3 @@ def achieved_density(box_edge_nm, molecules, molar_mass=OCTANOL_MOLAR_MASS_G):
     """The density a box holds at a molecule count, in g/cm3 -- what the run reports beside the requested 0.824."""
     volume_cm3 = (float(box_edge_nm) ** 3) * 1e-21
     return float(molecules) * float(molar_mass) / AVOGADRO / volume_cm3
-
-
-def add_solvent(topology_text, name, count):
-    """Set one solvent's row in a topology's `[ molecules ]`, keeping everything else as it was."""
-    if int(count) <= 0:
-        raise ValueError(f'a solvent needs a positive molecule count, not {count!r}')
-    lines = str(topology_text).splitlines()
-    try:
-        start = next(index for index, line in enumerate(lines) if line.strip().startswith('[ molecules ]'))
-    except StopIteration:
-        raise ValueError('the topology has no [ molecules ] section') from None
-    kept = [line for line in lines[start + 1:]
-            if (line.split(';', 1)[0].split() or [''])[0] != name]
-    return '\n'.join(lines[:start + 1] + kept + [f'{name:<10} {int(count):7d}']) + '\n'

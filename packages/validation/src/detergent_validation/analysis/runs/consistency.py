@@ -101,14 +101,14 @@ def cg_measure(cg_run_dir, mapping=None, stride=1, limit=None, topology_name=Non
 
     Units follow the trajectory, which for GROMACS is nanometres — the same unit the atomistic side is
     converted into — so the two series can be compared without a conversion at the comparison site. Returns the
-    two records `cg_samples` and `cg_bead_means` return under `samples` and `means`, because a caller that
-    needs both otherwise decodes the same trajectory twice for the same numbers.
+    samples and mean records under `samples` and `means`, because a caller that needs both otherwise decodes the
+    same trajectory twice for the same numbers.
 
     `topology_name` is the topology the run recorded for its simulated molecule. A completed run leaves several
     `.itp` files in the stage directory, and comparing against the wrong one would describe a different
     molecule; a caller that has the run's record passes the name rather than letting the reader guess. When a
-    `mapping` is supplied the topology's bead names are checked against it (`cg_samples`' contract); without one
-    only the bead count is checked, which is what `cg_bead_means` promises.
+    `mapping` is supplied the topology's bead names are checked against it; without one only the bead count is
+    checked.
     """
     import MDAnalysis as mda
 
@@ -159,14 +159,6 @@ def cg_measure(cg_run_dir, mapping=None, stride=1, limit=None, topology_name=Non
                   'trajectory': str(trajectory.relative_to(cg_run_dir))}}
 
 
-def cg_samples(cg_run_dir, mapping, stride=1, limit=None, topology_name=None):
-    """Per-pair distance samples over a CG run's own trajectory, keyed by the mapping's pairs.
-
-    The samples half of `cg_measure`, for a caller that wants nothing else.
-    """
-    return cg_measure(cg_run_dir, mapping, stride, limit, topology_name)['samples']
-
-
 def labels_for(measured, pair):
     """The `[residue, bead letter]` names a pair of topology indices carries, sorted.
 
@@ -180,18 +172,6 @@ def labels_for(measured, pair):
 def physical_indices(mapping):
     """The zero-based positions of the beads that own atoms, which is what a rigid-body fit may use."""
     return [index for index, bead in enumerate(mapping['beads']) if not bead.get('virtual_site')]
-
-
-def cg_bead_means(cg_run_dir, stride=1, limit=None, topology_name=None):
-    """Mean bead positions over a coarse-grained run's trajectory, in nanometres.
-
-    A mean position is the shape half of the comparison: constraint lengths say how big the ring is, and a
-    per-bead displacement says which part of it moved. The bead count is checked against the topology,
-    because averaging a trajectory read with the wrong topology produces a fluent number about nothing.
-    `topology_name` names the file the run recorded for its simulated molecule; see `cg_samples`. The means are
-    the other half of `cg_measure`'s one pass.
-    """
-    return cg_measure(cg_run_dir, stride=stride, limit=limit, topology_name=topology_name)['means']
 
 
 def aa_measure(aa_run_dir, mapping, molecule='Sucrose', stride=1, limit=None):

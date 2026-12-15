@@ -1,4 +1,4 @@
-"""The ensemble arithmetic the consistency analyses share: distances, spread, and topology parsing."""
+"""The ensemble arithmetic the consistency analyses share: distances, spread, and topology bead identity."""
 import numpy as np
 from detergent_validation.analysis import sugar_ensemble
 
@@ -24,7 +24,7 @@ def test_the_summary_reports_the_mean_the_deviation_and_the_observed_range():
     assert stats['std'] > 0
 
 
-def test_a_topology_is_read_into_its_sections_without_its_comments():
-    table = sugar_ensemble.sections('[ atoms ]\n; a comment\n1 CT 1 LIG C 1 0 12.011\n[ bonds ]\n1 2 1 0.15 1000\n')
-    assert table['atoms'][0][:4] == ['1', 'CT', '1', 'LIG']
-    assert table['bonds'][0][:2] == ['1', '2']
+def test_a_topology_is_read_into_its_bead_currency_without_its_comments():
+    table = sugar_ensemble.currency(
+        '[ atoms ]\n; a comment\n1 CT 1 LIG C 1 0 12.011\n[ bonds ]\n1 2 1 0.15 1000\n')
+    assert table == {1: (1, 'C')}

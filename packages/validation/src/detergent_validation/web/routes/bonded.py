@@ -16,10 +16,9 @@ from dashboard import features, paths
 from dashboard.models import mappings
 from dashboard.models.bonded import fitting as bonded_fitting
 from dashboard.models.bonded import parameterization
-from dashboard.models.mappings import context as mapping_context
+from dashboard.models.bonded import selection as bonded_selection
 from dashboard.models.mappings import store as mapping_store
-from dashboard.web.routes.common import coordinator, json_object
-from detergent_validation.analysis.runs import mapped_surface
+from dashboard.web.routes.common import _message, coordinator, json_object
 from flask import Blueprint, abort, jsonify, request
 
 blueprint = Blueprint('bonded', __name__)
@@ -66,9 +65,19 @@ def _parameterization_mapping(identifier):
     abort(404, f'No saved mapping is stored under {identifier}')
 
 
-def _message(error):
-    """A failure's own sentence, without the repr quotes a `KeyError` carries into `str`."""
-    return error.args[0] if error.args and isinstance(error.args[0], str) else str(error)
+def _purge_libraries(identifier):
+    """Remove the feature libraries built from the saved mappings this record's name addresses."""
+    purged = {}
+    for digest in mapping_store.sha256_for_parameterization(identifier):
+        for name, keys in features.forget_mapping(paths.current().workspace, digest).items():
+            purged.setdefault(name, []).extend(keys)
+    return purged
+
+
+def _active_fit(identifier):
+    """Whether a fit for this parameterization is queued or running, so deletion cannot race it."""
+    return any(item.get('status') in ('queued', 'running')
+               for item in bonded_fitting.jobs(name=parameterization.address_from(identifier)))
 
 
 def _molecule_root(value=None):
@@ -171,6 +180,22 @@ def parameterization_start():
     options = payload.get('options')
     if options is not None and not isinstance(options, dict):
         abort(400, 'options must be an object')
+    base_revision = payload.get('base_revision')
+    selection = payload.get('selection')
+    if (base_revision is None) != (selection is None):
+        abort(400, 'base_revision and selection must be given together')
+    fit_selection = None
+    if base_revision is not None:
+        if isinstance(base_revision, bool) or not isinstance(base_revision, int) or base_revision < 1:
+            abort(400, 'base_revision must be a positive integer revision number')
+        try:
+            base_item = parameterization.get(mapping, base_revision)
+        except (KeyError, ValueError) as exc:
+            abort(400, f'Base revision {base_revision} is not available: {_message(exc)}')
+        try:
+            fit_selection = bonded_selection.normalise_selection(base_item.get('topology'), selection)
+        except ValueError as exc:
+            abort(400, _message(exc))
     timeout = payload.get('timeout')
     if timeout is not None and (isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0):
         abort(400, 'timeout must be a positive number of seconds')
@@ -191,10 +216,12 @@ def parameterization_start():
     # answers as `400`: a second translation here would be a second place to keep the two agree. A name another
     # model's record already answers is the one refusal with a choice in it, so it answers 409 and names the record:
     # the caller renames the mapping, or asks again with `overwrite` to replace that record's revisions with this fit.
+    fit_fields = ({'base_revision': base_revision, 'selection': fit_selection}
+                  if base_revision is not None else {})
     try:
         job = bonded_fitting.start(mapping, engine=engine, reference=reference, options=options,
                                    molecule_root=_molecule_root(payload.get('molecule_root')), timeout=timeout,
-                                   overwrite=payload.get('overwrite') is True)
+                                   overwrite=payload.get('overwrite') is True, **fit_fields)
     except parameterization.NameConflict as exc:
         return jsonify(error=str(exc), existing=exc.existing), 409
     return jsonify(job), 201
@@ -231,12 +258,52 @@ def parameterization_delete(identifier):
             abort(400, 'A revision number is required when one is named')
         if (record.get('current') or {}).get('revision') != expected:
             abort(409, 'This parameterization changed; reload it before deleting')
-    purged = {}
-    if parameterization.exists(identifier):
-        for digest in mapping_store.sha256_for_parameterization(identifier):
-            for name, keys in features.forget_mapping(paths.current().workspace, digest).items():
-                purged.setdefault(name, []).extend(keys)
+    if _active_fit(identifier):
+        abort(409, 'A fit of this parameterization is running: cancel it before deleting')
+    purged = _purge_libraries(identifier) if parameterization.exists(identifier) else {}
     report = parameterization.delete(identifier)
+    report['conformations'] = purged
+    return jsonify(report)
+
+
+@blueprint.delete('/api/bonded-parameterizations/<identifier>/revisions/<int:revision>')
+def parameterization_revision_delete(identifier, revision):
+    """Remove one revision; the last one removes the parameterization it belongs to.
+
+    The target is named in the path, so the caller states exactly which history entry it means. The optional
+    `expected_current` is the optimistic check: a record whose current revision moved since the list was read
+    answers 409 rather than letting a stale page delete from a history it did not see. When the deleted revision
+    is the last, `parameterization.delete` removes the record, all its fit jobs and work, and the route purges the
+    saved mapping's libraries from the feature registry exactly as Delete parameterization does. The mapping is
+    not this route's to remove.
+    """
+    payload = json_object(optional=True)
+    if payload.get('confirm') is not True:
+        abort(400, 'Deleting a revision requires confirmation')
+    if revision < 1:
+        abort(400, 'revision must be a positive integer revision number')
+    expected = payload.get('expected_current')
+    if expected is not None:
+        if isinstance(expected, bool) or not isinstance(expected, int) or expected < 1:
+            abort(400, 'expected_current must be a positive integer revision number')
+    try:
+        exists = parameterization.exists(identifier)
+        record = parameterization.one(identifier)
+    except ValueError as exc:
+        abort(400, _message(exc))
+    if not exists:
+        abort(404, f'No parameterization is stored as {identifier}')
+    if expected is not None and (record.get('current') or {}).get('revision') != expected:
+        abort(409, 'This parameterization changed; reload it before deleting the revision')
+    if _active_fit(identifier):
+        abort(409, 'A fit of this parameterization is running: cancel it before deleting')
+    try:
+        report = parameterization.delete_revision(identifier, revision)
+    except KeyError as exc:
+        abort(404, _message(exc))
+    except ValueError as exc:
+        abort(400, _message(exc))
+    purged = _purge_libraries(identifier) if report.get('parameterization_removed') else {}
     report['conformations'] = purged
     return jsonify(report)
 
@@ -309,38 +376,3 @@ def parameterization_terms(identifier):
     except ValueError as exc:
         abort(400, _message(exc))
     return jsonify(record)
-
-
-@blueprint.post('/api/bonded-surfaces')
-def bonded_surfaces():
-    """The mapped molecule's AA and CG surface meshes, from the molecule folder and a mapping's bead list.
-
-    No run and no GROMACS are involved: 'molecule_id' names a molecule folder this project carries, and 'beads' is
-    the mapping editor's own list (a virtual site names no atom, so it gets no sphere). 'rings' carries each ring's
-    effective scale -- the mapping's own times the table's pending edit -- and 'connections' the mapping's links, so
-    the CG bead positions come from the placement a run starts from: rings dilated, connected parts shifted to keep
-    the mapped link vectors. The AA mesh is the atoms' own geometry and never scales with a constraint. Both meshes are
-    built at one spacing and one probe, which the answer states, so the two panes draw comparable surfaces rather than
-    two differently-inflated pictures. A mesh over the bounded grid is coarsened and re-sent; a request that names too
-    many beads or rings, a malformed scale, or a molecule whose surface stays over the cap, is refused with the reason.
-    """
-    payload = json_object()
-    molecule_id = payload.get('molecule_id')
-    if not isinstance(molecule_id, str) or not molecule_id.strip():
-        abort(400, 'molecule_id is required')
-    beads = payload.get('beads')
-    if not isinstance(beads, list):
-        abort(400, 'beads must be a list')
-    if len(beads) > mapped_surface.MAX_BEADS:
-        abort(400, f'beads must name at most {mapped_surface.MAX_BEADS} entries')
-    try:
-        context = mapping_context.build_context(_molecule_root(), molecule_id.strip())
-    except (OSError, ValueError) as exc:
-        abort(400, str(exc))
-    try:
-        return jsonify(mapped_surface.build(
-            context, beads, rings=payload.get('rings'), connections=payload.get('connections'),
-            representation_mode=payload.get('representation_mode')))
-    except ValueError as exc:
-        # SurfaceTooLarge is one of these: a mesh over the cap and a malformed ring are both the request's answer.
-        abort(400, str(exc))

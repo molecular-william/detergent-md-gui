@@ -138,13 +138,13 @@ def revision_of(record, revision=None):
 
 
 def coordinates_of(choice):
-    """The revision's stored starting frame, with its digest checked where it lies."""
+    """The revision's stored starting frame paths and their verified digests, checked where they lie."""
     block = choice.get('coordinates') or {}
     files = block.get('files') or []
     if not block.get('directory') or not files:
         raise ValueError('this revision records no stored starting frame; choose a parameterization that has one')
     base = parameterizations.storage_root() / block['directory']
-    resolved = {}
+    resolved, digests = {}, {}
     for entry in files:
         path = base / entry['name']
         if not path.is_file():
@@ -154,7 +154,8 @@ def coordinates_of(choice):
             raise ValueError(f'the stored coordinate file {entry["name"]} does not match the digest its revision '
                              'recorded')
         resolved[entry['name']] = path
-    return resolved
+        digests[entry['name']] = digest
+    return resolved, digests
 
 
 def _solvent_model():
@@ -178,7 +179,7 @@ def describe(identifier, revision=None, settings=None):
     if any(abs(value) > 0 for value in charges):
         raise ValueError(f'{moleculetype} carries a nonzero bead charge; the transfer protocol decouples an '
                          'uncharged model only')
-    coordinates = coordinates_of(chosen)
+    coordinates, coordinate_digests = coordinates_of(chosen)
     positions = coordinates.get('mapped.gro')
     if positions is None:
         raise ValueError('this revision stores no mapped.gro starting frame')
@@ -190,13 +191,12 @@ def describe(identifier, revision=None, settings=None):
     count = transfer_box.octanol_molecules(box)
     return {
         'record': record.get('name'), 'revision': chosen.get('revision'), 'moleculetype': moleculetype,
-        'beads': len(transfer_box.charges(topology)), 'charge': sum(charges), 'topology': topology,
+        'beads': len(charges), 'charge': sum(charges), 'topology': topology,
         'solute_gro': solute_gro, 'coordinates': coordinates, 'facts': facts,
         'aa_reference': chosen.get('aa_reference') or {}, 'octanol': solvent, 'octanol_molecules': count,
         'octanol_density': transfer_box.achieved_density(box, count), 'box_nm': box,
         'topology_sha256': hashlib.sha256(topology.encode()).hexdigest(),
-        'coordinates_sha256': {name: hashlib.sha256(path.read_bytes()).hexdigest()
-                              for name, path in coordinates.items()},
+        'coordinates_sha256': coordinate_digests,
     }
 
 
@@ -298,30 +298,14 @@ def prepare(run_dir, metadata):
     return document
 
 
-def _protocol_stage_contract(metadata):
-    return STAGES, REQUIRED_INPUTS, REQUIRED_OUTPUTS
-
-
-def _protocol_stages(metadata):
-    return tuple(STAGE_DEFS)
-
-
-def _protocol_readiness(metadata):
-    return readiness(metadata)
-
-
-def _protocol_prepare(run_dir, metadata):
-    return prepare(run_dir, metadata)
-
-
 PROTOCOL = protocol.Protocol(
     name='transfer',
-    stage_contract=_protocol_stage_contract,
-    stages=_protocol_stages,
+    stage_contract=lambda _: (STAGES, REQUIRED_INPUTS, REQUIRED_OUTPUTS),
+    stages=lambda _: tuple(STAGE_DEFS),
     settings_specs=lambda: devices.published_settings(SETTING_SPECS),
     stage_defaults=stage_defaults,
     normalize_settings=lambda settings=None, profile='standard': normalize_settings(settings, profile),
-    readiness=_protocol_readiness,
-    prepare=_protocol_prepare,
+    readiness=readiness,
+    prepare=prepare,
     choice_specs=lambda: devices.published_choices(CHOICE_SPECS),
 )

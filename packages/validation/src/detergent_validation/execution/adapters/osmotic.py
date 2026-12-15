@@ -515,22 +515,6 @@ def solute_bead_radii(mapping_snapshot):
     return beads
 
 
-def _protocol_stage_contract(metadata):
-    return STAGES, REQUIRED_INPUTS, REQUIRED_OUTPUTS
-
-
-def _protocol_stages(metadata):
-    return tuple(STAGE_DEFS)
-
-
-def _protocol_readiness(metadata):
-    return readiness(metadata)
-
-
-def _protocol_prepare(run_dir, metadata):
-    prepare(run_dir, metadata)
-
-
 def _solute_root(metadata):
     """Where the solute's files are.
 
@@ -744,12 +728,12 @@ def _solute_references(root, names):
 
 PROTOCOL = protocol.Protocol(
     name='osmotic',
-    stage_contract=_protocol_stage_contract,
-    stages=_protocol_stages,
+    stage_contract=lambda _: (STAGES, REQUIRED_INPUTS, REQUIRED_OUTPUTS),
+    stages=lambda _: tuple(STAGE_DEFS),
     settings_specs=lambda: devices.published_settings(SETTING_SPECS),
     stage_defaults=stage_defaults,
     normalize_settings=lambda settings=None, profile='standard': normalize_settings(settings, profile),
-    readiness=_protocol_readiness,
-    prepare=_protocol_prepare,
+    readiness=readiness,
+    prepare=prepare,
     choice_specs=lambda: devices.published_choices(CHOICE_SPECS),
 )

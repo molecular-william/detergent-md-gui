@@ -35,8 +35,8 @@ def _folded(value):
 def registry_code(molecule_id, root):
     """The registry code a molecule id matches, or None.
 
-    The registry's abbreviations and the `molecules/` folder names disagree about punctuation for one detergent --
-    the registry files it under `OG-NG` and the folder is `OGNG` -- so the match ignores case and punctuation. It is
+    A registry abbreviation and a `molecules/` folder name can still be spelled differently -- case, or `-` against
+    nothing, the way `(OG-NG / C7-NG / OGNG)` covers one folder -- so the match ignores case and punctuation. It is
     only ever used to answer "is this a known detergent", never to address a file.
     """
     codes = detergent_registry.codes(root)
@@ -51,9 +51,9 @@ def registry_code(molecule_id, root):
 def molecule_id(description, runs_root, root):
     """The catalogue id of the molecule this model belongs to, or None when it is not a detergent.
 
-    The topology's residue is usually the molecule id, but not always: `detergents.json` files OGNG under the code
-    `OG-NG`, while its `molecules/` folder -- and so its run `molecule_id` -- is `OGNG`. The AA reference run the
-    revision was fitted against records the id, so it is read when the residue alone does not answer.
+    The topology's residue is usually the molecule id, but not always: a residue can be a generic name (`LIG1`), or
+    an abbreviation the registry files under a different spelling. The AA reference run the revision was fitted
+    against records the id, so it is read when the residue alone does not answer.
     """
     candidates = [description['moleculetype']]
     run_id = (description.get('aa_reference') or {}).get('run_id')

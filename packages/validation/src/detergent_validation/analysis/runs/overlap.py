@@ -37,14 +37,6 @@ def overlap_coefficient(histogram_a, histogram_b, bins):
     return float(np.sum(np.minimum(a, b)) * (edges[1] - edges[0]))
 
 
-def intra_bead_distances(universe, residue_name, *, bins=None, bin_count=40, **window):
-    """The series and its densities in one call, for a measurement that is not being compared with another.
-
-    A comparison wants `bead_distance_series` twice and `densities` over one shared range; see `publish`.
-    """
-    return densities(bead_distance_series(universe, residue_name, **window), bins=bins, bin_count=bin_count)
-
-
 def bead_distance_series(universe, residue_name, *, bead_names=None, start=0, stop=None, stride=1):
     """Every pairwise intra-residue bead distance, per frame, from one read of the trajectory.
 
@@ -110,8 +102,7 @@ def densities(measured, bins=None, bin_count=40):
 def overlap_matrix(reference, model):
     """The overlap coefficient for every measured pair, as a symmetric matrix, and a mean per bead.
 
-    `reference` and `model` are two measurements from `intra_bead_distances`, over the same beads, the same pairs and
-    the same bins. Anything else is refused rather than intersected or broadcast: an intersection compares a subset of
+    `reference` and `model` are two density measurements over the same beads, the same pairs and the same bins. Anything else is refused rather than intersected or broadcast: an intersection compares a subset of
     the pairs and reports the result under the whole name, and a broadcast compares values never measured against
     those edges.
 

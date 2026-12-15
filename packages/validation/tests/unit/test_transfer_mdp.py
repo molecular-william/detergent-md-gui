@@ -70,9 +70,11 @@ def test_a_duration_that_is_not_a_whole_number_of_steps_is_refused():
                                    production_ps=0.0301)
 
 
-def test_the_two_legs_carry_the_free_energy_block_and_the_cg_physics():
-    mdps = transfer_mdp.window_mdps(moleculetype='DDM', lambdas=transfer_mdp.LAMBDA_WINDOWS, window=0.16)
-    equilibration, production = parsed(mdps['equilibration']), parsed(mdps['production'])
+def test_the_two_legs_carry_the_free_energy_block_and_the_cg_physics(tmp_path):
+    written = transfer_mdp.write_window(tmp_path / 'w06', moleculetype='DDM',
+                                        lambdas=transfer_mdp.LAMBDA_WINDOWS, window=0.16)
+    equilibration, production = parsed(written['equilibration'].read_text()), parsed(
+        written['production'].read_text())
     for values in (equilibration, production):
         assert values['free-energy'] == 'yes'
         assert values['couple-moltype'] == 'DDM'

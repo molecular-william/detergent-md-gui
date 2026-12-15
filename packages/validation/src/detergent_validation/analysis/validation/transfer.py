@@ -4,14 +4,11 @@ import math
 import re
 from pathlib import Path
 
-_WINDOWS = (0.0, 0.005, 0.01, 0.02, 0.04, 0.08, 0.16, 0.24, 0.32,
-            0.40, 0.50, 0.60, 0.68, 0.76, 0.84, 0.92, 0.96, 0.98, 1.0)
+from detergent_validation.execution.adapters.transfer_mdp import LAMBDA_WINDOWS
 
 
-def lambda_windows(count=19):
-    if count != 19:
-        raise ValueError('Transfer protocol requires exactly 19 lambda windows')
-    return list(_WINDOWS)
+def lambda_windows():
+    return list(LAMBDA_WINDOWS)
 
 
 def build_protocol(payload):

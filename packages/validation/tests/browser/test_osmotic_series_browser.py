@@ -283,11 +283,10 @@ def test_the_two_halves_sit_side_by_side_and_stack_at_the_breakpoint(dashboard, 
     stacked = (page.locator('.osmotic-inputs').bounding_box(), page.locator('.osmotic-settings').bounding_box())
     assert stacked[1]['y'] >= stacked[0]['y'] + stacked[0]['height'] - 1, stacked
 
-    # And nothing in the panel widens the page at a phone width. The failure choice's own labels were the one
+    # And nothing in the panel widens the page past its minimum width. The failure choice's own labels were the one
     # place it did: a bare text node in a flex row did not shrink, so it ran past the card at every width.
     page.set_viewport_size({'width': 390, 'height': 844})
-    assert page.evaluate(
-        "() => document.documentElement.scrollWidth - document.documentElement.clientWidth") == 0
+    browser.assert_dashboard_minimum_width(page)
     assert errors == []
 
 

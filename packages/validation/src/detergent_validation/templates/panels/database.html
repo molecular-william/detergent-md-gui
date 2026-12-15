@@ -1,0 +1,37 @@
+{# Database: every saved mapping, its parameterization and every revision, grouped by molecule. It is the one place
+   the delete buttons for a mapping, a parameterization and a single revision live. All ids are addressed by
+   js/database.js. #}
+<section id="database" class="panel database-panel" role="tabpanel" aria-labelledby="tab-database"{% if panel != 'database' %} hidden{% endif %}>
+  <div class="section-heading">
+    <div>
+      <h2>Database</h2>
+      <p>Every saved mapping, its parameterization and every revision, grouped by molecule. A mapping is the plan for
+      turning atoms into coarse-grained beads. A parameterization is the set of bond, angle and dihedral values built
+      from that mapping, kept as a numbered list of revisions. The <b>current</b> revision is the one future runs
+      use. Delete a mapping, a parameterization or one revision here.</p>
+    </div>
+    <div class="head-actions">
+      <span class="badge" id="database-counts">Reading…</span>
+      <button type="button" class="secondary" id="database-refresh">Refresh</button>
+    </div>
+  </div>
+  <p class="hint" id="database-status" role="status"></p>
+
+  <section class="card database-rules" aria-label="What the delete buttons remove">
+    <h3>What each delete button removes</h3>
+    <dl class="database-rule-list">
+      <dt>Delete mapping</dt>
+      <dd>Removes the saved mapping and any parameterization stored under its name. If another mapping holds the same
+      parameterization, it stays. Runs that already recorded these terms keep their own copy.</dd>
+      <dt>Delete parameterization</dt>
+      <dd>Removes all its revisions, the fit jobs and staged frames that built them, and the reference histograms
+      they recorded. The saved mapping stays. Runs that already recorded these terms keep their own copy.</dd>
+      <dt>Delete revision</dt>
+      <dd>Removes that one revision, its stored starting coordinates and histograms, and the fit that built it. If it
+      is the current revision, the highest remaining revision becomes current. If it is the last revision, the whole
+      parameterization is removed too. Revision numbers are never reused. The saved mapping stays.</dd>
+    </dl>
+  </section>
+
+  <div id="database-content" aria-live="polite"></div>
+</section>

@@ -1,0 +1,205 @@
+/* Auto Param. and Manual Param.: one shared look, scoped to the two panels' own root class. Their tokens are the
+   shell's (bench.css); the layout is self-contained so neither panel leaks into the rest of the workspace. */
+
+.parameterization-panel .parameterization-config-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto;
+  gap: 12px;
+  align-items: end;
+}
+.parameterization-panel .parameterization-config-bar-manual {
+  grid-template-columns: minmax(0, .85fr) minmax(0, 1.1fr) minmax(0, 1fr) auto auto;
+}
+.parameterization-panel .parameterization-config-bar label { margin: 0; }
+.parameterization-panel .parameterization-config-bar label > select,
+.parameterization-panel .parameterization-config-bar label > input { width: 100%; box-sizing: border-box; }
+.parameterization-panel .parameterization-config-bar button { padding: 9px 14px; }
+
+.parameterization-panel .parameterization-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+  margin: 6px 0 12px;
+  padding: 0;
+  list-style: none;
+  font-size: 12.5px;
+}
+.parameterization-panel .parameterization-steps li { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.parameterization-panel .parameterization-steps li + li::before { content: "›"; color: var(--rule-strong); margin-right: 4px; }
+.parameterization-panel .parameterization-steps a { display: inline-flex; align-items: center; gap: 6px; color: inherit; text-decoration: none; }
+.parameterization-panel .parameterization-steps a:hover { text-decoration: underline; }
+.parameterization-panel .parameterization-steps a span {
+  display: inline-flex; align-items: center; justify-content: center; width: 17px; height: 17px; border-radius: 50%;
+  background: var(--btn-bg, #dfe5ec); color: var(--btn-ink, #1b241e); font-size: 10px; font-weight: 600;
+}
+
+.parameterization-panel .parameterization-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 18px;
+  border-top: 1px solid var(--rule-strong);
+  border-bottom: 1px solid var(--rule);
+  padding: 10px 0;
+  margin: 0 0 16px;
+}
+.parameterization-panel .parameterization-stat .parameterization-k {
+  display: block; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600;
+}
+.parameterization-panel .parameterization-stat .parameterization-v { display: block; font-size: 13px; font-weight: 600; margin-top: 2px; }
+
+.parameterization-panel .parameterization-glance-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); gap: 20px; align-items: start; }
+.parameterization-panel .parameterization-overlay {
+  height: 380px; width: 100%; border: 1px solid var(--rule); border-radius: 3px; background: #fff; overflow: hidden;
+}
+.parameterization-panel .parameterization-recipe { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 4px 12px; margin: 8px 0 0; font-size: 13px; }
+.parameterization-panel .parameterization-recipe dt { color: var(--muted); }
+.parameterization-panel .parameterization-recipe dd { margin: 0; }
+
+.parameterization-panel .parameterization-section-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.parameterization-panel .parameterization-section-head .hint { margin-left: auto; }
+.parameterization-panel .parameterization-two-col { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.04fr); gap: 20px; align-items: start; margin-top: 10px; }
+.parameterization-panel .parameterization-two-col h4 { margin: 0 0 8px; font-size: 14px; }
+.parameterization-panel .parameterization-two-col h4 .hint { font-weight: 400; margin-left: 6px; }
+
+.parameterization-panel .parameterization-terms-scroll { max-height: 300px; overflow: auto; border: 1px solid var(--rule); border-radius: 3px; background: var(--surface); }
+.parameterization-panel .parameterization-terms-scroll table { margin: 0; }
+.parameterization-panel .parameterization-terms-scroll thead th { position: sticky; top: 0; z-index: 1; background: var(--surface); }
+.parameterization-panel table.parameterization-term-table { width: 100%; font-size: 12px; border-collapse: collapse; }
+.parameterization-panel table.parameterization-term-table th,
+.parameterization-panel table.parameterization-term-table td { padding: 6px 7px; border-bottom: 1px solid var(--rule); text-align: left; vertical-align: top; }
+.parameterization-panel table.parameterization-term-table td.parameterization-num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.parameterization-panel table.parameterization-term-table th.parameterization-fit-cell,
+.parameterization-panel table.parameterization-term-table td.parameterization-fit-cell { text-align: center; width: 38px; }
+.parameterization-panel table.parameterization-term-table tr.parameterization-lit td { background: var(--bench); }
+.parameterization-panel table.parameterization-term-table tr.parameterization-selected td { background: var(--cell, #eef3fb); }
+.parameterization-panel table.parameterization-term-table tr[data-changed="1"] .parameterization-delta { color: var(--live); font-weight: 600; }
+.parameterization-panel table.parameterization-term-table tr[data-changed="0"] .parameterization-delta { color: var(--muted); }
+.parameterization-panel .parameterization-beads-table tbody tr { cursor: pointer; }
+.parameterization-panel .parameterization-beads-table tbody tr.parameterization-bead-hit td,
+.parameterization-panel .parameterization-beads-table tbody tr.parameterization-selected td { background: var(--bench); }
+.parameterization-panel .parameterization-beads-table input,
+.parameterization-panel .parameterization-beads-table select {
+  width: 100%; min-width: 0; box-sizing: border-box; font-size: 11.5px; padding: 2px 4px;
+  border: 1px solid var(--rule); border-radius: 2px; background: var(--bench); color: var(--ink);
+}
+.parameterization-panel .parameterization-beads-table input.parameterization-name-input { min-width: 64px; }
+.parameterization-panel .parameterization-beads-table input.parameterization-atoms-input { min-width: 118px; }
+.parameterization-panel .parameterization-beads-table input:disabled,
+.parameterization-panel .parameterization-beads-table select:disabled {
+  color: var(--muted); background: transparent; border-style: dashed;
+}
+.parameterization-panel .parameterization-remove-bead {
+  padding: 0 5px; min-height: 22px; line-height: 1; font-size: 14px; color: var(--muted);
+}
+
+.parameterization-panel .parameterization-plot { height: 460px; min-height: 360px; border: 1px solid var(--rule); border-radius: 3px; background: #fff; }
+.parameterization-panel .parameterization-details { margin-top: 12px; }
+
+.parameterization-panel .parameterization-refine-bar {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 12px; align-items: end;
+  border: 1px solid var(--rule); background: var(--sheet, #f7f8f3); border-radius: 3px; padding: 11px; margin: 10px 0;
+}
+.parameterization-panel .parameterization-refine-bar label { margin: 0; }
+.parameterization-panel .parameterization-refine-bar label > select { width: 100%; }
+.parameterization-panel .parameterization-refine-bar button { padding: 9px 14px; }
+.parameterization-panel .parameterization-fit-summary {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 14px;
+  border: 1px solid var(--rule); border-left: 3px solid var(--live);
+  background: var(--sheet, #f7f8f3); border-radius: 3px; padding: 8px 12px; margin-top: 10px;
+  font-size: 12px; color: var(--muted);
+}
+.parameterization-panel .parameterization-fit-summary b { color: var(--ink); }
+.parameterization-panel .parameterization-fit-summary .text-btn { margin-left: auto; }
+.parameterization-panel .parameterization-job {
+  margin: 8px 0; padding: 8px 10px; border: 1px solid var(--rule); border-left: 3px solid var(--hold);
+  border-radius: 3px; background: var(--sheet, #f7f8f3); font-size: 12.5px; overflow-wrap: anywhere;
+}
+.parameterization-panel .parameterization-job[data-status="completed"] { border-left-color: var(--done); }
+.parameterization-panel .parameterization-job[data-status="failed"],
+.parameterization-panel .parameterization-job[data-status="cancelled"] { border-left-color: var(--stop); }
+.parameterization-panel .parameterization-variants { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 10px 0; }
+.parameterization-panel .parameterization-variant {
+  border: 1px solid var(--rule); border-left: 3px solid var(--rule-strong); border-radius: 3px;
+  background: var(--sheet, #f7f8f3); padding: 9px 12px; display: flex; flex-direction: column; gap: 3px;
+}
+.parameterization-panel .parameterization-variant.parameterization-current { border-left-color: var(--done); }
+.parameterization-panel .parameterization-variant-tag { font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.parameterization-panel .parameterization-variant strong { font-size: 12.5px; }
+.parameterization-panel .parameterization-filters { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0; }
+.parameterization-panel .parameterization-filter {
+  border: 1px solid var(--rule-strong); background: var(--surface); color: var(--muted); border-radius: 2px;
+  padding: 3px 9px; font-size: 11.5px; font-weight: 500; cursor: pointer;
+}
+.parameterization-panel .parameterization-filter.is-active { border-color: var(--live); color: var(--ink); background: var(--bench); }
+.parameterization-panel .parameterization-term-meta { margin-left: auto; }
+.parameterization-panel .parameterization-term-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.parameterization-panel .parameterization-term-box {
+  border: 1px solid var(--rule); border-radius: 3px; background: var(--surface); padding: 9px 12px; min-width: 0;
+}
+.parameterization-panel .parameterization-term-box h4 { margin: 0 0 6px; font-size: 12.5px; display: flex; align-items: baseline; gap: 8px; }
+.parameterization-panel .parameterization-term-box h4 .hint { margin-left: auto; font-weight: 400; }
+.parameterization-panel .parameterization-term-box .parameterization-terms-scroll { max-height: 220px; }
+.parameterization-panel .parameterization-box-hint { font-size: 10.5px; line-height: 1.45; color: var(--muted); margin: 5px 0 0; }
+
+.parameterization-panel .parameterization-value-inputs { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.parameterization-panel .parameterization-edit-input {
+  width: 68px; min-width: 0; font-size: 11.5px; padding: 2px 4px; border: 1px solid var(--rule);
+  border-radius: 2px; background: var(--bench); color: var(--ink); line-height: 1.35; text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.parameterization-panel .parameterization-edit-input:focus { outline: 2px solid var(--focus, #2b6cb0); outline-offset: 0; }
+.parameterization-panel .parameterization-edit-input.parameterization-manual-value {
+  border-color: var(--live); background: var(--sheet, #f7f8f3); box-shadow: inset 2px 0 0 var(--live);
+}
+.parameterization-panel .parameterization-edit-input.parameterization-invalid {
+  border-color: var(--stop); box-shadow: inset 2px 0 0 var(--stop);
+}
+.parameterization-panel .parameterization-starting-plate { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--rule); }
+.parameterization-panel .parameterization-start-source { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin: 0 0 8px; }
+.parameterization-panel .parameterization-start-source label { margin: 0; min-width: 280px; }
+.parameterization-panel .parameterization-start-source label > select { width: 100%; }
+.parameterization-panel .parameterization-start-source .hint { margin: 0; max-width: 54ch; }
+.parameterization-panel .parameterization-issues { margin: 4px 0 0; padding-left: 18px; font-size: 12px; line-height: 1.5; color: var(--muted); }
+.parameterization-panel .parameterization-libnote {
+  border: 1px solid var(--rule); border-left: 3px solid var(--live); border-radius: 3px; background: var(--bench);
+  padding: 9px 12px; margin-top: 10px; font-size: 11.5px; line-height: 1.55; color: var(--muted);
+}
+.parameterization-panel .parameterization-libnote b { color: var(--ink); }
+.parameterization-panel .parameterization-kv { display: grid; grid-template-columns: 72px 1fr; gap: 2px 10px; margin: 4px 0 0; font-size: 11.5px; }
+.parameterization-panel .parameterization-kv dt { color: var(--ink); font-weight: 600; }
+.parameterization-panel .parameterization-kv dd { margin: 0; }
+
+.parameterization-panel .parameterization-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.parameterization-panel .parameterization-record { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 5px 12px; margin: 8px 0 0; font-size: 12.5px; }
+.parameterization-panel .parameterization-record dt { color: var(--muted); }
+.parameterization-panel .parameterization-record dd { margin: 0; overflow-wrap: anywhere; }
+.parameterization-panel .parameterization-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+
+.parameterization-panel .parameterization-badge {
+  display: inline-block; border: 1px solid var(--rule); border-radius: 2px; padding: 0 5px; font-size: 10px;
+  line-height: 16px; font-weight: 600; white-space: nowrap; background: var(--bench); color: var(--muted);
+}
+.parameterization-panel .parameterization-badge.parameterization-pub { color: var(--done); }
+.parameterization-panel .parameterization-badge.parameterization-tpl { color: var(--live); }
+.parameterization-panel .parameterization-badge.parameterization-geo { color: var(--hold); }
+.parameterization-panel .parameterization-badge.parameterization-manual { color: var(--ink); border-color: var(--ink); background: var(--sheet, #f7f8f3); }
+.parameterization-panel .parameterization-badge.parameterization-fit { color: var(--live); border-color: var(--live); }
+.parameterization-panel .parameterization-badge.parameterization-lock { color: var(--muted); }
+.parameterization-panel .parameterization-badge.parameterization-shared { color: var(--live); border-color: var(--live); background: var(--sheet, #f7f8f3); vertical-align: 2px; }
+.parameterization-panel .parameterization-empty { color: var(--muted); font-size: 12.5px; padding: 8px 0; }
+.parameterization-panel .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+@media (max-width: 1100px) {
+  .parameterization-panel .parameterization-config-bar-manual { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 1000px) {
+  .parameterization-panel .parameterization-stats,
+  .parameterization-panel .parameterization-config-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .parameterization-panel .parameterization-config-bar button { grid-column: 1 / -1; }
+  .parameterization-panel .parameterization-glance-grid,
+  .parameterization-panel .parameterization-two-col,
+  .parameterization-panel .parameterization-term-grid { grid-template-columns: minmax(0, 1fr); }
+  .parameterization-panel .parameterization-refine-bar { grid-template-columns: minmax(0, 1fr); }
+  .parameterization-panel .parameterization-variants { grid-template-columns: minmax(0, 1fr); }
+}

@@ -10,18 +10,11 @@
 // The sections are registered with `run-view.js` when this module loads (Feature.extension_modules), one instance
 // per monitor. Every selector is resolved inside the host the card hands over and every mutable token lives in a
 // per-host dataset, because two monitors in one page share this module.
-import { api, artifactText, plural, plotTheme } from '/static/js/shared.js';
+import { api, artifactText, cell, fixed, liveApi, number, paragraph, plural, plotTheme, shortTime }
+  from '/static/js/shared.js';
 import { ensurePlotly } from '/static/js/plotly-loader.js';
 import { registerRunViewAnalysisNotice, registerRunViewAnalysisSection } from '/static/js/run-view.js';
 
-const number = (value) => {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
-};
-const fixed = (value, digits = 4) => {
-  const parsed = number(value);
-  return parsed === null ? '—' : parsed.toFixed(digits);
-};
 const signed = (value, digits = 1) => {
   const parsed = number(value);
   return parsed === null ? '—' : `${parsed >= 0 ? '+' : ''}${parsed.toFixed(digits)}%`;
@@ -30,18 +23,15 @@ const delta = (value, digits = 2) => {
   const parsed = number(value);
   return parsed === null ? '—' : `${parsed >= 0 ? '+' : ''}${parsed.toFixed(digits)}`;
 };
-const cell = (value) => String(value ?? '').replace(/[&<>]/g, character => (
-  { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[character]));
 const pairLabel = (pair) => {
   if (!Array.isArray(pair)) return String(pair ?? '—');
   return pair.map(part => (Array.isArray(part) ? `(${part[0]},${part[1]})` : String(part))).join(' – ');
 };
-const shortTime = (value) => String(value ?? '').replace('T', ' ').slice(0, 16);
 
 //: Which runs have a comparison to read. A run type is the fast answer; a record that predates the type but holds a
 //: published comparison is served too, because the endpoint answers for it and hiding the tab would be a second
 //: answer to the same question.
-function isComparisonRun(job) {
+export function isComparisonRun(job) {
   if (!job) return false;
   const kind = (job.parameterization || {}).kind || job.cg_model_kind || 'revision';
   if (String(job.run_type || '') === 'cg' && kind === 'revision') return true;
@@ -68,7 +58,7 @@ function notDefinedText(job) {
 
 async function loadBody(host, job, isCurrent, retry) {
   try {
-    return await api(`/api/jobs/${encodeURIComponent(job.id)}/mapping-consistency`);
+    return await liveApi(`/api/jobs/${encodeURIComponent(job.id)}/mapping-consistency`);
   } catch (error) {
     if (!isCurrent()) return null;
     host.replaceChildren(paragraph('hint', `${error.message}. The comparison is not queued for this run.`));
@@ -89,13 +79,6 @@ async function loadBody(host, job, isCurrent, retry) {
     }
     return null;
   }
-}
-
-function paragraph(className, text) {
-  const line = document.createElement('p');
-  line.className = className;
-  line.textContent = text;
-  return line;
 }
 
 function identity(body) {
@@ -133,14 +116,14 @@ function pairRows(comparison) {
       : row.inside_range ? 'inside the AA range' : 'outside the AA range';
     const claim = row.unconstrained || !row.inside_range;
     const aaRange = row.aa && number(row.aa.min) !== null && number(row.aa.max) !== null
-      ? `${fixed(row.aa.min)}–${fixed(row.aa.max)}` : '—';
+      ? `${fixed(row.aa.min, 4)}–${fixed(row.aa.max, 4)}` : '—';
     const reference = row.reference_nm === null || row.reference_nm === undefined
       ? 'not stated'
-      : `${fixed(row.reference_nm)} (${signed(row.delta_vs_reference_pct)} context)`;
+      : `${fixed(row.reference_nm, 4)} (${signed(row.delta_vs_reference_pct)} context)`;
     return measure(
       `<b>${cell(pairLabel(row.pair))}</b><span class="rvm-badge${claim ? ' rvm-claim' : ''}">${verdict}</span>`,
-      `<span>AA <b>${fixed(row.aa?.mean)} ± ${fixed(row.aa?.stderr)}</b></span>
-       <span>CG <b>${fixed(row.cg?.mean)} ± ${fixed(row.cg?.stderr)}</b></span>
+      `<span>AA <b>${fixed(row.aa?.mean, 4)} ± ${fixed(row.aa?.stderr, 4)}</b></span>
+       <span>CG <b>${fixed(row.cg?.mean, 4)} ± ${fixed(row.cg?.stderr, 4)}</b></span>
        <span>Δ <b>${signed(row.delta_pct)}</b></span>`,
       `Reference entry <b>${cell(reference)}</b> · this run's AA range <b>${cell(aaRange)}</b>`,
       `pair:${index}`);
@@ -590,7 +573,7 @@ async function paintGeometry(host, {job, isCurrent, button, refresh, queue}) {
     </details>
     <h4>Per-bead displacement after a rigid-body fit</h4>
     <p class="hint">${number(comparison.displacement?.rmsd_nm) === null ? '' : `rmsd
-      ${fixed(comparison.displacement.rmsd_nm)} nm, max ${fixed(comparison.displacement.max_nm)} nm over
+      ${fixed(comparison.displacement.rmsd_nm, 4)} nm, max ${fixed(comparison.displacement.max_nm, 4)} nm over
       ${comparison.displacement.aa_frames ?? '—'} AA and ${comparison.displacement.cg_frames ?? '—'} CG frames.
       Filled bars are the beads that own atoms and were used for the fit; the others are carried for completeness.`}</p>
     <div class="rvm-chart"></div>`;
@@ -759,8 +742,8 @@ async function paintShape(host, {job, isCurrent, button, refresh, queue}) {
   }
   host.innerHTML = `<p class="rvm-identity">AA vs CG · rigid-body fitted on the beads that own atoms · AA source
       <b>${cell(body.reference_run_id || '—')}</b></p>
-    <p class="hint"><b>rmsd ${fixed(comparison.displacement?.rmsd_nm)} nm, max
-      ${fixed(comparison.displacement?.max_nm)} nm over ${comparison.displacement?.aa_frames ?? '—'} AA and
+    <p class="hint"><b>rmsd ${fixed(comparison.displacement?.rmsd_nm, 4)} nm, max
+      ${fixed(comparison.displacement?.max_nm, 4)} nm over ${comparison.displacement?.aa_frames ?? '—'} AA and
       ${comparison.displacement?.cg_frames ?? '—'} CG frames.</b> The fitted beads are filled in the Geometry chart;
       the others are carried for completeness.</p>
     <div class="rvm-sub" data-shape="surfaces"><h4>Surface area · AA vs Simulated CG</h4>
