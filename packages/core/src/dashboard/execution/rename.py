@@ -123,44 +123,39 @@ def _busy(rows):
     return working
 
 
-def _rewrite_references(node, old, new):
-    """Replace every run cross-reference in this document; return how many values changed.
+def _reference_fields(node, old, path=''):
+    """Yield `(container, key, where)` for every value that names a run reference.
 
     The keys are the one spelling a run reference has, and an inputs entry under root runs names the run in its path.
     Everything else -- a stage command, a log path, a parameterization work directory -- is history and is left alone.
     """
-    changed = 0
     if isinstance(node, dict):
         if node.get('root') == 'runs' and isinstance(node.get('path'), str) and node['path'].startswith(old + '/'):
-            node['path'] = new + node['path'][len(old):]
-            changed += 1
+            yield node, 'path', f'{path}.path'
         for key, value in node.items():
             if key in KEYS and isinstance(value, str) and old in value:
-                node[key] = value.replace(old, new)
-                changed += 1
+                yield node, key, f'{path}.{key}'
             elif isinstance(value, (dict, list)):
-                changed += _rewrite_references(value, old, new)
+                yield from _reference_fields(value, old, f'{path}.{key}')
     elif isinstance(node, list):
-        for item in node:
-            changed += _rewrite_references(item, old, new)
+        for index, item in enumerate(node):
+            if isinstance(item, (dict, list)):
+                yield from _reference_fields(item, old, f'{path}[{index}]')
+
+
+def _rewrite_references(node, old, new):
+    """Replace every run cross-reference in this document; return how many values changed."""
+    changed = 0
+    for container, key, _ in _reference_fields(node, old):
+        value = container[key]
+        container[key] = new + value[len(old):] if key == 'path' else value.replace(old, new)
+        changed += 1
     return changed
 
 
 def _reference_leaks(node, old, path=''):
     """The dotted paths where this document still holds the old run reference."""
-    found = []
-    if isinstance(node, dict):
-        if node.get('root') == 'runs' and isinstance(node.get('path'), str) and node['path'].startswith(old + '/'):
-            found.append(f'{path}.path')
-        for key, value in node.items():
-            if key in KEYS and isinstance(value, str) and old in value:
-                found.append(f'{path}.{key}')
-            elif isinstance(value, (dict, list)):
-                found.extend(_reference_leaks(value, old, f'{path}.{key}'))
-    elif isinstance(node, list):
-        for index, item in enumerate(node):
-            found.extend(_reference_leaks(item, old, f'{path}[{index}]'))
-    return found
+    return [where for _, _, where in _reference_fields(node, old, path)]
 
 
 def _rewrite_own_strings(node, old, new):

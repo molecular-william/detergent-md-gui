@@ -15,9 +15,11 @@ the setting the reader has to change.
 #: The settings each kind posts, in the form's order. The minimisation legs never receive them: they are a
 #: dynamics-only set.
 AA_FIELDS = ('rlist', 'rcoulomb', 'rvdw', 'rvdw_switch', 'vdwtype', 'vdw_modifier',
-             'nsttcouple', 'nstpcouple', 'lincs_order', 'lincs_warnangle', 'lincs_iter')
+             'coulombtype', 'coulomb_modifier', 'epsilon_r', 'epsilon_rf',
+             'nsttcouple', 'nstpcouple',
+             'lincs_order', 'lincs_warnangle', 'lincs_iter')
 CG_FIELDS = ('rlist', 'rcoulomb', 'rvdw', 'rvdw_switch', 'vdwtype', 'vdw_modifier',
-             'coulombtype', 'epsilon_r', 'epsilon_rf',
+             'coulombtype', 'coulomb_modifier', 'epsilon_r', 'epsilon_rf',
              'nsttcouple', 'nstpcouple', 'lincs_order', 'lincs_warnangle')
 
 #: (label, low, high) for each numeric setting, shared by both adapters. The labels are what a refusal names and
@@ -42,7 +44,8 @@ CHOICES = {
     'vdwtype': ('van der Waals type', ('cutoff', 'pme')),
     'vdw_modifier': ('van der Waals modifier',
                      ('force-switch', 'potential-shift-verlet', 'potential-switch', 'none')),
-    'coulombtype': ('Coulomb type', ('reaction-field', 'pme', 'cut-off')),
+    'coulombtype': ('Coulomb type', ('cut-off', 'ewald', 'pme', 'reaction-field')),
+    'coulomb_modifier': ('Coulomb modifier', ('potential-shift-verlet', 'potential-shift', 'none')),
 }
 
 #: The counts among the settings above. They are advertised to `settings.normalize` so a fractional value is
@@ -58,11 +61,14 @@ AA_MDP = {
     'vdwtype': 'vdwtype', 'vdw_modifier': 'vdw-modifier',
     'nsttcouple': 'nsttcouple', 'nstpcouple': 'nstpcouple',
     'lincs_order': 'lincs-order', 'lincs_warnangle': 'lincs-warnangle', 'lincs_iter': 'lincs-iter',
+    'coulombtype': 'coulombtype', 'coulomb_modifier': 'coulomb-modifier',
+    'epsilon_r': 'epsilon-r', 'epsilon_rf': 'epsilon-rf',
 }
 CG_MDP = {
     'rlist': 'rlist', 'rcoulomb': 'rcoulomb', 'rvdw': 'rvdw', 'rvdw_switch': 'rvdw-switch',
     'vdwtype': 'vdw-type', 'vdw_modifier': 'vdw-modifier',
-    'coulombtype': 'coulombtype', 'epsilon_r': 'epsilon-r', 'epsilon_rf': 'epsilon-rf',
+    'coulombtype': 'coulombtype', 'coulomb_modifier': 'coulomb-modifier',
+    'epsilon_r': 'epsilon-r', 'epsilon_rf': 'epsilon-rf',
     'nsttcouple': 'nsttcouple', 'nstpcouple': 'nstpcouple',
     'lincs_order': 'lincs-order', 'lincs_warnangle': 'lincs-warnangle',
 }
@@ -73,7 +79,9 @@ _SPELLING = {
     'vdwtype': {'cutoff': 'Cut-off', 'pme': 'PME'},
     'vdw_modifier': {'force-switch': 'Force-switch', 'potential-shift-verlet': 'Potential-shift-verlet',
                      'potential-switch': 'Potential-switch', 'none': 'none'},
-    'coulombtype': {'reaction-field': 'reaction-field', 'pme': 'PME', 'cut-off': 'cut-off'},
+    'coulombtype': {'cut-off': 'cut-off', 'ewald': 'Ewald', 'pme': 'PME', 'reaction-field': 'reaction-field'},
+    'coulomb_modifier': {'potential-shift-verlet': 'Potential-shift-Verlet',
+                         'potential-shift': 'Potential-shift', 'none': 'None'},
 }
 
 
@@ -150,8 +158,8 @@ def check(settings, defaults, *, coulombtype):
 
     The rules are `docs/plans/2026-11-18-new-run-nonbonded-and-constraints.md`'s, taken from the 2026-rc manual and
     `src/gromacs/gmxpreprocess/readir.cpp`. `settings` is the run's payload (or normalized result); `defaults` the
-    reviewed values for the settings it does not name; `coulombtype` the effective `cutoff`/`reaction-field`/`PME`
-    kind, which is not a setting of an AA run (it is always PME).
+    reviewed values for the settings it does not name; `coulombtype` the effective
+    `cutoff`/`ewald`/`reaction-field`/`PME` kind.
     """
     effective = {}
     for setting in set(settings) & (set(NUMERIC) | set(CHOICES)):

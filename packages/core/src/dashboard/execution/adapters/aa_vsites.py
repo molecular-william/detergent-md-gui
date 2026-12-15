@@ -49,7 +49,7 @@ class _AtomTotal:
     mass: float
 
 
-def _atom_total(text: str) -> _AtomTotal:
+def _atom_total(text: str, *, empty: str = 'the source topology has no [ atoms ] section') -> _AtomTotal:
     """The atoms section's count, charge sum and mass sum; a missing mass column is read from [ atomtypes ]."""
     section = ''
     atomtypes: dict[str, float] = {}
@@ -68,7 +68,7 @@ def _atom_total(text: str) -> _AtomTotal:
         elif section == 'atoms':
             atoms.append(fields)
     if not atoms:
-        raise VsiteBuildError('the source topology has no [ atoms ] section')
+        raise VsiteBuildError(empty)
     charge = 0.0
     mass = 0.0
     for fields in atoms:
@@ -84,7 +84,7 @@ def _atom_total(text: str) -> _AtomTotal:
     return _AtomTotal(len(atoms), charge, mass)
 
 
-def _source_atomtypes(text: str) -> dict[str, tuple[str, ...]]:
+def _atomtypes(text: str, *, strict: bool) -> dict[str, tuple[str, ...]]:
     section = ''
     found: dict[str, tuple[str, ...]] = {}
     for raw in text.splitlines():
@@ -98,26 +98,10 @@ def _source_atomtypes(text: str) -> dict[str, tuple[str, ...]]:
         if section == 'atomtypes':
             fields = tuple(line.split())
             if len(fields) < 7:
-                raise VsiteBuildError('a source [ atomtypes ] row needs type at.num mass charge ptype sigma epsilon')
+                if strict:
+                    raise VsiteBuildError('a source [ atomtypes ] row needs type at.num mass charge ptype sigma epsilon')
+                continue
             found[fields[0]] = fields
-    return found
-
-
-def _base_atomtypes(text: str) -> dict[str, tuple[str, ...]]:
-    section = ''
-    found: dict[str, tuple[str, ...]] = {}
-    for raw in text.splitlines():
-        line = raw.split(';', 1)[0].strip()
-        if not line or line.startswith('#'):
-            continue
-        directive = re.fullmatch(r'\[\s*(\S+)\s*\]', line)
-        if directive:
-            section = directive.group(1).lower()
-            continue
-        if section == 'atomtypes':
-            fields = tuple(line.split())
-            if len(fields) >= 7:
-                found[fields[0]] = fields
     return found
 
 
@@ -174,8 +158,8 @@ def _overlay(force_field: Path, work: Path, *, source_text: str, report: dict, r
     """A copy of the force field with the ligand types, dummy types, constraints and .vsd entries."""
     target = work / 'vsite.ff'
     shutil.copytree(force_field, target)
-    source_types = _source_atomtypes(source_text)
-    base_types = _base_atomtypes((target / 'ffnonbonded.itp').read_text())
+    source_types = _atomtypes(source_text, strict=True)
+    base_types = _atomtypes((target / 'ffnonbonded.itp').read_text(), strict=False)
     new_types: list[str] = []
     for name, fields in source_types.items():
         if name in base_types:
@@ -259,24 +243,6 @@ def _molecule_block(topology: str, residue: str) -> str:
     return '\n'.join(block) + '\n'
 
 
-def _generated_total(block: str) -> _AtomTotal:
-    section = ''
-    atoms: list[list[str]] = []
-    for raw in block.splitlines():
-        line = raw.split(';', 1)[0].strip()
-        if not line:
-            continue
-        directive = re.fullmatch(r'\[\s*(\S+)\s*\]', line)
-        if directive:
-            section = directive.group(1).lower()
-            continue
-        if section == 'atoms':
-            atoms.append(line.split())
-    if not atoms:
-        raise VsiteBuildError('the generated topology has no atoms')
-    return _AtomTotal(len(atoms), sum(float(row[6]) for row in atoms), sum(float(row[7]) for row in atoms))
-
-
 def build(*, source_topology: Path, coordinates: Path, force_field: Path, water: str, residue: str,
           choice: str) -> VsiteTopology:
     """Build the pdb2gmx topology for one molecule; raises `VsiteBuildError` with the reason."""
@@ -293,7 +259,7 @@ def build(*, source_topology: Path, coordinates: Path, force_field: Path, water:
         gro, top, command = _run_pdb2gmx(work, coordinates=coordinates, water=water, choice=choice)
         block = _molecule_block(top.read_text(), residue)
         source_total = _atom_total(text)
-        generated = _generated_total(block)
+        generated = _atom_total(block, empty='the generated topology has no atoms')
         if abs(source_total.charge - generated.charge) > 1e-3:
             raise VsiteBuildError(
                 f'the vsite topology changes the net charge ({source_total.charge:g} -> {generated.charge:g})')

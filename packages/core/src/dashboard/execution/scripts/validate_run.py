@@ -97,8 +97,19 @@ def main(root=None, aa_source=None):
             if not b.get('virtual_site'):
                 expected[i] = aaframe.positions[np.array(b['atoms'])-1].mean(axis=0)
         for i, b in enumerate(model['beads']):
-            if b.get('virtual_site'):
-                expected[i] = expected[[names[n] for n in b['virtual_site']['parents']]].mean(axis=0)
+            if not b.get('virtual_site'):
+                continue
+            site = b['virtual_site']
+            parents = [expected[names[n]] for n in site['parents']]
+            if site.get('function') == 4:
+                # GROMACS "3out" frame site; the coefficients' out-of-plane term is in nm^-1 while
+                # this check works in angstroms, so it is divided by ten (one nm = ten angstrom).
+                origin, first, second = parents
+                u = first - origin; v = second - origin
+                a, b_weight, c = site['coefficients']
+                expected[i] = origin + a * u + b_weight * v + (c / 10.0) * np.cross(u, v)
+            else:
+                expected[i] = np.mean(parents, axis=0)
 
         error = max(error, float(np.max(np.abs(expected-cgframe.positions))) / 10)
     if error > 0.002:

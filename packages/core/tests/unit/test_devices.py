@@ -126,6 +126,29 @@ def test_a_config_that_states_no_gpu_hides_a_device_the_probe_reports(monkeypatc
     assert limits['max_concurrent_runs'] == 2 and 'gpus' not in limits
 
 
+def test_resource_policy_is_cached_until_the_file_changes(tmp_path):
+    from dashboard.execution.coordination import resources
+    config = tmp_path / 'dashboard.json'
+    config.write_text('{"max_concurrent_runs": 1}')
+    limits = resources.policy(config)
+    limits['max_concurrent_runs'] = 5
+    assert resources.policy(config)['max_concurrent_runs'] == 1
+    config.write_text('{"max_concurrent_runs": 2}')
+    assert resources.policy(config)['max_concurrent_runs'] == 2
+
+
+def test_usage_counts_regular_files_and_skips_symlinks(tmp_path):
+    from dashboard.execution.coordination import resources
+    (tmp_path / 'a.bin').write_bytes(b'1234')
+    nested = tmp_path / 'nested'
+    nested.mkdir()
+    (nested / 'b.bin').write_bytes(b'123')
+    (tmp_path / 'link.bin').symlink_to(tmp_path / 'a.bin')
+    (tmp_path / 'linkdir').symlink_to(nested, target_is_directory=True)
+    assert resources.usage(tmp_path) == 7
+    assert resources.usage(tmp_path / 'linkdir') == 0
+
+
 def test_a_config_that_says_auto_leaves_the_probe_in_charge(monkeypatch, tmp_path):
     recorded(monkeypatch, SINGLE)
     config = tmp_path/'config'

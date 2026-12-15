@@ -2,12 +2,12 @@
 import hashlib
 import json
 import math
-import re
 import sys
 from pathlib import Path
 
 from ... import files, run_names
 from ...models.molecules import aa as aa_molecules
+from . import readers
 
 #: The edition of the reference record this module publishes. A reference is immutable, so its edition is its
 #: publication shape: a consumer pins the edition and compares that instead of re-hashing the 466 MB trajectory.
@@ -38,11 +38,13 @@ def counts(topology,context):
         if line.startswith('['):section=line.strip('[] ').strip()
         elif section=='molecules' and line:
             name,count=line.split();result[name]=result.get(name,0)+int(count)
-    metadata=json.loads(Path(context).read_text())['molecule_snapshot']['metadata']
+    context_data=json.loads(Path(context).read_text())
+    metadata=context_data['molecule_snapshot']['metadata']
     if result.get(metadata['molecule_type'])!=1:raise ValueError('Expected exactly one solute')
     charge=metadata['net_charge']+result.get('SOD',0)-result.get('CLA',0)
     if abs(charge)>1e-4:raise ValueError('Counterion placement did not neutralize the system')
-    payload={'molecule_counts':result,'net_charge_e':charge,'added_salt_molar':0}
+    salt=context_data.get('settings',{}).get('salt_molar',0)
+    payload={'molecule_counts':result,'net_charge_e':charge,'added_salt_molar':salt}
     files.atomic_json(Path(topology).with_name('composition.json'),payload)
     return payload
 
@@ -153,15 +155,12 @@ def publish(stages):
     if len(times)<2 or not np.all(np.diff(times)>0):raise ValueError('Reference needs at least two increasing frames')
     duration=context['settings']['aa_production_ps'];interval=context['settings']['output_interval_ps']
     if abs(times[0])>.01 or abs(times[-1]-duration)>interval+.01:raise ValueError('Reference trajectory does not cover the recorded production duration')
-    diagnostic=output/'diagnostics.xvg';values=[];labels={}
-    for line in diagnostic.read_text().splitlines():
-        match=re.match(r'@\s+s(\d+)\s+legend\s+"([^"]+)"',line)
-        if match:labels[int(match[1])]=match[2]
-        elif line and line[0] not in '#@':values.append([float(x) for x in line.split()])
-    array=np.asarray(values)
-    if array.ndim!=2 or not len(array) or not np.isfinite(array).all():raise ValueError('Unreadable/nonfinite energy diagnostics')
+    diagnostic=output/'diagnostics.xvg'
+    labels,xvg_times,columns=readers.xvg_columns(diagnostic)
+    if not xvg_times or not columns or not all(np.isfinite(np.asarray(column)).all() for column in columns):
+        raise ValueError('Unreadable/nonfinite energy diagnostics')
     units={'Temperature':'K','Pressure':'bar','Density':'kg/m^3','Potential':'kJ/mol','Total Energy':'kJ/mol','Total-Energy':'kJ/mol'}
-    diagnostics={name:{'mean':float(array[:,i+1].mean()),'std':float(array[:,i+1].std()),'unit':units.get(name,'GROMACS units')} for i,name in labels.items() if i+1<array.shape[1]}
+    diagnostics={name:{'mean':float(np.mean(column)),'std':float(np.std(column)),'unit':units.get(name,'GROMACS units')} for name,column in zip(labels,columns)}
     artifacts={name:'stages/07_reference/'+name for name in ('lig.gro','lig.xtc','lig.tpr')}
     hashed={str(p.relative_to(stages.parent)):files.sha256(p) for p in files.safe_files(output) if p.name!='reference.json'}
     # What the run referenced is named by the store it lives in rather than hashed as a copy inside the run; what it

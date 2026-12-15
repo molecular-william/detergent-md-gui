@@ -12,7 +12,7 @@ from dashboard import files
 from flask import Blueprint, Response, abort, current_app, jsonify, redirect, render_template, request, send_file, url_for
 
 from ... import features
-from ...analysis.runs import layout, structures
+from ...analysis.runs import layout, lincs, structures
 from ...analysis.runs.figures import FIGURE_SUFFIXES, current_figures
 from ...execution import adoption, devices, protocol
 from ...execution import rename as run_rename
@@ -308,6 +308,30 @@ def _parameterization_of(job):
     return None
 
 
+def _carried_job_kwargs(source, data=None):
+    """The `create_job` arguments a retry or clone carries from the record it rebuilds.
+
+    A retry carries the record's own fields; a clone starts from the same fields and lets the payload override them.
+    One list stops a field from being carried by one rebuild and forgotten by the other -- a composition clone
+    without its composition, or a complex retry without its protein/template, is a different system that happens to
+    share a run type.
+    """
+    overrides = data or {}
+    return {
+        'profile': overrides.get('profile', source.get('profile', 'standard')),
+        'settings': overrides.get('settings', source.get('settings')),
+        'reference_run_id': overrides.get('reference_run_id', source.get('reference_run_id')),
+        'mapping_candidate': overrides.get('mapping_candidate'),
+        'molecule_id': overrides.get('molecule_id', source.get('molecule_id')),
+        'run_type': overrides.get('run_type', source.get('run_type')),
+        'composition_id': overrides.get('composition_id', source.get('composition_id')),
+        'protein': (overrides.get('protein', source.get('protein')) or None),
+        'template': (overrides.get('template', source.get('template')) or None),
+        'settings_preset': overrides.get('settings_preset', source.get('settings_preset')),
+        'parameterization': overrides.get('parameterization', _parameterization_of(source)),
+    }
+
+
 def _carried_payload(job):
     """The payload a retry re-queues: the job's own settings and inputs, in admission's spelling.
 
@@ -332,7 +356,10 @@ def retry(jid):
     # A retry rebuilds the same run, so it carries the fields that run was built from: a composition run without its
     # `composition_id` is refused by admission, and a complex run without `protein`/`template` is built from whatever
     # the defaults name -- a different system that happens to share a run type.
-    new = c.create_job(job['detergent'], job['method'], job.get('label', ''), retry_of=jid, profile=job.get('profile', 'standard'), settings=job.get('settings'), reference_run_id=job.get('reference_run_id'), mapping_snapshot=job.get('mapping_snapshot'), molecule_id=job.get('molecule_id'), molecule_snapshot=job.get('molecule_snapshot'),run_type=job.get('run_type'), composition_id=job.get('composition_id'), protein=job.get('protein') or None, template=job.get('template') or None, settings_preset=job.get('settings_preset'), parameterization=_parameterization_of(job))
+    kwargs = _carried_job_kwargs(job)
+    kwargs['mapping_snapshot'] = job.get('mapping_snapshot')
+    kwargs['molecule_snapshot'] = job.get('molecule_snapshot')
+    new = c.create_job(job['detergent'], job['method'], job.get('label', ''), retry_of=jid, **kwargs)
     return jsonify(view_of(c, new)), 201
 
 
@@ -442,16 +469,16 @@ def clone_job(jid):
     if 'molecule_id' in data:
         try: aa_molecules.validate_id(data['molecule_id'])
         except ValueError as exc: abort(400, str(exc))
+    kwargs = _carried_job_kwargs(source, data)
+    kwargs['reference_run_id'] = ((data.get('reference_run_id', source.get('reference_run_id')) or None)
+                                  if effective_type != 'aa_only' else None)
+    kwargs['mapping_snapshot'] = (source.get('mapping_snapshot')
+                                  if data.get('run_type', source.get('run_type')) != 'aa_only'
+                                  and data.get('mapping_candidate', source.get('mapping_candidate')) == source.get('mapping_candidate')
+                                  else None)
+    kwargs['settings_preset'] = data.get('settings_preset')
     new = c.create_job(source['detergent'], source['method'], data.get('label', source.get('label','')+' copy'),
-                     retry_of=jid, profile=data.get('profile', source.get('profile','standard')),
-                     settings=data.get('settings', source.get('settings')), reference_run_id=(data.get('reference_run_id',source.get('reference_run_id')) or None) if effective_type!='aa_only' else None,
-                     mapping_candidate=data.get('mapping_candidate'), mapping_snapshot=source.get('mapping_snapshot') if data.get('run_type',source.get('run_type'))!='aa_only' and data.get('mapping_candidate', source.get('mapping_candidate')) == source.get('mapping_candidate') else None, molecule_id=data.get('molecule_id', source.get('molecule_id')),
-                     run_type=effective_type,
-                     composition_id=data.get('composition_id', source.get('composition_id')),
-                     protein=(data.get('protein', source.get('protein')) or None),
-                     template=(data.get('template', source.get('template')) or None),
-                     settings_preset=data.get('settings_preset'),
-                     parameterization=data.get('parameterization', _parameterization_of(source)))
+                       retry_of=jid, **kwargs)
     return jsonify(view_of(c, new)), 201
 
 
@@ -501,28 +528,19 @@ def figures_api(jid):
     return jsonify(artifacts=figures, superseded=superseded)
 
 
-def _symlink_under(run_dir, candidate) -> bool:
-    """Whether `candidate`, or a parent of it inside the run, is a symlink."""
-    run_dir = Path(run_dir).resolve()
-    return any(part.is_symlink() for part in (candidate, *candidate.parents) if part.is_relative_to(run_dir))
-
-
 def structure_target(run_dir, relative: str) -> Path:
     """The file a run-relative path names, or a refusal that says which.
 
     A path is relative to the run directory and to nothing else, so a path that resolves outside it -- through
     `..`, or through a symlink anywhere along the way -- is a 404 rather than a way to read the filesystem. The
-    guard is shared with the artifact route (`_symlink_under`); the two answer differently: that one serves any
+    guard is `files.contained`, shared with the artifact route; the two answer differently: that one serves any
     file, this one refuses anything that is not a `.gro`.
     """
     run_dir = Path(run_dir).resolve()
     if not relative:
         abort(400, 'path is required: the run-relative .gro this route serves')
-    candidate = run_dir / relative
-    if _symlink_under(run_dir, candidate):
-        abort(404, f'{relative} is not a file in this run')
-    path = candidate.resolve()
-    if run_dir not in path.parents or not path.is_file():
+    path = files.contained(run_dir, relative)
+    if path is None or not path.is_file():
         abort(404, f'{relative} is not a file in this run')
     if path.suffix.lower() != '.gro':
         abort(400, f'{relative} is not a .gro: this route writes the bonds a .gro cannot carry, and a .pdb '
@@ -644,10 +662,8 @@ def run_structure_api(jid):
 def artifact_file(jid, relative):
     c = coordinator()
     run_dir = c.run_path(c.lookup(jid)).resolve()
-    candidate = run_dir/relative
-    if _symlink_under(run_dir, candidate): abort(404, 'Symlink artifacts are excluded')
-    path = candidate.resolve()
-    if run_dir not in path.parents or not path.is_file():
+    path = files.contained(run_dir, relative)
+    if path is None or not path.is_file():
         abort(404, 'Unknown artifact')
     response = send_file(path, as_attachment=request.args.get('inline') != '1', download_name=path.name)
     if path.suffix == '.html': response.headers['Content-Security-Policy'] = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; worker-src blob:"
@@ -660,14 +676,47 @@ def _relative_inside(root: Path, path: Path) -> Path | None:
     The manifest is a run's record, but it is still data: an absolute path from a copied-in record must not let a
     diagnostic read a file outside this run, and a symlink must not either.
     """
+    resolved = files.contained(root, path)
+    return None if resolved is None else resolved.relative_to(Path(root).resolve())
+
+
+#: Parsed LINCS warnings per stage log, and parsed warning frames per PDB, by path and file identity
+#: (inode, mtime_ns, size). Both are pure functions of the file's bytes, so a changed file replaces its entry.
+_LINCS_LOG_CACHE = {}
+_LINCS_FRAME_CACHE = {}
+_LINCS_CACHE_MAX = 512
+
+
+def _lincs_cached(store, path, build, default):
+    """`build(path)` cached by path and file identity; `default` when the file cannot be stated or built."""
     try:
-        resolved = path.resolve()
-        relative = resolved.relative_to(root.resolve())
+        stat = path.stat()
+    except OSError:
+        return default
+    identity = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
+    key = str(path)
+    entry = store.get(key)
+    if entry is not None and entry[0] == identity:
+        return entry[1]
+    try:
+        value = build(path)
     except (OSError, ValueError):
-        return None
-    if _symlink_under(root, resolved):
-        return None
-    return relative
+        return default
+    if len(store) >= _LINCS_CACHE_MAX:
+        store.clear()
+    store[key] = (identity, value)
+    return value
+
+
+def _lincs_log(path):
+    """`(fatal, warnings)` parsed from one stage log."""
+    text = path.read_text(errors='replace')
+    return lincs.fatal_warnings(text), lincs.warnings_from_log(text)
+
+
+def _lincs_frame(path):
+    """The atoms of one warning frame, by serial."""
+    return lincs.read_pdb(path)
 
 
 @blueprint.get('/api/jobs/<jid>/lincs-warnings')
@@ -679,8 +728,6 @@ def lincs_warnings_api(jid):
     *initial* frame (the constrained one is the explosion). A warning whose step wrote no pair keeps its exact bond
     table and reports no coordinates; nothing here starts a simulation or writes into the run.
     """
-    from ...analysis.runs import lincs
-
     c = coordinator()
     job = c.lookup(jid)
     run_dir = c.run_path(job).resolve()
@@ -693,11 +740,12 @@ def lincs_warnings_api(jid):
         log_relative = _relative_inside(run_dir, Path(log))
         if log_relative is None or not (run_dir / log_relative).is_file():
             continue
-        text = (run_dir / log_relative).read_text(errors='replace')
-        count = lincs.fatal_warnings(text)
+        parsed = _lincs_cached(_LINCS_LOG_CACHE, run_dir / log_relative, _lincs_log, None)
+        if parsed is None:
+            continue
+        count, found = parsed
         if count is not None:
             fatal = count
-        found = lincs.warnings_from_log(text)
         if not found:
             continue
         stage_directory = None
@@ -714,13 +762,12 @@ def lincs_warnings_api(jid):
         for frames in frames_by_step.values():
             source = frames.get('initial') or frames.get('constrained')
             if source is not None:
-                try:
-                    stage_atoms = lincs.read_pdb(source)
-                except (OSError, ValueError):
-                    stage_atoms = {}
+                stage_atoms = _lincs_cached(_LINCS_FRAME_CACHE, source, _lincs_frame, {})
                 if stage_atoms:
                     break
         for warning in found:
+            # The cached parse is shared between requests; each request decorates its own copies.
+            warning = dict(warning)
             frames = frames_by_step[warning['step']]
             warning['stage'] = stage.get('name')
             warning['log'] = str(log_relative)
@@ -729,12 +776,7 @@ def lincs_warnings_api(jid):
                                               f'{quote(str(path.relative_to(run_dir)), safe="/")}?inline=1'}
                                  for key, path in frames.items()}
             source_key = 'initial' if 'initial' in frames else ('constrained' if 'constrained' in frames else None)
-            source_atoms = {}
-            if source_key:
-                try:
-                    source_atoms = lincs.read_pdb(frames[source_key])
-                except (OSError, ValueError):
-                    source_atoms = {}
+            source_atoms = _lincs_cached(_LINCS_FRAME_CACHE, frames[source_key], _lincs_frame, {}) if source_key else {}
             warning['neighbours'] = lincs.neighbours(source_atoms, warning['atoms'], warning['bonds'])
             warning['neighbour_cutoff_nm'] = lincs.NEIGHBOUR_CUTOFF_NM
             warning['short_contact_nm'] = lincs.SHORT_CONTACT_NM

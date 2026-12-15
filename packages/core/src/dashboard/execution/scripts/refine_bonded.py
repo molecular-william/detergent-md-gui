@@ -14,7 +14,8 @@ path = Path(os.environ.get('FINAL_ITP', 'DDM.itp'))
 original = path.read_text()
 match = re.search(r'-temperature\s+([\d.]+)', original)
 if not match: raise ValueError('Fitted topology has no recorded fitting temperature')
-result, report = bonded.refine(original, model, Path('.'), float(match[1]))
+result, report = bonded.refine(original, model, Path('.'), float(match[1]),
+                               selection_only=os.environ.get('FIT_SELECTION_ONLY') == '1')
 preserved = Path(f'{path.stem}_ff_inter.itp')
 if not preserved.exists():
     preserved.write_text(original)

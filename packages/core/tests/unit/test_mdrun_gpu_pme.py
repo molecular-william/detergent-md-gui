@@ -3,9 +3,9 @@
 Run `6ed68979edf0` asked a CG production leg for `mdrun_pme: gpu`; its MDPs use `coulombtype = reaction-field`, so
 GROMACS refused at mdrun startup ("Cannot compute PME interactions on a GPU ... Systems that do not use PME for
 electrostatics") after a full minimisation. The New run form offered the scheme to every run type, the builder passed
-it through, and the settings recorded a choice that could not act. The policy is now one answer: only atomistic
-stages compute PME, the CG-family normalizers retire the three PME settings, and the builder emits neither `-pme` nor
-`-pmefft` for a non-PME stage.
+it through, and the settings recorded a choice that could not act. The policy is now one answer: only a stage whose
+effective Coulomb type is PME places PME, the non-PME normalizers retire the three PME settings, and the builder emits
+neither `-pme` nor `-pmefft` for a non-PME stage.
 """
 import pytest
 from dashboard.execution import workflow
@@ -35,16 +35,16 @@ def test_an_aa_stage_still_places_pme_on_the_gpu(gpu):
     assert '-pme gpu' in flags and '-pmefft gpu' in flags
 
 
-def test_a_pme_scheme_on_a_reaction_field_stage_is_refused(gpu):
+def test_a_pme_scheme_on_a_non_pme_stage_is_refused(gpu):
     """A scheme that names a device is refused with the reason, before a command is written."""
-    with pytest.raises(ValueError, match='reaction-field'):
+    with pytest.raises(ValueError, match='does not use PME'):
         aa.mdrun_command_flags(dict(gpu, mdrun_pme='gpu'), 'production', 'mpi', pme=False)
-    with pytest.raises(ValueError, match='reaction-field'):
+    with pytest.raises(ValueError, match='does not use PME'):
         aa.mdrun_command_flags(dict(gpu, mdrun_pmefft='gpu'), 'production', 'mpi', pme=False)
 
 
 def test_the_policy_follows_the_run_type_and_the_stage():
-    """Atomistic stages compute PME; every CG-family leg is reaction-field."""
+    """An atomistic stage follows its Coulomb type (PME when unrecorded); every CG-family leg keeps the CG policy."""
     assert workflow._uses_pme({'run_type': 'aa_only'}, 'AA NPT production') is True
     assert workflow._uses_pme({'run_type': 'cg'}, 'CG simulation') is False
     assert workflow._uses_pme({'run_type': 'cg'}, 'AA reference') is True

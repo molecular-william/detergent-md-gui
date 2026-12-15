@@ -62,6 +62,44 @@ def scan(lines, *, legs=None, grompp=None):
     return legs, grompp
 
 
+def _mdp_parameters(path):
+    """`(nsteps, dt_ps)` parsed from one mdp, or None when it cannot be read.
+
+    The mdp is immutable once grompp has read it, so its parsed values are cached by path and file identity
+    (inode, mtime_ns, size): a changed file is parsed again, not served from the cache.
+    """
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    key = (str(path.resolve()), stat.st_ino, stat.st_mtime_ns, stat.st_size)
+    cached = _MDP_CACHE.get(key)
+    if cached is not None:
+        return cached
+    try:
+        text = path.read_text()
+    except OSError:
+        return None
+    found = NSTEPS.search(text)
+    length = int(found.group(1)) if found else None
+    integrator = INTEGRATOR.search(text)
+    timestep = None
+    if integrator and integrator.group(1).lower() in ('steep', 'cg'):
+        timestep = 0.0
+    else:
+        found = DT.search(text)
+        if found:
+            try:
+                timestep = float(found.group(1))
+            except ValueError:
+                pass
+    cached = (length, timestep)
+    if len(_MDP_CACHE) >= _MDP_CACHE_MAX:
+        _MDP_CACHE.clear()
+    _MDP_CACHE[key] = cached
+    return cached
+
+
 def _leg_parameters(grompp, stage_dir):
     """`({leg name: nsteps}, {leg name: dt_ps})` for the legs whose mdp this reader can find and parse.
 
@@ -79,23 +117,14 @@ def _leg_parameters(grompp, stage_dir):
     if stage_dir is None:
         return lengths, timesteps
     for leg, mdp in pairs.items():
-        try:
-            text = (Path(stage_dir) / mdp).read_text()
-        except OSError:
+        parameters = _mdp_parameters(Path(stage_dir) / mdp)
+        if parameters is None:
             continue
-        found = NSTEPS.search(text)
-        if found:
-            lengths[leg] = int(found.group(1))
-        integrator = INTEGRATOR.search(text)
-        if integrator and integrator.group(1).lower() in ('steep', 'cg'):
-            timesteps[leg] = 0.0
-            continue
-        found = DT.search(text)
-        if found:
-            try:
-                timesteps[leg] = float(found.group(1))
-            except ValueError:
-                pass
+        length, timestep = parameters
+        if length is not None:
+            lengths[leg] = length
+        if timestep is not None:
+            timesteps[leg] = timestep
     return lengths, timesteps
 
 
@@ -169,6 +198,9 @@ class _Scan:
 _SCAN_CACHE = {}
 _SCAN_CACHE_MAX = 4096
 _SCAN_LOCK = threading.Lock()
+#: Parsed `(nsteps, dt_ps)` of each leg's mdp, by (resolved path, inode, mtime_ns, size). Bounded like _SCAN_CACHE.
+_MDP_CACHE = {}
+_MDP_CACHE_MAX = 1024
 
 
 def _complete_lines(data, pending):

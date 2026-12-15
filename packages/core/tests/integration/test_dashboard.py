@@ -161,16 +161,12 @@ def test_run_page_contains_table_and_resource_controls(dashboard):
     assert 'Select for comparison' not in page
 
 
-def test_mapping_editor_exposes_only_the_compact_authoring_actions(dashboard):
+def test_the_retired_panel_markup_is_gone(dashboard):
     page = dashboard.client.get('/').get_data(as_text=True)
-    assert 'Reference and building-block registry' not in page
-    assert 'id="group-into-bead"' not in page
-    assert 'id="clear-all-mapping"' in page
-    assert 'id="generate-automatic"' in page
-    assert 'id="save-mapping-editor"' in page
-    assert 'Approve mapping' not in page
-    assert 'Download diagram (SVG)' not in page
-    assert 'Mapping exports' not in page
+    for marker in ('id="mappings"', 'id="bonded"', 'id="compositions"', 'id="open-bonded"',
+                   'id="bonded-mapping-select"', 'id="clear-all-mapping"', 'id="generate-automatic"',
+                   'id="save-mapping-editor"'):
+        assert marker not in page, f'{marker} is still rendered'
 
 
 def test_eta_is_latest_and_not_shown_after_finish(dashboard, job):
@@ -272,6 +268,8 @@ def test_defaults_return_one_help_map_quoted_from_the_manual(dashboard):
 
     data = dashboard.client.get('/api/defaults?run_type=cg').get_json()
     assert data['help'] == settings_help.HELP
+    assert data['setting_options'] == settings_help.OPTION_LABELS
+    assert data['setting_blanks'] == settings_help.BLANK_DEFAULTS
     assert data['help_sources']['mdp'] == 'https://manual.gromacs.org/2026-rc/user-guide/mdp-options.html'
     for key in ('nstlog', 'nstenergy', 'nstxtcout', 'xtc_precision', 'nstcomm', 'nstlist',
                 'verlet_buffer_tolerance', 'rlist', 'rcoulomb', 'rvdw', 'tau_t', 'tau_p', 'compressibility',
@@ -290,10 +288,10 @@ def test_new_run_form_groups_the_options_and_exposes_box_shape(dashboard):
     for name in ('aa_nvt_ps', 'cg_seed', 'box_shape', 'constraints', 'nstlog', 'nstenergy', 'nstxtcout',
                  'xtc_precision', 'nstcomm', 'nstlist', 'verlet_buffer_tolerance', 'rlist', 'rcoulomb',
                  'rvdw', 'tau_t', 'tau_p', 'compressibility', 'mdrun_pmefft', 'mdrun_update',
-                 'mdrun_tunepme', 'mdrun_stepout'):
+                 'mdrun_tunepme', 'mdrun_stepout', 'coulomb_modifier', 'salt_molar'):
         assert f'name="{name}"' in page, name
     assert 'id="new-advanced"' in page and 'Other run options' in page
-    assert '>Sampling<' in page and '>Ensemble and box<' in page and '>Seeds<' in page
+    assert '>Sampling<' in page and '>Ensemble<' in page and '>Seeds<' in page
     assert '>Constraints<' in page
     # The constraint control offers the adapter's own choice vocabulary, not a second list that could drift. The
     # markup puts the protocol default first (it is the option a select shows when nothing has chosen), so the

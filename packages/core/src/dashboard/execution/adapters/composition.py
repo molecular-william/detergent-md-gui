@@ -28,7 +28,6 @@ from ...models import compositions
 from ...models.compositions import parameterizations as composition_parameterizations
 from .. import devices, nonbonded, protocol, run_inputs, tools
 from ..environment import environment, recorded_environment
-from ..mdp import write_mdp
 from ..settings import normalize
 from ..stages import Stage, stage_tables
 from . import aa as aa_adapter
@@ -245,7 +244,7 @@ def prepare(run_dir, metadata):
     mapping = stages / '2_mapping'
     initial = stages / '3_initial_CG'
     sim = stages / '4_CG_sim'
-    for directory in (mapping, initial, sim / 'inputs', stages / '5_assessment'):
+    for directory in (mapping, initial, stages / '5_assessment'):
         directory.mkdir(parents=True, exist_ok=True)
     # The composition's own geometry, and the topology of the revision this run consumes: revision 0 is the
     # immutable derived `.itp`, a saved edit is the revision's own text seeded from it. The copies are the run's
@@ -256,14 +255,8 @@ def prepare(run_dir, metadata):
         (initial / names['final_itp']).write_bytes(artifacts['composition.itp'].read_bytes())
     else:
         (initial / names['final_itp']).write_text(item['topology'])
-    (sim / 'system_EMPTY.top').write_text(
-        martini3.system_topology(sim, names['final_itp'], names['residue_name'],
-                                 f'{names["residue_name"]} composition in Martini water',
-                                 force_field=cg.MARTINI_FF, solvents=cg.MARTINI_SOLVENTS, ions=cg.MARTINI_IONS))
-    write_mdp('cg-minimization-v1', sim / 'inputs/minimization.mdp',
-              cg.mdp_values(settings, 'cg-minimization-v1'))
-    write_mdp('cg-equilibration-v1', sim / 'inputs/eq.mdp', cg.mdp_values(settings, 'cg-equilibration-v1'))
-    write_mdp('cg-production-v1', sim / 'inputs/md.mdp', cg.mdp_values(settings, 'cg-production-v1'))
+    cg.write_simulation_inputs(sim, residue_name=names['residue_name'], final_itp=names['final_itp'],
+                               settings=settings, description=f'{names["residue_name"]} composition in Martini water')
 
     references = [
         run_inputs.installed('martini_force_field', martini3.path(cg.MARTINI_FF),

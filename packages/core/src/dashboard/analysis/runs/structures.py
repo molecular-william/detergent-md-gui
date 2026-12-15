@@ -532,16 +532,13 @@ def _records_from(layout, rows):
 
 
 def structure_records(atoms, *, detergent_residue, include_water=False, topology=None, subunits=None,
-                      protein_topologies=None, conect_kind='chemical', conect=True, atomistic=False):
+                      protein_topologies=None, conect_kind='chemical', atomistic=False):
     """One structure's `HETATM` records, its `CONECT` records, and the counts a REMARK needs to report.
 
     Split out of `system_pdb` because a sampled frame series writes the same three conventions once per model --
     the element stand-in by size class, the Martini 3 family code in the b-factor column, and the moleculetype's
     own bonds as `CONECT` -- and a second writer for them would be a second set of conventions. The counts come
     back so the caller's REMARKs can say what it could and could not bond.
-
-    `conect=False` answers only the records, with no bond lines and no counts: a frame series writes one `CONECT`
-    block for the whole file, so the bonds and their counts are asked for by the one model that writes them.
 
     `protein_topologies` are the protein chains' own moleculetypes, in trajectory order (`read_protein_topologies`).
     Their beads are the *leading* atoms, so each molecule's bonds are written with the serial offset of its own
@@ -556,8 +553,6 @@ def structure_records(atoms, *, detergent_residue, include_water=False, topology
                             topology=topology, subunits=subunits, protein_topologies=protein_topologies,
                             conect_kind=conect_kind, atomistic=atomistic)
     records = _records_from(layout, layout.rows([atom['position'] for atom in atoms]))
-    if not conect:
-        return records, [], {}
     return records, layout.conect, layout.counts
 
 

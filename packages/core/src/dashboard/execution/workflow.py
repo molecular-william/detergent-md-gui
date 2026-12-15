@@ -23,6 +23,13 @@ def stage_command(name, script):
     return ['bash', '-e', '-o', 'pipefail', str(script)]
 
 
+def execute_stage_command(command, directory, log, env, *, execute=subprocess.run, check=True):
+    """Run one stage's command with its output appended to `log`; the subprocess call shared with re-score."""
+    with Path(log).open('a') as output:
+        return (execute or subprocess.run)(command, cwd=directory, env=env, stdout=output,
+                                           stderr=subprocess.STDOUT, check=check)
+
+
 def _reference_pin(shared):
     """The edition a run's `shared_reference` pins; a legacy digest map is refused rather than re-read.
 
@@ -136,29 +143,29 @@ def validate_stage_inputs(name, directory, required):
 
 
 def _uses_pme(metadata, stage_name):
-    """Whether this stage's MDPs compute PME: the atomistic stages do, and every CG-family leg is reaction-field.
+    """Whether this stage's MDPs compute PME: the atomistic stages follow the run's Coulomb type.
 
-    A `cg` run's AA reference is normally reused rather than run, but a legacy run can still execute that stage, and
-    its MDPs are PME -- so the stage name matters as well as the run type. A `pdc` or `osmotic` run builds CG systems
-    only. The flag builder takes the answer: a PME scheme on a reaction-field system is a command GROMACS refuses
-    (run 6ed68979edf0 died at CG simulation for exactly that), so it must never reach the stage.
+    A `cg` run's AA reference is normally reused rather than run, but a legacy run can still execute that stage, so
+    the stage name matters as well as the run type. Every CG-family leg keeps the reviewed no-GPU-PME policy, even
+    when its shared Coulomb choice names PME: the CG adapters retire the PME scheme settings and mdrun computes PME
+    on the CPU. The flag builder takes the answer: a PME scheme on a non-PME system is a command GROMACS refuses (run
+    6ed68979edf0 died at CG simulation for exactly that), so it must never reach the stage. Metadata written before
+    `coulombtype` was a setting keeps the atomistic default, PME.
     """
-    return protocol.run_type_of(metadata) == 'aa_only' or stage_name == 'AA reference'
-
-
-def _run_type(metadata) -> str:
-    """The adapter that owns a run; absent means the historical combined AA-to-CG job."""
-    return protocol.run_type_of(metadata)
+    if protocol.run_type_of(metadata) != 'aa_only' and stage_name != 'AA reference':
+        return False
+    coulombtype = (metadata.get('settings') or {}).get('coulombtype')
+    return True if coulombtype is None else str(coulombtype).lower() == 'pme'
 
 
 def stage_definitions(metadata):
     """Return the executable contract selected by immutable run metadata."""
-    return protocol.adapter_for(_run_type(metadata)).stage_contract(metadata)
+    return protocol.adapter_for(protocol.run_type_of(metadata)).stage_contract(metadata)
 
 
 def plan_for(metadata) -> tuple[Stage, ...]:
     """Return the resolved immutable stage declarations for a run."""
-    return protocol.adapter_for(_run_type(metadata)).stages(metadata)
+    return protocol.adapter_for(protocol.run_type_of(metadata)).stages(metadata)
 
 
 def stage_root(run_dir):
@@ -593,16 +600,16 @@ def run(run_dir: Path, log: Path, execute=None, on_stage=None, stop_after=None):
                 validate_stage_inputs(name, stage_dir, local_required)
                 fp.write(f'\n## {name}\n$ {shlex.join(entry["command"])}\n'); fp.flush()
                 stage_log.parent.mkdir(parents=True, exist_ok=True)
-                with stage_log.open('a') as output:
-                    try:
-                        result = (execute or subprocess.run)(entry['command'], cwd=stage_dir, env=stage_env, stdout=output, stderr=subprocess.STDOUT, check=True)
-                    except subprocess.CalledProcessError as exc:
-                        if exc.returncode == SKIPPED_EXIT_CODE:
-                            raise Skipped(skip_reason(stage_dir, name)) from None
-                        # The wrapper's own words name the failure, not its reason. The stage log holds the tool's
-                        # answer, so it is read once here and carried on the exception: the stage record, the run
-                        # record, the console log and the card all then say the same thing.
-                        raise StageFailed(name, exc.returncode, failure_snapshot(stage_log)) from exc
+                try:
+                    result = execute_stage_command(entry['command'], stage_dir, stage_log, stage_env,
+                                                   execute=execute)
+                except subprocess.CalledProcessError as exc:
+                    if exc.returncode == SKIPPED_EXIT_CODE:
+                        raise Skipped(skip_reason(stage_dir, name)) from None
+                    # The wrapper's own words name the failure, not its reason. The stage log holds the tool's
+                    # answer, so it is read once here and carried on the exception: the stage record, the run
+                    # record, the console log and the card all then say the same thing.
+                    raise StageFailed(name, exc.returncode, failure_snapshot(stage_log)) from exc
                 entry['exit_code'] = result.returncode
                 missing = missing_files(stage_dir, required_outputs.get(name, ()))
                 if missing:

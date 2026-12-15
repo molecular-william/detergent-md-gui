@@ -734,7 +734,7 @@ def reference_aggregates(molecule_sizes, positions, threshold, box):
     offsets = np.cumsum([0, *molecule_sizes])
     labels = np.repeat(np.arange(len(molecule_sizes)), molecule_sizes)
     delta = positions[:, None, :] - positions[None, :, :]
-    delta = trajectory_overview._minimum_image(delta, box)
+    delta = readers.minimum_image(delta, box)
     distances = np.sqrt((delta ** 2).sum(axis=-1))
     distances[labels[:, None] == labels[None, :]] = np.inf
     starts = offsets[:-1]

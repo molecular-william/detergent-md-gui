@@ -79,7 +79,10 @@ CODE_VERSIONS: dict[str, dict] = {
     'validate_run': {'path': 'dashboard/execution/scripts/validate_run.py', 'version': 1},
     'distance_diagnostics': {'path': 'dashboard/execution/scripts/distance_diagnostics.py', 'version': 1},
     'insane_solvate': {'path': 'dashboard/execution/scripts/insane_solvate.py', 'version': 1},
-    'bonded_models': {'path': 'dashboard/models/bonded/__init__.py', 'version': 1},
+    # Version 2: a pure sugar oligomer's ring-to-ring dihedral is now rewritten to one proper periodic term
+    # (funct 1, multiplicity 1) instead of the fit's harmonic improper; a run prepared under version 1 would not
+    # produce the topology its own record now expects.
+    'bonded_models': {'path': 'dashboard/models/bonded/__init__.py', 'version': 2},
     'osmotic_adapter': {'path': 'dashboard/execution/adapters/osmotic.py', 'version': 1},
     'osmotic_mdp': {'path': 'dashboard/execution/adapters/osmotic_mdp.py', 'version': 1},
     'transfer_adapter': {'path': 'dashboard/execution/adapters/transfer.py', 'version': 1},

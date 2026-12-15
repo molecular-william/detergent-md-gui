@@ -34,6 +34,15 @@ def test_a_declared_path_wins_over_the_inherited_path(tmp_path):
     assert tools.tool_path('gmx', config=config) == str(declared)
 
 
+def test_declared_tools_is_cached_by_path_and_mtime_and_copied(tmp_path):
+    config = config_file(tmp_path, {'gromacs': '/first'})
+    parsed = tools.declared_tools(config)
+    parsed['gromacs'] = '/mutated'
+    assert tools.declared_tools(config) == {'gromacs': '/first'}
+    config.write_text(json.dumps({'gromacs': '/second-file'}))
+    assert tools.declared_tools(config) == {'gromacs': '/second-file'}
+
+
 def test_a_declaration_of_a_command_name_resolves_on_the_path(tmp_path):
     config = config_file(tmp_path, {'gromacs': 'sh'})
     resolved = tools.tool_path('gmx', config=config)

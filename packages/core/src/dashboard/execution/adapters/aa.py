@@ -49,29 +49,45 @@ def gpu_flags(settings):
     return f'-gpu_id {index} -nb gpu -pin on'
 
 
+_flavour_cache = {}
+
+
 def gromacs_flavour(binary=None, *, report=None):
     """Which mdrun this build is: 'mpi', 'thread-mpi' or 'unknown'.
 
     GROMACS prints its own configuration, so this asks the binary rather than assuming from the host: an MPI
     build takes ranks as separate processes under mpirun, a thread-MPI build takes them inside one process with
-    -ntmpi -- and passing -ntmpi to an MPI build aborts mdrun before the first step. Costs one subprocess; stage
-    preparation calls it per stage, which is cheap beside grompp.
+    -ntmpi -- and passing -ntmpi to an MPI build aborts mdrun before the first step. The probe is cached by the
+    resolved binary path and mtime, so a run's stages do not each spawn it.
     """
     import shutil
 
+    key = None
     if report is None:
         resolved = binary or shutil.which('gmx') or '/usr/local/gromacs/2026.3/bin/gmx'
         try:
-            report = subprocess.run([resolved, '--version'], capture_output=True, text=True, timeout=60)
+            info = Path(resolved).stat()
+            key = (str(Path(resolved).resolve()), info.st_mtime_ns, info.st_size)
+        except OSError:
+            key = (str(resolved), None)
+        cached = _flavour_cache.get(key)
+        if cached is not None:
+            return cached
+        try:
+            result = subprocess.run([resolved, '--version'], capture_output=True, text=True, timeout=60)
         except (OSError, subprocess.SubprocessError):
             return 'unknown'
-        text = report.stdout + report.stderr
+        text = result.stdout + result.stderr
     else:
         text = str(report)
     # An MPI build links an MPI library and may still mention thread-MPI (as being off), so the library is the
     # discriminator and the mention only breaks a tie the library left open.
-    if 'MPI library' in text: return 'mpi'
-    return 'thread-mpi' if 'thread MPI' in text else 'unknown'
+    if 'MPI library' in text: flavour = 'mpi'
+    elif 'thread MPI' in text: flavour = 'thread-mpi'
+    else: flavour = 'unknown'
+    if key is not None:
+        _flavour_cache[key] = flavour
+    return flavour
 
 
 #: The execution settings that only mean something when the MDPs compute PME. A CG-family run's legs are
@@ -93,7 +109,7 @@ def mdrun_launch(settings, flavour=None, *, pme=True):
     Sizes are honest about scale: a small solute box saturates well before a machine of this size, so more
     ranks is not automatically faster. The settings exist so the number can be measured rather than assumed.
 
-    `pme=False` is the policy for a stage whose MDPs use reaction-field electrostatics: the PME and FFT schemes are
+    `pme=False` is the policy for a stage whose MDPs do not use PME electrostatics: the PME and FFT schemes are
     read and validated, a scheme that names a device is refused because there is no PME to place, and neither flag
     is ever emitted. GROMACS refuses PME on the GPU for a system that does not use PME at all (run 6ed68979edf0 died
     that way), so the setting is not merely useless on a CG run.
@@ -126,7 +142,7 @@ def mdrun_launch(settings, flavour=None, *, pme=True):
     if pmefft == 'gpu' and not devices.present():
         raise ValueError('mdrun_pmefft gpu needs a GPU on this host')
     if not pme and pmefft != 'auto':
-        raise ValueError('this stage uses reaction-field electrostatics, so it has no PME to place on a GPU: '
+        raise ValueError('this stage does not use PME electrostatics, so it has no PME to place on a GPU: '
                          'mdrun_pmefft must stay auto')
     scheme = ''
     for key, flag in (('mdrun_nb', '-nb'), ('mdrun_pme', '-pme')):
@@ -139,7 +155,7 @@ def mdrun_launch(settings, flavour=None, *, pme=True):
             raise ValueError(f'{key} gpu needs a GPU on this host')
         if key == 'mdrun_pme' and not pme:
             if choice == 'gpu':
-                raise ValueError('this stage uses reaction-field electrostatics, so it has no PME to place on a '
+                raise ValueError('this stage does not use PME electrostatics, so it has no PME to place on a '
                                  'GPU: GROMACS refuses PME-on-GPU for a system that does not use PME')
             continue
         if key == 'mdrun_pme' and choice == 'gpu' and str(settings.get('mdrun_nb') or 'auto') != 'gpu':
@@ -177,7 +193,7 @@ def mdrun_command_flags(settings, stage, flavour=None, *, pme=True):
 
     One place decides the budget and the schemes, so a generated command and a stage script cannot disagree.
     A minimisation keeps PME on the CPU and every other stage may put it on the GPU, which is the bracket the AA
-    stages have always used. `pme=False` is the policy for a stage whose MDPs use reaction-field electrostatics:
+    stages have always used. `pme=False` is the policy for a stage whose MDPs do not use PME electrostatics:
     the bracket adds no PME or FFT flag and `mdrun_launch` emits neither, because the system has no PME to compute
     (GROMACS refuses PME-on-GPU for it) and a flag in the recorded command that cannot act is a wrong record.
 
@@ -288,7 +304,7 @@ DEFAULTS=dict(aa_nvt_ps=100,aa_npt_ps=1000,aa_production_ps=10000,
               aa_nvt_verlet_buffer_tolerance=-1,aa_npt_verlet_buffer_tolerance=-1,
               aa_production_verlet_buffer_tolerance=-1,
               temperature_k=forcefields.entry().temperature_k,
-              pressure_bar=1,output_interval_ps=10,box_nm=aa_box.DEFAULT_EDGE_NM,aa_seed=20260917,
+              pressure_bar=1,output_interval_ps=10,box_nm=aa_box.DEFAULT_EDGE_NM,salt_molar=0.0,aa_seed=20260917,
               mdrun_ntomp=8,mdrun_ranks=1,mdrun_nb='auto',mdrun_pme='auto',mdrun_gpu=0,
               # The execution additions: 'auto' emits no flag for each, so every run prepared before these settings
               # existed keeps its exact command. `tunepme` is GROMACS' own default on; 'auto' leaves it there.
@@ -370,7 +386,8 @@ SETTING_SPECS={'aa_nvt_ps':('AA NVT duration',1,1000000),'aa_npt_ps':('AA NPT du
                'mdrun_stepout':('Output log interval (steps)',1,1000000),
                'temperature_k':('Temperature',200,500),'pressure_bar':('Pressure',.1,100),
                'output_interval_ps':('Trajectory output interval',.002,100000),
-               'box_nm':('Box edge',1.0,20),'aa_seed':('AA random seed',1,2147483646)}
+               'box_nm':('Box edge',1.0,20),'salt_molar':('Salt concentration (M)',0.0,5.0),
+               'aa_seed':('AA random seed',1,2147483646)}
 
 #: The thermostat and barostat choices each dynamics stage may override. The reviewed profile's own values are the
 #: defaults below, so an untouched run renders the reviewed file; only the option a run names changes. NVT has no
@@ -495,7 +512,13 @@ def normalize_settings(settings=None, profile='standard'):
     # setting to change named, and every cut-off has to fit inside half the box this run builds.
     reviewed = nonbonded.defaults(forcefields.entry(result['force_field']).mdp,
                                   nonbonded.AA_MDP, nonbonded.AA_FIELDS)
-    nonbonded.check(result, reviewed, coulombtype='pme')
+    coulombtype = result.get('coulombtype') or reviewed.get('coulombtype') or 'pme'
+    nonbonded.check(result, reviewed, coulombtype=coulombtype)
+    # A non-PME run has no PME or FFT scheme to place on a device. Retire the flags the way the CG adapters do, so an
+    # old preset, clone or retried job naming one cannot reach mdrun as a flag GROMACS refuses.
+    if str(coulombtype).lower() != 'pme':
+        for key in PME_SETTINGS:
+            result.pop(key, None)
     aa_box.check_cutoffs(result['box_nm'], max(_shared_cutoffs(result).values()))
     # The temperature a run starts from belongs to the force field: each parameterisation assumes one, and the
     # reference protocol this project reproduces runs each force field at its own. A caller who names a
@@ -740,6 +763,7 @@ def prepare_run(run_dir,molecule_root,molecule_snapshot,settings=None):
          f'#include "../common/molecule/molecule.itp"\n'
          f'#include "{force_field_path / ff.water_file}"\n#include "{force_field_path / "ions.itp"}"\n\n'
          f'[ system ]\nSingle solute in water\n[ molecules ]\n{molecule_snapshot["metadata"]["molecule_type"]} 1\n')
+    salt_molar = settings.get('salt_molar') or 0.0
     scripts=[f'''gmx editconf -f ../common/molecule/molecule.gro {aa_box.editconf_arguments(settings['box_nm'], settings.get('box_shape', aa_box.DEFAULT_SHAPE))} -o boxed.gro
 gmx grompp -f run.mdp -c boxed.gro -p system.top -o input-check.tpr
 gmx solvate -cp boxed.gro -cs spc216.gro -p system.top -o system.gro
@@ -747,9 +771,10 @@ gmx solvate -cp boxed.gro -cs spc216.gro -p system.top -o system.gro
 cp ../01_solvation/system.gro system.gro
 gmx grompp -f run.mdp -c system.gro -p system.top -o ions.tpr
 ''']
-    if charge:
+    if charge or salt_molar:
+        concentration = f' -conc {salt_molar:g}' if salt_molar else ''
         scripts[1]+=f'''"$PYTHON" -m dashboard.analysis.runs.references solvent-index system.gro {n}
-printf '{ff.water_molecule}\\n' | gmx genion -s ions.tpr -o neutral.gro -p system.top -n solvent.ndx -pname {ff.cation} -nname {ff.anion} -neutral -seed {settings['aa_seed']}
+printf '{ff.water_molecule}\\n' | gmx genion -s ions.tpr -o neutral.gro -p system.top -n solvent.ndx -pname {ff.cation} -nname {ff.anion} -neutral{concentration} -seed {settings['aa_seed']}
 mv neutral.gro system.gro
 '''
     scripts[1]+='"$PYTHON" -m dashboard.analysis.runs.references counts system.top ../common/context.json\n'

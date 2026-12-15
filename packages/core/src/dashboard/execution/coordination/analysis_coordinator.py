@@ -363,7 +363,8 @@ class AnalysisCoordinator:
                         return task, 200 if task['status'] in ('completed', 'skipped') else 202
             if any(key[0] == jid for key in list(owner.ANALYSIS_WORKERS)):
                 raise RunBusy('An analysis is already active for this run')
-            if len(owner.ANALYSIS_WORKERS) + sum(owner.externally_busy(item) for item in owner.database().all()) >= owner.limits()['max_concurrent_analyses']:
+            if len(owner.ANALYSIS_WORKERS) + sum(owner.externally_busy(item) for item in owner.database().all()
+                                                 if owner.may_hold_lease(item)) >= owner.limits()['max_concurrent_analyses']:
                 raise CapacityFull('Analysis capacity is busy')
             with owner.lease(owner.run_path(job) / '.worker.lock'):
                 pass

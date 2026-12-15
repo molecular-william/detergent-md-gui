@@ -225,7 +225,7 @@ def legacy_tab_targets(workspaces=None):
     """Where an old `/#tab` fragment should land now: `{old DOM id: '/workspace/panel'}`.
 
     The dashboard used to name its panels in a fragment, so every bookmark and every browser test pointed at one page
-    plus `#bonded` -- and those are real links that someone made. They are answered rather than broken, by the shell,
+    plus `#tab` -- and those are real links that someone made. They are answered rather than broken, by the shell,
     because a fragment is never sent to a server and only the browser can see it.
 
     Where an id belongs to both workspaces -- `runs` and `new-run` do -- **validation wins**. That is where the old

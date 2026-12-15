@@ -7,7 +7,6 @@ import threading
 import time
 import uuid
 from datetime import datetime, timezone
-from functools import wraps
 
 from dashboard import files, run_names, store
 
@@ -29,14 +28,6 @@ from .errors import CapacityFull, DependencyRetained, InvalidRequest, InvalidRun
 from .manifest import ManifestCache
 from .manifest import stage_log_path as resolve_stage_log
 from .worker import Worker
-
-
-def application_context(function):
-    @wraps(function)
-    def invoke(self, *args, **kwargs):
-        with self.app.app_context():
-            return function(self, *args, **kwargs)
-    return invoke
 
 
 def generated_label(molecule, run_type, settings=None, profile='standard', *, protein=None):
@@ -322,6 +313,18 @@ class Coordinator:
             with self.lease(path): return False
         except ValueError: return True
 
+    @staticmethod
+    def may_hold_lease(job):
+        """Whether a row can hold its `.worker.lock` in another process.
+
+        A run's own worker holds it while the row is queued, running or cancelling; an analysis worker holds
+        the same lock on a completed, failed or cancelled run while one of its analysis tasks is active.
+        """
+        if job.get('status') in ('queued', 'running', 'cancelling'):
+            return True
+        return any(isinstance(task, dict) and task.get('status') in ('queued', 'running', 'cancelling')
+                   for task in job.get('analyses') or [])
+
 
     @staticmethod
     def device_of(job):
@@ -354,7 +357,7 @@ class Coordinator:
         for jid in list(self.WORKERS):
             busy.setdefault(self.device_of(self.database().get(jid) or {}), []).append(jid)
         for job in self.database().all():
-            if self.externally_busy(job):
+            if self.may_hold_lease(job) and self.externally_busy(job):
                 busy.setdefault(self.device_of(job), []).append(job['id'])
         return busy
 
@@ -557,8 +560,11 @@ class Coordinator:
                                      held=self.held_for_gpu(job))
 
 
-    @application_context
     def run_job(self, jid, worker=None):
+        with self.app.app_context():
+            return self._run_job(jid, worker)
+
+    def _run_job(self, jid, worker=None):
         worker = worker or self.Worker()
         with self.JOBS_LOCK:
             if jid in self.WORKERS and self.WORKERS[jid] is not worker:
@@ -918,19 +924,10 @@ class Coordinator:
             # -- never the digest map, which is published evidence a reader cannot use as a pin.
             job['shared_reference']={'source_run_id':reference_run_id,'edition':reference_edition}
             return self.admit_jobs([job],job)
-        worker = self.Worker()
         with self.JOBS_LOCK:
-            self.admit_device(job)
             source_id = reference_run_id
             required = 2*resources.usage(self.RUNS/source_id) if source_id else 0
-            if required > self.limits()['max_run_bytes']: raise CapacityFull('Source copies exceed the per-run storage limit')
-            resources.admit(self.storage_report(), len(self.WORKERS)+len(self.ANALYSIS_WORKERS), required)
-            job['id'] = self._claim_name(job.get('label'))
-            held = self._hold_for_gpu(job)
-            self.database().insert(job)
-            if not held:
-                self._start_run(job['id'], worker)
-        return job
+            return self._admit_rows([job], job, required=required, claim=True)
 
 
     def create_replicas(self, seed_jid, count, ns, *, automatic_analyses=(), family_analyses=()):
@@ -990,17 +987,11 @@ class Coordinator:
                         row[key] = seed[key]
                 rows.append(row)
             first = rows[0]
-            self.admit_device(first)
-            held = self._hold_for_gpu(first)
-            for row in rows[1:]:
-                row['gpu_queue'] = {'device': self.device_of(row), 'requested_at': self.now()}
-            self.database().insert_many(rows)
+            self._admit_rows(rows, first, siblings=True)
             if family_analyses:
                 # The seed names the analyses its completed family owes; the analysis coordinator reads this list
                 # when the last replica's own analyses settle, so the engine never spells a pdc kind.
                 self.database().update(seed_jid, family_analyses=list(family_analyses))
-            if not held:
-                self._start_run(first['id'])
         return rows
 
 
@@ -1098,17 +1089,33 @@ class Coordinator:
                 # the next release, startup or request tries again. The service's own refusals are handled above.
                 pass
 
-    def admit_jobs(self, records,first,result=None):
+    def _admit_rows(self, records, first, *, required=0, claim=False, siblings=False):
+        """Admit, store and start a batch of new rows under the one lock.
+
+        `required` is the bytes the source copies will need, `claim` names the rows from their labels, and
+        `siblings` marks every row after the first as waiting for the same device. Returns `first`.
+        """
         with self.JOBS_LOCK:
-            for record in records:
-                record['id'] = self._claim_name(record.get('label'))
+            if claim:
+                for record in records:
+                    record['id'] = self._claim_name(record.get('label'))
             self.admit_device(first)
-            resources.admit(self.storage_report(),len(self.WORKERS)+len(self.ANALYSIS_WORKERS)+len(records)-1,0)
+            if required > self.limits()['max_run_bytes']:
+                raise CapacityFull('Source copies exceed the per-run storage limit')
+            resources.admit(self.storage_report(),
+                            len(self.WORKERS) + len(self.ANALYSIS_WORKERS) + len(records) - 1, required)
             held = self._hold_for_gpu(first)
+            if siblings:
+                for row in records[1:]:
+                    row['gpu_queue'] = {'device': self.device_of(row), 'requested_at': self.now()}
             self.database().insert_many(records)
             if not held:
                 self._start_run(first['id'])
-        return result or first
+        return first
+
+
+    def admit_jobs(self, records, first):
+        return self._admit_rows(records, first, claim=True)
 
 
     def manifest_data(self, job):

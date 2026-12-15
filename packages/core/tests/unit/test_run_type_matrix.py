@@ -36,7 +36,8 @@ def test_stage_dispatch_has_one_owner():
 
 def test_worker_readiness_comes_from_the_adapter():
     """The worker asks the adapter for readiness instead of dispatching again."""
-    source = inspect.getsource(coordinator.Coordinator.run_job)
+    source = (inspect.getsource(coordinator.Coordinator.run_job)
+              + inspect.getsource(coordinator.Coordinator._run_job))
     assert 'composition_readiness' not in source
     assert 'aa.readiness(' not in source and 'cg.readiness(' not in source
     assert 'adapter_for' in source

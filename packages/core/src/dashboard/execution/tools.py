@@ -40,15 +40,28 @@ def config_file(config=None) -> Path:
     return Path(config) if config is not None else paths.current().project_root / 'config/tools.json'
 
 
+_declarations_cache = {}
+
+
 def declared_tools(config=None) -> dict:
     """The parsed declaration, or an empty mapping when there is no config file."""
     source = config_file(config)
-    if not source.is_file():
+    try:
+        info = source.stat() if source.is_file() else None
+    except OSError:
+        info = None
+    if info is None:
         return {}
+    stamp = (info.st_mtime_ns, info.st_size)
+    key = str(source.resolve())
+    cached = _declarations_cache.get(key)
+    if cached is not None and cached[0] == stamp:
+        return dict(cached[1])
     payload = json.loads(source.read_text())
     if not isinstance(payload, dict) or not all(isinstance(value, str) for value in payload.values()):
         raise ValueError(f'Unknown tool configuration: {source}')
-    return payload
+    _declarations_cache[key] = (stamp, payload)
+    return dict(payload)
 
 
 def declared(key: str, config=None) -> str:
@@ -116,10 +129,14 @@ def _declared_directory(declared_value: str) -> Path | None:
     return Path(resolved).parent if resolved else None
 
 
-def search_path() -> str:
+def search_path(declarations=None) -> str:
     """The PATH for stage subprocesses: the running interpreter's bin first, never a home directory."""
+    if declarations is None:
+        declarations = tool_declarations()
+    else:
+        declarations = {key: declarations[key] for key in TOOL_KEYS if declarations.get(key)}
     entries = [str(Path(sys.executable).parent)]
-    for declared_value in tool_declarations().values():
+    for declared_value in declarations.values():
         directory = _declared_directory(declared_value)
         if directory is not None:
             entries.append(str(directory))
@@ -143,9 +160,10 @@ def tool_path(command: str, config=None, path=None):
     one entry point of a family (Fast_Forward declares ff_map and installs three
     commands), the rest resolve beside the declared one.
     """
-    search = path if path is not None else search_path()
+    declarations = declared_tools(config)
+    search = path if path is not None else search_path(declarations)
     identity = IDENTITIES.get(command, command)
-    declared = declared_tools(config).get(identity, '')
+    declared = declarations.get(identity, '')
     if not declared:
         return shutil.which(command, path=search)
     located = _declared_executable(declared, search)

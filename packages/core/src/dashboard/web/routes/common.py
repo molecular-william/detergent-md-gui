@@ -38,6 +38,11 @@ def coordinator():
     return current_app.extensions["dashboard_coordinator"]
 
 
+def _message(error):
+    """A failure's own sentence, without the repr quotes a `KeyError` carries into `str`."""
+    return error.args[0] if error.args and isinstance(error.args[0], str) else str(error)
+
+
 def pagination():
     try:
         page = int(request.args.get('page', 1)); limit = int(request.args.get('limit', 20))

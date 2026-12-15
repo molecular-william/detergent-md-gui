@@ -11,7 +11,7 @@ from flask import Blueprint, abort, current_app, jsonify, request
 
 from ... import files
 from ...analysis.runs import references as aa_references
-from ...execution import forcefields, protocol
+from ...execution import forcefields, protocol, settings_help
 from ...execution.adapters import aa, cg
 from ...execution.protocol import adapter_for, profile_for_run_type
 from ...models import mappings
@@ -170,6 +170,18 @@ def import_molecule_api():
     return jsonify(molecule=record), 201
 
 
+def _catalogue():
+    """The molecule catalogue, cached per process for 10 s and keyed by the workspace root."""
+    c = coordinator()
+    root = c.ROOT/'molecules'
+    key = str(root)
+    cached = current_app.extensions.get('molecules_catalogue')
+    if not cached or cached[0] != key or time.monotonic()-cached[1] > 10:
+        cached = (key, time.monotonic(), aa_molecules.catalogue(root))
+        current_app.extensions['molecules_catalogue'] = cached
+    return cached[2]
+
+
 @blueprint.get('/api/references')
 def references_api():
     """The completed AA-only runs that may be fitted against, and why a candidate is not one of them.
@@ -209,14 +221,7 @@ def molecules_api():
     A panel mount would otherwise rescan the whole `molecules/` tree; a directory is short-lived stale data, and
     keying on the root means a workspace pointed elsewhere is never served the old tree's answer.
     """
-    c = coordinator()
-    root = c.ROOT/'molecules'
-    key = str(root)
-    cached = current_app.extensions.get('molecules_catalogue')
-    if not cached or cached[0] != key or time.monotonic()-cached[1] > 10:
-        cached = (key, time.monotonic(), aa_molecules.catalogue(root))
-        current_app.extensions['molecules_catalogue'] = cached
-    return jsonify(molecules=cached[2])
+    return jsonify(molecules=_catalogue())
 
 
 @blueprint.post('/api/molecules/<molecule_id>/virtual-sites')
@@ -258,7 +263,7 @@ def detergents_api():
     and so adding an entry to that file is enough for the panel to offer it.
     """
     c = coordinator()
-    return jsonify(detergents=detergent_registry.select(aa_molecules.catalogue(c.ROOT/'molecules'), c.ROOT))
+    return jsonify(detergents=detergent_registry.select(_catalogue(), c.ROOT))
 
 
 def _profile_argument():
@@ -349,13 +354,17 @@ def _with_force_fields(result):
     name (`execution.settings_help`), quoted from the GROMACS manual and `gmx mdrun -h`, so the template states no
     help text of its own and the panel renders the same sentences the run type accepts.
     """
-    from ...execution import settings_help
-    result['force_fields']=[{'name':entry.name,'label':entry.label,'temperature_k':entry.temperature_k,
-                             'water':entry.water_file[:-len('.itp')]} for entry in
-                            (forcefields.entry(name) for name in forcefields.names())]
-    result['help'] = dict(settings_help.HELP)
-    result['help_sources'] = dict(settings_help.SOURCES)
+    result['force_fields'] = list(_FORCE_FIELDS)
+    result['help'] = settings_help.HELP
+    result['help_sources'] = settings_help.SOURCES
+    result['setting_options'] = settings_help.OPTION_LABELS
+    result['setting_blanks'] = settings_help.BLANK_DEFAULTS
     return result
+
+
+_FORCE_FIELDS = tuple({'name': entry.name, 'label': entry.label, 'temperature_k': entry.temperature_k,
+                       'water': entry.water_file[:-len('.itp')]}
+                      for entry in (forcefields.entry(name) for name in forcefields.names()))
 
 
 @blueprint.get('/api/readiness')
@@ -388,15 +397,18 @@ def readiness_api():
         if not molecule['executable']:
             return jsonify(ready=False, checks=[], blockers=molecule['blockers'], molecule=molecule)
 
-    candidate = None
-    name = request.args.get('mapping_candidate')
-    if name:
+    def load_candidate(mapping_name):
         try:
             context = (mapping_context.build_context(c.ROOT / 'molecules', request.args.get('molecule_id'))
                        if request.args.get('molecule_id') else None)
-            candidate = mappings.get(name, context=context)
+            return mappings.get(mapping_name, context=context)
         except FileNotFoundError: abort(400, 'Selected mapping is unavailable')
         except (OSError, ValueError) as exc: abort(400, str(exc))
+
+    candidate = None
+    name = request.args.get('mapping_candidate')
+    if name:
+        candidate = load_candidate(name)
 
     # A composition names its own molecule; a caller that sends none is asking about the model it selected.
     selected_molecule = (request.args.get('molecule_id')
@@ -423,17 +435,11 @@ def readiness_api():
     if run_type == 'cg':
         # The one user-facing CG run type carries the parameterization it will consume. The panel may send it as one
         # JSON query parameter or as its individual fields; both name the same payload the queue route accepts.
-        parameterization = _parameterization_argument()
         metadata['parameterization'] = parameterization
         if parameterization.get('kind') == 'revision':
             name = parameterization.get('mapping_candidate') or parameterization.get('mapping')
             if name and not candidate:
-                try:
-                    context = (mapping_context.build_context(c.ROOT / 'molecules', request.args['molecule_id'])
-                               if request.args.get('molecule_id') else None)
-                    candidate = mappings.get(name, context=context)
-                except FileNotFoundError: abort(400, 'Selected mapping is unavailable')
-                except (OSError, ValueError) as exc: abort(400, str(exc))
+                candidate = load_candidate(name)
                 metadata['mapping_candidate'] = candidate
         if parameterization.get('kind') == 'reference':
             metadata['sugar_entry'] = parameterization.get('sugar_entry') or request.args.get('sugar_entry') or 'SUCR'

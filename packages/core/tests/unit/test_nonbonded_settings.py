@@ -121,6 +121,47 @@ def test_aa_settings_refuse_the_combinations_gromacs_refuses():
         aa.normalize_settings({'rvdw': 1.3})
 
 
+def test_aa_runs_choose_the_coulomb_type_with_the_four_form_options():
+    from dashboard.execution import workflow
+
+    assert nonbonded.CHOICES['coulombtype'][1] == ('cut-off', 'ewald', 'pme', 'reaction-field')
+    expected = {'cut-off': 'cut-off', 'ewald': 'Ewald', 'pme': 'PME', 'reaction-field': 'reaction-field'}
+    for choice, written in expected.items():
+        supplied = {'coulombtype': choice, 'mdrun_pme': 'gpu', 'mdrun_pmefft': 'gpu'}
+        if choice == 'reaction-field':
+            supplied['epsilon_r'] = 78.5
+        settings = aa.normalize_settings(supplied)
+        for profile in ('aa-nvt-v1', 'aa-npt-v1', 'aa-production-v1'):
+            assert rendered(settings, profile, aa)['coulombtype'] == written, profile
+        # Only a PME run keeps the PME scheme settings; every other type retires them from the payload.
+        if choice == 'pme':
+            assert settings['mdrun_pme'] == 'gpu'
+        else:
+            assert 'mdrun_pme' not in settings and 'mdrun_pmefft' not in settings
+        metadata = {'run_type': 'aa_only', 'settings': settings}
+        assert workflow._uses_pme(metadata, 'AA NVT equilibration') is (choice == 'pme')
+    # The CG adapters have the same vocabulary; Ewald reaches their MDP too.
+    assert rendered(cg.normalize_settings({'coulombtype': 'ewald'}), 'cg-production-v1', cg)['coulombtype'] == 'Ewald'
+    with pytest.raises(ValueError, match='epsilon-rf'):
+        aa.normalize_settings({'coulombtype': 'ewald', 'epsilon_rf': 5})
+
+
+def test_coulomb_modifier_is_offered_and_reaches_both_kinds():
+    """The three GROMACS choices write their documented spellings; an untouched run keeps no line."""
+    assert nonbonded.CHOICES['coulomb_modifier'][1] == ('potential-shift-verlet', 'potential-shift', 'none')
+    expected = {'potential-shift-verlet': 'Potential-shift-Verlet', 'potential-shift': 'Potential-shift',
+                'none': 'None'}
+    for choice, written in expected.items():
+        aa_settings = aa.normalize_settings({'coulomb_modifier': choice})
+        for profile in ('aa-nvt-v1', 'aa-npt-v1', 'aa-production-v1'):
+            assert rendered(aa_settings, profile, aa)['coulomb-modifier'] == written, (choice, profile)
+        cg_settings = cg.normalize_settings({'coulomb_modifier': choice})
+        for profile in ('cg-equilibration-v1', 'cg-production-v1'):
+            assert rendered(cg_settings, profile, cg)['coulomb-modifier'] == written, (choice, profile)
+    for adapter, profile in ((aa, 'aa-production-v1'), (cg, 'cg-production-v1')):
+        assert 'coulomb-modifier' not in rendered(adapter.normalize_settings({}), profile, adapter)
+
+
 def test_the_composition_and_published_sugar_kinds_publish_the_shared_vocabulary():
     from dashboard.execution.adapters import cg_run
     from detergent_validation.execution.adapters import sugar_cg

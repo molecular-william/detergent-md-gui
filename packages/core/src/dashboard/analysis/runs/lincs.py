@@ -19,7 +19,6 @@ WARNING = re.compile(r'^Step\s+(\d+),\s+time\s+([\d.eE+-]+)\s+\(ps\)\s+LINCS WAR
 MAX_PAIR = re.compile(r'max\s+([\d.eE+-]+)\s+\(between atoms\s+(\d+)\s+and\s+(\d+)\)')
 BOND_ROW = re.compile(r'^\s*(\d+)\s+(\d+)\s+([\d.]+)\s+([\d.eE+-]+)\s+([\d.eE+-]+)\s+([\d.]+)\s*$', re.M)
 FATAL = re.compile(r'Too many LINCS warnings\s*\((\d+)\)')
-FRAME_NAME = re.compile(r'^step(\d+)([bc])\.pdb$')
 
 #: Residues a neighbour is reported as solvent for. GROMACS writes the whole system into the warning frame; water and
 #: ions are context, not the thing a reader is looking for, so they get their own row kind rather than being called a

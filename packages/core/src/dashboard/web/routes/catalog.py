@@ -1,4 +1,4 @@
-"""Catalogue endpoints: compositions, CG models, references, evidence."""
+"""Catalogue endpoints: compositions, CG models, references."""
 from pathlib import Path
 
 from flask import Blueprint, abort, jsonify, send_file
@@ -6,7 +6,6 @@ from flask import Blueprint, abort, jsonify, send_file
 from ...models import catalog as cg_models
 from ...models import compositions
 from ...models.compositions import parameterizations as composition_parameterizations
-from ...models.molecules import evidence
 from .common import json_object
 
 blueprint = Blueprint('catalog', __name__)
@@ -97,11 +96,3 @@ def plotly_asset():
     except (ImportError, OSError, RuntimeError):
         abort(503, 'The local Plotly bundle is unavailable')
     return send_file(path, mimetype='application/javascript', max_age=3600)
-
-
-# Validation-flavoured, still engine-owned pending confirmation of its consumers.
-@blueprint.post('/api/evidence/evaluate')
-def evidence_evaluate():
-    data = json_object()
-    try: return jsonify(evidence.evaluate(data.get('profile'), data.get('results')))
-    except ValueError as exc: abort(400, str(exc))

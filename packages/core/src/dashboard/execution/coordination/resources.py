@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+import stat
 import threading
 import time
 from datetime import datetime, timezone
@@ -22,30 +23,58 @@ DEFAULTS = {'max_concurrent_runs': 1, 'max_concurrent_analyses': 2,
 NON_LIMITS = {'gpus': ('auto', 'none')}
 
 
+#: The policy file changes rarely; a path-keyed cache keeps the worker's 5 s tick and admissions from re-reading it.
+_policy_cache = {}
+
+
 def policy(path):
+    path = Path(path)
+    try:
+        info = path.stat() if path.is_file() else None
+    except OSError:
+        info = None
+    stamp = None if info is None else (info.st_mtime_ns, info.st_size)
+    key = str(path.resolve())
+    cached = _policy_cache.get(key)
+    if cached is not None and cached[0] == stamp:
+        return dict(cached[1])
     result = dict(DEFAULTS)
-    if Path(path).is_file():
-        data = json.loads(Path(path).read_text())
+    if info is not None:
+        data = json.loads(path.read_text())
         if not isinstance(data, dict) or set(data)-set(result)-set(NON_LIMITS): raise ValueError('Unknown dashboard resource policy')
         for key, allowed in NON_LIMITS.items():
             if key in data and data[key] not in allowed:
                 raise ValueError(f'{key} must be one of {", ".join(allowed)}')
         result.update({key: value for key, value in data.items() if key in result})
     if any(type(v) is not int or v <= 0 for v in result.values()): raise ValueError('Resource limits must be positive integers')
-    if result['max_concurrent_runs']*8 > (__import__('os').cpu_count() or 1): raise ValueError('Per-GPU run concurrency exceeds available CPU threads (8 per run)')
+    if result['max_concurrent_runs']*8 > (os.cpu_count() or 1): raise ValueError('Per-GPU run concurrency exceeds available CPU threads (8 per run)')
+    _policy_cache[key] = (stamp, dict(result))
     return result
 
 
 def usage(root):
     total = 0
-    if Path(root).is_symlink(): return 0
-    for directory,dirs,names in os.walk(root,followlinks=False):
-        dirs[:] = [d for d in dirs if not (Path(directory)/d).is_symlink()]
-        for name in names:
-            path = Path(directory)/name
-            try:
-                if not path.is_symlink() and path.is_file(): total += path.stat().st_size
-            except FileNotFoundError: pass
+    root = Path(root)
+    if root.is_symlink():
+        return 0
+    pending = [root]
+    while pending:
+        directory = pending.pop()
+        try:
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    try:
+                        info = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if stat.S_ISLNK(info.st_mode):
+                        continue
+                    if stat.S_ISDIR(info.st_mode):
+                        pending.append(entry.path)
+                    elif stat.S_ISREG(info.st_mode):
+                        total += info.st_size
+        except OSError:
+            continue
     return total
 
 

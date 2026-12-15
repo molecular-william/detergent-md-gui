@@ -9,15 +9,27 @@ import math
 import numpy as np
 
 
+def _float_values(values):
+    """A float array, materialising an iterator without copying an array or sequence through a list."""
+    try:
+        return np.asarray(values, dtype=float)
+    except (TypeError, ValueError):
+        return np.asarray(list(values), dtype=float)
+
+
+def _block_stats(values, block_count):
+    blocks = min(max(1, int(block_count)), values.size)
+    means = np.array([block.mean() for block in np.array_split(values, blocks)], dtype=float)
+    stderr = float(means.std(ddof=1) / math.sqrt(len(means))) if len(means) > 1 else 0.0
+    return int(len(means)), stderr
+
+
 def block_summary(values, block_count=5):
-    values = np.asarray(list(values), dtype=float)
+    values = _float_values(values)
     if values.size == 0 or not np.isfinite(values).all():
         raise ValueError('Geometry values must be finite and non-empty')
-    blocks = min(max(1, int(block_count)), values.size)
-    block_values = np.array_split(values, blocks)
-    means = np.array([block.mean() for block in block_values], dtype=float)
-    stderr = float(means.std(ddof=1) / math.sqrt(len(means))) if len(means) > 1 else 0.0
-    return {'samples': int(values.size), 'blocks': int(len(means)),
+    blocks, stderr = _block_stats(values, block_count)
+    return {'samples': int(values.size), 'blocks': blocks,
             'mean': float(values.mean()), 'std': float(values.std()), 'stderr': stderr}
 
 
@@ -36,14 +48,14 @@ def series_summary(values, *, times_ns=None, block_count=5):
     caller decides the rounding it prints. ``times_ns`` must be the same length as ``values`` and finite; the times
     need not be strictly increasing (a repeated time simply contributes no leverage to the slope).
     """
-    values = np.asarray(list(values), dtype=float)
+    values = _float_values(values)
     if values.size == 0 or not np.isfinite(values).all():
         raise ValueError('Series values must be finite and non-empty')
     n = int(values.size)
     mean = float(values.mean())
     std = float(values.std(ddof=1)) if n > 1 else 0.0
     sem = std / math.sqrt(n) if n > 1 else 0.0
-    blocks = block_summary(values, block_count)
+    blocks, block_stderr = _block_stats(values, block_count)
     if n < 2:
         first_half_mean = second_half_mean = mean
     else:
@@ -53,7 +65,7 @@ def series_summary(values, *, times_ns=None, block_count=5):
 
     slope_per_ns = slope_stderr = r2 = rms_from_fit = None
     if times_ns is not None:
-        times = np.asarray(list(times_ns), dtype=float)
+        times = _float_values(times_ns)
         if times.size != n:
             raise ValueError('Series times must have the same length as the values')
         if not np.isfinite(times).all():
@@ -91,8 +103,8 @@ def series_summary(values, *, times_ns=None, block_count=5):
         'mean': mean,
         'std': std,
         'sem': float(sem),
-        'block_sem': float(blocks['stderr']),
-        'blocks': int(blocks['blocks']),
+        'block_sem': float(block_stderr),
+        'blocks': blocks,
         'median': float(np.median(values)),
         'p05': float(np.percentile(values, 5)),
         'p95': float(np.percentile(values, 95)),

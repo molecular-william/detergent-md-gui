@@ -15,8 +15,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from ... import files
-from . import readers, segments
-from .trajectory_overview import ENERGY_POINTS, STAGE_ENERGY, read_energy
+from . import readers
+from .trajectory_overview import ENERGY_POINTS, STAGE_ENERGY, read_energy, stage_energy_files
 
 #: The tool's own version line, e.g. "GROMACS version:     2026.3". The recorded output is the whole of `gmx --version`,
 #: banner and "Command line:" section included, so the line is found by its label rather than by position.
@@ -90,13 +90,7 @@ def _resolved(work):
     NPT, and a combined equilibration is the one with pressure coupling -- so it is recorded once and not claimed as
     two legs.
     """
-    resolved = {}
-    for leg, spec in STAGE_ENERGY.items():
-        for relative in spec['candidates']:
-            edr = segments.present(Path(work), relative)
-            if edr is not None:
-                resolved[leg] = (edr, spec)
-                break
+    resolved = stage_energy_files(work)
     claimed = {path: leg for leg, (path, _) in resolved.items()}
     return {leg: entry for leg, entry in resolved.items() if claimed[entry[0]] == leg}
 

@@ -66,9 +66,8 @@ class Entry:
         return self._loaded
 
 
-def _discover(monkeypatch, entries, known=(), selected=''):
+def _discover(monkeypatch, entries, selected=''):
     monkeypatch.setattr(features, '_entry_points', lambda: entries)
-    monkeypatch.setattr(features, 'KNOWN', known)
     monkeypatch.setattr(features, '_features', None)
     monkeypatch.setenv('DASHBOARD_FEATURES', selected)
     return features.installed()
@@ -149,22 +148,6 @@ def test_priority_decides_registration_order(monkeypatch):
     ties = [features.Feature(name='zed'), features.Feature(name='abc')]
     assert [feature.name for feature in _discover(monkeypatch, [Entry('z', ties[0]), Entry('a', ties[1])])] == [
         'abc', 'zed'], 'equal priority breaks by name'
-
-
-def test_the_import_fallback_runs_when_metadata_is_silent(monkeypatch, tmp_path):
-    """A checkout whose editable install predates the entry point still runs: the shipped distributions are looked up
-    by import, and a distribution that does advertise the entry point always wins."""
-    package = tmp_path / 'fake_installed_dist'
-    package.mkdir()
-    (package / '__init__.py').write_text('')
-    (package / 'feature.py').write_text(
-        "from dashboard import features\n\nFEATURE = features.Feature(name='fake-dist')\n")
-    monkeypatch.syspath_prepend(str(tmp_path))
-    assert [feature.name for feature in _discover(monkeypatch, [], known=('fake_installed_dist', 'not_installed_anywhere'))] == ['fake-dist']
-    # metadata answers for a name the fallback would also find: one feature, the advertised record
-    advertised = features.Feature(name='fake-dist', priority=1)
-    merged = _discover(monkeypatch, [Entry('fake-dist', advertised)], known=('fake_installed_dist',))
-    assert merged == [advertised]
 
 
 def test_register_adds_every_part_the_feature_contributes(fake_feature):

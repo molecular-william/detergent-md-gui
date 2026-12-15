@@ -48,8 +48,20 @@ def coordinates(data, positions, atom_ids=None, scaled=False):
         for ci in links:
             if ci not in seen: place(ci)
     for i, b in enumerate(beads):
-        if b.get('virtual_site'):
-            xyz[i] = xyz[[names[n] for n in b['virtual_site']['parents']]].mean(axis=0)
+        if not b.get('virtual_site'):
+            continue
+        site = b['virtual_site']
+        parents = [xyz[names[n]] for n in site['parents']]
+        if site.get('function') == 4:
+            # GROMACS "3out", the frame models: r = r0 + a(r1-r0) + b(r2-r0) + c((r1-r0)x(r2-r0)).
+            # The coefficients are raw, so c is in nm^-1. This script is a standalone copy on purpose.
+            origin, first, second = parents
+            u = first - origin; v = second - origin
+            cross = np.cross(u, v)
+            a, b_weight, c = site['coefficients']
+            xyz[i] = origin + a * u + b_weight * v + c * cross
+        else:
+            xyz[i] = np.mean(parents, axis=0)
     return xyz
 
 

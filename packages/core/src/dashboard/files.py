@@ -76,7 +76,7 @@ def canonical_json(value):
 
     It lives in the lowest module that touches JSON because two serializers hashing the same document gave one value two
     digests -- a composition's `snapshot_hash` and a mapping's content identity -- and only the second was ever compared.
-    `models/mappings/identity.canonical_json` delegates here rather than restating the separators.
+    `models/mappings/identity.canonical_sha256` hashes through here rather than restating the separators.
     """
     return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False)
 
@@ -161,11 +161,8 @@ def stat_snapshot(root):
 
 def sha256(path):
     """The hex digest of a file's bytes."""
-    digest = hashlib.sha256()
     with Path(path).open('rb') as stream:
-        for block in iter(lambda: stream.read(1 << 20), b''):
-            digest.update(block)
-    return digest.hexdigest()
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
 def read_json(path):
@@ -178,6 +175,30 @@ def read_json(path):
         return json.loads(Path(path).read_text())
     except (OSError, ValueError):
         return None
+
+
+def contained(root, path):
+    """The resolved `path` under `root`, or `None` when it is outside or crosses a symlink.
+
+    A relative `path` is taken under `root`. A symlink anywhere on the way inside the root -- the path itself or a
+    parent -- is refused rather than followed, because a run-relative name must not be a way out of the run. The
+    caller decides whether the answer must be a file, a directory or a suffix; an absent target still resolves and
+    answers its path.
+    """
+    root = Path(root).resolve()
+    candidate = Path(path)
+    if not candidate.is_absolute():
+        candidate = root / candidate
+    if any(part.is_symlink() for part in (candidate, *candidate.parents)
+           if part == root or part.is_relative_to(root)):
+        return None
+    try:
+        resolved = candidate.resolve()
+    except (OSError, RuntimeError):
+        return None
+    if resolved != root and root not in resolved.parents:
+        return None
+    return resolved
 
 
 def hashes(root):

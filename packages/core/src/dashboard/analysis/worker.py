@@ -73,6 +73,7 @@ def _staged_reference(run, kind, source_run_id):
 
 def source_entries(root,kind,payload=None):
     patterns = list(TABLE[kind].sources)
+    aliased_patterns = [_stage_alias(pattern) for pattern in patterns]
     run=root.parent if root.name=='stages' else root
     metadata=json.loads((run/'manifest.json').read_text()) if (run/'manifest.json').is_file() else {}
     shared=metadata.get('shared_reference');aa_source=None
@@ -99,8 +100,14 @@ def source_entries(root,kind,payload=None):
         # Both layouts name the same stage: the numbered directories and the legacy spellings are aliases of one
         # pattern, so a current run's sources are staged exactly as a legacy run's are. `_stage_alias` is the
         # identity for any directory `layout.stage_key` does not know, so this cannot widen a non-stage pattern.
-        return any(fnmatch.fnmatch(_stage_alias(relative), _stage_alias(pattern)) for pattern in patterns)
-    entries={str(p.relative_to(root)):p for p in files.safe_files(root) if str(p.relative_to(root)).split('/')[0] not in ('analysis','analyses','analysis_plots','snapshots','inputs','logs') and matches(str(p.relative_to(root)))}
+        aliased = _stage_alias(relative)
+        return any(fnmatch.fnmatch(aliased, pattern) for pattern in aliased_patterns)
+    entries={}
+    for path in files.safe_files(root):
+        relative = str(path.relative_to(root))
+        if relative.split('/')[0] not in ('analysis','analyses','analysis_plots','snapshots','inputs','logs') \
+                and matches(relative):
+            entries[relative] = path
     if aa_source:entries.update({f'1_AA-reference/prod/{name}':aa_source/name for name in ('lig.gro','lig.xtc')})
     # A kind whose sources are decided by its request rather than by a pattern list: the hook validates the payload and
     # resolves the files against the run root, which is also where the queue fingerprints them.

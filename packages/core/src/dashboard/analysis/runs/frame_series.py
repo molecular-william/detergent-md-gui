@@ -27,7 +27,7 @@ import numpy as np
 
 from ... import features, files
 from ...execution import tools
-from . import layout, segments, structures
+from . import layout, readers, segments, structures
 
 try:
     import MDAnalysis as mda
@@ -212,30 +212,10 @@ def _settings(payload):
             'atoms': atoms, 'view': view, 'legacy': legacy}
 
 
-def _inside(run_dir, path):
-    """Whether `path` is a file strictly inside the run, reachable without a symbolic link.
-
-    The payload names files, so this is a trust boundary: `segments.present` is happy with anything that exists, and
-    a symlink anywhere on the way to it is refused rather than followed out of the run.
-    """
-    root = Path(run_dir)
-    candidate = Path(path)
-    if not candidate.is_file():
-        return False
-    anchor = root.absolute()
-    candidate = candidate.absolute()
-    try:
-        candidate.resolve().relative_to(anchor.resolve())
-    except ValueError:
-        return False
-    return not any(part.is_symlink() for part in (candidate, *candidate.parents)
-                   if part == anchor or part.is_relative_to(anchor))
-
-
 def _recorded_inside(run_dir, path):
     """Whether a file the run recorded resolves to a file inside it -- a symlink into `inputs/` included.
 
-    The payload's pair is stricter (`_inside`): a request names those paths. These are outputs the run itself records,
+    The payload's pair is stricter (`files.contained`): a request names those paths. These are outputs the run itself records,
     and a stage may keep one as a symlink into the run's `inputs/` (measured: `b920391735dd`'s `detergent_CG.itp`). The
     target must still be this run's file; only the link is allowed.
     """
@@ -258,21 +238,6 @@ def _spelling(run_dir, path):
         return None
 
 
-def _trajectory_tpr(root, trajectory):
-    """The run input `gmx trjconv -pbc cluster` reads, beside the chosen trajectory.
-
-    A `.tpr` records the molecule split the trajectory alone does not: prefer the trajectory's own stem, then a
-    production `run.tpr`, then a `topol.tpr`. Returns `(run-relative spelling, path)`, or `(None, None)`.
-    """
-    directory = Path(trajectory).parent
-    for name in (f'{Path(trajectory).stem}.tpr', 'run.tpr', 'topol.tpr'):
-        relative = (directory / name).as_posix()
-        path = Path(root) / relative
-        if path.is_file():
-            return relative, path
-    return None, None
-
-
 def sources(run_dir, payload=None):
     """The files this request reads: the chosen trajectory and structure, and the run's writer inputs when present.
 
@@ -288,15 +253,16 @@ def sources(run_dir, payload=None):
     for field in ('trajectory', 'structure'):
         relative = settings[field]
         found = segments.present(run_dir, relative)
-        if found is None or not _inside(run_dir, found):
+        if found is None or files.contained(run_dir, found) is None:
             raise ValueError(f'the {field} {relative!r} is not a file inside this run: a frame series reads the '
                              'paths the run trajectory endpoint reports')
         entries[relative] = found
     if settings['view']['pbc'] == 'cluster':
         # `gmx trjconv -pbc cluster` reads the molecule split from a run input; it is the only pbc mode that stages
         # more than the chosen pair, and a run without one is refused here rather than when a worker starts.
-        relative, found = _trajectory_tpr(run_dir, settings['trajectory'])
-        if found is None or not _inside(run_dir, found):
+        found = readers.run_input(run_dir / settings['trajectory'])
+        relative = None if found is None else found.relative_to(run_dir).as_posix()
+        if found is None or files.contained(run_dir, found) is None:
             raise ValueError(f'the run holds no .tpr for the trajectory {settings["trajectory"]!r}, and pbc '
                              "'cluster' needs one: gmx trjconv reads the molecule split from a run input file")
         entries[relative] = found
@@ -382,19 +348,6 @@ def _written_atoms(universe, mode):
     names = universe.atoms.resnames
     return np.asarray([index for index in indices
                        if str(names[index]).upper() not in structures.WATER_RESIDUES], dtype=int)
-
-
-def _protein_atoms(universe, protein_topologies):
-    """The protein's leading atoms: the moleculetypes' own bead counts, else MDAnalysis's own selection.
-
-    A protein-detergent trajectory puts the protein first, so the chains' atom counts name its block exactly (the same
-    rule `structures._detergent_residue` reads the detergent by). A run with no protein moleculetype -- an AA run, or
-    a CG consumer whose build wrote none -- is read by the topology's residue names instead.
-    """
-    leading = sum(len(row.get('atoms') or ()) for row in protein_topologies or ())
-    if protein_topologies and 0 < leading <= len(universe.atoms):
-        return np.arange(leading, dtype=int)
-    return np.asarray(universe.select_atoms('protein').indices, dtype=int)
 
 
 def _group_selection(universe, view, written, subunits, protein):
@@ -567,7 +520,7 @@ def _clustered(work, universe, settings, group_atoms, indices, temps):
         raise ValueError("gmx is not available, and pbc 'cluster' is the one treatment MDAnalysis does not provide: "
                          'install GROMACS (config/tools.json declares it) or ask for another pbc mode')
     trajectory = settings['trajectory']
-    _, tpr = _trajectory_tpr(work, trajectory)
+    tpr = readers.run_input(work / trajectory)
     if tpr is None:
         raise ValueError(f'the run holds no .tpr for the trajectory {trajectory!r}, and pbc \'cluster\' needs one: '
                          'gmx trjconv reads the molecule split from a run input file')
@@ -692,7 +645,7 @@ def _build(work, payload, temps):
                 topology = structures.read_moleculetype(topology_path)
             except (OSError, ValueError):
                 topology = None
-    protein = _protein_atoms(universe, protein_topologies)
+    protein = readers.protein_atoms(universe, protein_topologies)
     centred = view['center'] or view['fit'] != 'none'
     cluster = view['pbc'] == 'cluster'
     # The cluster's index group is the selection before the file's `atoms` subsetting; a centre or fit needs the

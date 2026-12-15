@@ -49,26 +49,21 @@ def command(structure, output, topology: Path, *, executable=None, salt_molar=No
     return command
 
 
-def molecules(structure: Path) -> dict[str, int]:
-    """The solvent molecules Insane wrote, by the Martini 3 molecule name the topology must use."""
-    counts = Counter()
-    for line in Path(structure).read_text().splitlines()[2:-1]:
-        residue = line[5:10].strip()
-        if residue in ION_ALIASES or residue == WATER:
-            counts[ION_ALIASES.get(residue, residue)] += 1
-    return dict(counts)
-
-
-def normalise_ions(structure: Path) -> None:
-    """Rewrite Insane's `NA+`/`CL-` residues and atoms to `NA`/`CL`, the installed set's own spelling."""
+def normalise_ions(structure: Path) -> dict[str, int]:
+    """Rewrite Insane's `NA+`/`CL-` residues and atoms to `NA`/`CL`, and count the solvent molecules
+    by the Martini 3 molecule name the topology must use."""
     lines = Path(structure).read_text().splitlines()
+    counts = Counter()
     for index, line in enumerate(lines[2:-1], start=2):
         residue = line[5:10].strip()
-        if residue not in ION_ALIASES:
-            continue
-        name = ION_ALIASES[residue]
-        lines[index] = line[:5] + f'{name:<5}' + f'{name:>5}' + line[15:]
+        if residue in ION_ALIASES:
+            name = ION_ALIASES[residue]
+            lines[index] = line[:5] + f'{name:<5}' + f'{name:>5}' + line[15:]
+            counts[name] += 1
+        elif residue == WATER:
+            counts[WATER] += 1
     Path(structure).write_text('\n'.join(lines) + '\n')
+    return dict(counts)
 
 
 def update_topology(topology: Path, counts: dict) -> None:
@@ -88,22 +83,25 @@ def update_topology(topology: Path, counts: dict) -> None:
     Path(topology).write_text('\n'.join(lines[:start + 1] + kept + rows) + '\n')
 
 
-def place(structure, output, *, executable=None, salt_molar=None, charge='0') -> dict:
+def place(structure, output, *, executable=None, salt_molar=None, charge='0', log=None) -> dict:
     """Run Insane over a solute and return its command and the solvent counts it wrote."""
     output = Path(output)
     top = output.with_name(output.stem + '.insane.top')
     invoked = command(Path(structure), output, top, executable=executable, salt_molar=salt_molar, charge=charge)
-    subprocess.run(invoked, check=True)
-    normalise_ions(output)
-    counts = molecules(output)
+    if log:
+        with open(log, 'w') as stream:
+            subprocess.run(invoked, stdout=stream, stderr=subprocess.STDOUT, check=True)
+    else:
+        subprocess.run(invoked, check=True)
+    counts = normalise_ions(output)
     top.unlink(missing_ok=True)
     return {'commands': [invoked], 'molecules': counts}
 
 
-def solvate(structure, topology, output, *, executable=None) -> dict:
+def solvate(structure, topology, output, *, executable=None, log=None) -> dict:
     """Run Insane and update the stage's topology; return the command and the solvent counts."""
     structure, topology, output = Path(structure), Path(topology), Path(output)
-    placed = place(structure, output, executable=executable)
+    placed = place(structure, output, executable=executable, log=log)
     update_topology(topology, placed['molecules'])
     return placed
 
@@ -115,15 +113,7 @@ def main(argv=None) -> int:
     parser.add_argument('--output', default='solvated.gro')
     parser.add_argument('--log', default=None)
     args = parser.parse_args(argv)
-    invoked = command(args.structure, args.output, Path(args.output).with_suffix('.insane.top'))
-    if args.log:
-        with open(args.log, 'w') as log:
-            subprocess.run(invoked, stdout=log, stderr=subprocess.STDOUT, check=True)
-    else:
-        subprocess.run(invoked, check=True)
-    normalise_ions(Path(args.output))
-    update_topology(Path(args.topology), molecules(Path(args.output)))
-    Path(args.output).with_suffix('.insane.top').unlink(missing_ok=True)
+    solvate(args.structure, args.topology, args.output, log=args.log)
     return 0
 
 

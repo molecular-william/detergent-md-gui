@@ -108,6 +108,25 @@ STAGE_ENERGY = {
             'candidates': ('05_npt/run.edr', '4_CG_sim/eq.edr', '05_npt/system.edr')},
 }
 
+
+def stage_energy_files(work):
+    """Each equilibration leg that has a staged energy file, in `STAGE_ENERGY` order: `{leg: (path, spec)}`.
+
+    Explicit paths, not a glob: `4_CG_sim` writes `min.edr`, `eq.edr` and `md.edr` in one directory, and a leg
+    trace must read the leg it names. The first existing candidate wins, the same rule `sources` stages by, so the
+    hook and the producer cannot disagree about which file a leg means. A file that answers two legs stays under
+    both keys here; `equilibration_traces._resolved` is the caller that claims it for one leg.
+    """
+    resolved = {}
+    for leg, spec in STAGE_ENERGY.items():
+        for relative in spec['candidates']:
+            edr = segments.present(Path(work), relative)
+            if edr is not None:
+                resolved[leg] = (edr, spec)
+                break
+    return resolved
+
+
 #: The production leg's energy file, by the paths a run records it under. `_energy` falls back to these when the
 #: trajectory's own sibling search finds nothing, before the old single-staged-file guess.
 PRODUCTION_ENERGY = ('07_reference/run.edr', '06_production/run.edr',
@@ -170,7 +189,7 @@ def sources(run_dir, payload=None):
     relative = chosen.get('raw') or chosen['trajectory']
     entries = frame_series.sources(run_dir, {'trajectory': relative, 'structure': chosen['structure']})
     trajectory = segments.present(run_dir, relative)
-    run_input = _run_input_beside(trajectory) if trajectory is not None else None
+    run_input = readers.run_input(trajectory) if trajectory is not None else None
     if run_input is not None and run_input.is_relative_to(run_dir):
         entries[str(run_input.relative_to(run_dir))] = run_input
     if trajectory is not None:
@@ -204,16 +223,6 @@ def _chosen(work):
 SAMPLE = 'overview-sample.xtc'
 
 
-def _run_input_beside(trajectory):
-    """The leg's run input beside a trajectory: its own stem, then `run.tpr`, then `topol.tpr`."""
-    directory = Path(trajectory).parent
-    for name in (f'{Path(trajectory).stem}.tpr', 'run.tpr', 'topol.tpr'):
-        candidate = directory / name
-        if candidate.is_file():
-            return candidate
-    return None
-
-
 def _whole_sample(work, trajectory, structure, indices):
     """Write the sampled frames of the staged trajectory, made whole, and answer `(universe, treatment)`.
 
@@ -230,7 +239,7 @@ def _whole_sample(work, trajectory, structure, indices):
     documents, and its limit is the same one -- a molecule wider than half a box is not one image.
     """
     raw, target = work / 'overview-raw.xtc', Path(work) / SAMPLE
-    gmx, tpr = tools.tool_path('gmx'), _run_input_beside(trajectory)
+    gmx, tpr = tools.tool_path('gmx'), readers.run_input(trajectory)
     universe = mda.Universe(str(structure), str(trajectory))
     if gmx is not None and tpr is not None:
         with mda.Writer(str(raw), universe.atoms.n_atoms) as writer:
@@ -269,16 +278,8 @@ def _protein(universe, work):
         topologies = features.protein_topologies(work) or []
     except (OSError, ValueError):
         topologies = []
-    leading = sum(len(row.get('atoms') or ()) for row in topologies)
-    if topologies and 0 < leading <= len(universe.atoms):
-        return np.arange(leading, dtype=int), 'protein'
-    try:
-        selected = universe.select_atoms('protein')
-    except (AttributeError, ValueError):
-        selected = None
-    if selected is not None and len(selected):
-        return np.asarray(selected.indices, dtype=int), 'protein'
-    return None, None
+    indices = readers.protein_atoms(universe, topologies)
+    return (indices, 'protein') if len(indices) else (None, None)
 
 
 def _molecules(universe, protein):
@@ -295,11 +296,6 @@ def _molecules(universe, protein):
             continue
         groups.append(indices)
     return groups
-
-
-def _minimum_image(delta, box):
-    """Fold a displacement into the periodic cell: the shortest vector between two equivalent positions."""
-    return readers.minimum_image(delta, box)
 
 
 def _aggregates(molecule_sizes, positions, threshold, box):
@@ -329,7 +325,7 @@ def _aggregates(molecule_sizes, positions, threshold, box):
     centres = np.add.reduceat(positions, offsets[:-1], axis=0) / sizes[:, None]
     radii = np.array([float(np.linalg.norm(positions[offsets[index]:offsets[index + 1]] - centres[index],
                                            axis=1).max()) for index in range(count)])
-    centre_delta = _minimum_image(centres[:, None, :] - centres[None, :, :], box)
+    centre_delta = readers.minimum_image(centres[:, None, :] - centres[None, :, :], box)
     reach = threshold + radii[:, None] + radii[None, :]
     first, second = np.nonzero(np.triu(np.sqrt((centre_delta ** 2).sum(axis=-1)) <= reach, 1))
 
@@ -361,7 +357,7 @@ def _aggregates(molecule_sizes, positions, threshold, box):
             width = np.repeat(widths[begin:end], local_per)
             atoms_first = offsets[first[pair]] + within % width
             atoms_second = offsets[second[pair]] + within // width
-            delta = _minimum_image(positions[atoms_first] - positions[atoms_second], box)
+            delta = readers.minimum_image(positions[atoms_first] - positions[atoms_second], box)
             squared = (delta ** 2).sum(axis=-1)
             touching[begin:end] = np.minimum.reduceat(squared, np.concatenate(([0], np.cumsum(local_per)[:-1])))
             begin = end
@@ -454,11 +450,6 @@ def _kabsch_fit(mobile, reference):
     sign = np.sign(np.linalg.det(left @ right))
     rotation = left @ np.diag([1.0, 1.0, sign]) @ right
     return centred_m @ rotation, centred_r
-
-
-def _xvg_columns(path):
-    """One XVG file's column labels, time column and data columns, through the shared reader."""
-    return readers.xvg_columns(path)
 
 
 def _energy_menu(text):
@@ -611,7 +602,7 @@ def read_energy(edr, work, terms=None):
                               input=selection, capture_output=True, text=True)
         if done.returncode != 0 or not output.is_file():
             return None, f'gmx energy refused the .edr: {(done.stdout + done.stderr).strip().splitlines()[-1:]}'
-        labels, times, columns = _xvg_columns(output)
+        labels, times, columns = readers.xvg_columns(output)
     finally:
         output.unlink(missing_ok=True)
     if not times or not columns:
@@ -670,34 +661,18 @@ def _energy(work, trajectory):
             'interactions': {name: summary for name, summary in terms.items() if ':' in name}}, None
 
 
-def _stage_term(menu, term):
-    """The menu index of `term`, spelling folded, or `None` when this EDR does not carry it."""
-    wanted = _energy_term_key(term)
-    return next((index for index, name in menu if _energy_term_key(name) == wanted), None)
-
-
-def _stage_trace(work, leg, edr, spec, gmx):
+def _stage_trace(work, edr, spec):
     """One equilibration leg's trace: the single requested term, bounded to `ENERGY_POINTS` points, or `None`.
 
-    Only the leg's own term is read. The record keeps the samples the figure draws (`x`, `values`) plus the same
-    `series_summary` every other series carries; an EDR without the term, or a `gmx energy` that refuses it, omits
-    the leg rather than drawing an empty curve.
+    Only the leg's own term is read, through the shared `read_energy` (menu discovery, unique temp XVG, XVG
+    columns). The record keeps the samples the figure draws (`x`, `values`) plus the same `series_summary` every
+    other series carries; an EDR without the term, or a `gmx energy` that refuses it, omits the leg rather than
+    drawing an empty curve.
     """
-    discovery = subprocess.run([gmx, 'energy', '-f', str(edr)], input='0\n',
-                               capture_output=True, text=True)
-    menu = _energy_menu(discovery.stderr) or _energy_menu(discovery.stdout)
-    index = _stage_term(menu, spec['term'])
-    if index is None:
+    data, _ = read_energy(edr, work, [spec['term']])
+    if data is None:
         return None
-    output = Path(work) / f'.trajectory-overview-{leg}.xvg'
-    try:
-        done = subprocess.run([gmx, 'energy', '-f', str(edr), '-o', str(output)],
-                              input=f'{index}\n0\n', capture_output=True, text=True)
-        if done.returncode != 0 or not output.is_file():
-            return None
-        labels, times, columns = _xvg_columns(output)
-    finally:
-        output.unlink(missing_ok=True)
+    labels, times, columns = data['labels'], data['times_ps'], data['columns']
     wanted = _energy_term_key(spec['term'])
     position = next((index for index, label in enumerate(labels) if _energy_term_key(label) == wanted), None)
     if position is None or position >= len(columns) or not times:
@@ -728,22 +703,12 @@ def _stages(work):
     calls, so the legs run on a small pool (one thread per leg) and are joined in `STAGE_ENERGY` order, which is the
     order the record publishes.
     """
-    gmx = tools.tool_path('gmx')
-    if gmx is None:
-        return {}
-    legs = []
-    for leg, spec in STAGE_ENERGY.items():
-        for relative in spec['candidates']:
-            edr = segments.present(Path(work), relative)
-            if edr is None:
-                continue
-            legs.append((leg, edr, spec))
-            break
+    legs = stage_energy_files(work) if tools.tool_path('gmx') is not None else {}
     stages = {}
     if legs:
         with ThreadPoolExecutor(max_workers=len(legs)) as pool:
-            futures = [pool.submit(_stage_trace, work, leg, edr, spec, gmx) for leg, edr, spec in legs]
-            for (leg, _, _), future in zip(legs, futures):
+            futures = [pool.submit(_stage_trace, work, edr, spec) for edr, spec in legs.values()]
+            for leg, future in zip(legs, futures):
                 entry = future.result()
                 if entry is not None:
                     stages[leg] = entry

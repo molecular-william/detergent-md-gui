@@ -256,10 +256,11 @@ def _execute_script(directory, log, env):
                                                  ('INITIAL_DIR', 'REFERENCES', 'INITIAL_ITP', 'MOLECULE_TYPE',
                                                   'AA_REFERENCE_DIR', 'PYTHON', 'PYTHONPATH')}}, indent=2) + '\n')
         output.flush()
-        try:
-            result = subprocess.run(command, cwd=str(directory), env=env, stdout=output, stderr=subprocess.STDOUT)
-        except OSError as exc:
-            return None, str(exc)
+    try:
+        result = workflow.execute_stage_command(command, str(directory), log, env,
+                                                execute=subprocess.run, check=False)
+    except OSError as exc:
+        return None, str(exc)
     return result.returncode, None
 
 

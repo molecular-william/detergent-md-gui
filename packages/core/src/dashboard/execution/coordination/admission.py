@@ -15,10 +15,6 @@ AA_ONLY_FORBIDDEN = (
     'sasa_probe_nm',
 )
 
-# The CG parameterizers a payload may name. Only the run types that *map* an atomistic structure choose one; a run whose
-# topology comes from a mapping -- a protein-detergent build, a composition, an osmotic series -- has no choice to make.
-# Asking every run for one is how a pdc job was refused with "Unsupported method" while its own adapter was ready.
-CG_METHODS = ('fast_forward', 'bartender')
 
 
 def _cg_payload(data):

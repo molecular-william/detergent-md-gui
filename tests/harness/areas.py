@@ -31,17 +31,15 @@ AREAS = {
         'unit/test_ngl_beads.py', 'unit/test_cg_mapping_script.py', 'unit/test_cg_molecule_names.py',
         'unit/test_export_bundle_imports.py',
         'integration/test_mapping_*', 'integration/test_reference_models_api.py',
-        'browser/test_mapping_*', 'browser/test_bead_editor_controls_browser.py',
     ),
     'bonded': (
         'unit/test_bonded*', 'unit/test_bartender_fit.py', 'unit/test_dihedral_fit.py',
         'unit/test_prepare_ring_constraints.py', 'unit/test_parameterization_*', 'unit/test_fitted_reference.py',
         'unit/test_cg_parameterization_consumption.py', 'unit/test_cg_reference_distributions.py',
         'unit/test_cg_assessment_validation.py',
-        'unit/test_migrate_parameterization_owners.py', 'unit/test_cg_models.py',
+        'unit/test_cg_models.py',
         'integration/test_bonded_api.py', 'integration/test_parameterization_*',
-        'integration/test_lipid_references_api.py',
-        'browser/test_bonded_*',
+        'browser/test_parameterization_*', 'browser/test_database_*',
     ),
     'carbohydrate': (
         'unit/test_sugar_*', 'unit/test_carbohydrate*', 'unit/test_sucrose_*', 'unit/test_fragment_grouping.py',
@@ -85,7 +83,7 @@ AREAS = {
         # The molecule/topology text readers the mapping, AA and analysis paths share.
         'unit/test_gro_readers.py', 'unit/test_topology_readers.py',
         'integration/test_detergent_list.py', 'integration/test_compositions_api.py',
-        'integration/test_molecule_discovery.py', 'browser/test_composition_*',
+        'integration/test_molecule_discovery.py',
     ),
     'web': (
         'unit/test_dashboard_factory.py', 'unit/test_sections.py', 'unit/test_paths.py', 'unit/test_json_repository.py',
@@ -121,6 +119,8 @@ AREAS = {
         'browser/test_runs_rename_browser.py',
         # The LINCS warning reader and its endpoint: a run diagnostic in the Runs panel's Diagnostics block.
         'unit/test_lincs_*', 'integration/test_run_lincs_api.py',
+        # The shared New run preview: box geometry, the preview's scene builder and its route.
+        'unit/test_box_geometry.py', 'unit/test_new_run_*', 'integration/test_new_run_*',
         'browser/test_run_view_*', 'browser/test_new_run_*',
     ),
     'infra': (
@@ -128,7 +128,6 @@ AREAS = {
         'unit/test_gpu_launchers.py', 'unit/test_mdrun_gpu*.py', 'unit/test_protocol.py', 'unit/test_profiles.py',
         'unit/test_domain_errors.py', 'unit/test_named_defaults.py', 'unit/test_migrate_digests.py',
         'unit/test_migrate_run_layout.py', 'unit/test_migrate_run_types.py', 'unit/test_migrate_named_analyses.py',
-        'unit/test_migrate_whole_trajectories.py',
         'unit/test_migrate_named_records.py', 'unit/test_migrate_mapping_identities.py',
         'unit/test_migrate_molecule_versions.py', 'unit/test_migrate_reference_pins.py',
         'unit/test_rename_runs.py', 'unit/test_mdp_writer.py', 'unit/test_nonbonded_settings.py',

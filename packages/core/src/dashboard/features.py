@@ -6,9 +6,8 @@ wheel is the whole act of adding one to a dashboard. The entry point resolves to
 the `Feature` object itself. Nothing outside the installed metadata names the features, so a checkout can carry one,
 two or none, and a third party can ship another without editing this repository.
 
-`KNOWN` is a compatibility fallback, not the registry: a checkout whose editable install predates the entry point (or
-whose metadata is stale) still finds the two distributions this repository ships by import. A distribution that
-advertises the entry point always wins; the two paths are merged by `Feature.name`.
+There is no import fallback: installed metadata is the one registry, so a feature is what its distribution
+advertises and nothing is found by guessing a module name.
 
 Core never imports a feature. The record a distribution exports is the whole contract: the blueprints to register, the
 run types and their protocol builders, the analysis kinds it owns, and the workspace it contributes to the shell.
@@ -22,8 +21,6 @@ feature that is simply not installed.
 """
 from __future__ import annotations
 
-import importlib
-import importlib.util
 import logging
 import os
 from dataclasses import dataclass, field
@@ -35,10 +32,6 @@ from typing import Callable, Mapping
 #:     validation = "detergent_validation.feature"
 #: The name on the left is the distribution's own label; the record's `Feature.name` is what the engine registers.
 ENTRY_POINT_GROUP = 'detergent_md.features'
-
-#: Compatibility fallback, not the registry: modules looked up by import when their metadata advertises no entry point
-#: (an editable checkout older than this seam). A feature is otherwise discovered from installed metadata alone.
-KNOWN = ('detergent_validation', 'detergent_pdc')
 
 #: What the last `installed()` call skipped, as `[(name, message)]`: a feature that is installed but could not load is
 #: absent from the dashboard, and this is what lets the reason be reported instead of the absence being silent.
@@ -122,8 +115,7 @@ _features: list[Feature] | None = None
 def _entry_points():
     """The feature entry points installed in this interpreter.
 
-    One indirection, so a test can hand the seam a fabricated distribution without installing one, and so the
-    compatibility fallback in `installed` can share the same view of what metadata says.
+    One indirection, so a test can hand the seam a fabricated distribution without installing one.
     """
     from importlib import metadata
     return list(metadata.entry_points(group=ENTRY_POINT_GROUP))
@@ -158,7 +150,7 @@ def _skip(name, error) -> None:
 
 
 def installed() -> list[Feature]:
-    """The installed features, in registration order: metadata first, then the compatibility fallback.
+    """The installed features, in registration order.
 
     `DASHBOARD_FEATURES` narrows the list by entry-point name (which the shipped features keep equal to
     `Feature.name`); a feature outside it is not imported at all. One that fails to load is skipped and recorded by
@@ -179,18 +171,6 @@ def installed() -> list[Feature]:
         if feature.name in found:
             raise ValueError(f'two installed features are named {feature.name!r}; give one a different name')
         found[feature.name] = feature
-    # The fallback is for a checkout whose editable metadata predates the entry point. It is tried only when a
-    # requested name is still missing: an unselected module is never imported, and its failure cannot fail this one.
-    if not wanted or not set(wanted) <= set(found):
-        for module in KNOWN:
-            if importlib.util.find_spec(module) is None:
-                continue
-            try:
-                feature = importlib.import_module(f'{module}.feature').FEATURE
-            except Exception as error:  # noqa: BLE001 - same rule as an entry point
-                _skip(module, error)
-                continue
-            found.setdefault(feature.name, feature)
     unknown = [name for name in wanted if name not in found]
     if unknown:
         raise ValueError(f'DASHBOARD_FEATURES names {unknown}, which no installed feature provides; '

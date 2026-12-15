@@ -65,9 +65,13 @@ MDP_HELP = {
     'epsilon_r': 'relative permittivity for reaction-field electrostatics; it must be non-negative',
     'epsilon_rf': 'reaction-field permittivity at infinity; 0 means the reaction field at infinity, and a non-zero '
                   'value must be at least epsilon-r',
-    'coulombtype': 'the Coulomb interaction type: reaction-field (the Martini 3 choice), PME, or a plain cut-off. '
+    'coulombtype': 'the Coulomb interaction type: reaction-field (the Martini 3 choice), Ewald, PME, or a plain '
+                   'cut-off. '
                    'With Verlet lists a difference between rcoulomb and rvdw is supported only for PME '
                    'electrostatics with a cut-off van der Waals treatment and rcoulomb > rvdw',
+    'coulomb_modifier': 'how the Coulomb potential is modified at the cut-off: Potential-shift-Verlet (the GROMACS '
+                        'default with Verlet lists), Potential-shift (shift the potential to zero at the cut-off), or '
+                        'None (an unmodified Coulomb potential)',
     'tcoupl': 'temperature coupling: V-rescale (velocity rescaling with a stochastic term, the reviewed thermostat '
               'and a proper canonical ensemble), Nose-Hoover, Berendsen, or no',
     'tau_t': 'time constant for temperature coupling (one for each group in tc-grps); -1 means no temperature '
@@ -120,6 +124,24 @@ MDP_HELP.update({
                       'writes fs/1000: 5 fs is the reviewed equilibration step (production is 20 fs)',
     'cg_production_dt_fs': 'the time step; the manual states dt (0.001) [ps]. The form names it in femtoseconds and the '
                            'run writes fs/1000: 20 fs is the reviewed production step (equilibration is 5 fs)',
+    # Stage settings whose form name is the stage's own: the MDP option is nsteps (converted with dt), or the
+    # option the editor posts directly under a stage prefix.
+    'aa_minimization_steps': 'the maximum number of steepest-descent steps (MDP nsteps); the minimisation stops '
+                             'earlier when it reaches the force tolerance',
+    'aa_minimization_emtol': 'the force tolerance at which the minimisation has converged',
+    'aa_minimization_emstep': 'the initial steepest-descent step size',
+    'aa_nvt_ps': "the NVT leg's duration in ps; the run converts it to nsteps using the timestep",
+    'aa_npt_ps': "the NPT equilibration leg's duration in ps; the run converts it to nsteps using the timestep",
+    'aa_production_ps': "the NPT production leg's duration in ps; the run converts it to nsteps using the timestep",
+    'cg_equil_ps': "the CG equilibration leg's duration in ps; the run converts it to nsteps using the timestep",
+    'cg_production_ps': "the CG production leg's duration in ps; the run converts it to nsteps using the timestep",
+    'cg_equil_pcoupl': MDP_HELP['pcoupl'],
+    'cg_equil_pcoupltype': MDP_HELP['pcoupltype'],
+    'cg_equil_ref_p': 'the target pressure for the CG equilibration barostat',
+    'temperature_k': 'the temperature for every MD stage and the initial velocity draw (MDP ref-t and gen-temp)',
+    'pressure_bar': 'the target pressure for the NPT barostat',
+    'output_interval_ps': 'the desired time between trajectory frames in ps; production derives nstxout-compressed '
+                          '(CG: nstxtcout) from it unless a step interval is set',
 })
 
 #: Execution-flag meanings, quoted from `gmx mdrun -h` on the installed build.
@@ -151,6 +173,18 @@ MDRUN_HELP = {
 PROJECT_HELP = {
     'cg_seed': 'The seed written into the CG MDPs as gen-seed and ld-seed (dashboard text, not GROMACS): the same '
                'number for the velocity draw and the stochastic term, so a run can be repeated.',
+    'aa_seed': 'The seed written into the AA MDPs as gen-seed and ld-seed (dashboard text, not GROMACS): the same '
+               'number for the velocity draw and the stochastic term, so a run can be repeated.',
+    'box_nm': 'The unit-cell edge length d in nm (dashboard text, not an MDP option; GROMACS editconf -box builds it): '
+              'every box vector has length d, and the cut-offs must stay below d/2. The reviewed CHARMM36 cut-offs '
+              'are 1.2 nm, so a 2.4 nm cube (half-edge 1.2 nm) is refused by GROMACS; the protocol default is 2.5 nm.',
+    'salt_molar': 'The salt concentration the AA system is solvated at in mol/L (dashboard text, not an MDP option): '
+                  'the ion stage runs gmx genion -conc after solvating, which adds NaCl pairs until the water reaches '
+                  'this molarity while -neutral keeps the system neutral. 0 adds no salt pairs; a charged solute still '
+                  'receives its counterions.',
+    'sasa_probe_nm': 'The probe radius in nm for the SASA analysis (dashboard text for gmx sasa -probe, not an MDP '
+                     'option); the reviewed default is 0.191 nm.',
+    'force_field': 'The force-field block the AA topology is checked against (dashboard choice, not an MDP option).',
     'vsite': 'Builds the atomistic topology with gmx pdb2gmx -vsite (dashboard text, not GROMACS): an RTP residue '
              'and force-field overlay are assembled from the molecule ITP and the parameters MkVsites derives, and '
              'the generated topology is checked with grompp before the run starts. None consumes the stored ITP '
@@ -163,10 +197,144 @@ PROJECT_HELP = {
                  '-bt triclinic -box d d d -angles 60 60 60 for the xy-hexagon cell.',
 }
 
+#: The original GROMACS option or tool flag each New run setting stands for, keyed by the name the form posts.
+#: The shared New run panel shows this first in the setting's info box so the reader can look it up in the manual;
+#: a setting that is not an MDP option says so.
+OPTION_LABELS = {
+    # AA stages and their shared mass factor.
+    'aa_minimization_steps': 'MDP option: nsteps',
+    'aa_minimization_emtol': 'MDP option: emtol',
+    'aa_minimization_emstep': 'MDP option: emstep',
+    'mass_repartition_factor': 'MDP option: mass-repartition-factor',
+    'aa_nvt_ps': 'MDP option: nsteps (duration converted with the timestep)',
+    'aa_nvt_dt_fs': 'MDP option: dt (entered in fs, written in ps)',
+    'aa_nvt_nstlist': 'MDP option: nstlist',
+    'aa_nvt_verlet_buffer_tolerance': 'MDP option: verlet-buffer-tolerance',
+    'aa_nvt_tcoupl': 'MDP option: tcoupl',
+    'aa_nvt_tau_t': 'MDP option: tau-t',
+    'aa_npt_ps': 'MDP option: nsteps (duration converted with the timestep)',
+    'aa_npt_dt_fs': 'MDP option: dt (entered in fs, written in ps)',
+    'aa_npt_nstlist': 'MDP option: nstlist',
+    'aa_npt_verlet_buffer_tolerance': 'MDP option: verlet-buffer-tolerance',
+    'aa_npt_tcoupl': 'MDP option: tcoupl',
+    'aa_npt_tau_t': 'MDP option: tau-t',
+    'aa_npt_pcoupl': 'MDP option: pcoupl',
+    'aa_npt_pcoupltype': 'MDP option: pcoupltype',
+    'aa_npt_tau_p': 'MDP option: tau-p',
+    'aa_npt_compressibility': 'MDP option: compressibility',
+    'aa_production_ps': 'MDP option: nsteps (duration converted with the timestep)',
+    'aa_production_dt_fs': 'MDP option: dt (entered in fs, written in ps)',
+    'aa_production_nstlist': 'MDP option: nstlist',
+    'aa_production_verlet_buffer_tolerance': 'MDP option: verlet-buffer-tolerance',
+    'aa_production_tcoupl': 'MDP option: tcoupl',
+    'aa_production_tau_t': 'MDP option: tau-t',
+    'aa_production_pcoupl': 'MDP option: pcoupl',
+    'aa_production_pcoupltype': 'MDP option: pcoupltype',
+    'aa_production_tau_p': 'MDP option: tau-p',
+    'aa_production_compressibility': 'MDP option: compressibility',
+    # CG stages and the production leg's stage-prefixed names.
+    'cg_minimization_steps': 'MDP option: nsteps',
+    'cg_minimization_nstlist': 'MDP option: nstlist',
+    'cg_minimization_verlet_buffer_tolerance': 'MDP option: verlet-buffer-tolerance',
+    'cg_equil_ps': 'MDP option: nsteps (duration converted with the timestep)',
+    'cg_equil_dt_fs': 'MDP option: dt (entered in fs, written in ps)',
+    'cg_equil_nstlist': 'MDP option: nstlist',
+    'cg_equil_verlet_buffer_tolerance': 'MDP option: verlet-buffer-tolerance',
+    'cg_equil_tau_t': 'MDP option: tau-t',
+    'cg_equil_pcoupl': 'MDP option: pcoupl',
+    'cg_equil_pcoupltype': 'MDP option: pcoupltype',
+    'cg_equil_tau_p': 'MDP option: tau-p',
+    'cg_equil_compressibility': 'MDP option: compressibility',
+    'cg_equil_ref_p': 'MDP option: ref-p',
+    'cg_production_ps': 'MDP option: nsteps (duration converted with the timestep)',
+    'cg_production_dt_fs': 'MDP option: dt (entered in fs, written in ps)',
+    'nstlist': 'MDP option: nstlist',
+    'verlet_buffer_tolerance': 'MDP option: verlet-buffer-tolerance',
+    'tau_t': 'MDP option: tau-t',
+    'tau_p': 'MDP option: tau-p',
+    'compressibility': 'MDP option: compressibility',
+    # Nonbonded and constraints.
+    'rlist': 'MDP option: rlist',
+    'rcoulomb': 'MDP option: rcoulomb',
+    'rvdw': 'MDP option: rvdw',
+    'rvdw_switch': 'MDP option: rvdw-switch',
+    'vdwtype': 'MDP option: vdwtype (the CG profiles spell it vdw-type)',
+    'vdw_modifier': 'MDP option: vdw-modifier',
+    'coulombtype': 'MDP option: coulombtype',
+    'coulomb_modifier': 'MDP option: coulomb-modifier',
+    'epsilon_r': 'MDP option: epsilon-r',
+    'epsilon_rf': 'MDP option: epsilon-rf',
+    'nsttcouple': 'MDP option: nsttcouple',
+    'nstpcouple': 'MDP option: nstpcouple',
+    'lincs_order': 'MDP option: lincs-order',
+    'lincs_warnangle': 'MDP option: lincs-warnangle',
+    'lincs_iter': 'MDP option: lincs-iter',
+    # Sampling and output cadence.
+    'output_interval_ps': 'MDP options: nstxout-compressed / nstxtcout (derived from this duration)',
+    'aa_production_nstlog': 'MDP option: nstlog',
+    'aa_production_nstenergy': 'MDP option: nstenergy',
+    'aa_production_nstxtcout': 'MDP option: nstxout-compressed',
+    'aa_production_xtc_precision': 'MDP option: compressed-x-precision',
+    'aa_production_nstcomm': 'MDP option: nstcomm',
+    'nstlog': 'MDP option: nstlog',
+    'nstenergy': 'MDP option: nstenergy',
+    'nstxtcout': 'MDP option: nstxout-compressed',
+    'xtc_precision': 'MDP option: compressed-x-precision',
+    'nstcomm': 'MDP option: nstcomm',
+    # Ensemble, box, seeds, topology and constraints.
+    'temperature_k': 'MDP options: ref-t and gen-temp',
+    'pressure_bar': 'MDP option: ref-p',
+    'box_nm': 'GROMACS editconf option: -box (not an MDP option)',
+    'salt_molar': 'GROMACS genion option: -conc (not an MDP option)',
+    'box_shape': 'GROMACS editconf option: -box / -bt (not an MDP option)',
+    'aa_seed': 'MDP options: gen-seed and ld-seed',
+    'cg_seed': 'MDP options: gen-seed and ld-seed',
+    'vsite': 'GROMACS pdb2gmx option: -vsite (not an MDP option)',
+    'constraints': 'MDP option: constraints',
+    # Execution flags and the analysis probe.
+    'mdrun_ntomp': 'mdrun flag: -ntomp',
+    'mdrun_ranks': 'MPI rank count (passed to mpirun; not a GROMACS mdrun flag in this build)',
+    'mdrun_gpu': 'mdrun flag: -gpu_id',
+    'mdrun_nb': 'mdrun flag: -nb',
+    'mdrun_pme': 'mdrun flag: -pme',
+    'mdrun_pmefft': 'mdrun flag: -pmefft',
+    'mdrun_update': 'mdrun flag: -update',
+    'mdrun_tunepme': 'mdrun flag: -tunepme',
+    'mdrun_cpt': 'mdrun flag: -cpt (minutes)',
+    'mdrun_stepout': 'mdrun flag: -stepout',
+    'sasa_probe_nm': 'GROMACS sasa option: -probe (not an MDP option)',
+    'force_field': 'AA force-field block (not an MDP option)',
+}
+
+#: What a blank control means when the answer has no reviewed numeric default to show. The panel puts this in the
+#: info box under the default line, so a placeholder never has to carry the rule.
+BLANK_DEFAULTS = {
+    'mass_repartition_factor': 'off (no mass-repartition-factor line is written)',
+    'rlist': 'GROMACS sizes the neighbour list from the Verlet buffer tolerance',
+    'rvdw_switch': 'no switch start; needed only by a switched van der Waals modifier',
+    'coulomb_modifier': 'GROMACS default Potential-shift-Verlet',
+    'epsilon_r': 'GROMACS default 1 (0 means infinity)',
+    'epsilon_rf': 'GROMACS default 0 (the reaction field at infinity)',
+    'nsttcouple': 'GROMACS default -1 (chosen from the thermostat coupling time)',
+    'nstpcouple': 'GROMACS default -1 (chosen from the barostat coupling time)',
+    'lincs_order': 'GROMACS default 4',
+    'lincs_warnangle': 'GROMACS default 30 deg',
+    'lincs_iter': 'GROMACS default 1',
+    'aa_production_nstlog': 'min(trajectory stride, 500) steps, derived from Trajectory interval (ps)',
+    'aa_production_nstenergy': 'min(trajectory stride, 500) steps, derived from Trajectory interval (ps)',
+    'aa_production_nstxtcout': 'the trajectory stride derived from Trajectory interval (ps)',
+    'aa_production_xtc_precision': 'GROMACS default 1000',
+    'aa_production_nstcomm': 'GROMACS default 100 steps',
+    'nstxtcout': 'the trajectory stride derived from Trajectory interval (ps)',
+    'sasa_probe_nm': '0.191 nm (the reviewed Fast_Forward tutorial probe radius)',
+    'salt_molar': '0 M (no added salt pairs; counterions only for a charged solute)',
+}
+
 #: What the form renders: one map keyed by setting name, whichever source a sentence came from.
 HELP = {**MDP_HELP, **MDRUN_HELP, **PROJECT_HELP}
 
 #: Where each family of sentences comes from, so the panel can attribute the text it shows.
 SOURCES = {'mdp': MDP_MANUAL_URL, 'mdrun': MDRUN_SOURCE, 'project': PROJECT_SOURCE}
 
-__all__ = ['HELP', 'MDP_HELP', 'MDRUN_HELP', 'PROJECT_HELP', 'SOURCES', 'MDP_MANUAL_URL', 'MDRUN_SOURCE']
+__all__ = ['HELP', 'MDP_HELP', 'MDRUN_HELP', 'PROJECT_HELP', 'OPTION_LABELS', 'BLANK_DEFAULTS',
+           'SOURCES', 'MDP_MANUAL_URL', 'MDRUN_SOURCE']

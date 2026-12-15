@@ -69,13 +69,24 @@ def _base(root, *, run_dir=None, repo_root=None, workspace_root=None, runs_root=
     raise ValueError(f'unknown input root: {root!r}')
 
 
+def _regular_file(source, description):
+    """The file a record may name: an existing regular file, never a symlink."""
+    if source.is_symlink() or not source.is_file():
+        raise ValueError(f'{description} is not a regular file: {source}')
+    return source
+
+
+def _rooted_file(role, source, *, kind, root, label, description, base):
+    """One entry for a regular file under `root`, its path relative to `base`."""
+    return _entry(role=role, label=label, kind=kind, root=root,
+                  path=_relative(_regular_file(source, description), base))
+
+
 def published(role, path, *, label, repo_root=None):
     """A file the repository owns: force field, Martini ITP, template, packaged molecule file."""
-    root = _base('repo', repo_root=repo_root)
-    source = root / str(path)
-    if source.is_symlink() or not source.is_file():
-        raise ValueError(f'a published input is not a regular file: {source}')
-    return _entry(role=role, label=label, kind='published', root='repo', path=_relative(source, root))
+    base = _base('repo', repo_root=repo_root)
+    return _rooted_file(role, base / str(path), kind='published', root='repo', label=label,
+                        description='a published input', base=base)
 
 
 def published_tree(role, path, *, label, repo_root=None):
@@ -98,9 +109,7 @@ def installed(role, path, *, label, workspace_root=None):
     because it has no workspace-relative spelling.
     """
     base = _base('workspace', workspace_root=workspace_root)
-    source = Path(path)
-    if source.is_symlink() or not source.is_file():
-        raise ValueError(f'an installed input is not a regular file: {source}')
+    source = _regular_file(Path(path), 'an installed input')
     try:
         entry_path = _relative(source, base)
     except ValueError:
@@ -111,18 +120,14 @@ def installed(role, path, *, label, workspace_root=None):
 
 def store(role, path, *, label, workspace_root=None):
     """A file in a workspace store: a saved mapping, a parameterization record."""
-    root = _base('workspace', workspace_root=workspace_root)
-    source = root / str(path)
-    if source.is_symlink() or not source.is_file():
-        raise ValueError(f'a stored input is not a regular file: {source}')
-    return _entry(role=role, label=label, kind='store', root='workspace', path=_relative(source, root))
+    base = _base('workspace', workspace_root=workspace_root)
+    return _rooted_file(role, base / str(path), kind='store', root='workspace', label=label,
+                        description='a stored input', base=base)
 
 
 def absolute(role, path, *, label):
     """A file outside every configured root, recorded by its absolute path (an imported protein)."""
-    source = Path(path)
-    if source.is_symlink() or not source.is_file():
-        raise ValueError(f'an absolute input is not a regular file: {source}')
+    source = _regular_file(Path(path), 'an absolute input')
     return _entry(role=role, label=label, kind='store', root='absolute', path=source.resolve().as_posix())
 
 

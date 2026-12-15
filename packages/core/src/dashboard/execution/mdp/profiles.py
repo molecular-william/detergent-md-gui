@@ -124,6 +124,7 @@ _AA_DYNAMICS_VARIABLE = ('dt', 'nstlist', 'verlet-buffer-tolerance', 'tcoupl', '
                          # A value equal to the force-field block's own is omitted by the adapter, so an untouched
                          # run renders this profile and its force-field block byte for byte.
                          'rlist', 'rcoulomb', 'rvdw', 'rvdw-switch', 'vdwtype', 'vdw-modifier',
+                         'coulombtype', 'coulomb-modifier', 'epsilon-r', 'epsilon-rf',
                          'nsttcouple', 'nstpcouple', 'lincs-order', 'lincs-warnangle', 'lincs-iter',
                          # The AA production leg's own output cadence; the other two legs never supply these.
                          'xtc-precision', 'nstcomm')
@@ -267,7 +268,8 @@ _CG_MINIMIZATION_VARIABLE = ('nsteps', 'nstlist', 'verlet-buffer-tolerance')
 #: The one Nonbonded and constraints section applies to both dynamics legs; minimisation keeps the reviewed values.
 #: A value equal to the profile's own is omitted by `cg.mdp_values`, so an untouched run renders the reviewed file.
 _CG_SHARED_VARIABLE = ('rlist', 'rcoulomb', 'rvdw', 'rvdw-switch', 'epsilon-r', 'epsilon-rf', 'coulombtype',
-                       'vdw-type', 'vdw-modifier', 'nsttcouple', 'nstpcouple', 'lincs-order', 'lincs-warnangle')
+                       'coulomb-modifier', 'vdw-type', 'vdw-modifier',
+                       'nsttcouple', 'nstpcouple', 'lincs-order', 'lincs-warnangle')
 _CG_EQUILIBRATION_VARIABLE = ('dt', 'nsteps', 'nstxtcout', 'nstlist', 'verlet-buffer-tolerance', 'tau-t', 'tau-p',
                               'compressibility', 'pcoupl', 'pcoupltype', 'ref-p', *_CG_SHARED_VARIABLE)
 _CG_PRODUCTION_VARIABLE = ('dt', 'nstlog', 'nstenergy', 'xtc-precision', 'nstcomm', 'nstlist',

@@ -132,8 +132,6 @@ def _xvg_columns_slow(path):
             times.append(values[0])
             for index, column in enumerate(columns):
                 column.append(values[index + 1])
-    while len(labels) < len(columns):
-        labels.append(f'column{len(labels) + 2}')
     return labels, times, columns
 
 
@@ -149,6 +147,33 @@ def frame_stride(frames_in_file, max_frames=MAX_FRAMES) -> int:
 def minimum_image(delta, box):
     """Fold a displacement into the periodic cell: the shortest vector between two equivalent positions."""
     return delta - np.round(delta / box) * box
+
+
+def run_input(trajectory):
+    """The run input (`.tpr`) beside a trajectory: its own stem, then `run.tpr`, then `topol.tpr`, or `None`."""
+    trajectory = Path(trajectory)
+    for name in (f'{trajectory.stem}.tpr', 'run.tpr', 'topol.tpr'):
+        candidate = trajectory.parent / name
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def protein_atoms(universe, protein_topologies=None):
+    """The protein's leading atom indices: the moleculetypes' own bead counts, else MDAnalysis's protein selection.
+
+    A protein-detergent trajectory puts the protein first, so the chains' atom counts name its block exactly. A run
+    with no protein moleculetype is read by the topology's residue names instead; an absent protein is an empty array.
+    """
+    topologies = protein_topologies or ()
+    leading = sum(len(row.get('atoms') or ()) for row in topologies)
+    if topologies and 0 < leading <= len(universe.atoms):
+        return np.arange(leading, dtype=int)
+    try:
+        selected = universe.select_atoms('protein')
+    except (AttributeError, ValueError):
+        return np.empty(0, dtype=int)
+    return np.asarray(selected.indices, dtype=int)
 
 
 def chosen_trajectory(work, *, exclude=()):

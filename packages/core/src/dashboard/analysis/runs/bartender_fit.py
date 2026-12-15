@@ -34,6 +34,7 @@ import MDAnalysis as mda
 import numpy as np
 
 from ... import itp
+from ...models.bonded import selection as bonded_selection
 from . import layout
 
 REPORT = 'bartender-fit.json'
@@ -161,7 +162,7 @@ def _renumber(row, renumber, arity):
     return ' '.join([str(renumber[int(value)]) for value in fields[:arity]] + fields[arity:])
 
 
-def topology_from_fit(initial_text: str, fitted: dict, beads: list[dict]) -> str:
+def topology_from_fit(initial_text: str, fitted: dict, beads: list[dict], selection=None) -> str:
     """The model's topology: BARTENDER's fitted sections merged back into the molecule it fitted.
 
     `gmx_out.itp` is sections and no molecule -- no `[ moleculetype ]`, no atoms, no virtual sites --
@@ -170,11 +171,17 @@ def topology_from_fit(initial_text: str, fitted: dict, beads: list[dict]) -> str
     a concatenation: every fitted row's indices go back to the molecule's own numbering, the virtual
     sites and exclusions come from the seeded topology, and a section BARTENDER did not write keeps the
     terms the mapping already carried. A fitted section the seed had no place for is appended.
+
+    With `selection`, the merge is term-by-term over the base topology instead: only the selected
+    bonds/angles/dihedrals take BARTENDER's fitted rows, while unselected terms and base constraints
+    stay exactly where they were. Without it the historical whole-section merge is unchanged.
     """
     physical = [index for index, bead in enumerate(beads, 1) if not bead.get('virtual_site')]
     renumber = {position: index for position, index in enumerate(physical, 1)}
     rows = {section: [_renumber(row, renumber, ARITY[section]) for row in fitted.get(section, [])]
             for section in SECTIONS}
+    if selection is not None:
+        return bonded_selection.merge_selected_rows(initial_text, rows, selection)
     # Only a section BARTENDER actually wrote replaces the seed's. An empty one means the fit had
     # nothing to say about it, and a `[ constraints ]` section silently emptied is the ring targets
     # of the molecule removed by a fit that never measured them.
@@ -301,8 +308,15 @@ def run(work, payload=None, runner=None) -> dict:
     structure = find(work, '**/1_AA-reference/prod/lig.gro') or find(work, '**/lig.gro')
     trajectory = find(work, '**/1_AA-reference/prod/lig.xtc') or find(work, '**/lig.xtc')
     ndx = find(work, '**/mapping.ndx')
-    topology_file = model_topology([path for path in Path(work).glob('**/3_initial_CG/*.itp')
-                                    if 'martini' not in path.name.lower()])
+    explicit_topology = payload.get('topology')
+    if explicit_topology:
+        candidate = Path(explicit_topology)
+        if not candidate.is_absolute():
+            candidate = work / candidate
+        topology_file = candidate if candidate.is_file() else None
+    else:
+        topology_file = model_topology([path for path in Path(work).glob('**/3_initial_CG/*.itp')
+                                        if 'martini' not in path.name.lower()])
     missing = [name for name, value in (('model.json', model_file), ('the atomistic structure', structure),
                                         ('the atomistic trajectory', trajectory), ('the mapping `.ndx`', ndx),
                                         ('the CG topology', topology_file)) if value is None]
@@ -334,7 +348,11 @@ def run(work, payload=None, runner=None) -> dict:
             blocks.append(heavy.positions)
             writer_pdb.write(heavy)
 
-    physical, names = physical_topology(topology_path.read_text(), beads)
+    topology_text = topology_path.read_text()
+    selection = payload.get('selection')
+    if selection is not None:
+        topology_text = bonded_selection.filtered_topology(topology_text, selection)
+    physical, names = physical_topology(topology_text, beads)
     (work / 'physical.itp').write_text(physical)
 
     # The `.ndx` may already sit where the tool expects it; copying a file onto itself is an error, not a no-op.

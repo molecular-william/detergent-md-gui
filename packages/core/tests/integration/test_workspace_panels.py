@@ -20,7 +20,7 @@ def panel_sections_in_template():
     """The `id` of every panel section the templates render: the shell's, and each installed feature's.
 
     Matched on `panel` being one of the section's classes rather than on the attribute equalling `class="panel"`:
-    a workspace-specific class beside it (`class="panel bonded-workspace"`) is still a panel, and the stricter
+    a workspace-specific class beside it (`class="panel parameterization-panel"`) is still a panel, and the stricter
     pattern reported a panel missing that the page renders -- a false red on a change that only added a class.
     A feature panel is its own partial under `templates/panels/`, so both sources are read.
     """
@@ -59,6 +59,22 @@ def test_a_panel_this_workspace_does_not_have_is_a_404(dashboard):
         assert c.get('/nonsense/runs').status_code == 404
 
 
+@pytest.mark.parametrize('slug', ('bead-assignment', 'bond-interactions', 'combinations'))
+def test_a_retired_panel_url_is_a_404(dashboard, slug):
+    """The three retired panels are gone from the URL space as well as the tab row."""
+    with dashboard.client as c:
+        assert c.get(f'/detergent-validation/{slug}').status_code == 404
+
+
+def test_the_retired_panel_sections_are_not_rendered(dashboard):
+    """No old panel markup survives behind the remaining tabs."""
+    with dashboard.client as c:
+        body = c.get('/detergent-validation/runs').get_data(as_text=True)
+    for marker in ('id="mappings"', 'id="bonded"', 'id="compositions"', 'id="open-bonded"',
+                   'id="bonded-mapping-select"'):
+        assert marker not in body, f'{marker} is still rendered'
+
+
 def test_each_workspace_offers_only_its_own_panels(dashboard):
     """Asserted on the link row, not the panels.
 
@@ -69,10 +85,13 @@ def test_each_workspace_offers_only_its_own_panels(dashboard):
     with dashboard.client as c:
         validation = c.get('/detergent-validation/runs').get_data(as_text=True)
         simulations = c.get('/protein-detergent/complexes').get_data(as_text=True)
-    assert '/detergent-validation/bead-assignment' in validation
-    assert '/protein-detergent/bead-assignment' not in simulations
+    assert '/detergent-validation/database' in validation
+    assert '/protein-detergent/database' not in simulations
     assert '/protein-detergent/complexes' in simulations
     assert '/detergent-validation/complexes' not in validation
+    for retired in ('bead-assignment', 'bond-interactions', 'combinations'):
+        assert f'/detergent-validation/{retired}' not in validation
+        assert f'/protein-detergent/{retired}' not in simulations
 
 
 def test_the_front_door_renders_its_sub_tabs(dashboard):

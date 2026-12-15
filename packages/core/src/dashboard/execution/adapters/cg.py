@@ -38,7 +38,6 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 #: installed copy, and each topology names it by a path relative to where the topology is written. `water.gro` is the
 #: box `gmx solvate` replicates and `cg_simulation.sh` opens in place; `vdwradii_AA.dat` is kept for the convention it
 #: is (the CG radii beside it are generated from bead sizes).
-TEMPLATE_MDPS = TUTORIAL_TEMPLATE / '4_CG_sim/inputs'
 MARTINI_FF = martini3.REQUIRED[0]
 MARTINI_SOLVENTS = martini3.REQUIRED[1]
 MARTINI_IONS = martini3.REQUIRED[2]
@@ -736,6 +735,18 @@ def shared_inputs(*, data):
     return references
 
 
+def write_simulation_inputs(sim, *, residue_name, final_itp, settings, description):
+    """Write the CG simulation's empty system topology and its three reviewed MDPs at the run's numbers."""
+    sim = Path(sim)
+    (sim / 'inputs').mkdir(parents=True, exist_ok=True)
+    (sim / 'system_EMPTY.top').write_text(
+        martini3.system_topology(sim, final_itp, residue_name, description,
+                                 force_field=MARTINI_FF, solvents=MARTINI_SOLVENTS, ions=MARTINI_IONS))
+    write_mdp('cg-minimization-v1', sim / 'inputs/minimization.mdp', mdp_values(settings, 'cg-minimization-v1'))
+    write_mdp('cg-equilibration-v1', sim / 'inputs/eq.mdp', mdp_values(settings, 'cg-equilibration-v1'))
+    write_mdp('cg-production-v1', sim / 'inputs/md.mdp', mdp_values(settings, 'cg-production-v1'))
+
+
 def prepare(run_dir: Path, profile=AA_CG_PROFILE, settings=None, mapping_candidate=None, shared_reference=None, reference_root=None, molecule_snapshot=None, molecule_root=None, revision=None, starting_coordinates=None):
     """Prepare one AA-to-CG run's stage directory.
 
@@ -865,14 +876,6 @@ def prepare(run_dir: Path, profile=AA_CG_PROFILE, settings=None, mapping_candida
             reference_directory = str(recorded_distributions['directory'])
     (run_dir / '5_assessment/references.txt').write_text(reference_directory + '\n')
     sim = run_dir / '4_CG_sim'
-    (sim / 'inputs').mkdir(parents=True, exist_ok=True)
-    # The MDPs are rendered from reviewed profiles at the run's own numbers; the installed Martini ITPs and the water box
-    # are not copied at all: the topology includes the ITPs by a path relative to itself, and `cg_simulation.sh` reads
-    # the published water box where it lives.
-    (sim / 'system_EMPTY.top').write_text(
-        martini3.system_topology(sim, names.final_itp, names.residue_name,
-                                 f'{names.residue_name} draft in pure water',
-                                 force_field=MARTINI_FF, solvents=MARTINI_SOLVENTS, ions=MARTINI_IONS))
     sasa = run_dir / '6_SASA'
     (sasa / 'AA').mkdir(); (sasa / 'CG').mkdir()
     (sasa / 'CG/vdwradii.dat').write_text(''.join(f'{names.residue_name} B{i:02d} { {"R":0.264,"S":0.230,"T":0.191}[b["size"]]}\n' for i,b in enumerate(data['beads'],1)))
@@ -881,9 +884,11 @@ def prepare(run_dir: Path, profile=AA_CG_PROFILE, settings=None, mapping_candida
     # The device this run names has to be one this host reports: refused at prepare, rather than by mdrun three
     # stages in. A host that reports no devices is not a refusal (`devices.require`).
     devices.require(settings['mdrun_gpu'])
-    write_mdp('cg-minimization-v1', sim / 'inputs/minimization.mdp', mdp_values(settings, 'cg-minimization-v1'))
-    write_mdp('cg-equilibration-v1', sim / 'inputs/eq.mdp', mdp_values(settings, 'cg-equilibration-v1'))
-    write_mdp('cg-production-v1', sim / 'inputs/md.mdp', mdp_values(settings, 'cg-production-v1'))
+    # The MDPs are rendered from reviewed profiles at the run's own numbers; the installed Martini ITPs and the water box
+    # are not copied at all: the topology includes the ITPs by a path relative to itself, and `cg_simulation.sh` reads
+    # the published water box where it lives.
+    write_simulation_inputs(sim, residue_name=names.residue_name, final_itp=names.final_itp,
+                            settings=settings, description=f'{names.residue_name} draft in pure water')
     # The run's numbers travel as data and as `RUN_SETTING_*` environment variables, so the repository scripts are one
     # file for every run: stage 3 reads `RUN_SETTING_TEMPERATURE_K`, stage 5 reads `references.txt`, and stage 6 reads
     # `RUN_SETTING_SASA_PROBE_NM`. Nothing is stamped into a copy.
