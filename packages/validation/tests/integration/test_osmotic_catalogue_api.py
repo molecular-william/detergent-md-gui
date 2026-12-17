@@ -31,14 +31,16 @@ def _sugar(body, molecule_id):
     return next(item for item in body['sugars'] if item['molecule_id'] == molecule_id)
 
 
-def test_the_catalogue_names_the_repositorys_carbohydrates_in_the_order_it_carries_them(dashboard):
-    """The registry names four, and the repository now carries a molecule folder for each. The order is the folders',
-    so what can be built comes first; a folder the registry does not name (Lactose has no measured target) is not
-    offered, and nothing in the registry is dropped."""
+def test_the_catalogue_names_every_sugar_folder_and_registry_name(dashboard):
+    """The registry names four sugars and the repository carries five folders; Lactose is not in the target
+    registry (it has no measured target) but the run type's recogniser accounts for it entirely with sugar rings,
+    so it is offered too. The folder order comes first, and nothing in the registry is dropped."""
     body = _catalogue(dashboard)
-    assert [item['molecule_id'] for item in body['sugars']] == ['Glucose', 'Maltose', 'Sucrose', 'Trehalose']
-    assert [item['molecule_folder'] for item in body['sugars']] == [True, True, True, True]
-    assert [item['ready'] for item in body['sugars']] == [False, False, False, False]
+    assert [item['molecule_id'] for item in body['sugars']] == [
+        'Glucose', 'Lactose', 'Maltose', 'Sucrose', 'Trehalose']
+    assert [item['molecule_folder'] for item in body['sugars']] == [True, True, True, True, True]
+    assert [item['ready'] for item in body['sugars']] == [False, False, False, False, False]
+    assert 'DDM' not in [item['molecule_id'] for item in body['sugars']]
     assert body['solute_files'] == list(SOLUTE_FILES)
     assert body['molality_range'] == [0.0, 2.5]
 

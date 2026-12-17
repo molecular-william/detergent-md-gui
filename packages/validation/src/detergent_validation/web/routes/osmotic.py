@@ -317,7 +317,8 @@ def _molecule_folders(root):
     directory = Path(root) / 'molecules'
     if not directory.is_dir() or directory.is_symlink():
         return []
-    return [entry.name for entry in sorted(directory.iterdir()) if entry.is_dir() and not entry.is_symlink()]
+    return [entry.name for entry in sorted(directory.iterdir())
+            if entry.is_dir() and not entry.is_symlink() and not entry.name.startswith('.')]
 
 
 def _saved_mappings(root, molecule_id):
@@ -436,19 +437,24 @@ def static_setup():
 def catalogue_api():
     """The sugars this repository can build a series for, and what each one is missing.
 
-    The list is the registry's own carbohydrate names, ordered so the ones the repository carries a folder for
-    come first -- which is the order that puts what can be built above what cannot. Nothing about readiness is
-    decided in the browser: a name with no folder, no mapping or no solute file is returned with its blocker, so
-    the panel can refuse with the reason rather than omitting the molecule.
+    The list is the run type's own sugar gate: every registry name, plus every molecule folder whose structure
+    the recogniser accounts for entirely by sugar rings (Lactose is one), ordered so the ones the repository
+    carries a folder for come first -- which is the order that puts what can be built above what cannot. Nothing
+    about readiness is decided in the browser: a name with no folder, no mapping or no solute file is returned
+    with its blocker, so the panel can refuse with the reason rather than omitting the molecule.
     """
     c = coordinator()
     adapter = protocol.adapter_for('osmotic')
     folders = _molecule_folders(c.ROOT)
     names = osmotic.carbohydrate_names(c.ROOT)
     known = set(names)
+    molecule_root = c.ROOT / 'molecules'
+    sugar_folders = [name for name in folders
+                     if name in known
+                     or osmotic.refuse_non_sugar(name, molecule_root=molecule_root, root=c.ROOT) is None]
     # The folder order first -- `molecules/` is alphabetical, which puts what can be built above what cannot --
     # then the names the registry carries without a folder.
-    ordered = [name for name in folders if name in known] + [name for name in names if name not in set(folders)]
+    ordered = sugar_folders + [name for name in names if name not in set(folders)]
     defaults = _adapter_defaults(adapter)
     return jsonify({
         'sugars': [_sugar_record(c, name, name in folders) for name in ordered],
