@@ -13,7 +13,8 @@ import json
 import subprocess
 
 import pytest
-from dashboard.execution import devices, protocol, workflow
+from dashboard import files
+from dashboard.execution import cpu, devices, protocol, workflow
 from dashboard.execution.adapters import aa
 from dashboard.models.molecules import aa as aa_molecules
 from dashboard.web import views
@@ -150,6 +151,70 @@ def test_the_run_view_names_the_device_from_the_manifest():
         {'resource_usage': {'gpu': {'index': 0, 'name': 'NVIDIA GeForce RTX 4090', 'uuid': 'GPU-aaaa'}}}]}) \
         == 'NVIDIA GeForce RTX 4090'
     assert views.gpu_name({'settings': {'mdrun_gpu': 'not an index'}, 'stages': []}) is None
+
+
+def _simulate_stage(tmp_path, gpus):
+    """A minimal run with one 01_simulate stage for the workflow executor."""
+    stage = tmp_path / 'stages' / '01_simulate'
+    stage.mkdir(parents=True)
+    (stage / 'run.sh').write_text('echo simulate\n')
+    (tmp_path / 'inputs').mkdir()
+    (tmp_path / 'logs').mkdir()
+    files.atomic_json(tmp_path / 'inputs' / 'inputs.json', {'inputs': []})
+    metadata = {'id': '123456abcdef', 'run_type': 'osmotic', 'layout_version': 4,
+                'settings': {'mdrun_ntomp': 4, 'mdrun_ranks': 1, 'mdrun_gpu': 0, 'mdrun_gpus': gpus},
+                'inputs': [], 'stages': []}
+    files.atomic_json(tmp_path / 'manifest.json', metadata)
+    pairs = (('Osmotic series', '01_simulate/run.sh'),)
+    return stage, pairs
+
+
+def test_a_multi_gpu_run_writes_one_hardware_block_per_device(tmp_path, monkeypatch):
+    stubbed_host(monkeypatch)
+    monkeypatch.setattr(cpu, 'logical_cores', lambda: 32)
+    monkeypatch.setattr(cpu, 'threads_per_core', lambda: 2)
+    stage, pairs = _simulate_stage(tmp_path, '0,1')
+    monkeypatch.setattr(workflow, 'stage_definitions', lambda metadata: (pairs, {}, {}))
+
+    def execute(command, **kwargs):
+        return subprocess.CompletedProcess(command, 0)
+
+    workflow.run(tmp_path, tmp_path / 'logs/console.log', execute=execute, pinoffset=8)
+
+    hardware = json.loads((stage / 'mdrun-hardware.json').read_text())
+    # One mdrun uses 4 threads -> an 8-logical-core span on this 2-threads-per-core host, and two GPUs fit.
+    assert hardware['concurrency'] == 2
+    assert hardware['order'] == ['0', '1']
+    assert hardware['gpus']['0']['pinoffset'] == 8
+    assert hardware['gpus']['1']['pinoffset'] == 16
+    assert '-gpu_id 0' in hardware['gpus']['0']['flags']
+    assert '-pinoffset 8' in hardware['gpus']['0']['flags']
+    assert '-gpu_id 1' in hardware['gpus']['1']['flags']
+    assert '-pinoffset 16' in hardware['gpus']['1']['flags']
+    assert '-ntomp 4' in hardware['gpus']['0']['flags']
+
+    entry = json.loads((tmp_path / 'manifest.json').read_text())['stages'][0]
+    assert entry['environment']['MDRUN_HARDWARE'] == str((stage / 'mdrun-hardware.json').resolve())
+    assert '-gpu_id 0' in entry['environment']['MDRUN_FLAGS']
+    assert '-pinoffset 8' in entry['environment']['MDRUN_FLAGS']
+    assert [usage['index'] for usage in entry['resource_usage']['gpus']] == [0, 1]
+    assert entry['resource_usage']['gpu']['index'] == 0
+
+
+def test_single_gpu_simulation_writes_no_hardware_file(tmp_path, monkeypatch):
+    stubbed_host(monkeypatch)
+    stage, pairs = _simulate_stage(tmp_path, '0')
+    monkeypatch.setattr(workflow, 'stage_definitions', lambda metadata: (pairs, {}, {}))
+
+    def execute(command, **kwargs):
+        return subprocess.CompletedProcess(command, 0)
+
+    workflow.run(tmp_path, tmp_path / 'logs/console.log', execute=execute)
+
+    assert not (stage / 'mdrun-hardware.json').exists()
+    entry = json.loads((tmp_path / 'manifest.json').read_text())['stages'][0]
+    assert 'MDRUN_HARDWARE' not in entry['environment']
+    assert 'gpus' not in entry['resource_usage']
 
 
 def test_a_stage_records_and_emits_the_allocated_cpu_offset(tmp_path, monkeypatch):

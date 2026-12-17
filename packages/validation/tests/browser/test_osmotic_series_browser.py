@@ -80,7 +80,10 @@ CATALOGUE = {
     'setup': {'box_nm': [5.04156, 5.04156, 10.08312], 'box_volume_nm3': 256.286,
               'dividing_area_nm2': 25.41733, 'confinement_nm': 2.52078,
               'confinement_kj_mol_nm2': 1000.0, 'kappa': 500.0,
-              'restraint_kj_mol_nm2': 10000.0, 'seed': 20261006, 'mdrun_ntomp': 4, 'mdrun_ranks': 1},
+              'restraint_kj_mol_nm2': 10000.0, 'mdrun_ntomp': 4, 'mdrun_ranks': 1,
+              'placement': 'polyply', 'polyply': '/scratch/tools/polyply',
+              'gpus': [{'index': 0, 'name': 'GPU zero'}, {'index': 1, 'name': 'GPU one'}],
+              'default_gpus': [0, 1]},
 }
 
 
@@ -149,6 +152,7 @@ def test_the_panel_offers_the_sugar_the_concentrations_the_duration_and_the_revi
     expect(page.locator('.osmotic-summary-count')).to_have_text('5')
     expect(page.locator('.osmotic-summary-conc')).to_have_text('0.5, 1.0, 1.5, 2.0, 2.5 molal')
     expect(page.locator('.osmotic-summary-duration')).to_have_text('500 ns each · 2,500 ns total')
+    expect(page.locator('.osmotic-summary-gpus')).to_have_text('2 selected (0, 1)')
     expect(page.locator('.osmotic-summary-temp')).to_have_text('308.15 K')
     expect(page.locator('.osmotic-review-status')).to_have_text('Ready')
     expect(page.locator('.osmotic-start')).to_be_enabled()
@@ -156,7 +160,7 @@ def test_the_panel_offers_the_sugar_the_concentrations_the_duration_and_the_revi
     # The standing values are shown rather than offered, each with the number the pipeline reads.
     setup = page.locator('.osmotic-setup-table').inner_text()
     assert '5.04156' in setup and '25.41733' in setup and '2.52078' in setup and '500' in setup
-    assert '20261006' in setup and '10000' in setup
+    assert 'polyply' in setup and '10000' in setup
     assert errors == []
 
 
@@ -331,6 +335,21 @@ def test_a_choice_the_server_cannot_honour_is_offered_disabled_with_its_reason(d
     assert errors == []
 
 
+def test_clearing_every_gpu_refuses_the_queue_and_names_why(dashboard, live_page):
+    """A series needs at least one device when the host offered devices; the start is disabled with that reason."""
+    page, errors = live_page
+    serve_catalogue(page)
+    open_panel(page, live_page.base_url)
+
+    for box in page.locator('.osmotic-gpu-option input').all():
+        box.uncheck()
+    expect(page.locator('.osmotic-summary-gpus')).to_have_text('none selected')
+    expect(page.locator('.osmotic-review-status')).to_have_text('No GPUs')
+    expect(page.locator('.osmotic-review-note')).to_contain_text('select at least one GPU')
+    expect(page.locator('.osmotic-start')).to_be_disabled()
+    assert errors == []
+
+
 def test_the_panel_queues_the_payload_the_osmotic_route_reads(dashboard, live_page):
     """The body carries the keys `routes/osmotic.series_api` reads, and nothing it would refuse."""
     page, errors = live_page
@@ -362,6 +381,7 @@ def test_the_panel_queues_the_payload_the_osmotic_route_reads(dashboard, live_pa
         'temperature_k': 308.15,
         'solute_root': '/scratch/workspace/osmotic/maltose',
         'series_on_failure': 'carry_on',
+        'mdrun_gpus': [0, 1],
     }, posted
     assert errors == []
 
@@ -387,7 +407,8 @@ def test_the_series_as_it_stands_is_rendered_from_the_route_and_not_recomputed(d
     # Registered after `serve_catalogue`, so this answer is the one the panel's reader gets.
     serve_conditions(page, conditions=[
         {'run_id': 'control00001', 'molality_requested': 0.0, 'solute_molecules': 0, 'measured': None},
-        {'run_id': 'measured0001', 'molality_requested': 0.5, 'solute_molecules': 70, 'measured': None,
+        {'run_id': 'measured0001', 'molality_requested': 0.5, 'solute_molecules': 70,
+         'measured': {'pressure_bar': 13.04, 'pressure_error_bar': 0.44, 'frames': 50001},
          'paper': {'pressure_bar': 13.04, 'uncertainty_bar': 0.04}},
     ])
     open_panel(page, live_page.base_url)
@@ -395,7 +416,7 @@ def test_the_series_as_it_stands_is_rendered_from_the_route_and_not_recomputed(d
     rows = page.locator('.osmotic-series-rows tr')
     expect(rows).to_have_count(2)
     expect(rows.nth(0)).to_contain_text('— control')
-    expect(rows.nth(1)).to_contain_text('13.04')
+    expect(rows.nth(1)).to_contain_text('13.040 ± 0.440 bar')
     assert errors == []
 
 

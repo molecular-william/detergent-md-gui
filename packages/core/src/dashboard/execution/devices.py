@@ -216,6 +216,46 @@ def gpu_policy():
     return choice
 
 
+def gpu_indices(settings):
+    """The ordered, de-duplicated CUDA ordinals a run names: `mdrun_gpus`, else `[mdrun_gpu or 0]`.
+
+    `mdrun_gpus` is the multi-GPU pool (a comma-separated string, or an iterable the caller already parsed);
+    `mdrun_gpu` stays the first device for every single-device reader. An absent or empty pool keeps the old
+    single-device answer, including its forgiving non-numeric fallback to 0. A pool that names a malformed or
+    negative ordinal is refused rather than silently dropped, because a run that asked for a device must not
+    start on another one.
+    """
+    settings = settings if isinstance(settings, dict) else {}
+    requested = settings.get('mdrun_gpus')
+    if isinstance(requested, str):
+        parts = [part.strip() for part in requested.split(',') if part.strip()]
+    elif isinstance(requested, (list, tuple, set)):
+        parts = list(requested)
+    elif requested in (None, ''):
+        parts = []
+    else:
+        parts = [requested]
+    if not parts:
+        try:
+            index = int(settings.get('mdrun_gpu') or 0)
+        except (TypeError, ValueError):
+            index = 0
+        return [index]
+    indices = []
+    for part in parts:
+        if isinstance(part, bool) or (isinstance(part, float) and not part.is_integer()):
+            raise ValueError(f'mdrun_gpus must name device indices, not {part!r}')
+        try:
+            index = int(part)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f'mdrun_gpus must name device indices, not {part!r}') from exc
+        if index < 0:
+            raise ValueError('mdrun_gpus device indices must be 0 or more')
+        if index not in indices:
+            indices.append(index)
+    return indices
+
+
 def published_settings(specs):
     """One adapter's numeric settings, without the device setting on a host that reports no GPU."""
     if present():

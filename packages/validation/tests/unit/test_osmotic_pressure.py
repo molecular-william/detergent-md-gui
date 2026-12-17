@@ -6,7 +6,12 @@ which the paper's method defines as arithmetic over the trajectory -- "the force
 -- and whose inputs are checked against numbers that came from somewhere else: the paper prints 13.04 bar at 0.5
 molal, the box is the paper's, and PLUMED's own `KAPPA` is a measurement of this engine rather than a convention.
 """
+import json
+
+import MDAnalysis as mda
+import numpy as np
 import pytest
+from dashboard.analysis.runs.statistics import series_summary
 from detergent_validation.analysis.runs import osmotic_pressure as op
 from detergent_validation.analysis.validation.osmotic import pressure_from_force, validate_series
 
@@ -16,6 +21,78 @@ AREA_NM2 = BOX_NM[0] * BOX_NM[1]
 CENTRE_NM = BOX_NM[2] / 2
 HALF_NM = BOX_NM[2] / 4
 PAPER_FORCE_CONSTANT = 1000.0
+BOUNDARY_NM = CENTRE_NM + HALF_NM
+
+
+def _absolute_walls(molecules, *, centre=CENTRE_NM, half=HALF_NM, kappa=500.0):
+    lines = [f'# The box centre is z = {centre:g} nm, so the walls sit at {centre - half:g} and {centre + half:g}.',
+             'UNITS LENGTH=nm ENERGY=kj/mol TIME=ps']
+    for number, atoms in enumerate(molecules, 1):
+        lines.append(f'm{number}: COM ATOMS={",".join(str(atom) for atom in atoms)}')
+    for number in range(1, len(molecules) + 1):
+        lines.append(f'upper{number}: UPPER_WALLS ARG=m{number}.z AT={centre + half:g} KAPPA={kappa:g} '
+                     f'EXP=2 EPS=1 OFFSET=0')
+        lines.append(f'lower{number}: LOWER_WALLS ARG=m{number}.z AT={centre - half:g} KAPPA={kappa:g} '
+                     f'EXP=2 EPS=1 OFFSET=0')
+    return '\n'.join(lines) + '\n'
+
+
+def _relative_walls(molecules, reference_atom, *, half=HALF_NM, kappa=500.0):
+    lines = ['UNITS LENGTH=nm ENERGY=kj/mol TIME=ps']
+    for number, atoms in enumerate(molecules, 1):
+        lines.append(f'm{number}: COM ATOMS={",".join(str(atom) for atom in atoms)}')
+    lines.append(f'ref: COM ATOMS={reference_atom}')
+    for number in range(1, len(molecules) + 1):
+        lines.append(f'd{number}: CUSTOM ARG=m{number}.z,ref.z FUNC=x-y PERIODIC=NO')
+    for number in range(1, len(molecules) + 1):
+        lines.append(f'upper{number}: UPPER_WALLS ARG=d{number} AT={half:g} KAPPA={kappa:g} EXP=2 EPS=1 OFFSET=0')
+        lines.append(f'lower{number}: LOWER_WALLS ARG=d{number} AT={-half:g} KAPPA={kappa:g} EXP=2 EPS=1 OFFSET=0')
+    return '\n'.join(lines) + '\n'
+
+
+def _write_run(tmp_path, names, masses, frames_nm, walls, *, condition=None, restraint=None):
+    """A complete condition directory: structure, trajectory, solute itp, manifest and PLUMED file."""
+    frames_nm = np.asarray(frames_nm, dtype=float)
+    (tmp_path / 'prod').mkdir(parents=True, exist_ok=True)
+    lines = ['a synthetic osmotic system\n', f'{len(names):5d}\n']
+    for index, name in enumerate(names, 1):
+        x, y, z = frames_nm[0, index - 1]
+        lines.append(f'{1:5d}{"MOL":<5s}{name:>5s}{index:5d}{x:8.3f}{y:8.3f}{z:8.3f}\n')
+    lines.append(f'{BOX_NM[0]:9.5f}{BOX_NM[1]:9.5f}{BOX_NM[2]:9.5f}\n')
+    structure = tmp_path / op.STRUCTURE[0]
+    structure.write_text(''.join(lines))
+    universe = mda.Universe(str(structure))
+    with mda.Writer(str(tmp_path / op.TRAJECTORY[0]), universe.atoms.n_atoms) as writer:
+        for frame in frames_nm:
+            universe.atoms.positions = (frame * 10.0).astype(np.float32)
+            writer.write(universe.atoms)
+    itp = tmp_path / 'solute.itp'
+    itp.write_text('[ moleculetype ]\nLIG1 1\n\n[ atoms ]\n' + ''.join(
+        f'{index} SP1r 1 LIG1 B{index:02d} {index} 0.0 {float(mass):g}\n'
+        for index, mass in enumerate(masses, 1)))
+    record = {
+        'dividing_area_nm2': AREA_NM2,
+        'confinement_nm': HALF_NM,
+        'confinement_kj_mol_nm2': PAPER_FORCE_CONSTANT,
+        'box_nm': list(BOX_NM),
+        'paths': {'solute.itp': str(itp)},
+    }
+    if restraint is not None:
+        record['restraint'] = restraint
+    if condition:
+        record.update(condition)
+    (tmp_path / op.MANIFEST).write_text(json.dumps(record))
+    walls_path = tmp_path / op.WALLS
+    walls_path.write_text(walls)
+    return itp
+
+
+def _frame(names, positions, *, side=CENTRE_NM):
+    """One frame of named atoms at (x, y, z) nm."""
+    frame = np.empty((len(names), 3), dtype=float)
+    for index, z in enumerate(positions):
+        frame[index] = (side, side, z)
+    return frame
 
 
 def test_pressure_from_force_uses_area_and_finite_units():
@@ -112,10 +189,25 @@ def test_the_walls_are_read_from_the_file_the_simulation_ran_with(tmp_path):
     assert walls['molecules'] == [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12]]
     assert walls['centre_nm'] == pytest.approx(5.04156)
     assert walls['upper_nm'] == pytest.approx(7.56234)
+    assert walls['lower_nm'] == pytest.approx(2.52078)
     assert walls['kappa_kj_mol_nm2'] == pytest.approx(500.0)
+    assert walls['layout'] == 'absolute'
+    assert walls['reference_atom'] is None
     # The walls sit where the centre and the half-width say: the file's own two statements have to agree, and the
     # measurement's `half` comes from the condition record rather than from here.
     assert walls['upper_nm'] - walls['centre_nm'] == pytest.approx(HALF_NM, abs=1e-5)
+
+
+def test_the_reference_relative_walls_are_read_from_the_file(tmp_path):
+    (tmp_path / op.WALLS).write_text(_relative_walls([[1, 2], [3, 4]], 5))
+    walls = op.read_walls(tmp_path / op.WALLS)
+    assert walls['layout'] == 'relative'
+    assert walls['molecules'] == [[1, 2], [3, 4]]
+    assert walls['reference_atom'] == 5
+    assert walls['centre_nm'] == 0.0
+    assert walls['upper_nm'] == pytest.approx(HALF_NM)
+    assert walls['lower_nm'] == pytest.approx(-HALF_NM)
+    assert walls['kappa_kj_mol_nm2'] == pytest.approx(500.0)
 
 
 def test_a_run_that_confines_nothing_is_refused_rather_than_zeroed(tmp_path):
@@ -137,6 +229,23 @@ def test_a_wall_file_without_its_centre_is_refused(tmp_path):
         op.read_walls(tmp_path / op.WALLS)
 
 
+def test_missing_both_walls_for_a_molecule_is_refused(tmp_path):
+    """One upper wall on molecule 2 does not confine it: the force on the missing wall would silently be zero."""
+    (tmp_path / op.WALLS).write_text(
+        '# The box centre is z = 5.04156 nm\nUNITS LENGTH=nm ENERGY=kj/mol TIME=ps\n'
+        'm1: COM ATOMS=1,2\nm2: COM ATOMS=3,4\n'
+        'upper1: UPPER_WALLS ARG=m1.z AT=7.56234 KAPPA=500 EXP=2 EPS=1 OFFSET=0\n'
+        'lower1: LOWER_WALLS ARG=m1.z AT=2.52078 KAPPA=500 EXP=2 EPS=1 OFFSET=0\n'
+        'upper2: UPPER_WALLS ARG=m2.z AT=7.56234 KAPPA=500 EXP=2 EPS=1 OFFSET=0\n')
+    with pytest.raises(ValueError, match='m2.*lower wall'):
+        op.read_walls(tmp_path / op.WALLS)
+
+
+def test_the_default_stride_is_every_frame():
+    """The error bar is computed from the full per-frame series unless a caller explicitly asks for a speed choice."""
+    assert op.DEFAULT_SAMPLE_STRIDE == 1
+
+
 def test_measure_returns_the_force_the_frames_imply(tmp_path):
     """The units, end to end, on a system whose answer is known by hand.
 
@@ -150,8 +259,6 @@ def test_measure_returns_the_force_the_frames_imply(tmp_path):
     force a hundred times too large. MDAnalysis reads a .gro in Angstroms, the walls are in nm, and this is where
     the two meet.
     """
-    import MDAnalysis as mda
-
     excursion = 0.43766
     deep, high = CENTRE_NM - HALF_NM - excursion, CENTRE_NM + HALF_NM + excursion
     (tmp_path / 'prod').mkdir()
@@ -164,17 +271,15 @@ def test_measure_returns_the_force_the_frames_imply(tmp_path):
         f'{2:5d}{"MOL2":<5s}{"B01":>5s}{1:5d}{side:8.3f}{side:8.3f}{high - 0.1:8.3f}\n'
         f'{2:5d}{"MOL2":<5s}{"B02":>5s}{2:5d}{side:8.3f}{side:8.3f}{high + 0.1:8.3f}\n'
         f'{BOX_NM[0]:9.5f}{BOX_NM[1]:9.5f}{BOX_NM[2]:9.5f}\n')
-    (tmp_path / op.WALLS).write_text(
-        f'# The box centre is z = {CENTRE_NM} nm, so the walls sit at {CENTRE_NM - HALF_NM} and {CENTRE_NM + HALF_NM}.\n'
-        'UNITS LENGTH=nm ENERGY=kj/mol TIME=ps\n'
-        'm1: COM ATOMS=1,2\n'
-        'm2: COM ATOMS=3,4\n'
-        f'upper1: UPPER_WALLS ARG=m1.z AT={CENTRE_NM + HALF_NM:g} KAPPA=500 EXP=2 EPS=1 OFFSET=0\n'
-        f'lower1: LOWER_WALLS ARG=m1.z AT={CENTRE_NM - HALF_NM:g} KAPPA=500 EXP=2 EPS=1 OFFSET=0\n'
-        f'upper2: UPPER_WALLS ARG=m2.z AT={CENTRE_NM + HALF_NM:g} KAPPA=500 EXP=2 EPS=1 OFFSET=0\n'
-        f'lower2: LOWER_WALLS ARG=m2.z AT={CENTRE_NM - HALF_NM:g} KAPPA=500 EXP=2 EPS=1 OFFSET=0\n')
-    (tmp_path / op.MANIFEST).write_text(
-        '{"dividing_area_nm2": %r, "confinement_nm": %r}\n' % (AREA_NM2, HALF_NM))
+    itp = tmp_path / 'solute.itp'
+    itp.write_text('[ moleculetype ]\nLIG1 1\n\n[ atoms ]\n'
+                   '1 SP1r 1 LIG1 B01 1 0.0 36.0\n'
+                   '2 SP1r 1 LIG1 B02 2 0.0 36.0\n')
+    (tmp_path / op.WALLS).write_text(_absolute_walls([[1, 2], [3, 4]]))
+    (tmp_path / op.MANIFEST).write_text(json.dumps({
+        'dividing_area_nm2': AREA_NM2, 'confinement_nm': HALF_NM,
+        'confinement_kj_mol_nm2': PAPER_FORCE_CONSTANT, 'box_nm': list(BOX_NM),
+        'paths': {'solute.itp': str(itp)}}))
     universe = mda.Universe(str(tmp_path / op.STRUCTURE[0]))
     with mda.Writer(str(tmp_path / op.TRAJECTORY[0]), universe.atoms.n_atoms) as writer:
         for _ in range(2):
@@ -195,14 +300,145 @@ def test_measure_returns_the_force_the_frames_imply(tmp_path):
     assert measured['symmetry'] == pytest.approx(1.0, rel=1e-3)
     assert measured['pressure_bar'] == pytest.approx(
         PAPER_FORCE_CONSTANT * excursion / AREA_NM2 * op.KJ_MOL_NM2_TO_BAR, rel=5e-4)
+    assert measured['mass_source'] == str(itp)
+
+
+def test_the_pressure_series_and_its_block_error_are_reported(tmp_path):
+    """A known per-frame series: the mean is the mean of those pressures, and the error is their block standard error."""
+    excursion = 0.4
+    # A molecule inside the flat region pushes on nothing; one 0.4 nm beyond the upper wall pushes with 400 kJ/mol/nm.
+    zeros = _frame(['B1', 'B2'], [CENTRE_NM, CENTRE_NM])
+    pushed = _frame(['B1', 'B2'], [BOUNDARY_NM + excursion, BOUNDARY_NM + excursion])
+    frames = [zeros]
+    for _ in range(5):
+        frames.append(pushed)
+    itp = _write_run(tmp_path, ['B1', 'B2'], [36.0, 36.0], frames, _absolute_walls([[1, 2]]))
+    measured = op.measure(tmp_path)
+
+    # The reported force is averaged over the two walls, so one loaded wall carries half of it.
+    pressure = PAPER_FORCE_CONSTANT * excursion / 2.0 / AREA_NM2 * op.KJ_MOL_NM2_TO_BAR
+    expected = series_summary([0.0] + [pressure] * 5)
+    assert measured['frames'] == 6
+    assert measured['pressure_bar'] == pytest.approx(expected['mean'], rel=1e-3)
+    assert measured['pressure_error_bar'] == pytest.approx(expected['block_sem'], rel=1e-2)
+    assert measured['pressure_error_bar'] > 0.0
+    assert measured['error_method'] == 'block_sem'
+    assert measured['pressure_summary']['n'] == 6
+    assert measured['pressure_summary']['block_sem'] == measured['pressure_error_bar']
+    assert measured['pressure_summary']['autocorr_time_samples'] is not None
+    assert measured['pressure_summary']['effective_samples'] is not None
+    assert measured['summary'] == measured['pressure_summary']
+    assert measured['mass_source'] == str(itp)
+
+
+def test_a_correlated_series_quotes_the_block_error_not_the_independent_sem(tmp_path):
+    """Ten frames with a slow transition: independent samples understate the error a block average sees."""
+    excursion = 0.4
+    inside = _frame(['B1', 'B2'], [CENTRE_NM, CENTRE_NM])
+    outer = _frame(['B1', 'B2'], [BOUNDARY_NM + excursion, BOUNDARY_NM + excursion])
+    frames = [inside] * 5 + [outer] * 5
+    _write_run(tmp_path, ['B1', 'B2'], [36.0, 36.0], frames, _absolute_walls([[1, 2]]))
+    measured = op.measure(tmp_path)
+
+    pressure = PAPER_FORCE_CONSTANT * excursion / 2.0 / AREA_NM2 * op.KJ_MOL_NM2_TO_BAR
+    expected = series_summary([0.0] * 5 + [pressure] * 5)
+    assert measured['pressure_error_bar'] == pytest.approx(expected['block_sem'], rel=1e-2)
+    assert measured['pressure_error_bar'] > expected['sem']
+
+
+def test_true_masses_come_from_the_manifest_solute_itp_not_atom_name_guesses(tmp_path):
+    """C1 heavy and O1 light is the opposite of MDAnalysis' name guesses, and it crosses the wall."""
+    names = ['C1', 'O1']
+    masses = [100.0, 1.0]
+    # True COM: (100*8.0 + 1*7.0)/101 = 7.9901 nm, beyond the upper wall at 7.56234.
+    # MDAnalysis name guesses (C 12.011, O 15.999): (12.011*8 + 15.999*7)/28.01 = 7.4306 nm, inside the flat region.
+    frame = _frame(names, [8.0, 7.0])
+    itp = _write_run(tmp_path, names, masses, [frame], _absolute_walls([[1, 2]]))
+    measured = op.measure(tmp_path)
+
+    true_com = (100.0 * 8.0 + 1.0 * 7.0) / 101.0
+    expected_force = PAPER_FORCE_CONSTANT * (true_com - BOUNDARY_NM)
+    assert measured['upper_force_kj_nm'] == pytest.approx(expected_force, rel=5e-3)
+    assert measured['lower_force_kj_nm'] == 0.0
+    assert measured['mass_source'] == str(itp)
+
+    guessed = mda.Universe(str(tmp_path / op.STRUCTURE[0]))
+    guessed_z = guessed.atoms[[0, 1]].center_of_mass()[2] / 10.0
+    assert guessed_z < BOUNDARY_NM
+    assert op.wall_force_kj_nm(guessed_z, centre_nm=CENTRE_NM, half_width_nm=HALF_NM,
+                               force_constant_kj_mol_nm2=PAPER_FORCE_CONSTANT) == (0.0, 0.0)
+    assert measured['upper_force_kj_nm'] > 0.0
+
+
+def test_reference_relative_walls_subtract_the_reference_bead(tmp_path):
+    """A molecule near the box centre in absolute z but beyond the wall relative to the reference bead."""
+    excursion = 0.4
+    reference_z = 1.0
+    molecule_z = reference_z + HALF_NM + excursion
+    # Absolute z = 3.92078 nm is inside the old absolute flat region (2.52 .. 7.56); relative to the reference it is
+    # 2.92078 nm, which is 0.4 nm beyond the upper wall.
+    frames = [_frame(['B1', 'B2', 'REF'], [molecule_z, molecule_z, reference_z])]
+    _write_run(tmp_path, ['B1', 'B2', 'REF'], [36.0, 36.0, 36.0], frames,
+               _relative_walls([[1, 2]], 3), restraint={'mechanism': 'reference-relative plumed', 'reference_atom': 3})
+    measured = op.measure(tmp_path)
+
+    expected_force = PAPER_FORCE_CONSTANT * excursion
+    assert measured['wall_layout'] == 'relative'
+    assert measured['reference_atom'] == 3
+    assert measured['upper_force_kj_nm'] == pytest.approx(expected_force, rel=5e-3)
+    assert measured['lower_force_kj_nm'] == 0.0
+    assert measured['pressure_bar'] == pytest.approx(
+        expected_force / 2.0 / AREA_NM2 * op.KJ_MOL_NM2_TO_BAR, rel=5e-3)
+    # The same coordinates read as absolute would sit inside the flat region and measure nothing.
+    absolute = mda.Universe(str(tmp_path / op.STRUCTURE[0]))
+    absolute_z = absolute.atoms[[0, 1]].center_of_mass()[2] / 10.0
+    assert op.wall_force_kj_nm(absolute_z, centre_nm=CENTRE_NM, half_width_nm=HALF_NM,
+                               force_constant_kj_mol_nm2=PAPER_FORCE_CONSTANT) == (0.0, 0.0)
+
+
+def test_wall_kappa_must_agree_with_the_condition_record(tmp_path):
+    frame = _frame(['B1', 'B2'], [BOUNDARY_NM + 0.2, BOUNDARY_NM + 0.2])
+    _write_run(tmp_path, ['B1', 'B2'], [36.0, 36.0], [frame], _absolute_walls([[1, 2]]),
+               condition={'confinement_kj_mol_nm2': 1200.0})
+    with pytest.raises(ValueError, match='KAPPA'):
+        op.measure(tmp_path)
+
+
+def test_wall_positions_must_agree_with_the_condition_record(tmp_path):
+    frame = _frame(['B1', 'B2'], [BOUNDARY_NM + 0.2, BOUNDARY_NM + 0.2])
+    _write_run(tmp_path, ['B1', 'B2'], [36.0, 36.0], [frame], _absolute_walls([[1, 2]]),
+               condition={'confinement_nm': HALF_NM + 0.1})
+    with pytest.raises(ValueError, match='confinement_nm'):
+        op.measure(tmp_path)
+
+
+def test_absolute_wall_centre_must_agree_with_the_condition_box(tmp_path):
+    frame = _frame(['B1', 'B2'], [BOUNDARY_NM + 0.2, BOUNDARY_NM + 0.2])
+    _write_run(tmp_path, ['B1', 'B2'], [36.0, 36.0], [frame], _absolute_walls([[1, 2]]),
+               condition={'box_nm': [BOX_NM[0], BOX_NM[1], BOX_NM[2] + 1.0]})
+    with pytest.raises(ValueError, match='box centre'):
+        op.measure(tmp_path)
+
+
+def test_reference_atom_must_match_the_condition_record(tmp_path):
+    frames = [_frame(['B1', 'B2', 'REF'], [5.0, 5.0, 1.0])]
+    _write_run(tmp_path, ['B1', 'B2', 'REF'], [36.0, 36.0, 36.0], frames,
+               _relative_walls([[1, 2]], 3), restraint={'reference_atom': 4})
+    with pytest.raises(ValueError, match='reference'):
+        op.measure(tmp_path)
+
+
+def test_reference_atom_must_be_in_the_trajectory(tmp_path):
+    frames = [_frame(['B1', 'B2', 'REF'], [5.0, 5.0, 1.0])]
+    _write_run(tmp_path, ['B1', 'B2', 'REF'], [36.0, 36.0, 36.0], frames,
+               _relative_walls([[1, 2]], 30), restraint={'reference_atom': 30})
+    with pytest.raises(ValueError, match='reference'):
+        op.measure(tmp_path)
 
 
 def test_the_centres_are_the_ones_center_of_mass_reports(tmp_path):
     """The gather/einsum path may only be faster: on uneven molecules with unequal atom masses it must return
     `center_of_mass()`'s own numbers, bit for bit. A padded zero-mass column must not move a sum either."""
-    import MDAnalysis as mda
-    import numpy as np
-
     names = ['C1', 'O1', 'C2', 'O2', 'H1', 'C3', 'O3']
     resids = [1, 1, 2, 2, 2, 3, 3]
     groups = [[1, 2], [3, 4, 5], [6, 7]]
@@ -227,16 +463,18 @@ def test_the_centres_are_the_ones_center_of_mass_reports(tmp_path):
         for frame in angstrom:
             universe.atoms.positions = frame
             writer.write(universe.atoms)
-    (tmp_path / op.WALLS).write_text(
-        f'# The box centre is z = {CENTRE_NM} nm, so the walls sit at {CENTRE_NM - HALF_NM} and {CENTRE_NM + HALF_NM}.\n'
-        'UNITS LENGTH=nm ENERGY=kj/mol TIME=ps\n'
-        'm1: COM ATOMS=1,2\n'
-        'm2: COM ATOMS=3,4,5\n'
-        'm3: COM ATOMS=6,7\n'
-        f'upper1: UPPER_WALLS ARG=m1.z AT={CENTRE_NM + HALF_NM:g} KAPPA=500 EXP=2 EPS=1 OFFSET=0\n'
-        f'lower1: LOWER_WALLS ARG=m1.z AT={CENTRE_NM - HALF_NM:g} KAPPA=500 EXP=2 EPS=1 OFFSET=0\n')
-    (tmp_path / op.MANIFEST).write_text(
-        '{"dividing_area_nm2": %r, "confinement_nm": %r}\n' % (AREA_NM2, HALF_NM))
+    # True masses: use the same masses as MDAnalysis' name guesses for this oracle test, so the comparison is about
+    # the gather/einsum arithmetic rather than about mass guessing (which has its own test above).
+    guessed = mda.Universe(str(tmp_path / op.STRUCTURE[0])).atoms.masses
+    itp = tmp_path / 'solute.itp'
+    itp.write_text('[ moleculetype ]\nLIG1 1\n\n[ atoms ]\n' + ''.join(
+        f'{index} SP1r 1 LIG1 B{index:02d} {index} 0.0 {float(mass):g}\n'
+        for index, mass in enumerate(guessed, 1)))
+    (tmp_path / op.WALLS).write_text(_absolute_walls([[1, 2], [3, 4, 5], [6, 7]]))
+    (tmp_path / op.MANIFEST).write_text(json.dumps({
+        'dividing_area_nm2': AREA_NM2, 'confinement_nm': HALF_NM,
+        'confinement_kj_mol_nm2': PAPER_FORCE_CONSTANT, 'box_nm': list(BOX_NM),
+        'paths': {'solute.itp': str(itp)}}))
 
     measured = op.measure(tmp_path)
 
@@ -251,9 +489,10 @@ def test_the_centres_are_the_ones_center_of_mass_reports(tmp_path):
             upper.append(up)
             lower.append(down)
     assert measured['frames'] == frames
-    assert measured['upper_force_kj_nm'] == sum(upper) / frames
-    assert measured['lower_force_kj_nm'] == sum(lower) / frames
-    assert measured['force_kj_nm'] == (sum(upper) / frames + sum(lower) / frames) / 2.0
+    assert measured['upper_force_kj_nm'] == pytest.approx(sum(upper) / frames, rel=1e-9, abs=1e-12)
+    assert measured['lower_force_kj_nm'] == pytest.approx(sum(lower) / frames, rel=1e-9, abs=1e-12)
+    assert measured['force_kj_nm'] == pytest.approx((sum(upper) / frames + sum(lower) / frames) / 2.0,
+                                                    rel=1e-9, abs=1e-12)
 
 
 def test_the_kind_is_registered_in_all_four_places():

@@ -6,5 +6,6 @@
   "bartender": "tools/bartender/m3_bartender/bartender",
   "xtb": "tools/bartender/m3_bartender/xtb-6.4.1/bin/xtb",
   "plumed": "/mnt/data/wee/miniconda/envs/plumed/bin/plumed",
-  "insane": "insane"
+  "insane": "insane",
+  "polyply": "tools/polyply-venv/bin/polyply"
 }

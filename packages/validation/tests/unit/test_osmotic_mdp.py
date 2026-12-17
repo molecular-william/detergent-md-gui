@@ -105,6 +105,39 @@ def test_every_molecule_gets_its_own_wall_pair():
     assert 'CUSTOM' not in text
 
 
+def test_the_reference_relative_layout_measures_each_molecule_against_the_restrained_bead():
+    """`reference_atom` switches to the moving-centre layout the runner uses: each molecule's COM z minus the REF
+    bead's z, with the walls at +/-2.52078 nm on that difference. The old absolute layout below stays available."""
+    text = osmotic_mdp.plumed_walls(solute_molecules=2, solute_atoms=range(1, 5), reference_atom=5)
+
+    assert 'm1: COM ATOMS=1,2' in text
+    assert 'm2: COM ATOMS=3,4' in text
+    assert 'ref: COM ATOMS=5' in text
+    assert 'd1: CUSTOM ARG=m1.z,ref.z FUNC=x-y PERIODIC=NO' in text
+    assert 'd2: CUSTOM ARG=m2.z,ref.z FUNC=x-y PERIODIC=NO' in text
+    assert 'upper1: UPPER_WALLS ARG=d1 AT=2.52078 KAPPA=500 EXP=2 EPS=1 OFFSET=0' in text
+    assert 'lower1: LOWER_WALLS ARG=d1 AT=-2.52078 KAPPA=500 EXP=2 EPS=1 OFFSET=0' in text
+    assert 'upper2: UPPER_WALLS ARG=d2 AT=2.52078 KAPPA=500 EXP=2 EPS=1 OFFSET=0' in text
+    assert 'lower2: LOWER_WALLS ARG=d2 AT=-2.52078 KAPPA=500 EXP=2 EPS=1 OFFSET=0' in text
+    assert 'box centre is z' not in text
+    # The reference index and the wall variables are written in the file, not only implied by the comments.
+    assert 'Reference atom: 5' in text
+    assert 'PRINT ARG=upper1.bias,lower1.bias,d1,m1.z,ref.z' in text
+
+
+def test_the_reference_relative_layout_honours_the_papers_constants_and_refuses_bad_index():
+    text = osmotic_mdp.plumed_walls(solute_molecules=1, solute_atoms=range(1, 9), reference_atom=9,
+                                    confinement_nm=1.0, force_constant=5.0)
+    assert 'd1: CUSTOM ARG=m1.z,ref.z FUNC=x-y PERIODIC=NO' in text
+    assert 'upper1: UPPER_WALLS ARG=d1 AT=1 KAPPA=2.5 EXP=2 EPS=1 OFFSET=0' in text
+    assert 'lower1: LOWER_WALLS ARG=d1 AT=-1 KAPPA=2.5 EXP=2 EPS=1 OFFSET=0' in text
+
+    with pytest.raises(ValueError, match='not 1-based'):
+        osmotic_mdp.plumed_walls(solute_molecules=1, solute_atoms=range(1, 3), reference_atom=0)
+    with pytest.raises(ValueError, match='also a solute atom'):
+        osmotic_mdp.plumed_walls(solute_molecules=1, solute_atoms=range(1, 3), reference_atom=2)
+
+
 def test_the_potential_and_the_reference_the_failures_asked_for():
     """The two refusals that would otherwise be silent: a count the atoms do not divide into, and no reference to
     measure from. Either one produces a plumed.dat that runs and confines the wrong thing."""

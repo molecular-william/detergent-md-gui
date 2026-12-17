@@ -14,6 +14,8 @@ than physical cores takes the whole host: it cannot have a disjoint physical-cor
 import os
 from pathlib import Path
 
+from . import devices
+
 DEFAULT_THREADS = 8
 DEFAULT_RANKS = 1
 
@@ -83,8 +85,8 @@ def logical_cores():
     return os.cpu_count() or 1
 
 
-def threads_of(settings):
-    """The mdrun CPU budget a run's settings state, matching the adapter's own defaults."""
+def mdrun_threads(settings):
+    """The threads one mdrun command uses: `mdrun_ranks * mdrun_ntomp`."""
     try:
         ranks = max(1, int((settings or {}).get('mdrun_ranks') or DEFAULT_RANKS))
     except (TypeError, ValueError):
@@ -94,6 +96,15 @@ def threads_of(settings):
     except (TypeError, ValueError):
         threads = DEFAULT_THREADS
     return ranks * threads
+
+
+def threads_of(settings):
+    """The mdrun CPU budget a run's settings state, matching the adapter's own defaults.
+
+    A run naming several GPUs runs one mdrun per device in its pool, so its reservation is the per-mdrun budget
+    times the number of distinct devices.
+    """
+    return mdrun_threads(settings) * len(devices.gpu_indices(settings))
 
 
 def span(threads, logical, per_core):

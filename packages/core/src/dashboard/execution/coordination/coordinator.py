@@ -344,13 +344,18 @@ class Coordinator:
 
 
     @staticmethod
-    def device_of(job):
-        """The CUDA ordinal a run's own mdrun names; 0 when its settings name none (every adapter's default)."""
+    def devices_of(job):
+        """Every CUDA ordinal a run's own mdrun names, in the order its settings name them."""
         settings = job.get('settings') if isinstance(job, dict) else None
         try:
-            return int((settings if isinstance(settings, dict) else {}).get('mdrun_gpu', 0) or 0)
+            return devices.gpu_indices(settings if isinstance(settings, dict) else {})
         except (TypeError, ValueError):
-            return 0
+            return [0]
+
+    @staticmethod
+    def device_of(job):
+        """The first CUDA ordinal a run's own mdrun names; 0 when its settings name none (every adapter's default)."""
+        return Coordinator.devices_of(job)[0]
 
     @staticmethod
     def sharing_of(job):
@@ -360,9 +365,10 @@ class Coordinator:
         return value if value in ('queue', 'share') else None
 
     def _device_has_room(self, job):
-        """Whether the run's own device still has a slot under the per-device ceiling."""
-        busy = self.busy_devices().get(self.device_of(job), [])
-        return len(busy) < self.limits()['max_concurrent_runs']
+        """Whether every device the run names still has a slot under the per-device ceiling."""
+        busy = self.busy_devices()
+        ceiling = self.limits()['max_concurrent_runs']
+        return all(len(busy.get(index, [])) < ceiling for index in self.devices_of(job))
 
     def _cpu_allocation(self, job):
         """Reserve a disjoint block of logical CPU cores for a run that is starting.
@@ -396,15 +402,21 @@ class Coordinator:
     def busy_devices(self):
         """Which device each active run holds: this coordinator's workers, and another process's live leases.
 
-        A worker whose row has gone (a test's stand-in, or a deleted run) is counted on device 0, which is what a
-        run that names no device would use anyway: an unreadable claim must not read as a free GPU.
+        A multi-GPU run is listed under every device it names. A worker whose row has gone (a test's stand-in, or a
+        deleted run) is counted on device 0, which is what a run that names no device would use anyway: an
+        unreadable claim must not read as a free GPU.
         """
         busy = {}
+
+        def claim(job, jid):
+            for index in self.devices_of(job):
+                busy.setdefault(index, []).append(jid)
+
         for jid in list(self.WORKERS):
-            busy.setdefault(self.device_of(self.database().get(jid) or {}), []).append(jid)
+            claim(self.database().get(jid) or {}, jid)
         for job in self.database().all():
             if self.may_hold_lease(job) and self.externally_busy(job):
-                busy.setdefault(self.device_of(job), []).append(job['id'])
+                claim(job, job['id'])
         return busy
 
     def resource_usage(self):
@@ -417,7 +429,8 @@ class Coordinator:
         with self.JOBS_LOCK:
             busy = self.busy_devices()
             allocations = list(self.CPU_ALLOCATIONS.values())
-            runs = sum(len(ids) for ids in busy.values())
+            # A run using several GPUs is one run in the total and one held device per device it names.
+            runs = len({jid for ids in busy.values() for jid in ids})
         logical = max(1, cpu.logical_cores())
         per_core = max(1, cpu.threads_per_core())
         physical = max(1, logical // per_core)
@@ -447,9 +460,9 @@ class Coordinator:
             if honor_queue:
                 return
             sharing = None
-        busy = self.busy_devices().get(self.device_of(job), [])
+        busy = self.busy_devices()
         ceiling = self.limits()['max_concurrent_runs'] + (1 if sharing == 'share' else 0)
-        if len(busy) >= ceiling:
+        if any(len(busy.get(index, [])) >= ceiling for index in self.devices_of(job)):
             # A host with no GPU still answers as one device, but the refusal must not claim a GPU exists there.
             message = ('This GPU is busy. Either wait for the run to stop or choose a free GPU.'
                        if devices.present() else
@@ -467,7 +480,8 @@ class Coordinator:
             return False
         job['status'] = 'queued'
         job['stage'] = 'queued'
-        job['gpu_queue'] = {'device': self.device_of(job), 'requested_at': self.now()}
+        job['gpu_queue'] = {'device': self.device_of(job), 'devices': list(self.devices_of(job)),
+                            'requested_at': self.now()}
         return True
 
     def _start_run(self, jid, worker=None):
@@ -1191,7 +1205,8 @@ class Coordinator:
                 self._cpu_allocation(first)
             if siblings:
                 for row in records[1:]:
-                    row['gpu_queue'] = {'device': self.device_of(row), 'requested_at': self.now()}
+                    row['gpu_queue'] = {'device': self.device_of(row), 'devices': list(self.devices_of(row)),
+                                        'requested_at': self.now()}
             try:
                 self.database().insert_many(records)
             except Exception:

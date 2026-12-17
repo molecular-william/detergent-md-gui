@@ -22,7 +22,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from detergent_validation.execution.adapters import osmotic
+from detergent_validation.execution.adapters import osmotic, osmotic_initial
 
 SCRIPTS = Path(osmotic.__file__).resolve().parents[1] / 'scripts'
 MAPPING = {'beads': [{'name': 'S1A', 'type': 'SP1r', 'atoms': [1, 2, 3]},
@@ -30,30 +30,13 @@ MAPPING = {'beads': [{'name': 'S1A', 'type': 'SP1r', 'atoms': [1, 2, 3]},
                      {'name': 'S1C', 'type': 'SP1r', 'atoms': [7, 8, 9]},
                      {'name': 'VS1', 'type': 'TC4', 'atoms': []}]}
 
-#: A stub engine. `insert-molecules` writes the solvent the runner goes on to read; `mdrun` records each launch,
-#: naming the condition directory it is working in, and fails the equilibration of the conditions named in
-#: `$STUB_FAIL` after writing that condition's checkpoint. Every other subcommand succeeds; `trjconv` writes the
-#: file it was asked for, because the stage's own output check reads it.
+#: A stub engine. `mdrun` records each launch, naming the condition directory it is working in, and fails the
+#: equilibration of the conditions named in `$STUB_FAIL` after writing that condition's checkpoint. Every other
+#: subcommand succeeds; `trjconv` writes the file it was asked for, because the stage's own output check reads it.
 STUB = r'''#!/bin/sh
 sub="$1"
 condition="$(basename "$PWD")"
 case "$sub" in
-  insert-molecules)
-    python - "$PWD" <<'PY'
-import sys
-from pathlib import Path
-
-work = Path(sys.argv[1])
-lines = (work / 'system.gro').read_text().splitlines()
-count = int(lines[1])
-atoms, box = lines[2:2 + count], lines[2 + count]
-water = f'{"    1W":<10}{"W":<5}{count + 1:5d}{1.0:8.3f}{1.0:8.3f}{1.0:8.3f}'
-out = lines[:2] + atoms + [water, box]
-out[1] = f'{count + 1:5d}'
-(work / 'solvated.gro').write_text('\n'.join(out) + '\n')
-print('Added 1 molecules')
-PY
-    ;;
   grompp) exit 0 ;;
   trjconv)
     shift
@@ -66,11 +49,109 @@ PY
   mdrun)
     stage="$3"                       # $2 is -deffnm, $3 the stage
     echo "$condition:$stage" >> "$STUB_DIR/mdrun_calls"
+    echo "$condition:$stage:$*" >> "$STUB_DIR/mdrun_args"
     if [ "$stage" = eq ] && echo ",$STUB_FAIL," | grep -q ",$condition,"; then : > eq.cpt; exit 1; fi
     exit 0
     ;;
   *) exit 0 ;;
 esac
+'''
+
+#: A stub polyply. It reads the topology the helper wrote (the molecule entries and the solute `.itp` atoms),
+#: generates a deterministic solute slab on the first call, copies the supplied centred solute coordinates on the
+#: second while appending the requested water beads, and records every invocation. `STUB_POLYPLY_SKIP_WATER` drops
+#: that many water beads to exercise the achieved-count refusal.
+POLYPLY_STUB = r'''#!/usr/bin/env python3
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+if '--version' in args:
+    print('polyply version 1.8.0-stub')
+    sys.exit(0)
+if not args or args[0] != 'gen_coords':
+    sys.exit('unsupported polyply invocation: ' + ' '.join(args))
+
+
+def option(name):
+    return args[args.index(name) + 1] if name in args else None
+
+
+top = Path(option('-p'))
+out = Path(option('-o'))
+coord = Path(option('-c')) if option('-c') else None
+box = [float(args[args.index('-box') + i]) for i in (1, 2, 3)]
+text = top.read_text()
+includes = re.findall(r'^#include\s+"([^"]+)"', text, re.M)
+entries = []
+in_molecules = False
+for line in text.splitlines():
+    stripped = line.split(';', 1)[0].strip()
+    if stripped.startswith('['):
+        in_molecules = stripped.replace(' ', '').lower() == '[molecules]'
+        continue
+    if in_molecules and stripped:
+        parts = stripped.split()
+        entries.append((parts[0], int(parts[1])))
+solute_count = sum(count for name, count in entries if name != 'W')
+water_count = sum(count for name, count in entries if name == 'W')
+
+
+def atoms_in_solute_itp():
+    for inc in reversed(includes):
+        path = Path(inc)
+        if not path.is_absolute():
+            path = (top.parent / inc).resolve()
+        if not path.is_file():
+            continue
+        in_atoms = False
+        found = 0
+        for line in path.read_text().splitlines():
+            stripped = line.split(';', 1)[0].strip()
+            if stripped.startswith('['):
+                in_atoms = stripped.replace(' ', '').lower() == '[atoms]'
+                continue
+            if in_atoms and stripped:
+                found += 1
+        if found:
+            return found
+    return 0
+
+
+solute_lines = []
+if coord is not None:
+    coord_lines = coord.read_text().splitlines()
+    n = int(coord_lines[1].strip())
+    solute_lines = coord_lines[2:2 + n]
+else:
+    per = atoms_in_solute_itp() if solute_count else 0
+    serial = 0
+    for mol in range(solute_count):
+        for atom in range(per):
+            serial += 1
+            label = f'B{atom + 1:02d}'
+            x = 0.5 + ((mol * per + atom) * 0.17) % max(0.1, box[0] - 1.0)
+            y = 0.5 + ((mol * per + atom) * 0.29) % max(0.1, box[1] - 1.0)
+            z = 0.5 + ((mol * per + atom) * 0.41) % max(0.1, box[2] - 1.0)
+            solute_lines.append(f'{1:5d}{"LIG":<5}{label:<5}{serial:5d}{x:8.3f}{y:8.3f}{z:8.3f}')
+
+skip_water = int(os.environ.get('STUB_POLYPLY_SKIP_WATER', '0'))
+water_lines = []
+for j in range(max(0, water_count - skip_water)):
+    serial = len(solute_lines) + j + 1
+    x = (j * 0.37) % max(0.1, box[0] - 0.2)
+    y = (j * 0.53) % max(0.1, box[1] - 0.2)
+    z = (j * 0.71) % max(0.1, box[2] - 0.2)
+    water_lines.append(f'{1:5d}{"W":<5}{"W":<5}{serial:5d}{x:8.3f}{y:8.3f}{z:8.3f}')
+lines = solute_lines + water_lines
+out.write_text('\n'.join(['stub polyply ' + ' '.join(args), f'{len(lines):5d}', *lines,
+                          ''.join(f'{value:10.5f}' for value in box)]) + '\n')
+calls = Path(os.environ['STUB_DIR']) / 'polyply_calls'
+with calls.open('a') as handle:
+    handle.write(json.dumps({'args': args, 'solute': len(solute_lines), 'water': len(water_lines)}) + '\n')
 '''
 
 
@@ -108,11 +189,14 @@ def _prepare(tmp_path, molalities, **settings):
     stub = tmp_path / 'gmx'
     stub.write_text(STUB)
     stub.chmod(0o755)
+    poly = tmp_path / 'polyply'
+    poly.write_text(POLYPLY_STUB)
+    poly.chmod(0o755)
     return stub
 
 
-def _run(tmp_path, failing=()):
-    """Run the series stage for real, with the stub standing in for GROMACS.
+def _run(tmp_path, failing=(), **environment):
+    """Run the series stage for real, with the stub standing in for GROMACS and polyply.
 
     The stage runs the repository script, as the executor does -- `stage_scripts` names it and the stage directory is
     the working directory. It runs under the checkout's virtualenv, which is where the real executor points
@@ -123,11 +207,13 @@ def _run(tmp_path, failing=()):
 
     stage = tmp_path / 'stages' / '01_simulate'
     venv = paths.PROJECT_ROOT / '.venv' / 'bin'
+    env = {**os.environ, 'GROMACS': str(tmp_path / 'gmx'), 'POLYPLY': str(tmp_path / 'polyply'),
+           'MDRUN_LAUNCHER': '', 'STUB_DIR': str(tmp_path), 'STUB_FAIL': ','.join(failing),
+           'PATH': f'{venv}:{os.environ["PATH"]}'}
+    env.pop('MDRUN_HARDWARE', None)
+    env.update(environment)
     return subprocess.run(['bash', str(SCRIPTS / 'osmotic_simulation.sh')], cwd=stage, capture_output=True,
-                          text=True, check=False,
-                          env={**os.environ, 'GROMACS': str(tmp_path / 'gmx'), 'MDRUN_LAUNCHER': '',
-                               'STUB_DIR': str(tmp_path), 'STUB_FAIL': ','.join(failing),
-                               'PATH': f'{venv}:{os.environ["PATH"]}'})
+                          text=True, check=False, env=env)
 
 
 def _launches(tmp_path):
@@ -143,6 +229,16 @@ def _status(tmp_path, directory):
     """The condition's own terminal record, which is what a second entry into the series reads."""
     path = _condition(tmp_path, directory) / 'condition.json'
     return json.loads(path.read_text())['status'] if path.is_file() else None
+
+
+def _polyply_calls(tmp_path):
+    path = tmp_path / 'polyply_calls'
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.is_file() else []
+
+
+def _mdrun_args(tmp_path):
+    path = tmp_path / 'mdrun_args'
+    return path.read_text().splitlines() if path.is_file() else []
 
 
 def test_the_runner_reads_its_ceiling_and_checkout_from_the_environment_and_the_run_record():
@@ -255,14 +351,179 @@ def test_a_condition_that_already_finished_is_not_run_again_and_a_failed_one_res
     assert first == ['00_0.5molal:min', '00_0.5molal:eq', '00_0.5molal:eq', '00_0.5molal:eq',
                      '01_1molal:min', '01_1molal:eq', '01_1molal:md']
     (tmp_path / 'mdrun_calls').unlink()
+    polyply_before = len(_polyply_calls(tmp_path))
 
     second = _run(tmp_path)
     assert second.returncode == 0, second.stderr[-2000:]
     assert _launches(tmp_path) == ['00_0.5molal:min', '00_0.5molal:eq', '00_0.5molal:md'], (
         'the finished condition is not entered again; the failed one resumes from its own checkpoint')
+    # The failed condition re-enters the script but keeps the initial configuration it already built: regenerating
+    # a random polyply conformation would put a different system under the same checkpoint.
+    assert len(_polyply_calls(tmp_path)) == polyply_before
     # `resumed` is the flag that says the retry continued rather than restarted: the equilibration found the
     # checkpoint its own failure wrote, and the minimization had none to find.
     attempts = json.loads((_condition(tmp_path, '00_0.5molal') / 'attempts.json').read_text())['attempts']
     assert [(record['stage'], record['resumed']) for record in attempts[-3:]] == \
            [('min', False), ('eq', True), ('md', False)]
     assert [_status(tmp_path, name) for name in ('00_0.5molal', '01_1molal')] == ['complete', 'complete']
+
+
+def test_the_runner_builds_with_polyply_and_writes_the_reference_relative_walls(tmp_path):
+    """The whole condition flow: polyply builds solute then solvent, the reference bead is placed at the box
+    centre, the stage condition record learns its index, and plumed.dat measures against it."""
+    _prepare(tmp_path, [0.5])
+    result = _run(tmp_path)
+
+    assert result.returncode == 0, result.stderr[-3000:]
+    condition = _condition(tmp_path, '00_0.5molal')
+    placement = json.loads((condition / 'placement.json').read_text())
+    assert placement['solute_molecules_placed'] > 0
+    assert placement['water_beads_placed'] == placement['water_beads_requested'] == placement['water_atoms']
+    assert placement['solute_positions_preserved'] is True
+    assert placement['polyply']['path'] == str(tmp_path / 'polyply')
+    assert 'stub' in placement['polyply']['version_output']
+    commands = placement['generation']['commands']
+    assert len(commands) == 2 and all(call[1] == 'gen_coords' for call in commands)
+    assert commands[1][commands[1].index('-c') + 1].endswith('centred_solute.gro')
+    calls = _polyply_calls(tmp_path)
+    assert len(calls) == 2
+    assert calls[0]['solute'] == placement['solute_atoms_in_system']
+    assert calls[0]['water'] == 0
+    assert calls[1]['water'] == placement['water_beads_placed']
+
+    lines = (condition / 'solvated.gro').read_text().splitlines()
+    assert int(lines[1].strip()) == placement['solute_atoms_in_system'] + 1 + placement['water_atoms']
+    reference = lines[2 + placement['solute_atoms_in_system']]
+    assert reference[5:10].strip() == 'REFC'
+    assert [float(reference[20:28]), float(reference[28:36]), float(reference[36:44])] == pytest.approx(
+        [2.521, 2.521, 5.042], abs=1e-3)
+
+    plumed = (condition / 'plumed.dat').read_text()
+    assert f"ref: COM ATOMS={placement['reference_atom']}" in plumed
+    assert 'd1: CUSTOM ARG=m1.z,ref.z FUNC=x-y PERIODIC=NO' in plumed
+    assert 'upper1: UPPER_WALLS ARG=d1 AT=2.52078 KAPPA=500 EXP=2 EPS=1 OFFSET=0' in plumed
+    assert 'lower1: LOWER_WALLS ARG=d1 AT=-2.52078 KAPPA=500 EXP=2 EPS=1 OFFSET=0' in plumed
+
+    record = json.loads((condition / 'osmotic_condition.json').read_text())
+    assert record['restraint']['reference_atom'] == placement['reference_atom']
+    # The immutable generated copy under inputs/ is not edited by the runner.
+    generated = json.loads(
+        (tmp_path / 'inputs' / 'conditions' / '00_0.5molal' / 'osmotic_condition.json').read_text())
+    assert generated['restraint']['reference_atom'] is None
+    built = json.loads((condition / 'built.json').read_text())
+    assert built['actual']['water_beads_solvated'] == placement['water_beads_placed']
+    assert built['actual']['water_gate_met'] is True
+    assert built['actual']['polyply_path'] == str(tmp_path / 'polyply')
+
+
+def test_the_script_has_no_insert_molecules_fallback():
+    executed = _executed_lines((SCRIPTS / 'osmotic_simulation.sh').read_text())
+    text = '\n'.join(executed)
+
+    assert 'insert-molecules' not in text
+    assert 'build_condition(workdir' in text
+    assert 'reference_atom=reference' in text
+
+
+def test_polyply_topologies_carry_the_force_field_solute_water_and_counts():
+    solute = osmotic_initial.solute_topology(force_field='/ff.itp', solute_itp='/solute.itp',
+                                             molecule='LIG1', molecules=3)
+    assert '#include "/ff.itp"' in solute
+    assert '#include "/solute.itp"' in solute
+    assert '[ molecules ]\nLIG1 3' in solute
+
+    full = osmotic_initial.full_topology(force_field='/ff.itp', solute_itp='/solute.itp', solvents='/solv.itp',
+                                         molecule='LIG1', solute_molecules=3, water_molecules=1886)
+    includes = [line for line in full.splitlines() if line.startswith('#include')]
+    assert includes == ['#include "/ff.itp"', '#include "/solute.itp"', '#include "/solv.itp"']
+    assert '[ molecules ]\nLIG1 3\nW 1886' in full
+
+    solvent_only = osmotic_initial.full_topology(force_field='/ff.itp', solvents='/solv.itp',
+                                                solute_molecules=0, water_molecules=10)
+    assert 'LIG1' not in solvent_only
+    assert '[ molecules ]\nW 10' in solvent_only
+
+    with pytest.raises(ValueError, match='at least one solute'):
+        osmotic_initial.solute_topology(force_field='/ff.itp', solute_itp='/solute.itp',
+                                        molecule='LIG1', molecules=0)
+    with pytest.raises(ValueError, match='at least one molecule'):
+        osmotic_initial.full_topology(force_field='/ff.itp', solvents='/solv.itp',
+                                      solute_molecules=0, water_molecules=0)
+
+
+def test_a_short_water_count_is_refused_and_the_pure_solvent_control_has_only_water_plus_reference(
+        tmp_path, monkeypatch):
+    monkeypatch.setenv('STUB_DIR', str(tmp_path))
+    _prepare(tmp_path, [0.5])
+    condition = _condition(tmp_path, '00_0.5molal')
+    monkeypatch.setenv('STUB_POLYPLY_SKIP_WATER', '1')
+    with pytest.raises(ValueError, match='not the requested'):
+        osmotic_initial.build_condition(condition, executable=str(tmp_path / 'polyply'))
+    assert not (condition / 'placement.json').exists(), 'a refused build is not a finished placement'
+
+
+def test_the_pure_solvent_control_uses_polyply_for_water_and_places_the_reference_first(tmp_path, monkeypatch):
+    monkeypatch.setenv('STUB_DIR', str(tmp_path))
+    _prepare(tmp_path, [0.0])
+    condition = _condition(tmp_path, '00_0molal')
+    placement = osmotic_initial.build_condition(condition, executable=str(tmp_path / 'polyply'))
+
+    assert placement['solute_molecules_placed'] == 0
+    assert placement['reference_atom'] == 1
+    assert placement['water_beads_placed'] == placement['water_beads_requested'] > 0
+    calls = _polyply_calls(tmp_path)
+    assert len(calls) == 1, 'no solute-only call for the pure-solvent control'
+    assert '-c' not in calls[0]['args']
+    lines = (condition / 'solvated.gro').read_text().splitlines()
+    assert int(lines[1].strip()) == 1 + placement['water_atoms']
+    assert lines[2][5:10].strip() == 'REFC'
+
+
+def test_a_multi_gpu_hardware_file_assigns_each_condition_its_gpu_flags(tmp_path):
+    _prepare(tmp_path, [0.5, 1.0, 1.5])
+    hardware = tmp_path / 'mdrun-hardware.json'
+    hardware.write_text(json.dumps({
+        'concurrency': 2,
+        'order': ['0', '1'],
+        'gpus': {'0': {'flags': '-nb gpu -pinoffset 0 -ntomp 2', 'pinoffset': 0},
+                 '1': {'flags': '-nb gpu -pinoffset 4 -ntomp 2', 'pinoffset': 4}},
+    }))
+    result = _run(tmp_path, MDRUN_HARDWARE=str(hardware))
+
+    assert result.returncode == 0, result.stderr[-3000:]
+    assert [_status(tmp_path, name) for name in ('00_0.5molal', '01_1molal', '02_1.5molal')] == \
+           ['complete', 'complete', 'complete']
+    args = _mdrun_args(tmp_path)
+    for directory, expected in (('00_0.5molal', '-pinoffset 0 -ntomp 2'),
+                                ('01_1molal', '-pinoffset 4 -ntomp 2'),
+                                ('02_1.5molal', '-pinoffset 0 -ntomp 2')):
+        launches = [line for line in args if line.startswith(directory + ':')]
+        assert len(launches) == 3, launches
+        assert all(expected in line for line in launches), launches
+
+
+def test_stop_policy_stays_sequential_even_with_a_multi_gpu_hardware_file(tmp_path):
+    _prepare(tmp_path, [0.5, 1.0, 1.5], series_on_failure='stop')
+    hardware = tmp_path / 'mdrun-hardware.json'
+    hardware.write_text(json.dumps({
+        'concurrency': 2,
+        'order': ['0', '1'],
+        'gpus': {'0': {'flags': '-nb gpu -pinoffset 0 -ntomp 2', 'pinoffset': 0},
+                 '1': {'flags': '-nb gpu -pinoffset 4 -ntomp 2', 'pinoffset': 4}},
+    }))
+    result = _run(tmp_path, failing=('01_1molal',), MDRUN_HARDWARE=str(hardware))
+
+    assert result.returncode != 0
+    assert [_status(tmp_path, name) for name in ('00_0.5molal', '01_1molal', '02_1.5molal')] == \
+           ['complete', 'failed', None]
+    assert not [line for line in _launches(tmp_path) if line.startswith('02_1.5molal')]
+    assert all('-pinoffset 0 -ntomp 2' in line for line in _mdrun_args(tmp_path))
+
+
+def test_without_a_hardware_file_the_old_injected_mdrun_flags_are_used(tmp_path):
+    _prepare(tmp_path, [0.5])
+    result = _run(tmp_path, MDRUN_FLAGS='-nb gpu -ntomp 3')
+
+    assert result.returncode == 0, result.stderr[-3000:]
+    args = _mdrun_args(tmp_path)
+    assert args and all('-nb gpu -ntomp 3' in line for line in args), args

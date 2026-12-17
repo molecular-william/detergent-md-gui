@@ -19,13 +19,21 @@ from dashboard.execution.coordination import errors
 pytestmark = pytest.mark.usefixtures('gpu_host')
 
 
-def record(owner, jid, gpu, sharing=None):
+def record(owner, jid, gpu, sharing=None, gpus=None):
     """One job a caller wants to start on `gpu`; the fields admission reads and nothing else."""
     settings = {'mdrun_gpu': gpu}
+    if gpus is not None:
+        settings['mdrun_gpus'] = gpus
     if sharing is not None:
         settings['gpu_sharing'] = sharing
     return {'id': jid, 'label': jid, 'status': 'queued', 'stage': 'queued', 'created': owner.now(),
             'settings': settings, 'run_type': 'osmotic'}
+
+
+def stub_devices(monkeypatch, count):
+    """`count` reported devices, indices 0..count-1."""
+    monkeypatch.setattr(devices, 'detect', lambda *arguments, **keywords: [
+        {'index': index, 'name': f'GPU {index}'} for index in range(count)])
 
 
 class _FakeAdapter:
@@ -251,3 +259,71 @@ def test_a_run_is_refused_when_no_disjoint_cpu_block_is_free(dashboard, monkeypa
     assert 'CPU cores' in str(refused.value)
     assert set(owner.WORKERS) == {'aaaaaaaaaaaa'}
     assert owner.database().get('bbbbbbbbbbbb') is None
+
+
+def test_a_multi_gpu_run_claims_each_device_and_counts_once_in_the_meter(dashboard, monkeypatch):
+    """A run naming two GPUs holds both, a run on a third starts beside it, and the meter counts one run."""
+    from dashboard.execution import cpu
+    monkeypatch.setattr(cpu, 'logical_cores', lambda: 64)
+    monkeypatch.setattr(cpu, 'threads_per_core', lambda: 2)
+    stub_devices(monkeypatch, 3)
+    owner = dashboard.coordinator
+    monkeypatch.setattr(owner, 'run_job', lambda *args, **kwargs: None)
+
+    first = record(owner, 'aaaaaaaaaaaa', 0, gpus='0,1')
+    owner.admit_jobs([first], first)
+    assert owner.busy_devices() == {0: ['aaaaaaaaaaaa'], 1: ['aaaaaaaaaaaa']}
+
+    third = record(owner, 'cccccccccccc', 2)
+    owner.admit_jobs([third], third)
+    assert owner.busy_devices() == {0: ['aaaaaaaaaaaa'], 1: ['aaaaaaaaaaaa'], 2: ['cccccccccccc']}
+
+    meter = owner.resource_usage()
+    assert meter['runs'] == 2
+    assert meter['gpus'] == {'used': 3, 'total': 3}
+
+    refused = record(owner, 'bbbbbbbbbbbb', 1)
+    with pytest.raises(errors.CapacityFull):
+        owner.admit_jobs([refused], refused)
+    assert owner.database().get('bbbbbbbbbbbb') is None
+
+
+def test_a_multi_gpu_queue_run_waits_for_every_named_device(dashboard, monkeypatch):
+    """A queue run is held while any device in its pool is busy, and lists every device it claims."""
+    from dashboard.execution import cpu
+    monkeypatch.setattr(cpu, 'logical_cores', lambda: 64)
+    monkeypatch.setattr(cpu, 'threads_per_core', lambda: 2)
+    stub_devices(monkeypatch, 2)
+    owner = dashboard.coordinator
+    monkeypatch.setattr(owner, 'run_job', lambda *args, **kwargs: None)
+
+    busy = record(owner, 'aaaaaaaaaaaa', 1)
+    owner.admit_jobs([busy], busy)
+
+    held = record(owner, 'bbbbbbbbbbbb', 0, sharing='queue', gpus='0,1')
+    owner.admit_jobs([held], held)
+    row = owner.lookup('bbbbbbbbbbbb')
+    assert row['status'] == 'queued'
+    assert row['gpu_queue']['device'] == 0
+    assert row['gpu_queue']['devices'] == [0, 1]
+    assert 'bbbbbbbbbbbb' not in owner.WORKERS
+
+    owner.WORKERS.pop('aaaaaaaaaaaa', None)
+    owner.start_queued()
+    assert 'bbbbbbbbbbbb' in owner.WORKERS
+    assert owner.lookup('bbbbbbbbbbbb')['gpu_queue'] is None
+    assert owner.busy_devices() == {0: ['bbbbbbbbbbbb'], 1: ['bbbbbbbbbbbb']}
+
+
+def test_a_multi_gpu_run_reserves_one_cpu_block_for_its_whole_pool(dashboard, monkeypatch):
+    from dashboard.execution import cpu
+    monkeypatch.setattr(cpu, 'logical_cores', lambda: 64)
+    monkeypatch.setattr(cpu, 'threads_per_core', lambda: 2)
+    stub_devices(monkeypatch, 2)
+    owner = dashboard.coordinator
+    monkeypatch.setattr(owner, 'run_job', lambda *args, **kwargs: None)
+
+    first = record(owner, 'aaaaaaaaaaaa', 0, gpus='0,1')
+    owner.admit_jobs([first], first)
+
+    assert owner.CPU_ALLOCATIONS['aaaaaaaaaaaa'] == {'offset': 0, 'span': 32, 'threads': 16}

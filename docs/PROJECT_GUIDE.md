@@ -56,7 +56,7 @@ how a dashboard gains a workspace; the engine never imports one.
   console scripts.
 
 detergent-validation (`packages/validation/src/detergent_validation/`): web/routes/ (bonded, parameterization, optimisation, osmotic, targets, the analyses payload and the comparison/diagnostics endpoints), models/parameterization_builder.py (builder v0.1 automatic mapping and initial parameterization) and models/optimisation.py (the Optimisation panel's read-only joins and readings), templates/panels/{parameterization,manual-param,optimisation,database}.html with static/js/{parameterization,optimisation,database}.js and static/{parameterization,optimisation,database}.css (Auto Param., Manual Param., Optimisation and the Database deletion home), execution/adapters/osmotic.py with
-osmotic_box/osmotic_mdp and the series runner,
+osmotic_box/osmotic_mdp/osmotic_initial and the series runner,
 analysis/runs/ (mapping_consistency, transferability, overlap, surfaces, refinement, osmotic_pressure, consistency),
 analysis/validation/ (report, targets, osmotic, geometry, transfer), analysis/sugar_ensemble.py, evidence.py (the
 carbohydrate evidence sections and profile), and kinds.py (carbohydrate-validation, mapping-consistency,
@@ -337,6 +337,8 @@ Set up the isolated tool installation once from the repository root:
 ```bash
 python -m venv --system-site-packages .venv
 .venv/bin/python -m pip install --no-build-isolation --no-deps ./tools/fast_forward
+python3 -m venv --system-site-packages tools/polyply-venv
+tools/polyply-venv/bin/python -m pip install polyply==1.8.0 pysmiles cgsmiles
 ```
 
 Readiness invokes each tool's help to check imports as well as executable discovery. Run manifests record resolved tool paths, versions, and input/script hashes. Missing dependencies block execution rather than triggering installation inside a simulation.
@@ -374,17 +376,21 @@ against. It never fabricates a score and never claims to be fitted. Composition 
 immutable, so changing a choice creates another record.
 
 ### Runs
-Run admission is per GPU: `Coordinator.admit_device` reads the device the run's own `settings.mdrun_gpu` names and
-refuses a start only while that device already holds `max_concurrent_runs` active runs, answering "This GPU is busy.
-Either wait for the run to stop or choose a free GPU." A run on another device starts alongside; a host that reports
-no devices answers as device 0, so its runs stay one at a time. `max_concurrent_runs` is therefore a ceiling per
-device, not across the host. **A run also takes a disjoint CPU block:** `execution/cpu.py` maps a run's
-`mdrun_ranks * mdrun_ntomp` threads to `threads * threads_per_core` GROMACS logical cores (core-major numbering, one
-thread per physical core), `Coordinator` reserves the lowest free contiguous block when the worker starts, refuses
-another start with `CapacityFull` when no block fits, releases it when the worker ends, and passes the offset as
-`-pinoffset` through `workflow.run` and `aa.mdrun_command_flags`; the stage records it as
-`resource_usage.cpu_pinoffset`. A run that takes the whole host (threads above the physical core count) prevents
-another run from starting until it ends. The header's **resource meter** (`#resource-meter`, `static/js/resources.js`)
+Run admission is per GPU: `Coordinator.admit_device` reads every device the run names (`settings.mdrun_gpus`, a
+comma-separated pool of CUDA ordinals; a run without it keeps the scalar `mdrun_gpu`) and refuses a start only while a
+device already holds `max_concurrent_runs` active runs, answering "This GPU is busy. Either wait for the run to stop
+or choose a free GPU." A run on another device starts alongside; a host that reports no devices answers as device 0,
+so its runs stay one at a time. `max_concurrent_runs` is therefore a ceiling per device, not across the host. **A run
+also takes a disjoint CPU block:** `execution/cpu.py` maps its per-mdrun `mdrun_ranks * mdrun_ntomp` threads times its
+GPU count to GROMACS logical cores (core-major numbering, one thread per physical core), `Coordinator` reserves the
+lowest free contiguous block when the worker starts, refuses another start with `CapacityFull` when no block fits,
+releases it when the worker ends, and passes the offset as `-pinoffset` through `workflow.run` and
+`aa.mdrun_command_flags`; the stage records it as `resource_usage.cpu_pinoffset`. A run that takes the whole host
+(threads above the physical core count) prevents another run from starting until it ends. For an osmotic series with
+more than one GPU, `workflow.run` writes `stages/01_simulate/mdrun-hardware.json` with one flag set and disjoint pin
+offset per device (built by `aa.mdrun_command_flags`) and exports `MDRUN_HARDWARE`; the runner reads it and starts
+conditions in batches, one per selected GPU, up to the CPU-safe concurrency. `series_on_failure=stop` keeps batch size
+one so its contract is unchanged. The header's **resource meter** (`#resource-meter`, `static/js/resources.js`)
 polls `GET /api/resources` at boot and every 10 s while visible: it shows distinct devices with an active run over the
 host's device count, and physical CPU cores reserved by active runs over the host's physical core count, with the
 active run count and logical-CPU (hyperthread) total in the tooltip. The answer comes from the coordinator's own
@@ -894,6 +900,8 @@ newer attempt is published.
 
 ### Osmotic Series
 A sugar concentration series is **one run owning N concentrations** (`settings.molalities`), gated to sugars and built by `execution/adapters/osmotic.py`; the old one-concentration `osmotic_molality` shape is removed rather than deprecated. Each concentration gets its own directory (`condition_directory`) and its own checkpoint, resumed with `gmx mdrun -cpi` up to `osmotic_attempts_max` attempts, and a failed condition either carries on or stops the series (`series_on_failure`). The panel reads `GET /api/osmotic/catalogue`, queues the series with `POST /api/osmotic/series`, and reads the series as it stands from `GET /api/osmotic/conditions`. The dividing area and the water/solute counts are recorded at build time so the analysis divides by the number the build agreed to.
+
+The initial configuration is built with **polyply** in two passes: solute alone in a box whose z is the slab height, then the centred solute fixed while water fills the full `5.04156 x 5.04156 x 10.08312` nm box. The reference bead is inserted between solute and water. The flat-bottom walls are a PLUMED `CUSTOM` difference of each molecule's COM z from that restrained bead's z, with `refcoord-scaling = all`, so the walls follow the box centre as the z barostat changes it. The trajectory analysis reads the same relative coordinate, validates the wall file against the condition record, reads bead masses from `solute.itp` or `md.tpr`, and quotes the **block standard error** of the per-frame pressure series (`pressure_error_bar`). Production duration defaults to 500 ns but remains editable; a shorter run is recorded with its actual duration. `settings.mdrun_gpus` is an ordered pool of CUDA ordinals; the scheduler claims every device, the runner starts conditions in batches one per selected GPU (CPU-safe concurrency), and `series_on_failure=stop` stays sequential.
 
 ### Water–Octanol Transfer
 The validation workspace's **Water–Octanol Transfer** tab takes any saved parameterization revision it can build -- a
@@ -1428,8 +1436,9 @@ done is recorded in `skipped_stages`. `Energy minimisation`, `NVT` and `NPT` (`p
 
 The osmotic run type is one run owning N concentrations, listed in `settings.molalities` and gated to sugars: each
 concentration gets its own directory and its own checkpoint (resumed with `gmx mdrun -cpi`), and `series_on_failure` is
-`carry_on` or `stop`. The old one-concentration shape (`osmotic_molality`) is removed from the vocabulary, so it cannot
-be rebuilt by accident.
+`carry_on` or `stop`. `mdrun_gpus` is the optional GPU pool (the first device remains `mdrun_gpu`); `carry_on` can run
+conditions in parallel across it, while `stop` keeps them sequential. The old one-concentration shape
+(`osmotic_molality`) is removed from the vocabulary, so it cannot be rebuilt by accident.
 
 ### The detergent's own terms: a fitted mapping or the derivation
 

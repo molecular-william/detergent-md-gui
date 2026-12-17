@@ -5,7 +5,7 @@ run of N threads reserves N * threads_per_core logical cores. The tests state th
 topology rather than probing the machine, then check the flag builder and the coordinator's allocation.
 """
 import pytest
-from dashboard.execution import cpu
+from dashboard.execution import cpu, devices
 from dashboard.execution.adapters import aa
 
 pytestmark = pytest.mark.usefixtures('gpu_host')
@@ -30,6 +30,27 @@ def test_the_cpu_budget_matches_the_adapter_defaults():
     assert cpu.threads_of({}) == 8
     assert cpu.threads_of({'mdrun_ranks': 2, 'mdrun_ntomp': 4}) == 8
     assert cpu.threads_of({'mdrun_ranks': 3}) == 24
+
+
+def test_a_multi_gpu_run_reserves_one_mdrun_budget_per_device():
+    assert cpu.mdrun_threads({'mdrun_ranks': 2, 'mdrun_ntomp': 4, 'mdrun_gpus': '0,1'}) == 8
+    assert cpu.threads_of({'mdrun_ranks': 2, 'mdrun_ntomp': 4, 'mdrun_gpus': '0,1'}) == 16
+    assert cpu.threads_of({'mdrun_gpus': '1, 1, 2'}) == 16
+    assert cpu.threads_of({'mdrun_gpus': '0'}) == 8
+
+
+def test_gpu_indices_parses_the_pool_in_the_users_order():
+    assert devices.gpu_indices({}) == [0]
+    assert devices.gpu_indices({'mdrun_gpu': '1'}) == [1]
+    assert devices.gpu_indices({'mdrun_gpus': '2,0,2'}) == [2, 0]
+    assert devices.gpu_indices({'mdrun_gpus': [1, 0, 1]}) == [1, 0]
+    assert devices.gpu_indices({'mdrun_gpus': '', 'mdrun_gpu': 3}) == [3]
+    with pytest.raises(ValueError):
+        devices.gpu_indices({'mdrun_gpus': '-1,0'})
+    with pytest.raises(ValueError):
+        devices.gpu_indices({'mdrun_gpus': 'zero'})
+    with pytest.raises(ValueError):
+        devices.gpu_indices({'mdrun_gpus': [1.5]})
 
 
 def test_first_fit_reuses_a_freed_gap_and_refuses_when_no_block_fits():

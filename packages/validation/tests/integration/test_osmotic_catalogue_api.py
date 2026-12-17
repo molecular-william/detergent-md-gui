@@ -160,6 +160,21 @@ def test_the_standing_setup_is_the_pipelines_own_numbers(dashboard):
     assert setup['mdrun_ranks'] == osmotic.DEFAULTS['mdrun_ranks']
 
 
+def test_the_setup_lists_the_gpu_pool_the_panel_offers(dashboard, monkeypatch):
+    from dashboard.execution import devices
+
+    devices.clear_cache()
+    monkeypatch.setattr(devices, 'detect', lambda *arguments, **keywords: [
+        {'index': 0, 'name': 'GPU zero'}, {'index': 1, 'name': 'GPU one'}])
+    try:
+        setup = _catalogue(dashboard)['setup']
+    finally:
+        devices.clear_cache()
+    assert setup['gpus'] == [{'index': 0, 'name': 'GPU zero'}, {'index': 1, 'name': 'GPU one'}]
+    assert setup['default_gpus'] == [0, 1]
+    assert setup['placement'] == 'polyply'
+
+
 def test_the_defaults_are_the_panels_own_and_the_production_bar_is_the_papers(dashboard):
     """500 ns is what every measured condition in the completed series ran; 500000 ps is the wire value."""
     defaults = _catalogue(dashboard)['defaults']

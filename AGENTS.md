@@ -18,7 +18,7 @@ analyses derived from them.
   only, never an AA source or bead-editor entry; a composition is a CG model with a molecule name, not a folder.
 - Protein-detergent: `pdc.py` owns the ten stages, each running a repository `pdc_*.sh`; placement is
   `pdc_placement.py` (belt/cylinder, CHARMM-GUI torus) over `micelle/` (lattice, torus and overlap gates). Osmotic:
-  `osmotic.py` with `osmotic_box.py`/`osmotic_mdp.py`.
+  `osmotic.py` with `osmotic_box.py`/`osmotic_mdp.py` and the polyply initial-configuration helper `osmotic_initial.py`.
 - Tools resolve through `config/tools.json` and `execution/tools.py`: a declared path is verified or resolves to
   nothing, never a substitute; every manifest records the resolved version and path.
 - `packages/` holds three distributions: `core` is the engine (`detergent-core`, import `dashboard`); `validation` and
@@ -84,8 +84,9 @@ analyses derived from them.
   `pdc_box._cell`, `pdc_build.build`).
 - A run's progress counts mdrun legs from the stage log and its ETA is GROMACS' own text; `percent` is `null` until a
   leg prints.
-- Simulation admission is per GPU: `Coordinator.admit_device` compares the run's own `mdrun_gpu`, and
-  `max_concurrent_runs` is a per-device ceiling, so runs on different GPUs start together.
+- Simulation admission is per GPU: `Coordinator.admit_device` compares every device the run names (its
+  `mdrun_gpus` pool, or `mdrun_gpu` alone), and `max_concurrent_runs` is a per-device ceiling, so runs on different
+  GPUs start together and a multi-GPU series claims each selected device.
 - A run holds one frame series at `analyses/frame-series/` (`Kind.stable_directory`): each build replaces the pair
   through `files.atomic_copy`, `frames.json` last, and a failed build leaves the previous pair. The PDB carries one
   `CONECT` block after the last `ENDMDL` (`structures.series_pdb`), measured to bind every model in the viewer.

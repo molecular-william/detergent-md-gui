@@ -516,15 +516,19 @@ def run(run_dir: Path, log: Path, execute=None, on_stage=None, stop_after=None, 
                 stage_settings, 'em', gromacs_flavour, pme=pme, pinoffset=pinoffset)
             _, mdrun_flags_dynamics = aa_adapter.mdrun_command_flags(
                 stage_settings, 'production', gromacs_flavour, pme=pme, pinoffset=pinoffset)
-            # The device this run uses, resolved once: every stage records the same index, and each stage measures
-            # what is on it when the stage starts.
-            gpu_index = int(stage_settings.get('mdrun_gpu') or 0)
+            # The devices this run uses, resolved once: every stage records the same set, and each stage measures
+            # what is on them when the stage starts.
+            gpu_indices = devices.gpu_indices(stage_settings)
 
             def finish_stage(record):
-                record['resource_usage'] = {'wall_seconds': __import__('time').monotonic()-tick, 'openmp_threads': int(stage_settings.get('mdrun_ntomp') or 8), 'mpi_ranks': int(stage_settings.get('mdrun_ranks') or 1), 'gromacs_flavour': gromacs_flavour, 'cpu_pinoffset': pinoffset,
+                usages = [devices.usage(index) for index in gpu_indices] if devices.present() else []
+                usage = {'wall_seconds': __import__('time').monotonic()-tick, 'openmp_threads': int(stage_settings.get('mdrun_ntomp') or 8), 'mpi_ranks': int(stage_settings.get('mdrun_ranks') or 1), 'gromacs_flavour': gromacs_flavour, 'cpu_pinoffset': pinoffset,
                                         # A host that reports no device records no device, not index 0 with an empty name.
-                                        'gpu': devices.usage(gpu_index) if devices.present() else None,
+                                        'gpu': usages[0] if usages else None,
                                         'output_bytes': sum(p.stat().st_size for p in files.safe_files(stage_dir))}
+                if len(usages) > 1:
+                    usage['gpus'] = usages
+                record['resource_usage'] = usage
                 record['ended_at'] = datetime.datetime.now(datetime.timezone.utc).isoformat()
                 files.atomic_json(manifest, data)
 
@@ -558,6 +562,31 @@ def run(run_dir: Path, log: Path, execute=None, on_stage=None, stop_after=None, 
                 stage_env['MDRUN_FLAGS_AUTO']=mdrun_flags_auto
                 stage_env['MDRUN_FLAGS']=mdrun_flags
                 stage_env['MDRUN_FLAGS_PME']=mdrun_flags_dynamics
+                # A multi-GPU series launches one condition per selected device, so the runner reads each device's
+                # own flag set and CPU block from this file. The builder above stays the only writer of flags; the
+                # per-device pinoffsets split the block the coordinator allocated into disjoint spans. Single-GPU
+                # runs keep the environment above and write no hardware file.
+                if len(gpu_indices) > 1 and stage_dir.relative_to(root).as_posix() == '01_simulate':
+                    from . import cpu as cpu_budget
+                    logical = max(1, cpu_budget.logical_cores())
+                    per_core = max(1, cpu_budget.threads_per_core())
+                    per_mdrun_span = max(1, cpu_budget.span(cpu_budget.mdrun_threads(stage_settings), logical, per_core))
+                    concurrency = min(len(gpu_indices), max(1, logical // per_mdrun_span))
+                    base = int(pinoffset or 0)
+                    gpus = {}
+                    order = []
+                    for position, index in enumerate(gpu_indices):
+                        offset = base + (position % concurrency) * per_mdrun_span
+                        _, gpu_flags = aa_adapter.mdrun_command_flags(
+                            {**stage_settings, 'mdrun_gpu': index}, 'production', gromacs_flavour,
+                            pme=pme, pinoffset=offset)
+                        key = str(index)
+                        order.append(key)
+                        gpus[key] = {'flags': gpu_flags, 'pinoffset': offset}
+                    hardware_path = stage_dir / 'mdrun-hardware.json'
+                    files.atomic_json(hardware_path, {'concurrency': concurrency, 'order': order, 'gpus': gpus})
+                    stage_env['MDRUN_HARDWARE'] = str(hardware_path.resolve())
+                    entry['environment']['MDRUN_HARDWARE'] = stage_env['MDRUN_HARDWARE']
                 # **`OMP_NUM_THREADS` and `-ntomp` have to agree, and GROMACS refuses to run when they do not:**
                 # "Environment variable OMP_NUM_THREADS (8) and the number of threads requested on the command line
                 # (4) have different values. Either omit one, or set them both to the same value." `environment()`

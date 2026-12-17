@@ -5,7 +5,6 @@ only checked the dataclass would pass while the run was unbuildable.
 """
 
 import json
-import sys
 from pathlib import Path
 
 import pytest
@@ -54,6 +53,39 @@ def test_the_defaults_are_the_papers_durations_and_a_temperature_that_says_where
     assert 'osmotic' in osmotic.stage_defaults()['sources']
     # The project's checkpoint cadence travels with every run type, a series included.
     assert values['mdrun_cpt'] == 10
+
+
+def _two_gpu_host(monkeypatch):
+    from dashboard.execution import devices
+
+    devices.clear_cache()
+    monkeypatch.setattr(devices, 'detect', lambda *arguments, **keywords: [
+        {'index': 0, 'name': 'GPU zero'}, {'index': 1, 'name': 'GPU one'}])
+    return devices
+
+
+def test_a_multi_gpu_pool_is_ordered_deduplicated_and_keeps_its_first_device(monkeypatch):
+    """A series may name several GPUs; the scalar field remains the first one every reader already knows."""
+    devices = _two_gpu_host(monkeypatch)
+    try:
+        settings = osmotic.normalize_settings({'molalities': [1.0], 'mdrun_gpus': [1, 0, 1]})
+        assert settings['mdrun_gpu'] == 1
+        assert settings['mdrun_gpus'] == '1,0'
+        assert osmotic.normalize_settings({'molalities': [1.0], 'mdrun_gpu': 1})['mdrun_gpus'] == '1'
+    finally:
+        devices.clear_cache()
+
+
+def test_a_multi_gpu_pool_is_refused_on_a_host_that_reports_no_devices(monkeypatch):
+    from dashboard.execution import devices
+
+    devices.clear_cache()
+    monkeypatch.setattr(devices, 'detect', lambda *arguments, **keywords: [])
+    try:
+        with pytest.raises(ValueError, match='no GPU devices'):
+            osmotic.normalize_settings({'molalities': [1.0], 'mdrun_gpus': [0, 1]})
+    finally:
+        devices.clear_cache()
 
 
 def test_settings_are_range_checked_and_a_ragged_duration_is_refused():
@@ -163,6 +195,7 @@ def test_readiness_names_the_blocker_rather_than_saying_no(tmp_path):
     assert bare['ready'] is False
     assert any('solute_root is required' in blocker for blocker in bare['blockers'])
     assert any(check['label'] == 'GROMACS' for check in bare['checks'])
+    assert any(check['label'] == 'Polyply' for check in bare['checks'])
 
     partial = osmotic.readiness({'molecule_id': 'Maltose', 'solute_root': str(solute_root(tmp_path, complete=False))})
     assert any('solute.itp' in blocker for blocker in partial['blockers'])
@@ -223,7 +256,8 @@ def test_prepare_builds_a_run_the_executor_could_start(tmp_path):
     # The shared prepared-run record: layout 4, the referenced inputs by name and path, and the repository script the
     # one stage runs, named with its version -- not a copy of it and not a digest.
     assert document['layout_version'] == 4
-    assert document['stage_scripts']['Osmotic series'] == {'name': 'osmotic_simulation', 'version': 1}
+    assert document['stage_scripts']['Osmotic series'] == {'name': 'osmotic_simulation', 'version': 2}
+    assert document['tools']['polyply']['version_output'].startswith('polyply version 1.')
     kinds = {entry['label']: entry for entry in document['inputs']}
     assert set(osmotic.SOLUTE_FILES) <= set(kinds)
     assert kinds['martini_v3.0.0.itp']['kind'] == 'published'
@@ -302,73 +336,3 @@ def test_an_output_interval_that_is_not_a_whole_number_of_steps_is_refused():
     with pytest.raises(ValueError, match='whole number of'):
         osmotic_mdp.osmotic_mdps(temperature=308.15, solute_molecules=2, production_ps=1000.0,
                                  equilibration_ps=1000.0, output_interval_ps=0.017)
-
-
-@pytest.mark.slow
-def test_the_placement_writes_a_gro_file_gromacs_can_read(tmp_path):
-    """The script's placement half, run for real. It writes what `gmx solvate` reads first, and .gro is fixed format.
-
-    **Nothing ran this script before this test, which is why two defects reached GROMACS**: an atom line five
-    characters short because the 5-character serial field was missing, and every bead of a molecule written at the
-    same coordinates because the molecule was placed but its atoms were never translated. Both are invisible to a
-    test that only checks the files exist -- so this runs the script, with `gmx` stubbed out, and reads what it wrote.
-    """
-    import os
-    import subprocess
-
-    solute = tmp_path / 'solute'
-    solute.mkdir()
-    # Two beads 0.26 nm apart, in the fixed-format layout a real mapping produces.
-    (solute / 'solute.gro').write_text('a written molecule\n    2\n'
-                                       '    1LIG1   B01    1   1.000   1.000   1.000\n'
-                                       '    1LIG1   B02    2   1.260   1.000   1.000\n'
-                                       '   4.00000   4.00000   4.00000\n')
-    for name in ('solute.itp', 'water.gro', 'martini_v3.0.0_solvents_v1.itp'):
-        (solute / name).write_text('placeholder\n')
-    # A real moleculetype, because `[ molecules ]` is written by reading this name: a placeholder here would stop the
-    # script before it wrote the topology at all.
-    (solute / 'solute.itp').write_text('[ moleculetype ]\nLIG1 1\n\n[ atoms ]\n'
-                                       '1  SP1r  1  LIG1  B01  1  0.0  36.0\n'
-                                       '2  SP1r  1  LIG1  B02  1  0.0  36.0\n')
-
-    record = osmotic.prepare(tmp_path, {'molecule_id': 'Maltose', 'solute_root': str(solute),
-                                        'mapping_snapshot': MAPPING, 'settings': {'molalities': [1.0]}})
-    stage = tmp_path / 'stages' / '01_simulate'
-    condition = stage / 'conditions' / '00_1molal'
-    stub = tmp_path / 'gmx'
-    stub.write_text('#!/bin/sh\nexit 0\n')
-    stub.chmod(0o755)
-    # A stubbed `gmx` that produces nothing stops the script at the step after the placement; the placement is step 1,
-    # so its outputs are on disk. The return code is not what this test is about, the file it wrote is. The condition
-    # is entered the way the series driver enters it: `OSMOTIC_CONDITION` set to the directory it works in. The stage
-    # runs the repository script, as the executor does, with the stage directory as its working directory.
-    subprocess.run(['bash', str(run_scripts.code_path(osmotic.OSMOTIC_SCRIPT, root=REPOSITORY))], cwd=stage, capture_output=True, check=False,
-                   env={**os.environ, 'GROMACS': str(stub), 'OSMOTIC_CONDITION': str(condition),
-                        'PROJECT_ROOT': str(REPOSITORY), 'PYTHON': sys.executable})
-
-    lines = (condition / 'system.gro').read_text().splitlines()
-    molecules = record['conditions'][0]['solute_molecules']
-    assert lines[1].strip() == str(2 * molecules + 1)              # two beads each, plus the reference
-
-    atoms = lines[2:2 + 2 * molecules]
-    assert all(len(line) == 44 for line in atoms), sorted({len(line) for line in atoms})
-    # The molecule keeps its shape: its two beads stay 0.26 nm apart rather than being written on top of each other.
-    assert float(atoms[1][20:28]) - float(atoms[0][20:28]) == pytest.approx(0.26, abs=1e-3)
-    # And the reference bead sits at the box centre, last before the box line. `.gro` coordinates carry three decimals,
-    # so "the centre" is 2.52078 written as 2.521: a 0.2 pm rounding, which at 1000 kJ/mol/nm2 is a force of order
-    # 1e-7 kJ/mol/nm. The assertion is at the format's precision, not at the intent's.
-    reference = lines[2 + 2 * molecules]
-    assert [float(reference[20:28]), float(reference[28:36]), float(reference[36:44])] == pytest.approx(
-        [2.521, 2.521, 5.042], abs=1e-3)
-    # And the topology's includes are ordered by what the parser needs, not by what reads well: the force field, then
-    # the reference -- whose first section is `[ atomtypes ]` -- and only then the moleculetypes that use those types.
-    # Including the reference after the solute put a type after a moleculetype, and grompp answered "Atomtype REF not
-    # found" with the type eleven lines away in the same file.
-    top = (condition / 'system.top').read_text()
-    includes = [line for line in top.splitlines() if line.startswith('#include')]
-    assert includes[0].endswith('martini_v3.0.0.itp"')
-    assert 'reference.itp' in includes[1]
-    assert 'solute.itp' in includes[2]
-    # And `[ molecules ]` names the solute by the moleculetype its own topology declares, not by a name this pipeline
-    # picks: `SOL` there is what grompp answers with "No such moleculetype SOL".
-    assert top.split('[ molecules ]')[1].strip().splitlines()[0].split()[0] == 'LIG1'

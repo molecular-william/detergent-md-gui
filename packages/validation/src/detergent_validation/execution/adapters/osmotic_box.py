@@ -122,5 +122,5 @@ def plan_condition(molality, *, bead_radii_nm=(), solute_beads_per_molecule=None
         'solved': 'closed form: w = (V/v) / (1 + (k/v) * molality * q * N_A)',
         'confinement_nm': CONFINEMENT_NM,
         'confinement_kj_mol_nm2': CONFINEMENT_KJ_MOL_NM2,
-        'temperature_source': 'the experimental dataset\'s own temperature; 308.15 K for maltose',
+        'temperature_source': 'user-specified; the paper requires the experimental dataset\'s temperature',
     }

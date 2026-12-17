@@ -85,6 +85,28 @@ def test_the_papers_six_molalities_ride_on_one_run(dashboard, tmp_path):
     assert '6 conditions' in call['label']
 
 
+def test_a_multi_gpu_pool_rides_on_the_one_series_job(dashboard, tmp_path, monkeypatch):
+    """The selected devices are a setting of the one run, in the caller's order, with the first device scalar."""
+    from dashboard.execution import devices
+
+    devices.clear_cache()
+    monkeypatch.setattr(devices, 'detect', lambda *arguments, **keywords: [
+        {'index': 0, 'name': 'GPU zero'}, {'index': 1, 'name': 'GPU one'}])
+    calls = []
+    database, runs = _stores(dashboard, tmp_path)
+    try:
+        with database, runs, _stub_create_job(dashboard, calls), dashboard.client as c:
+            r = c.post(SERIES, json=dict(_payload(), solute_root=str(tmp_path),
+                                         molalities=[0.5, 1.0], mdrun_gpus=[1, 0]))
+    finally:
+        devices.clear_cache()
+    assert r.status_code == 201, r.get_data(as_text=True)
+    assert r.json['gpus'] == [1, 0]
+    assert len(calls) == 1
+    assert calls[0]['settings']['mdrun_gpus'] == '1,0'
+    assert calls[0]['settings']['mdrun_gpu'] == 1
+
+
 def test_a_payload_that_names_no_concentrations_is_refused_and_names_the_new_shape(dashboard, tmp_path):
     """The old shape is a payload with no `molalities`, and it is refused rather than completed with a default.
 

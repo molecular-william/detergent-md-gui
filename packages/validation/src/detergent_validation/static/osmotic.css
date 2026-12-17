@@ -37,6 +37,12 @@
 .osmotic-molality-note .osmotic-row-note{overflow-wrap:anywhere}
 .osmotic-conc-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:4px}
 .osmotic-duration{display:block;margin-top:12px}
+.osmotic-gpus{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
+.osmotic-gpus-label{display:block;font-size:12px;font-weight:700;color:var(--muted);letter-spacing:.04em;text-transform:uppercase;margin-bottom:6px}
+.osmotic-gpu-options{display:flex;flex-wrap:wrap;gap:6px 12px}
+.osmotic-gpu-option{display:inline-flex;align-items:center;gap:5px;font-size:13px;min-width:0;overflow-wrap:anywhere}
+.osmotic-gpu-option input{margin:0}
+.osmotic-gpu-note{margin-top:6px}
 
 /* The tally is the count and the total, and it is live: it is the number the review repeats. */
 .osmotic-tally{border:1px solid #cfd9e6;background:#f7fafd;border-radius:8px;padding:10px 12px;margin-top:10px;font-size:13px}

@@ -46,10 +46,18 @@
         <label class="osmotic-duration">Duration per condition
           <span class="setting-control"><input name="osmotic_duration_ns" type="number" min="1" step="1" value="500"> ns</span>
         </label>
-        <p class="hint">Sent as <code>osmotic_production_ps</code> (500 ns = 500000 ps). 500 ns is the paper's own
-        bar (Methods 5.3) and what every measured condition in the completed series ran. Equilibration is the
-        paper's 10 ns (<code>osmotic_equilibration_ps</code> = 10000) and the trajectory interval is 10 ps
+        <p class="hint">Sent as <code>osmotic_production_ps</code> (500 ns = 500000 ps).
+        <strong>500 ns is the default</strong> and the paper's production length (Methods 5.3); shorter runs are
+        allowed and are recorded with the duration they actually used. Equilibration is the paper's 10 ns
+        (<code>osmotic_equilibration_ps</code> = 10000) and the trajectory interval is 10 ps
         (<code>osmotic_output_interval_ps</code>) — both standing, not on this panel.</p>
+        <div class="osmotic-gpus" role="group" aria-label="GPU devices for the conditions">
+          <span class="osmotic-gpus-label">GPU devices</span>
+          <div class="osmotic-gpu-options"></div>
+          <p class="hint osmotic-gpu-note">Conditions run in parallel, one per selected GPU, up to the safe CPU
+          limit. All reported GPUs are selected by default; clear any device you do not want this series to claim.
+          With one device, conditions still run one at a time.</p>
+        </div>
         <div class="osmotic-tally" aria-live="polite">
           <strong class="osmotic-count-line">5 runs · 2,500 ns</strong>
           <div class="hint osmotic-count-detail"></div>
@@ -98,6 +106,7 @@
           <dt>Conditions</dt><dd class="osmotic-summary-count">—</dd>
           <dt>Concentrations</dt><dd class="osmotic-summary-conc">—</dd>
           <dt>Duration</dt><dd class="osmotic-summary-duration">—</dd>
+          <dt>GPUs</dt><dd class="osmotic-summary-gpus">—</dd>
           <dt>On failure</dt><dd class="osmotic-summary-onfail">—</dd>
           <dt>Temperature</dt><dd class="osmotic-summary-temp">308.15 K</dd>
           <dt>Series id</dt><dd><code>assigned at queue time</code></dd>

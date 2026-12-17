@@ -51,6 +51,16 @@ export function createOsmoticSeries() {
     return chosen ? chosen.value : 'carry_on';
   }
 
+  function selectedGpus() {
+    return $$('.osmotic-gpu-option input:checked', panel())
+      .map(input => Number(input.value))
+      .filter(value => Number.isInteger(value));
+  }
+
+  function gpuControls() {
+    return $$('.osmotic-gpu-option input', panel());
+  }
+
   // Every row's value, and the ones outside the paper's range -- named at the row, and left out of the count,
   // because the route refuses the whole series rather than part of it.
   function readRows() {
@@ -98,13 +108,18 @@ export function createOsmoticSeries() {
     const count = good.length;
     const total = count * duration;
     const perDay = (catalogue || {}).ns_per_day || FALLBACK_NS_PER_DAY;
+    const gpus = selectedGpus();
+    const gpuNote = gpuControls().length
+      ? (gpus.length ? gpus.length + ' GPU' + (gpus.length === 1 ? '' : 's') + ' selected; up to '
+          + Math.min(gpus.length, count) + ' condition' + (Math.min(gpus.length, count) === 1 ? '' : 's')
+          + ' run in parallel.' : 'No GPU device selected.')
+      : 'No GPU device reported.';
 
     setText($('.osmotic-count-line', panel()),
             count + (count === 1 ? ' run · ' : ' runs · ') + total.toLocaleString() + ' ns');
     setText($('.osmotic-count-detail', panel()), count
-      ? good.map(value => value.toFixed(1)).join(', ') + ' molal · ' + duration + ' ns each · about '
-        + (total / perDay).toFixed(1) + ' days at the measured ' + perDay.toFixed(0)
-        + ' ns/day for one condition alone.'
+      ? good.map(value => value.toFixed(1)).join(', ') + ' molal · ' + duration + ' ns each · ' + gpuNote
+        + ' The single-condition rate is ' + perDay.toFixed(0) + ' ns/day; parallel GPUs lower the wall clock.'
       : 'No concentration is set, so there is no series to queue.');
     setText($('.osmotic-summary-count', panel()), String(count));
     setText($('.osmotic-summary-conc', panel()),
@@ -149,6 +164,29 @@ export function createOsmoticSeries() {
         + (sugar.mappings.length === 1 ? ' mapping, its solute files present in ' : ' mappings, their solute files present in ')
         + '<code>' + sugar.solute_root + '</code>, and the box sized from the mapping\'s own beads.';
     }
+  }
+
+  function renderGpus(setup) {
+    const body = $('.osmotic-gpu-options', panel());
+    if (!body) return;
+    const devices = (setup && setup.gpus) || [];
+    if (!devices.length) {
+      body.replaceChildren();
+      return;
+    }
+    const defaults = new Set((setup.default_gpus || devices.map(device => device.index)).map(Number));
+    body.replaceChildren(...devices.map(device => {
+      const label = document.createElement('label');
+      label.className = 'osmotic-gpu-option';
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.name = 'osmotic_gpu';
+      input.value = String(device.index);
+      input.checked = defaults.has(Number(device.index));
+      label.append(input, document.createTextNode(
+        ' GPU ' + device.index + (device.name ? ' — ' + device.name : '')));
+      return label;
+    }));
   }
 
   function renderMapping(sugar) {
@@ -201,8 +239,14 @@ export function createOsmoticSeries() {
     const status = $('.osmotic-review-status', panel());
     const noteEl = $('.osmotic-review-note', panel());
     const start = $('.osmotic-start', panel());
+    const gpus = selectedGpus();
+    const gpuChoice = gpuControls();
 
     setText($('.osmotic-summary-sugar', panel()), sugar ? sugar.label : '—');
+    setText($('.osmotic-summary-gpus', panel()),
+            gpuChoice.length
+              ? (gpus.length ? gpus.length + ' selected (' + gpus.join(', ') + ')' : 'none selected')
+              : 'no GPU reported — one mdrun at a time');
     const mapping = sugar && sugar.mappings.find(entry => entry.file === (controls().osmotic_mapping_candidate || {}).value);
     setText($('.osmotic-summary-mapping', panel()), mapping ? mapping.name : '—');
     setText($('.osmotic-summary-solute', panel()), sugar
@@ -216,6 +260,7 @@ export function createOsmoticSeries() {
 
     const refused = !sugar || sugar.state === 'refused';
     const blocked = !refused && sugar.state === 'blocked';
+    const noGpu = gpuChoice.length > 0 && !gpus.length;
     let statusText = 'Ready', note = '';
     if (refused) {
       statusText = 'Blocked';
@@ -230,15 +275,18 @@ export function createOsmoticSeries() {
       statusText = 'Refused';
       note = 'Start is disabled: ' + outside + ' concentration is outside the paper\'s range, and the route '
         + 'refuses the whole series rather than part of it.';
+    } else if (noGpu) {
+      statusText = 'No GPUs';
+      note = 'Start is disabled: select at least one GPU device, or use a host that reports none.';
     } else {
-      note = 'Queues ' + count + ' condition' + (count === 1 ? '' : 's') + ' as one run: they run one at a time, '
-        + 'each in its own directory with its own checkpoint, so a failed one resumes where it stopped and the '
-        + 'ones that finished are not repeated.';
+      note = 'Queues ' + count + ' condition' + (count === 1 ? '' : 's') + ' as one run: they run one per selected '
+        + 'GPU, up to the safe CPU limit, each in its own directory with its own checkpoint. A failed one resumes '
+        + 'where it stopped and the ones that finished are not repeated.';
     }
     setText(status, statusText);
     if (status) status.className = 'osmotic-review-status ' + (statusText === 'Ready' ? 'ready' : 'blocked');
     setText(noteEl, note);
-    if (start) start.disabled = refused || blocked || !count || outside > 0;
+    if (start) start.disabled = refused || blocked || !count || outside > 0 || noGpu;
   }
 
   function renderSetup(setup) {
@@ -251,17 +299,21 @@ export function createOsmoticSeries() {
         + 'is divided by this, and the build records it so the analysis never recomputes it'],
       ['Confinement', 'flat within ' + setup.confinement_nm + ' nm of the box centre, '
         + setup.confinement_kj_mol_nm2 + ' kJ/mol/nm² beyond it — the paper\'s flat bottom, exactly the quarter box'],
+      ['Placement', '<code>' + (setup.placement || 'polyply') + '</code> — the paper\'s initial-configuration '
+        + 'generator; solute molecules start inside the central slab and water fills the rest of the box'],
       ['Walls', 'PLUMED, one <code>UPPER_WALLS</code>/<code>LOWER_WALLS</code> pair per molecule at <code>KAPPA = '
-        + setup.kappa + '</code> — half the paper\'s constant because PLUMED writes <code>V = KAPPA·(x−AT)²</code>'],
+        + setup.kappa + '</code> — half the paper\'s constant because PLUMED writes <code>V = KAPPA·(x−AT)²</code>. '
+        + 'The wall coordinate is relative to the restrained <code>REF</code> bead, so the walls follow the box '
+        + 'centre as the z length changes'],
       ['Restraint', 'the reference bead <code>REF</code>, restrained to the box centre in z at '
         + setup.restraint_kj_mol_nm2 + ' kJ/mol/nm² with <code>refcoord-scaling = all</code> — '
         + '<code>osmotic.REFERENCE_RESTRAINT</code>'],
       ['Salt', 'none added — the osmometry it compares against measured salt-free solutions'],
-      ['Seed', 'placement <code>random.Random(' + setup.seed + ')</code> in the runner; the mdps fix '
-        + '<code>gen-seed = -1</code>. Not a control: a series is comparable because its conditions share these'],
-      ['mdrun', '<code>-ntomp ' + setup.mdrun_ntomp + ' -gpu_id ' + setup.mdrun_gpu + ' -nb gpu -pin on</code>, '
-        + setup.mdrun_ranks + ' MPI rank — the measured best for this box with the confinement loaded; the device is '
-        + 'the series\' own <code>mdrun_gpu</code>'],
+      ['Seed', 'the mdps fix <code>gen-seed = -1</code>; polyply generates the initial configuration. '
+        + 'Not a control: a series is comparable because its conditions share these'],
+      ['mdrun', 'one mdrun per condition, up to the selected GPU count in parallel. <code>-ntomp ' + setup.mdrun_ntomp
+        + '</code> threads per rank, ' + setup.mdrun_ranks + ' MPI rank, with the device and CPU pin block from '
+        + '<code>aa.mdrun_command_flags</code>; <code>-nb gpu -pin on</code>'],
     ];
     body.replaceChildren(...rows.map(([label, text]) => {
       const tr = document.createElement('tr');
@@ -278,11 +330,14 @@ export function createOsmoticSeries() {
     const measured = condition.measured;
     const paper = condition.paper;
     const molality = condition.molality_requested;
+    const measuredError = measured && measured.pressure_error_bar !== undefined
+      && measured.pressure_error_bar !== null
+      ? ' ± ' + Number(measured.pressure_error_bar).toFixed(3) : '';
     const cells = [
       molality === null || molality === undefined ? '—' : Number(molality).toFixed(1),
       condition.solute_molecules === null || condition.solute_molecules === undefined
         ? '—' : String(condition.solute_molecules),
-      measured ? Number(measured.pressure_bar).toFixed(3) + ' bar'
+      measured ? Number(measured.pressure_bar).toFixed(3) + measuredError + ' bar'
         : (condition.state === 'failed' ? '— failed'
           : (Number(molality) === 0 ? '— control' : '— not measured')),
       paper ? Number(paper.pressure_bar).toFixed(2) + ' ± ' + Number(paper.uncertainty_bar).toFixed(2) : '—',
@@ -364,6 +419,8 @@ export function createOsmoticSeries() {
       temperature_k: Number(controls().osmotic_temperature_k.value),
       solute_root: sugar.solute_root,
     };
+    const gpus = selectedGpus();
+    if (gpuControls().length) body.mdrun_gpus = gpus;
     // Only a choice the run type carries: an unadvertised key is dropped by the queue route without complaint,
     // and a choice that silently does not travel is worse than one that was never offered.
     if (policy.advertised) body[policy.key || 'series_on_failure'] = chosenFailure();
@@ -403,6 +460,7 @@ export function createOsmoticSeries() {
       if (event.target.name === 'osmotic_sugar') { renderMapping(selectedSugar()); recount(); }
       if (event.target.name === 'osmotic_mapping_candidate') recount();
       if (event.target.name === 'osmotic_series_on_failure') recount();
+      if (event.target.name === 'osmotic_gpu') recount();
     });
     root.addEventListener('input', event => {
       if (event.target.name === 'osmotic_temperature_k') {
@@ -431,6 +489,7 @@ export function createOsmoticSeries() {
     renderMapping(selectedSugar());
     renderFailureGroup();
     renderSetup(catalogue.setup);
+    renderGpus(catalogue.setup);
     const defaults = catalogue.defaults || {};
     if (defaults.temperature_k && controls().osmotic_temperature_k) {
       controls().osmotic_temperature_k.value = defaults.temperature_k;

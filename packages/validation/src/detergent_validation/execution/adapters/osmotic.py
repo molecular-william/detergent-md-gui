@@ -169,7 +169,7 @@ def build(destination, *, plan, temperature, production_ps=osmotic_mdp.DEFAULT_P
         'production_ps': float(production_ps),
         'equilibration_ps': float(equilibration_ps),
         'output_interval_ps': float(output_interval_ps),
-        'restraint': {'mechanism': 'plumed, flat-bottom, on the absolute z of the box centre',
+        'restraint': {'mechanism': 'plumed, flat-bottom, on molecule COM relative to the reference bead',
                       'reference_type': REFERENCE_TYPE,
                       'reference_atom': int(reference_atom) if reference_atom is not None else None},
         'groups': {'solute': len(list(solute_atoms)), 'solvent': len(list(solvent_atoms))},
@@ -469,6 +469,7 @@ def normalize_settings(settings=None, profile='standard'):
     # place in the published vocabulary -- a bounded scalar or one of an enumerated set -- so the loop below
     # would answer it with "Unknown osmotic setting" rather than with anything about the values in it.
     requested_molalities = requested.pop(SERIES_KEY, None)
+    requested_gpus = requested.pop('mdrun_gpus', None)
     result = normalize(
         requested, stage_defaults(profile)['values'], specs=SETTING_SPECS, choices=CHOICE_SPECS,
         unknown_prefix='Unknown osmotic setting: ', choice_text=True)
@@ -482,6 +483,17 @@ def normalize_settings(settings=None, profile='standard'):
     coerce_integers(result, {'osmotic_attempts_max': 'osmotic_attempts_max must be a whole number of attempts',
                              'mdrun_gpu': 'mdrun_gpu must be a whole device index',
                              'mdrun_cpt': 'mdrun_cpt must be a whole number of minutes'})
+    # A multi-GPU series is still one run. `mdrun_gpu` is the first device (the old scalar field every reader
+    # already knows); `mdrun_gpus` carries the ordered pool. Both are stored as strings so the executor's
+    # `RUN_SETTING_*` environment passes the pool to the runner unchanged.
+    gpus = ([result['mdrun_gpu']] if requested_gpus in (None, '')
+            else devices.gpu_indices({'mdrun_gpus': requested_gpus}))
+    if not gpus:
+        gpus = [result['mdrun_gpu']]
+    if len(gpus) > 1 and not devices.present():
+        raise ValueError('mdrun_gpus names more than one GPU, but this host reports no GPU devices')
+    result['mdrun_gpu'] = gpus[0]
+    result['mdrun_gpus'] = ','.join(str(gpu) for gpu in gpus)
     # Threads and ranks are counts too, but they have always been floored rather than refused; only the attempt
     # ceiling and the device index carry a message.
     for key in ('mdrun_ntomp', 'mdrun_ranks'):
@@ -495,7 +507,8 @@ def normalize_settings(settings=None, profile='standard'):
 
 
 def tool_metadata():
-    return tools.record_versions('gmx', missing=lambda name: ValueError('GROMACS executable is unavailable'))
+    return tools.record_versions('gmx', 'polyply',
+                                 missing=lambda name: ValueError(f'{name} executable is unavailable'))
 
 
 def solute_bead_radii(mapping_snapshot):
@@ -592,6 +605,11 @@ def readiness(metadata):
                    'detail': (str(executable) if available else 'Executable not found')})
     if not available:
         blockers.append('GROMACS executable is unavailable')
+    polyply = tools.tool_path('polyply')
+    checks.append({'label': 'Polyply', 'path': polyply or 'polyply', 'ready': bool(polyply),
+                   'detail': (str(polyply) if polyply else 'Executable not found')})
+    if not polyply:
+        blockers.append('Polyply executable is unavailable')
     return {'ready': not blockers, 'checks': checks, 'blockers': blockers, 'scientifically_validated': False}
 
 
@@ -614,9 +632,10 @@ def prepare(run_dir, metadata):
     """
     run_dir = Path(run_dir)
     settings = normalize_settings(metadata.get('settings'), metadata.get('profile', 'standard'))
-    # The device must be one this host reports, before any condition directory is written. A host with no devices
-    # is not a refusal (`devices.require`).
-    devices.require(settings['mdrun_gpu'])
+    # Every device the series will use must be one this host reports, before any condition directory is written. A
+    # host with no devices is not a refusal (`devices.require`), but a multi-GPU series needs devices to exist.
+    for gpu in devices.gpu_indices(settings):
+        devices.require(gpu)
     molecule_id = metadata.get('molecule_id')
     # The sugar gate, at the build as well as at the door: without it a non-sugar reaches GROMACS and the failure
     # is a GROMACS error rather than the answer to "what did you ask me to run a series with".
@@ -700,6 +719,7 @@ def prepare(run_dir, metadata):
         references=references, scripts={'Osmotic series': OSMOTIC_SCRIPT},
         modules={'osmotic': 'dashboard/execution/adapters/osmotic.py',
                  'osmotic_mdp': 'dashboard/execution/adapters/osmotic_mdp.py',
+                 'osmotic_initial': 'dashboard/execution/adapters/osmotic_initial.py',
                  'tools': 'dashboard/execution/tools.py'})
     return {'series_id': settings.get('series_id'), 'molalities': list(settings[SERIES_KEY]),
             'conditions': records}

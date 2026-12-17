@@ -21,9 +21,9 @@
 # -- runs only what did not finish, and the retry inside a condition continues from that condition's own
 # checkpoint rather than restarting it.
 #
-# Three substitutions or choices from the paper, recorded rather than hidden:
-#   * the paper builds the initial configuration with polyply; this samples positions inside the slab itself, which is
-#     the tool this repository already has, and it reports the minimum separation it actually achieved.
+# Three choices from the paper, recorded rather than hidden:
+#   * the initial configuration is built with polyply in two calls (solute in the slab-height box, then solvent in the
+#     full box around the centred solute); see `osmotic_initial.build_condition`.
 #   * the paper's systems are binary sugar-water. No ions are added, because the osmometry it compares against
 #     measured salt-free solutions.
 #   * the index file is written HERE and not by the adapter: the pull's groups are atom indices, and the indices are
@@ -40,11 +40,15 @@
 #                                 installed Martini force field and solvents. Those live in the run's `inputs/` or
 #                                 outside the repository, are never copied into the run, and are read from that record.
 # Environment:
-#   PYTHON, PROJECT_ROOT, MDRUN_LAUNCHER, MDRUN_FLAGS, GROMACS, RUN_SETTING_OSMOTIC_ATTEMPTS_MAX, OSMOTIC_CONDITION
-#   -- the last is what the driver sets to the condition directory it is entering.
+#   PYTHON, PROJECT_ROOT, MDRUN_LAUNCHER, MDRUN_FLAGS, MDRUN_HARDWARE, GROMACS, POLYPLY,
+#   RUN_SETTING_OSMOTIC_ATTEMPTS_MAX, OSMOTIC_CONDITION, OSMOTIC_GPU
+#   -- the last two are what the driver sets per condition (the directory it enters, and the GPU slot from
+#   MDRUN_HARDWARE's `order`); POLYPLY is an optional explicit override of the tools-resolved polyply executable.
 GROMACS="${GROMACS:-/usr/local/gromacs/2026.3/bin/gmx}"
 CONDITIONS_MANIFEST="${CONDITIONS_MANIFEST:-conditions.json}"
 CONDITIONS_DIRECTORY="${CONDITIONS_DIRECTORY:-conditions}"
+# The run-injected flags, or the per-GPU flags from MDRUN_HARDWARE when the scheduler assigned this condition a GPU.
+MDRUN_FLAGS_ACTIVE="${MDRUN_FLAGS:--ntomp 4}"
 export PATH="$(dirname "$GROMACS"):$PATH"
 set -euxo pipefail
 
@@ -97,7 +101,7 @@ run_stage() {
         fi
         outcome=ok
         ${MDRUN_LAUNCHER:-}gmx mdrun -deffnm "$stage" -cpi "$stage.cpt" \
-            ${PLUMED} ${MDRUN_FLAGS:--ntomp 4} -v || outcome=failed
+            ${PLUMED} ${MDRUN_FLAGS_ACTIVE} -v || outcome=failed
         record_attempt "$stage" "$attempt" "$resumed" "$outcome"
         if [ "$outcome" = ok ]; then return 0; fi
         echo "### $stage failed on attempt $attempt of $OSMOTIC_ATTEMPTS_MAX" >&2
@@ -124,111 +128,54 @@ export OSMOTIC_ATTEMPTS_MAX
 if [ -n "${OSMOTIC_CONDITION:-}" ]; then
 cd "$OSMOTIC_CONDITION"
 
-# 1. The box the paper states, and the molecules placed in the slab it implies. The manifest's counts are used as
-#    written: the analysis divides by the area in that file, so a second derivation here would be a second opinion.
-"$PYTHON" - "$PWD" <<'PY'
+# When the scheduler assigned this condition a GPU from `MDRUN_HARDWARE`, use that GPU's flag set instead of the
+# run-wide fallback. The hardware file is written by `workflow.run` for a multi-GPU run; a run without it keeps the
+# old run-injected `MDRUN_FLAGS` path unchanged.
+if [ -n "${OSMOTIC_GPU:-}" ]; then
+    if [ -z "${MDRUN_HARDWARE:-}" ] || [ ! -f "$MDRUN_HARDWARE" ]; then
+        echo "### OSMOTIC_GPU=$OSMOTIC_GPU names a GPU but MDRUN_HARDWARE is missing: ${MDRUN_HARDWARE:-unset}" >&2
+        exit 1
+    fi
+    "$PYTHON" - "$MDRUN_HARDWARE" "$OSMOTIC_GPU" <<'PY'
 import json
-import random
+import shlex
 import sys
 from pathlib import Path
 
-workdir = Path(sys.argv[1])
-manifest = json.loads((workdir / 'osmotic_condition.json').read_text())
-# The molecule is *referenced*, not copied: the generated record names the absolute file the run's input record
-# hashed. Reading `solute/solute.gro` here would be a second answer to where the molecule is.
-solute_gro = Path(manifest['paths']['solute.gro'])
-box = manifest['box_nm']
-count = int(manifest['solute_molecules'])
-half = manifest['confinement_nm'] - 0.5          # a margin, so no bead is asked to sit in a wall
-
-molecule = solute_gro.read_text().splitlines()
-header, atoms = molecule[0], [line for line in molecule[2:-1] if line.strip()]
-if not atoms:
-    raise SystemExit(f'{solute_gro} has no atoms')
-
-# The molecule's own shape, as offsets from its centroid. A .gro atom line is a 15-character (residue, residue name,
-# atom name) prefix, the 5-character atom serial, then x, y and z at 8.3 each -- so the coordinates start at column 20.
-# Placement chooses a *point* per molecule, so the molecule keeps its geometry only if each atom is written as that
-# point plus its own offset. A first version wrote every bead of a molecule at the same coordinates: the file was five
-# characters short per line for want of the serial, and even with that fixed each maltose would have been eight beads
-# stacked on one another.
-shape = [(line[:15], float(line[20:28]), float(line[28:36]), float(line[36:44])) for line in atoms]
-centre = [sum(atom[i] for atom in shape) / len(shape) for i in (1, 2, 3)]
-relative = [(prefix, x - centre[0], y - centre[1], z - centre[2]) for prefix, x, y, z in shape]
-
-rng = random.Random(20261006)
-# Rejection sampling with a floor on the separation: the paper's polyply does this properly, and this reports what it
-# actually managed rather than assuming it succeeded.
-floor = 0.7
-placed, closest = [], 0.0
-for _ in range(count):
-    for _attempt in range(200):
-        position = [rng.uniform(1.0, box[0] - 1.0), rng.uniform(1.0, box[1] - 1.0),
-                    box[2] / 2 + rng.uniform(-half, half)]
-        if all(sum((a - b) ** 2 for a, b in zip(position, other)) > floor ** 2 for other in placed):
-            break
-    else:
-        position = [rng.uniform(1.0, box[0] - 1.0), rng.uniform(1.0, box[1] - 1.0),
-                    box[2] / 2 + rng.uniform(-half, half)]
-    placed.append(position)
-
-for other in placed:
-    distances = [sum((a - b) ** 2 for a, b in zip(other, point)) ** 0.5 for point in placed if point is not other]
-    if distances:
-        closest = min(closest, min(distances)) if closest else min(distances)
-
-lines = ['placed solute and reference', f'{len(atoms) * count + 1:5d}']
-serial = 0
-for position in placed:
-    for prefix, dx, dy, dz in relative:
-        serial += 1
-        # prefix(15) + serial(5) + x, y, z (8.3 each) = 44 characters, which is what fixed format means.
-        lines.append(f'{prefix}{serial:5d}'
-                     f'{position[0] + dx:8.3f}{position[1] + dy:8.3f}{position[2] + dz:8.3f}')
-# the reference bead, at the exact centre
-serial += 1
-lines.append(f'{"    1REFC":<10}{"REF":<5}{serial:5d}{box[0] / 2:8.3f}{box[1] / 2:8.3f}{box[2] / 2:8.3f}')
-lines.append(f'{box[0]:10.5f}{box[1]:10.5f}{box[2]:10.5f}')
-(workdir / 'system.gro').write_text('\n'.join(lines) + '\n')
-
-record = {'solute_molecules_placed': count, 'solute_atoms_in_system': len(atoms) * count,
-          'reference_atom': len(atoms) * count + 1, 'water_atoms': 0,
-          'min_separation_achieved_nm': round(closest, 4),
-          'min_separation_target_nm': floor,
-          'box_nm': box, 'gate_met': closest >= floor}
-(workdir / 'placement.json').write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
-print('placement:', record['solute_molecules_placed'], 'molecules, closest', record['min_separation_achieved_nm'],
-      'nm against a', floor, 'nm target')
+hardware = json.loads(Path(sys.argv[1]).read_text())
+gpu = str(sys.argv[2])
+entry = (hardware.get('gpus') or {}).get(gpu)
+if not isinstance(entry, dict) or not isinstance(entry.get('flags'), str):
+    raise SystemExit(f'GPU {gpu} has no flags in {sys.argv[1]}')
+Path('gpu_flags.sh').write_text(
+    'export MDRUN_FLAGS_ACTIVE=' + shlex.quote(entry['flags']) + '\n')
 PY
+    . ./gpu_flags.sh
+fi
 
-# 2. The index file, now that the indices exist. Written with the adapter's own function rather than by hand, so the
-#    groups the pull reads are the groups it validates. `PYTHONPATH` is already this checkout, set at the top of the
-#    script, because the executor runs the stage with the *stage directory* as its working directory.
-"$PYTHON" - "$PWD" <<'PY'
-import json
+# 1. The initial configuration, with polyply in its two steps. **Kept on a re-entry, not rebuilt**, because a failed
+#    condition resumes from its checkpoint against the tpr made from these coordinates; a second random polyply
+#    conformation would be a different starting system under the same checkpoint. The helper writes `placement.json`
+#    last, so a half-built directory is retried from scratch.
+if [ -f placement.json ] && [ -f solvated.gro ]; then
+    echo "initial configuration already present: not built again"
+else
+    "$PYTHON" - "$PWD" <<'PY'
+import os
 import sys
 from pathlib import Path
 
-from detergent_validation.execution.adapters import osmotic
+from detergent_validation.execution.adapters import osmotic_initial
 
 workdir = Path(sys.argv[1])
-placement = json.loads((workdir / 'placement.json').read_text())
-condition = json.loads((workdir / 'osmotic_condition.json').read_text())
-solute_itp = Path(condition['paths']['solute.itp'])
-
-# The moleculetype the topology declares, which is what `[ molecules ]` has to name it by. It is the molecule's own
-# name -- LIG1 for the maltose mapping -- and not something this pipeline chooses: writing `SOL` there is what
-# grompp answers with "No such moleculetype SOL".
-lines = solute_itp.read_text().splitlines()
-header = next(n for n, line in enumerate(lines) if line.strip().startswith('[ moleculetype'))
-name = lines[header + 1].split()[0]
-(workdir / 'solute_molecule.txt').write_text(name + '\n')
-
-print('solute: moleculetype %s, %d molecules confined individually'
-      % (name, placement['solute_molecules_placed']))
+placement = osmotic_initial.build_condition(workdir, executable=os.environ.get('POLYPLY') or None)
+print('placement: polyply built %d solute molecules and %d water beads (requested %d)'
+      % (placement['solute_molecules_placed'], placement['water_beads_placed'],
+         placement['water_beads_requested']))
 PY
+fi
 
-# 3. The topology: the force field, the solute, the reference and the water, with the counts between them.
+# 2. The topology: the force field, the solute, the reference and the water, with the counts between them.
 #
 #    **Written from Python, not a heredoc, and that is not style.** This was a `cat` heredoc with the molecule's own
 #    name substituted into it by `$(python -c "...")`. A command substitution *inside* an unquoted heredoc is
@@ -242,7 +189,9 @@ import sys
 from pathlib import Path
 
 workdir = Path(sys.argv[1])
-count = json.loads((workdir / 'placement.json').read_text())['solute_molecules_placed']
+placement = json.loads((workdir / 'placement.json').read_text())
+count = placement['solute_molecules_placed']
+water = placement['water_atoms']
 name = (workdir / 'solute_molecule.txt').read_text().strip()
 input_paths = json.loads((workdir / 'osmotic_condition.json').read_text())['paths']
 # GROMACS resolves `#include` from the working directory, so the shared files are named relative to it: the record
@@ -251,9 +200,11 @@ include = {key: os.path.relpath(value, workdir) for key, value in input_paths.it
 # **A zero count is not written, and this is not tidiness.** `LIG1  0` in [ molecules ] makes grompp *segfault* --
 # not refuse, crash -- because a moleculetype with bonded interactions and no copies has no edges to build. The
 # pure-solvent control is exactly that case, so the entry is omitted and the file says why it is absent. The water
-# count is appended after the solvent is placed; it cannot be known here.
+# count is what polyply actually built, reported in placement.json, not a second derivation here.
 entries = [f'{name}  {count}'] if count else ['; no solute in this condition: the pure-solvent control']
 entries.append('REFC  1')
+if water:
+    entries.append(f'W  {water}')
 (workdir / 'system.top').write_text('\n'.join([
     # The force field, the solvents and the solute's own include are named relative to this working directory, so the
     # topology resolves them where the run references them and stays relocatable; only the reference bead, which
@@ -269,41 +220,10 @@ entries.append('REFC  1')
     '[ molecules ]',
     *entries,
 ]) + '\n')
-print('topology: %s' % (entries[0] if count else 'no solute in this condition'))
+print('topology: %s; %d water beads' % (entries[0] if count else 'no solute in this condition', water))
 PY
 
-# 4. Solvent fills what the solute and the reference do not. **The paper's polyply fills the solvent in the entire
-#    box; filling it the other way costs the run.** `gmx solvate` tiles its 3.64428 nm configuration and discards the
-#    molecules that clash with their own periodic images, arriving 7.2% light even for pure solvent and 18% light with
-#    solute (its -radius also strips a shell around 560 beads). At 1 bar the box then contracts to correct that --
-#    measured: 10.08 -> 8.17 nm -- until half the box is barely wider than the confined slab, and mdrun's half-box
-#    check aborts the run.
-#    `insert-molecules` packs to a target instead, rejecting overlaps, so it fills the free volume at the tile's own
-#    density and reports how many it managed. The target is the box's own capacity from the condition record; the
-#    overlap rejection is what keeps it from over-filling around the solute.
-"$PYTHON" - "$PWD" <<'PY'
-import json, pathlib, sys
-# One bead, from the tile: insert-molecules inserts the whole configuration it is given, and the tile is 400 beads.
-# The tile is referenced in the condition's generated record rather than copied into the run.
-paths = json.loads((pathlib.Path(sys.argv[1]) / 'osmotic_condition.json').read_text())['paths']
-lines = pathlib.Path(paths['water.gro']).read_text().splitlines()
-pathlib.Path('water_one.gro').write_text(
-    '\n'.join([lines[0], '    1', lines[2], '   1.00000   1.00000   1.00000']) + '\n')
-PY
-WATER_TARGET="$("$PYTHON" -c "import json;print(json.load(open('osmotic_condition.json'))['water_beads'])")"
-gmx insert-molecules -f system.gro -ci water_one.gro -nmol "$WATER_TARGET" -radius 0.05 -try 200 \
-    -o solvated.gro > insert.log 2>&1 || { cat insert.log; exit 1; }
-grep -E "Added|Could only" insert.log
-WATER_ADDED="$("$PYTHON" -c "
-import json, pathlib
-total = int(pathlib.Path('solvated.gro').read_text().splitlines()[1])
-placement = json.loads(pathlib.Path('placement.json').read_text())
-print(total - placement['solute_atoms_in_system'] - 1)
-")"
-printf 'W  %s\n' "$WATER_ADDED" >> system.top
-echo "water: $WATER_ADDED beads inserted, target $WATER_TARGET"
-
-# 4b. The index, now that the system is complete. **`System` must cover the solvated atoms**, and passing `-n` replaces
+# 3. The index, now that the system is complete. **`System` must cover the solvated atoms**, and passing `-n` replaces
 #     GROMACS's own group list rather than adding to it -- so an index written before solvation leaves every water
 #     bead outside the thermostat and the first dynamics step fails with "1537 atoms are not part of any of the
 #     T-Coupling groups". The pull's groups are the same indices either way: solvate appends.
@@ -329,15 +249,28 @@ print('index: System 1-%d, %d MOL groups, REFERENCE %d'
       % (total, placement['solute_molecules_placed'], reference))
 PY
 
+# 4. The stage's condition record learns the placed reference index, so the analysis can validate the wall file
+#    against it. Only the stage copy is edited: the generated `inputs/conditions/<dir>/osmotic_condition.json` is
+#    immutable provenance and still says `reference_atom: null` because prepare could not know the placed index.
+"$PYTHON" - "$PWD" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+workdir = Path(sys.argv[1])
+placement = json.loads((workdir / 'placement.json').read_text())
+path = workdir / 'osmotic_condition.json'
+condition = json.loads(path.read_text())
+condition.setdefault('restraint', {})['reference_atom'] = int(placement['reference_atom'])
+path.write_text(json.dumps(condition, indent=2, sort_keys=True) + '\n')
+print('condition record: restraint.reference_atom = %d' % placement['reference_atom'])
+PY
+
 # 4c. The confinement, as PLUMED. The paper's potential is *external* -- a flat-bottom at 2.52078 nm from the box
 #     centre, k = 1000 kJ/mol/nm2, per solute molecule -- and GROMACS's `pull` is not: it is a spring between two
-#     groups, so its coordinate is what it measures and its origin is what it pulls against. Both failed visibly.
-#     The coordinate is the *unwrapped* z-difference: it grew to 4.91 nm, nearly half the box, and mdrun's half-box
-#     check aborted the run while the trajectory still showed the solute 1.64 nm from the origin, inside the wall.
-#     And a coordinate free to pass half the box is a potential free to act on the wrong side of it: once the minimum
-#     image flips, a flat-bottom pushes *away*. PLUMED evaluates each wall on an absolute coordinate, referenced to
-#     the solvent's centre of mass -- which is the box centre by symmetry, follows the box, and being ~2000 beads
-#     absorbs the wall's reaction force as 1/2000 of itself per bead. The pull's origin was a single atom.
+#     groups. The coordinate is the *reference-relative* z: each solute molecule's COM minus the one restrained REF
+#     bead's z, with `refcoord-scaling = all` keeping that bead at the moving box centre. PLUMED evaluates the wall
+#     on that difference, at +/-2.52078 nm, so the walls follow the box centre and there is no half-box image flip.
 "$PYTHON" - "$PWD" <<'PY'
 import json
 import sys
@@ -352,8 +285,8 @@ if molecules:
     reference = placement['reference_atom']
     (workdir / 'plumed.dat').write_text(osmotic_mdp.plumed_walls(
         solute_molecules=molecules, solute_atoms=range(1, reference),
-        box_centre_nm=float((workdir / 'solvated.gro').read_text().splitlines()[-1].split()[2]) / 2.0))
-print('plumed: %d molecules confined, each by its own wall pair' % molecules)
+        reference_atom=reference))
+print('plumed: %d molecules confined relative to reference atom %d' % (molecules, reference))
 PY
 
 #     The pure-solvent control has nothing to confine, so it writes no file and passes no option: `plumed_walls`
@@ -411,9 +344,9 @@ PY
 #    directory" one step after the first mdrun this pipeline ever completed. Production *does* continue from the
 #    equilibration's checkpoint, because that is where gen_vel went.
 #    `-r` names the file the position restraints' reference coordinates come from: the same coordinates the stage
-#    starts from, which is where the reference bead sits at the box centre. With the confinement in PLUMED nothing
-#    depends on that bead any more -- the walls are referenced to the solvent -- so it and its restraint are left
-#    where they are rather than removed mid-flight. `-maxwarn 1` is for the Berendsen barostat the paper's method
+#    starts from, which is where the reference bead sits at the box centre. The relative walls depend on that bead:
+#    `refcoord-scaling = all` keeps it at the moving centre and the analysis subtracts its z. `-maxwarn 1` is for the
+#    Berendsen barostat the paper's method
 #    names -- GROMACS warns it is not a strictly correct ensemble, and here that warning is the method rather than a
 #    mistake. More than one warning means something else is wrong, so the count stays at one.
 #    **A failed mdrun is resumed from its own checkpoint, bounded at OSMOTIC_ATTEMPTS_MAX (default 3).** The
@@ -457,8 +390,17 @@ condition = json.loads(Path('osmotic_condition.json').read_text())
 placement = json.loads(Path('placement.json').read_text())
 topology = Path('system.top').read_text()
 water = re.search(r'^W\s+(\d+)\s*$', topology, re.M)
-built = {'water_beads_solvated': int(water.group(1)) if water else None,
-         **{key: placement[key] for key in ('solute_molecules_placed', 'min_separation_achieved_nm', 'gate_met')}}
+water_built = int(water.group(1)) if water else 0
+polyply = placement.get('polyply') or {}
+built = {
+    'water_beads_solvated': water_built,
+    'water_beads_requested': placement.get('water_beads_requested'),
+    'solute_molecules_placed': placement['solute_molecules_placed'],
+    'solute_positions_preserved': placement.get('solute_positions_preserved'),
+    'water_gate_met': water_built == placement.get('water_beads_requested'),
+    'polyply_path': polyply.get('path'),
+    'polyply_version': (polyply.get('version_output') or '').strip(),
+}
 if built['water_beads_solvated']:
     grams = built['water_beads_solvated'] * (condition['water_bead_mass'] / 1000.0) / 6.02214076e23
     built['molality_from_what_was_built'] = built['solute_molecules_placed'] / 6.02214076e23 / grams
@@ -534,34 +476,151 @@ if [ -z "$CONDITIONS" ]; then
     echo "### $CONDITIONS_MANIFEST names no condition, so there is no series to run" >&2
     exit 1
 fi
-for directory in $CONDITIONS; do
-    if [ ! -d "$CONDITIONS_DIRECTORY/$directory" ]; then
-        echo "### $CONDITIONS_MANIFEST names $directory, which is not a directory in this stage" >&2
+
+# The scheduler writes `MDRUN_HARDWARE` for a multi-GPU run: its order, CPU-safe concurrency and each GPU's flags.
+# Read it into shell-safe variables; a single-GPU host or a run without the file keeps the old `MDRUN_FLAGS` path.
+# `series_on_failure=stop` stays sequential (batch size one) so "stop on the first failed condition" is unchanged.
+USE_HARDWARE=0
+SCHEDULE_BATCH_SIZE=1
+SCHEDULE_SLOTS=""
+if [ -n "${MDRUN_HARDWARE:-}" ]; then
+    if [ ! -f "$MDRUN_HARDWARE" ]; then
+        echo "### MDRUN_HARDWARE points at $MDRUN_HARDWARE, which is not a file" >&2
         exit 1
     fi
-    if [ "$(condition_status "$CONDITIONS_DIRECTORY/$directory")" = complete ]; then
-        # Already finished, in this entry into the stage or in an earlier one: it is not run again. This is what
-        # makes a second entry into the series a resume -- the conditions that survived are exactly the ones the
-        # retry does not repeat.
-        echo "condition $directory already complete: not run again"
-        continue
+    "$PYTHON" - "$MDRUN_HARDWARE" "$SERIES_POLICY" <<'PY'
+import json
+import shlex
+import sys
+from pathlib import Path
+
+path, policy = Path(sys.argv[1]), sys.argv[2]
+try:
+    hardware = json.loads(path.read_text())
+except (OSError, ValueError) as exc:
+    raise SystemExit(f'cannot read MDRUN_HARDWARE {path}: {exc}')
+if not isinstance(hardware, dict):
+    raise SystemExit(f'MDRUN_HARDWARE {path} is not a JSON object')
+order = [str(gpu) for gpu in (hardware.get('order') or [])]
+gpus = hardware.get('gpus') or {}
+try:
+    concurrency = int(hardware.get('concurrency') or 0)
+except (TypeError, ValueError):
+    raise SystemExit(f'MDRUN_HARDWARE {path} has no integer concurrency')
+if not order:
+    raise SystemExit(f'MDRUN_HARDWARE {path} names no GPU in order')
+if len(order) <= 1:
+    lines = ['USE_HARDWARE=0', 'SCHEDULE_BATCH_SIZE=1', 'SCHEDULE_SLOTS=']
+else:
+    if concurrency < 1:
+        raise SystemExit(f'MDRUN_HARDWARE {path} has concurrency {concurrency}')
+    slots = order[:min(concurrency, len(order))]
+    for gpu in slots:
+        entry = gpus.get(gpu)
+        if not isinstance(entry, dict) or not isinstance(entry.get('flags'), str):
+            raise SystemExit(f'MDRUN_HARDWARE {path} has no flags for GPU {gpu}')
+    batch_size = 1 if policy == 'stop' else len(slots)
+    used = slots[:batch_size]
+    lines = ['USE_HARDWARE=1', f'SCHEDULE_BATCH_SIZE={batch_size}',
+             'SCHEDULE_SLOTS=' + shlex.quote(' '.join(used))]
+Path('gpu_schedule.sh').write_text('\n'.join(lines) + '\n')
+PY
+    . ./gpu_schedule.sh
+    rm -f gpu_schedule.sh
+fi
+
+# One batch of conditions, one condition per selected GPU, each with its own condition directory and flags. The
+# parent counts failures; a child's exit status is its own outcome, exactly as in the sequential path.
+run_batch() {
+    local status_dir slot_list index=0 directory gpu outcome
+    status_dir="$(mktemp -d)"
+    slot_list=($SCHEDULE_SLOTS)
+    index=0
+    for directory in "$@"; do
+        gpu="${slot_list[$index]:-}"
+        if [ -z "$gpu" ]; then
+            echo "### the batch has no GPU slot for $directory" >&2
+            exit 1
+        fi
+        index=$((index + 1))
+        echo "condition $directory: entering on GPU $gpu"
+        (
+            outcome=failed
+            if OSMOTIC_CONDITION="$CONDITIONS_DIRECTORY/$directory" OSMOTIC_GPU="$gpu" bash "$0"; then
+                outcome=complete
+            fi
+            record_condition "$CONDITIONS_DIRECTORY/$directory" "$outcome"
+            printf '%s\n' "$outcome" > "$status_dir/$directory.status"
+        ) &
+    done
+    wait || true
+    for directory in "$@"; do
+        outcome="$(cat "$status_dir/$directory.status" 2>/dev/null || echo failed)"
+        rm -f "$status_dir/$directory.status"
+        if [ "$outcome" = complete ]; then
+            continue
+        fi
+        failed=$((failed + 1))
+        if [ "$SERIES_POLICY" = stop ]; then
+            echo "### the series stops here: the $directory condition ended failed" >&2
+            rmdir "$status_dir" 2>/dev/null || true
+            exit 1
+        fi
+        echo "### the $directory condition ended failed; the series carries on and this is its gap" >&2
+    done
+    rmdir "$status_dir" 2>/dev/null || true
+}
+
+if [ "${USE_HARDWARE:-0}" = 1 ]; then
+    batch_dirs=()
+    for directory in $CONDITIONS; do
+        if [ ! -d "$CONDITIONS_DIRECTORY/$directory" ]; then
+            echo "### $CONDITIONS_MANIFEST names $directory, which is not a directory in this stage" >&2
+            exit 1
+        fi
+        if [ "$(condition_status "$CONDITIONS_DIRECTORY/$directory")" = complete ]; then
+            echo "condition $directory already complete: not run again"
+            continue
+        fi
+        batch_dirs+=("$directory")
+        if [ "${#batch_dirs[@]}" -ge "$SCHEDULE_BATCH_SIZE" ]; then
+            run_batch "${batch_dirs[@]}"
+            batch_dirs=()
+        fi
+    done
+    if [ "${#batch_dirs[@]}" -gt 0 ]; then
+        run_batch "${batch_dirs[@]}"
     fi
-    echo "condition $directory: entering"
-    outcome=failed
-    if OSMOTIC_CONDITION="$CONDITIONS_DIRECTORY/$directory" bash "$0"; then
-        outcome=complete
-    fi
-    record_condition "$CONDITIONS_DIRECTORY/$directory" "$outcome"
-    if [ "$outcome" = complete ]; then
-        continue
-    fi
-    failed=$((failed + 1))
-    if [ "$SERIES_POLICY" = stop ]; then
-        echo "### the series stops here: the $directory condition ended failed" >&2
-        exit 1
-    fi
-    echo "### the $directory condition ended failed; the series carries on and this is its gap" >&2
-done
+else
+    for directory in $CONDITIONS; do
+        if [ ! -d "$CONDITIONS_DIRECTORY/$directory" ]; then
+            echo "### $CONDITIONS_MANIFEST names $directory, which is not a directory in this stage" >&2
+            exit 1
+        fi
+        if [ "$(condition_status "$CONDITIONS_DIRECTORY/$directory")" = complete ]; then
+            # Already finished, in this entry into the stage or in an earlier one: it is not run again. This is what
+            # makes a second entry into the series a resume -- the conditions that survived are exactly the ones the
+            # retry does not repeat.
+            echo "condition $directory already complete: not run again"
+            continue
+        fi
+        echo "condition $directory: entering"
+        outcome=failed
+        if OSMOTIC_CONDITION="$CONDITIONS_DIRECTORY/$directory" bash "$0"; then
+            outcome=complete
+        fi
+        record_condition "$CONDITIONS_DIRECTORY/$directory" "$outcome"
+        if [ "$outcome" = complete ]; then
+            continue
+        fi
+        failed=$((failed + 1))
+        if [ "$SERIES_POLICY" = stop ]; then
+            echo "### the series stops here: the $directory condition ended failed" >&2
+            exit 1
+        fi
+        echo "### the $directory condition ended failed; the series carries on and this is its gap" >&2
+    done
+fi
 
 if [ "$failed" -gt 0 ]; then
     echo "### the series ran to its end with $failed condition(s) failed: see each one's condition.json" >&2

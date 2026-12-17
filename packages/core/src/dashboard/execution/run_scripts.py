@@ -52,7 +52,9 @@ CODE_VERSIONS: dict[str, dict] = {
     # Version 2: a resumed stage now also runs the post-processing commands that write `prod/lig_CG.*`; version 1's
     # resume exit skipped them, so a resumed simulation completed but failed its required outputs.
     'sugar_cg_simulation': {'path': 'dashboard/execution/scripts/sugar_cg_simulation.sh', 'version': 2},
-    'osmotic_simulation': {'path': 'dashboard/execution/scripts/osmotic_simulation.sh', 'version': 1},
+    # Version 2: initial configuration comes from polyply, the walls are reference-relative, and conditions may run
+    # concurrently across a selected GPU pool. Version 1 would prepare the old absolute walls and custom placement.
+    'osmotic_simulation': {'path': 'dashboard/execution/scripts/osmotic_simulation.sh', 'version': 2},
     # Version 2: every grompp now receives the `-r` reference frame the anchored solute's position restraint
     # needs; version 1 would build a tpr whose restraint cannot use the box's centred solute.
     'transfer_simulation': {'path': 'dashboard/execution/scripts/transfer_simulation.sh', 'version': 2},
@@ -93,8 +95,13 @@ CODE_VERSIONS: dict[str, dict] = {
     # (funct 1, multiplicity 1) instead of the fit's harmonic improper; a run prepared under version 1 would not
     # produce the topology its own record now expects.
     'bonded_models': {'path': 'dashboard/models/bonded/__init__.py', 'version': 2},
-    'osmotic_adapter': {'path': 'dashboard/execution/adapters/osmotic.py', 'version': 1},
-    'osmotic_mdp': {'path': 'dashboard/execution/adapters/osmotic_mdp.py', 'version': 1},
+    # Version 2: the run type carries the mdrun_gpus pool and requires polyply. Version 1's prepared run has no
+    # pool and no polyply tool record.
+    'osmotic_adapter': {'path': 'dashboard/execution/adapters/osmotic.py', 'version': 2},
+    # Version 2: the wall layout is relative to the restrained reference bead. Version 1's prepared plumed.dat would
+    # put walls on an absolute z that no longer follows the box centre after the barostat moves it.
+    'osmotic_mdp': {'path': 'dashboard/execution/adapters/osmotic_mdp.py', 'version': 2},
+    'osmotic_initial': {'path': 'dashboard/execution/adapters/osmotic_initial.py', 'version': 1},
     # Version 2: the run's solute topology is anchored with a flat-bottom position restraint, and the plan records
     # the anchor. Version 1's prepared runs have no anchor and must not be re-executed under this code.
     # Version 3: a run also consumes a published Martini 3 reference entry (sugars, lipids, small molecules), whose

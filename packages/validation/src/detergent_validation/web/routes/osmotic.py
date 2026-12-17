@@ -14,7 +14,7 @@ import uuid
 from pathlib import Path
 
 from dashboard.analysis.runs import layout
-from dashboard.execution import protocol
+from dashboard.execution import devices, protocol, tools
 from dashboard.execution.coordination import admission
 from dashboard.models import mappings
 from dashboard.models.mappings import context as mapping_context
@@ -76,6 +76,7 @@ def series_api():
         abort(400, str(exc))
 
     molalities = _requested_molalities(data)
+    profile = data.get('profile', 'standard')
 
     # The settings this run type accepts, asked of the run type: the route assembled the same union of two adapter
     # tables the runs route did, which is the answer for a run type only by coincidence.
@@ -83,18 +84,19 @@ def series_api():
     base = {key: data.get(key) for key in {**adapter.settings_specs(), **adapter.choice_specs()}
             if data.get(key) not in (None, '')}
     series_id = uuid.uuid4().hex[:12]
-    # The concentrations travel as the run's own list, and the whole setting set is checked once -- by the run type
-    # that will read it -- before a job exists. `normalize_settings` is also where a value outside the box's range
-    # is refused with the bound named, which is the refusal the panel shows at the row.
+    # The concentrations and the GPU pool are both lists, so neither is in the scalar/choice tables. They travel
+    # through the run type's own normalizer, which is also where a value outside the box's range or a multi-GPU
+    # request on a host with no devices is refused before a job exists.
     settings = dict(base, **{osmotic.SERIES_KEY: molalities, 'series_id': series_id})
+    if data.get('mdrun_gpus') not in (None, ''):
+        settings['mdrun_gpus'] = data.get('mdrun_gpus')
     try:
-        adapter.normalize_settings(settings, data.get('profile', 'standard'))
+        settings = adapter.normalize_settings(settings, profile)
     except ValueError as exc:
         abort(400, str(exc))
 
     mapping_candidate = data.get('mapping_candidate')
     reference_run_id = data.get('reference_run_id') or None
-    profile = data.get('profile', 'standard')
     # The method is how the CG topology was fitted, not which workflow this is -- `pdc` posts `method: 'bartender'`
     # with `run_type: 'pdc'`. Fast_Forward is the method this repository's CG path fits with, so it is the default
     # here; a caller whose reference was fitted some other way names it.
@@ -106,7 +108,8 @@ def series_api():
 
     return jsonify({'series_id': series_id, 'run_id': job['id'], 'label': job.get('label', ''),
                     'molecule_id': molecule_id, 'solute_root': solute_root,
-                    'molalities': molalities, 'count': len(molalities)}), 201
+                    'molalities': molalities, 'count': len(molalities),
+                    'gpus': [int(gpu) for gpu in str(settings.get('mdrun_gpus') or '').split(',') if gpu]}), 201
 
 
 #: The paper's own measurements for maltose, at 308.15 K, from Ebrahimi & Sadeghi, Fluid Phase Equilibria 417 (2016)
@@ -350,13 +353,16 @@ def _sugar_record(coordinator_object, molecule_id, folder_exists):
     if missing:
         blockers.append(f'Solute files not prepared: {solute_root} is missing ' + ', '.join(missing))
 
+    polyply = tools.tool_path('polyply')
+    if not polyply:
+        blockers.append('Polyply is not available: declare the polyply executable in config/tools.json')
     provisional = PROVISIONAL_MAPPINGS.get(molecule_id)
     if provisional and saved:
         blockers.append(provisional[0].upper() + provisional[1:])
 
     # The state is decided here, not in the browser: whether a box can be sized at all (no mapping -> refused),
     # or whether the mapping is there and a file is not (blocked), or neither (ready).
-    state = 'ready' if (folder_exists and saved and not missing) else ('refused' if not saved else 'blocked')
+    state = 'ready' if (folder_exists and saved and not missing and polyply) else ('refused' if not saved else 'blocked')
     return {'molecule_id': molecule_id, 'label': molecule_id, 'molecule_folder': bool(folder_exists),
             'mappings': saved,
             'solute_root': str(solute_root),
@@ -404,6 +410,7 @@ def failure_policy(adapter):
 
 def static_setup():
     """The physical setup the pipeline reads, each value from the module that decides it, so nothing is restated."""
+    found = devices.detect() if devices.present() else []
     return {'box_nm': list(osmotic_box.BOX_NM),
             'box_volume_nm3': osmotic_box.box_volume_nm3(),
             'dividing_area_nm2': osmotic_box.dividing_area_nm2(),
@@ -415,10 +422,14 @@ def static_setup():
             'restraint_kj_mol_nm2': osmotic.REFERENCE_RESTRAINT,
             'salt': False,
             'seed': 20261006,
+            'placement': 'polyply',
+            'polyply': tools.tool_path('polyply'),
+            'gpus': [{'index': device['index'], 'name': device.get('name')} for device in found],
+            'default_gpus': [device['index'] for device in found],
             'mdrun_ntomp': osmotic.DEFAULTS['mdrun_ntomp'],
             'mdrun_ranks': osmotic.DEFAULTS['mdrun_ranks'],
             'mdrun_gpu': osmotic.DEFAULTS['mdrun_gpu'],
-            'temperature_source': 'the experimental dataset\'s own temperature; 308.15 K for maltose'}
+            'temperature_source': 'user-specified; the paper requires the experimental dataset\'s temperature'}
 
 
 @blueprint.get('/api/osmotic/catalogue')
