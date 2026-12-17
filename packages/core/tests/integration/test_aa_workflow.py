@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 
 import pytest
@@ -66,6 +67,26 @@ def test_thread_mpi_run_scripts_always_state_ntmpi(tmp_path,monkeypatch):
     aa.prepare_run(tmp_path,molecule_root,selected,{'box_nm':4.0})
     for stage in ('03_minimization','04_nvt','05_npt','06_production'):
         script=(tmp_path/'stages'/stage/'run.sh').read_text()
+        assert '-ntmpi 1 ' in script, stage
+
+
+def test_a_fake_thread_mpi_gmx_on_path_generates_ntmpi_scripts(tmp_path,monkeypatch):
+    """Simulate a non-MPI GROMACS binary: its own `--version` report drives the real probe end to end."""
+    from dashboard.execution.adapters import aa
+    fake_dir=tmp_path/'bin'; fake_dir.mkdir()
+    fake=fake_dir/'gmx'
+    fake.write_text('#!/bin/sh\n'
+                    'printf "GROMACS version: 2026.3\\nMPI library:         thread_mpi\\n"\n')
+    fake.chmod(0o755)
+    monkeypatch.setenv('PATH', str(fake_dir)+os.pathsep+os.environ['PATH'])
+    molecule_root=PROJECT_ROOT/'molecules'
+    selected=aa_molecules.selection(molecule_root,'DDM',run_type='aa_only')
+    monkeypatch.setattr(devices,'detect',lambda *arguments,**keywords:[{'index':0,'name':'GPU'}])
+    monkeypatch.setattr(aa,'tool_metadata',lambda:{'gmx':{'path':'gmx','version_output':'test'}})
+    run_dir=tmp_path/'run'; run_dir.mkdir()
+    aa.prepare_run(run_dir,molecule_root,selected,{'box_nm':4.0})
+    for stage in ('03_minimization','04_nvt','05_npt','06_production'):
+        script=(run_dir/'stages'/stage/'run.sh').read_text()
         assert '-ntmpi 1 ' in script, stage
 
 
