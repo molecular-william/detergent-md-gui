@@ -129,7 +129,7 @@ def test_the_dry_run_lists_every_change_and_writes_nothing(world):
     entries = migration.plan(workspace, project_root=project)
 
     assert [(entry['run'], entry['status']) for entry in entries['references']] == [(SOURCE, 'edition')]
-    assert entries['martini']['status'] == 'install'
+    assert entries['martini']['status'] == 'present'
     assert [(entry['run'], entry['status']) for entry in entries['manifests']] == [
         (SOURCE, 'write'), (CONSUMER, 'write')]
     assert {entry['run']: entry['status'] for entry in entries['jobs']} == {
@@ -150,7 +150,7 @@ def test_apply_rewrites_every_legacy_spelling(world):
     assert 'input_snapshot_sha256' not in manifest
     assert manifest['inputs'][0] == {
         'role': 'martini_force_field', 'label': 'Martini 3 force field', 'kind': 'published',
-        'root': 'workspace', 'path': f'martini3/{martini3.VERSION}/{MARTINI}'}
+        'root': 'repo', 'path': martini3.relative(MARTINI)}
     assert set(manifest['inputs'][0]) == {'role', 'label', 'kind', 'root', 'path'}
     assert manifest['stage_scripts']['CG simulation'] == {'name': 'cg_simulation', 'version': 2}
     assert manifest['python_modules']['aa_references'] == {'name': 'references', 'version': 1}
@@ -171,10 +171,8 @@ def test_apply_rewrites_every_legacy_spelling(world):
         'id': CONSUMER, 'run_type': 'cg', 'status': 'completed',
         'created': '2026-11-02T00:00:00+00:00'}, 'every other row field is kept'
 
-    versioned = workspace / 'martini3' / martini3.VERSION
-    assert (versioned / MARTINI).is_file() and (versioned / martini3.MANIFEST_NAME).is_file()
     assert (workspace / 'martini3' / 'flat-install.txt').read_text() == 'do not rewrite\n', \
-        'the flat install is never rewritten'
+        'the migration writes no workspace install; legacy files there are left alone'
 
 
 def test_the_second_run_reports_unchanged_and_writes_nothing(world):
@@ -206,7 +204,6 @@ def test_rollback_restores_every_original_byte_and_revision(world):
     assert result['status'] == 'rolled-back' and result['warnings'] == []
     assert snapshot(workspace) == before
     assert rows(workspace) == before_rows
-    assert not (workspace / 'martini3' / martini3.VERSION).exists()
     assert not (workspace / 'runs' / CONSUMER / 'provenance.json').exists()
 
 

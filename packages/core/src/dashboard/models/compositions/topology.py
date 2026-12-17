@@ -175,14 +175,8 @@ def _profile(profile_id: str) -> dict:
 
 
 def _sugar_source(project_root: Path | None) -> Path:
-    """The sugar reference: this workspace's installed set unless a caller names its own project root.
-
-    A caller-supplied root keeps the `references/` spelling on purpose -- the composition tests build a scratch
-    tree there -- while None means the shared install, which is the same bytes every run simulates with.
-    """
-    if not project_root:
-        return martini3.path("martini_v3.0.0_sugars_v2.itp")
-    return Path(project_root) / "references" / "martini_v3.0.0_sugars_v2.itp"
+    """The published sugar reference under `references/`; a caller may name a scratch project root for tests."""
+    return martini3.path("martini_v3.0.0_sugars_v2.itp", project_root=project_root)
 
 
 def build_preview(payload: dict, project_root: Path | None = None) -> dict:

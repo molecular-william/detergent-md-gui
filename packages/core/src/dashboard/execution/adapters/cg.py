@@ -34,7 +34,7 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 # interface merely because it is importable.
 
 #: The CG half's shared inputs, read where they live and named by path and digest in the run's `inputs` record. The
-#: Martini names are files of the installed set (`dashboard.martini3`), never repository paths: every run reads the one
+#: Martini names are files of the published set under `references/` (`dashboard.martini3`): every run reads the one
 #: installed copy, and each topology names it by a path relative to where the topology is written. `water.gro` is the
 #: box `gmx solvate` replicates and `cg_simulation.sh` opens in place; `vdwradii_AA.dat` is kept for the convention it
 #: is (the CG radii beside it are generated from bead sizes).
@@ -593,7 +593,7 @@ def stage_parameterization(directory: Path, data, *, names, molecule_root=None) 
 
     What it does **not** write is code or a copy of anything the repository already publishes: the
     helpers are package modules the shared script runs from the checkout, and `topol.top` includes the
-    installed Martini force field by a path relative to this directory, so the tree is read where it
+    published Martini force field by a path relative to this directory, so the tree is read where it
     lives and the include resolves here, from a stage directory, or from the fit job's scratch tree.
     """
     directory = Path(directory)
@@ -712,15 +712,15 @@ def _published(role, path, label):
 
 
 def shared_inputs(*, data):
-    """What this run reads in place: the installed Martini set, the water box, the radii convention, and a ringed model's
+    """What this run reads in place: the published Martini set, the water box, the radii convention, and a ringed model's
     sugar reference. Named by path and digest rather than copied -- the atomistic force field tree is absent on purpose:
     its own `topol.top` is only read by the atomistic reference stage, which this run type always reuses."""
     references = [
-        run_inputs.installed('martini_force_field', martini3.path(MARTINI_FF),
+        run_inputs.published('martini_force_field', martini3.relative(MARTINI_FF),
                              label='Martini 3 force field (martini_v3.0.0.itp)'),
-        run_inputs.installed('martini_solvents', martini3.path(MARTINI_SOLVENTS),
+        run_inputs.published('martini_solvents', martini3.relative(MARTINI_SOLVENTS),
                              label='Martini 3 solvents (martini_v3.0.0_solvents_v1.itp)'),
-        run_inputs.installed('martini_ions', martini3.path(MARTINI_IONS),
+        run_inputs.published('martini_ions', martini3.relative(MARTINI_IONS),
                              label='Martini 3 ions (martini_v3.0.0_ions_v1.itp)'),
         _published('sasa_radii_aa', SASA_RADII_AA, 'AA SASA radii (Fast_Forward vdwradii_AA.dat)'),
     ]
@@ -728,9 +728,9 @@ def shared_inputs(*, data):
         # The mapping's ring constraints were derived from this reference; the run records it as the convention its
         # seeds came from. No stage opens it, so it is named and left where it lives.
         references += [
-            run_inputs.installed('sugar_reference', martini3.path(SUGAR_REFERENCE),
+            run_inputs.published('sugar_reference', martini3.relative(SUGAR_REFERENCE),
                                  label='Martini 3 sugar reference (martini_v3.0.0_sugars_v2.itp)'),
-            run_inputs.installed('sugar_reference_provenance', martini3.path(SUGAR_PROVENANCE),
+            run_inputs.published('sugar_reference_provenance', martini3.relative(SUGAR_PROVENANCE),
                                  label='Martini 3 sugar reference provenance'),
         ]
     return references
@@ -812,7 +812,7 @@ def prepare(run_dir: Path, profile=AA_CG_PROFILE, settings=None, mapping_candida
     if mapped_version and run_version and mapped_version != run_version:
         raise ValueError(f'The mapping was fitted on molecule version {mapped_version}, but this run reads '
                          f'{run_version}; select {mapped_version} or fit the mapping on this version')
-    # What already existed when prepare ran is named, by path and digest, and read where it lives: the installed Martini
+    # What already existed when prepare ran is named, by path and digest, and read where it lives: the published Martini
     # set, the water box, the radii convention and a ringed model's sugar reference (the atomistic force-field tree is
     # not among them -- see `shared_inputs`). The generated topologies below include these by a path relative to
     # themselves.
@@ -892,7 +892,7 @@ def prepare(run_dir: Path, profile=AA_CG_PROFILE, settings=None, mapping_candida
     # The device this run names has to be one this host reports: refused at prepare, rather than by mdrun three
     # stages in. A host that reports no devices is not a refusal (`devices.require`).
     devices.require(settings['mdrun_gpu'])
-    # The MDPs are rendered from reviewed profiles at the run's own numbers; the installed Martini ITPs and the water box
+    # The MDPs are rendered from reviewed profiles at the run's own numbers; the published Martini ITPs and the water box
     # are not copied at all: the topology includes the ITPs by a path relative to itself, and `cg_simulation.sh` reads
     # the published water box where it lives.
     write_simulation_inputs(sim, residue_name=names.residue_name, final_itp=names.final_itp,

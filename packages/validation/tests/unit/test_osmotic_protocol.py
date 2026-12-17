@@ -126,12 +126,11 @@ def test_the_retry_ceiling_reaches_the_runner_as_data_and_never_as_a_stamped_scr
 
 
 def test_the_solute_files_under_the_workspace_are_recorded_relative_to_it(tmp_path):
-    """`store` when a file sits under the workspace root, and `published` for the installed Martini 3 set.
+    """`store` when a file sits under the workspace root, and `published` for the Martini 3 set under `references/`.
 
     The record is how the resume path verifies what the run reads; a store file gets a path the workspace root
-    resolves, and the condition record names the absolute file the driver reads. The Martini file is the workspace's
-    install: `workspace`-rooted when it is the run's own workspace, `absolute` when the suite points the install
-    somewhere else (`DASHBOARD_MARTINI3`), which is what a test process does.
+    resolves, and the condition record names the absolute file the driver reads. The Martini file is a repository
+    input, recorded by its published path.
     """
     from dashboard import paths
 
@@ -149,7 +148,8 @@ def test_the_solute_files_under_the_workspace_are_recorded_relative_to_it(tmp_pa
                for entry in json.loads((run / 'inputs' / 'inputs.json').read_text())['inputs']}
     assert entries['solute.gro']['root'] == 'workspace'
     assert entries['solute.gro']['path'] == 'osmotic/maltose/solute.gro'
-    assert entries['martini_v3.0.0.itp']['root'] in ('workspace', 'absolute')
+    assert entries['martini_v3.0.0.itp']['root'] == 'repo'
+    assert entries['martini_v3.0.0.itp']['path'].startswith('references/')
     assert entries['martini_v3.0.0.itp']['kind'] == 'published'
     assert entries['martini_v3.0.0_solvents_v1.itp']['role'] == 'martini_solvents'
     condition = json.loads((run / 'stages' / '01_simulate' / 'conditions' / '00_1molal'

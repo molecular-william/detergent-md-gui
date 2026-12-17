@@ -9,7 +9,7 @@ The catalogue reads the vendored upstream under the project root, the same place
 A prepared run copies the chosen entry's topology into its own `inputs/solute.itp` and hashes it, so execution
 never reads the checkout. Lipid moleculetype files use named `b_*`/`a_*` tokens defined by `#define` in
 `martini_v3.0.0_ffbonded_v2.itp`; those are expanded to the numeric columns here, which keeps a run's `system.top`
-on the installed Martini force field and its own solute.
+on the published Martini force field and its own solute.
 
 Charged entries stay listed (the panel shows them disabled) because the transfer protocol refuses any molecule
 with a nonzero bead charge, even when the net charge is zero. The catalogue stores metadata only; a starting frame

@@ -73,8 +73,7 @@ def metadata(mapping_candidate):
 def prepare(run, monkeypatch, mapping_candidate):
     """The run type's own prepare, with the outside-world seams stubbed.
 
-    The shared Martini set is installed once per test session by `tests/harness/plugin.py` under
-    `DASHBOARD_MARTINI3`, outside the developer's workspace; every run here reads that install.
+    The published Martini set is read from the checkout's `references/`; every run here names those files.
     """
     from dashboard.analysis.runs import references as aa_references
     monkeypatch.setattr(aa_references, 'resolve', lambda *args, **kwargs: REFERENCE)
@@ -111,9 +110,8 @@ def test_the_manifest_is_the_reference_record_and_the_run_has_no_copies(fitted_r
     installed = {'martini_force_field', 'martini_solvents', 'martini_ions',
                  'sugar_reference', 'sugar_reference_provenance'}
     assert installed | {'sasa_radii_aa'} <= roles(manifest, 'published')
-    # The Martini files come from the workspace's install (or absolutely when a test points the install elsewhere);
-    # the water box and the radii are repository fixtures and are still published from the checkout.
-    assert all(entry['kind'] == 'published' and entry['root'] in ('workspace', 'absolute')
+    # Every one of them is a repository-published file, read where it lives and never copied into the run.
+    assert all(entry['kind'] == 'published' and entry['root'] == 'repo'
                for entry in manifest['inputs'] if entry['role'] in installed)
     assert all(entry['kind'] == 'published' and entry['root'] == 'repo'
                for entry in manifest['inputs'] if entry['role'] == 'sasa_radii_aa')
@@ -210,21 +208,19 @@ def manifest_stages(run):
     return json.loads((run / 'manifest.json').read_text())['stage_plan']
 
 
-def test_the_record_verifies_and_a_missing_installed_file_refuses_it(tmp_path, monkeypatch):
-    """A named input is verified by resolving it: an installed file removed after prepare refuses the stage.
-
-    The install is pointed at a scratch directory for this one test -- deleting from the shared set is exactly what
-    the guard exists to detect, not something a test may do.
-    """
-    monkeypatch.setenv(martini3.ENVIRONMENT_VARIABLE, str(tmp_path / 'martini3'))
+def test_the_record_verifies_and_a_missing_published_file_refuses_it(tmp_path, monkeypatch):
+    """A named input is verified by resolving it: a published file that is not there refuses the manifest."""
     candidate = saved_mapping()
     candidate['rings'][0]['scale'] = 1.2
     run, manifest = prepare(tmp_path / 'run', monkeypatch, candidate)
 
     assert run_inputs.verify_manifest(run, manifest) is not None
-    solvents = martini3.path(martini3.REQUIRED[1])
-    assert solvents.parent == tmp_path / 'martini3' / martini3.VERSION, 'the removed file is this test\'s own install'
-    solvents.unlink()
+    entry = next(item for item in manifest['inputs'] if item['role'] == 'martini_solvents')
+    assert entry['root'] == 'repo' and entry['path'].startswith('references/')
+    entry['path'] = 'references/M3-Lipid-Parameters/ITPs/no-such-solvents.itp'
+    record = json.loads((run / 'inputs' / 'inputs.json').read_text())
+    next(item for item in record['inputs'] if item['role'] == 'martini_solvents')['path'] = entry['path']
+    (run / 'inputs' / 'inputs.json').write_text(json.dumps(record))
     with pytest.raises(ValueError, match='martini_solvents is missing'):
         run_inputs.verify_manifest(run, manifest)
 

@@ -367,28 +367,27 @@ def test_each_stage_declares_what_it_reads_and_no_stage_bakes_in_a_copy(tmp_path
                     f'{stage.name} declares {entry} and no earlier stage writes it'
 
 
-def test_the_published_set_is_recorded_as_installed_and_no_grompp_stage_copies_it_in(tmp_path):
+def test_the_published_set_is_recorded_as_published_and_no_grompp_stage_copies_it_in(tmp_path):
     """`grompp` refused the solvated system because molecule type `W` was never defined anywhere.
 
     The set is the published Martini 3 lipid one: the bead types the detergent's own beads need, the solvents file
-    that defines water as `W`, and the ions file that defines `NA` and `CL`. It is installed once under the workspace
-    (`dashboard.martini3`), and the run names each file at the versioned path it is read from rather than carrying a
+    that defines water as `W`, and the ions file that defines `NA` and `CL`. It is read from `references/`
+    (`dashboard.martini3`), and the run names each file at the repository path it is read from rather than carrying a
     copy. No leg copies it into its working directory: the topology names it from where it is read, so the include
     resolves in place from every stage that runs `grompp`.
     """
     run = prepared(tmp_path)
     record = json.loads((run / 'manifest.json').read_text())
-    installed = {entry['label']: entry for entry in record['inputs'] if entry['role'] == 'force_field'}
-    assert set(installed) == set(pdc.FORCEFIELD_FILES)
-    for name, entry in installed.items():
+    published = {entry['label']: entry for entry in record['inputs'] if entry['role'] == 'force_field'}
+    assert set(published) == set(pdc.FORCEFIELD_FILES)
+    for name, entry in published.items():
         assert entry['kind'] == 'published', entry
-        assert entry['root'] == 'absolute', \
-            'the test suite installs the set outside the workspace, so it has no workspace-relative spelling'
-        assert Path(entry['path']) == martini3.path(name).resolve(), \
-            'the record names the installed file every stage reads'
+        assert entry['root'] == 'repo', entry
+        assert entry['path'] == martini3.relative(name), 'the record names the published file every stage reads'
+        assert Path(entry['path']).is_file()
     force_field = settings_of(run)['force_field']
     assert set(force_field['files']) == set(pdc.FORCEFIELD_FILES)
-    assert force_field['version'] == martini3.VERSION, 'the set is named by its version witness, not by per-file digests'
+    assert force_field['version'] == martini3.VERSION, 'the set is named by its published version'
     for name in GROMPP_STAGES:
         copied = script_of(name).read_text()
         for force_field in pdc.FORCEFIELD_FILES:
@@ -409,9 +408,9 @@ def test_the_run_records_where_its_parameters_came_from(tmp_path):
     assert force_field['doi'] == '10.1021/acscentsci.5c00755'
     assert force_field['commit'] and force_field['repository'].startswith('https://github.com/')
     assert set(force_field['files']) == set(pdc.FORCEFIELD_FILES)
-    assert force_field['version'] == martini3.VERSION, 'the witness names the set, so no per-file digest is evidence'
-    assert force_field['root'] == str(martini3.root())
-    assert 'sha256' not in json.dumps(force_field), 'the version directory is the change detector'
+    assert force_field['version'] == martini3.VERSION, 'the published set version names the set'
+    assert force_field['root'] == 'references'
+    assert 'sha256' not in json.dumps(force_field), 'the published set version is the change detector'
     assert recorded['mapping'] is None or 'mapping' in recorded
 
 

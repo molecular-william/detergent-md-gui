@@ -269,6 +269,37 @@ class QuietHandler(WSGIRequestHandler):
         pass
 
 
+def publish_references(root):
+    """A minimal `references/` tree under a scratch project root, shaped like the checkout's published set.
+
+    Tests that build their own data root still verify Martini 3 inputs against it; this writes the same file names
+    with small placeholder bodies (the real liquid/sugar files when a test reads their contents). It never copies the
+    16 MB bead-type file: a test that needs its content can read it from `PROJECT_ROOT`.
+    """
+    root = Path(root)
+    itps = root / 'references' / 'M3-Lipid-Parameters' / 'ITPs'
+    itps.mkdir(parents=True, exist_ok=True)
+    real = PROJECT_ROOT / 'references' / 'M3-Lipid-Parameters' / 'ITPs'
+    names = sorted(path.name for path in real.glob('*.itp')) if real.is_dir() else [
+        'martini_v3.0.0.itp', 'martini_v3.0.0_solvents_v1.itp', 'martini_v3.0.0_ions_v1.itp']
+    for name in names:
+        target = itps / name
+        if target.exists():
+            continue
+        if name in ('martini_v3.0.0_solvents_v1.itp', 'martini_v3.0.0_ions_v1.itp',
+                    'martini_v3.0.0_ffbonded_v2.itp') and (real / name).is_file():
+            target.write_text((real / name).read_text())
+        else:
+            target.write_text(f'; placeholder {name}\n')
+    (itps / 'README.md').write_text('readme\n')
+    (root / 'references' / 'M3-Lipid-Parameters' / 'LICENSE.txt').write_text('Apache-2.0\n')
+    for name in ('martini_v3.0.0_sugars_v2.itp', 'martini_v3.0.0_sugars_v2.source.json'):
+        target = root / 'references' / name
+        source = PROJECT_ROOT / 'references' / name
+        if not target.exists():
+            target.write_text(source.read_text() if source.is_file() else ('; sugars\n' if name.endswith('.itp') else '{}'))
+
+
 def fast_forward_source(*parts):
     """Return a Fast_Forward Python source file, or None when the vendor tree is unprovisioned."""
     candidate = FAST_FORWARD_ROOT.joinpath(*parts)

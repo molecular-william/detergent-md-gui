@@ -259,9 +259,9 @@ def prepare(run_dir, metadata):
                                settings=settings, description=f'{names["residue_name"]} composition in Martini water')
 
     references = [
-        run_inputs.installed('martini_force_field', martini3.path(cg.MARTINI_FF),
+        run_inputs.published('martini_force_field', martini3.relative(cg.MARTINI_FF),
                              label='Martini 3 force field (martini_v3.0.0.itp)'),
-        run_inputs.installed('martini_solvents', martini3.path(cg.MARTINI_SOLVENTS),
+        run_inputs.published('martini_solvents', martini3.relative(cg.MARTINI_SOLVENTS),
                              label='Martini 3 solvents (martini_v3.0.0_solvents_v1.itp)'),
         *_artifact_entries(record, artifacts),
     ]

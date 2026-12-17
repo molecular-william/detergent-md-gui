@@ -40,7 +40,7 @@ analyses derived from them.
 - Every stage records start/end, command, environment, inputs, outputs, exit code and log path.
 - A stage with nothing to do records `skipped` (exit 4) with `skip.json`; a stage `prepare` rules out gets no directory
   and is recorded `skipped` from `skipped_stages`.
-- Migrations (`cli/migrate_run_layout.py`, `migrate_run_types.py`, `migrate_named_analyses.py`, `migrate_named_records.py`, `migrate_molecule_versions.py`, `migrate_mapping_identities.py`, `migrate_reference_pins.py`, `migrate_reference_identities.py`) rewrite records once, verify their output, keep a `--rollback` ledger, and are never re-run by hand on already-migrated data.
+- Migrations (`cli/migrate_run_layout.py`, `migrate_run_types.py`, `migrate_named_analyses.py`, `migrate_named_records.py`, `migrate_molecule_versions.py`, `migrate_mapping_identities.py`, `migrate_reference_pins.py`, `migrate_reference_identities.py`, `migrate_martini3_source.py`) rewrite records once, verify their output, keep a `--rollback` ledger, and are never re-run by hand on already-migrated data.
 - A run's status ends `completed`, `failed`, `cancelled` or `blocked`; `complete` is the last stage label.
 - A failed run whose stopped stage has a checkpoint continues automatically up to three times (`auto_resume_count`);
   a resume always queues exclusively for its GPU (`gpu_sharing='queue'`) and is held when the device is full. A
@@ -104,8 +104,8 @@ analyses derived from them.
 - A run setting is advertised by its run type's adapter (`settings_specs()`/`choice_specs()`), which publishes the
   dialect's `SETTING_SPECS`/`CHOICE_SPECS`: `web/routes/runs.py` keeps only advertised keys, so an unadvertised setting
   is dropped without a word and the run silently uses the default.
-- Provenance is the `inputs.json` record and `stage_scripts` names/versions (plus `provenance.json`, which gates nothing), not a copy: the one Martini 3 set lives at
-  `workspace/dashboard/martini3/<version>/` (`dashboard.martini3`, witnessed by `martini3.json`), every run reads it in place, and `references/` is upstream; a molecule folder is `molecules/<id>/<version>/`; a mapping's molecule binding is `{molecule_id, version}`, and a shared AA reference is pinned by its edition.
+- Provenance is the `inputs.json` record and `stage_scripts` names/versions (plus `provenance.json`, which gates nothing), not a copy: the one Martini 3 set is read in place from
+  `references/` (`dashboard.martini3`, append-only: existing published files are never edited in place, a new upstream release adds new files/a directory) and every run records its version/commit; a molecule folder is `molecules/<id>/<version>/`; a mapping's molecule binding is `{molecule_id, version}`, and a shared AA reference is pinned by its edition.
 
 ## Engineering rules
 - Read `docs/HANDOFF.md` before the first edit and leave it current: the next session starts there, not from your
@@ -160,8 +160,9 @@ analyses derived from them.
 - Internal consistency is the primary evidence; the reference's own numbers are context, not a pass mark.
 - A mapping states its own ring scale and the guard is a range; ring scale is closed as the cause of the DDM failure,
   and fitted linkage values are not a diagnosis -- spend no further arm on either.
-- The published M3-Lipid set is tracked at `references/M3-Lipid-Parameters` (Apache-2.0) and installed per workspace;
-  update it deliberately, never per run. GLYCAM06 is dropped.
+- The published M3-Lipid set is tracked at `references/M3-Lipid-Parameters` (Apache-2.0) and read in place, never
+  copied per workspace; update it deliberately by adding a new version (never edit v3.0.0 files in place), never
+  per run. GLYCAM06 is dropped.
 - The scheduled cron drivers and the mapping-refinement panel are cancelled; do not rebuild either.
 - Insane 1.2.0 is the solvent placer for every CG/pdc run (`dashboard.execution.scripts.insane_solvate`, declared `insane` in `config/tools.json`); `gmx solvate` is not used. It replaced the replicated water box after measured water–head contacts fell inside the Martini bead radii.
 - `-improperIncrement 10` goes to every BARTENDER fit, so impropers fitted since are not comparable with earlier ones.

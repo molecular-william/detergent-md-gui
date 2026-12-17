@@ -9,7 +9,7 @@ the exact bytes.
 import json
 import shutil
 
-from dashboard import files, martini3, paths
+from dashboard import files
 from dashboard.cli import migrate_mapping_identities as migration
 from dashboard.models.bonded import parameterization
 from dashboard.models.mappings import identity
@@ -68,17 +68,12 @@ def old_identities(draft):
 def world(tmp_path, monkeypatch, molecule_id='Fixture'):
     """A project, a workspace and the three records that stamp the pre-naming identity.
 
-    The Martini install points at this test's own directory: the session's shared install must not be built from this
-    fixture's minimal upstream, and the install is outside the workspace so no snapshot of it counts as a write.
+    The draft's bead-type check reads the published Martini set under this project's own `references/`; the
+    workspace snapshot covers only the workspace, so nothing in the project counts as a write.
     """
-    monkeypatch.setenv(martini3.ENVIRONMENT_VARIABLE, str(tmp_path / 'martini3'))
     project, workspace = tmp_path / 'project', tmp_path / 'workspace'
     write_fixture(project / 'molecules', molecule_id)
     upstream(project)
-    # Install the shared set once, as the application would: the verification's draft load reads it, and installing
-    # it during apply would be a workspace write outside the ledger.
-    with paths.use(paths.Paths(project_root=project, workspace=workspace)):
-        martini3.ensure()
     draft = draft_for(project, molecule_id)
     drafts = workspace / 'mapping_drafts'
     drafts.mkdir(parents=True)

@@ -28,7 +28,7 @@ from dashboard.execution import run_scripts
 from detergent_pdc.execution.adapters import pdc
 
 from tests.harness import conformation_fixtures
-from tests.harness.support import DDM_BONDS, DDM_CLASSES, PROJECT_ROOT
+from tests.harness.support import DDM_BONDS, DDM_CLASSES, PROJECT_ROOT, publish_references
 
 #: The repository's own scripts: a stage runs one of these from its directory, and the manifest records it by path.
 SCRIPTS = Path(pdc.__file__).resolve().parents[1] / 'scripts'
@@ -67,6 +67,7 @@ def molecule_tree(tmp_path: Path, template: dict | None = None, protein_text: st
     (molecule / 'results' / 'MMFF' / 'lig1.itp').write_text(ITP_LINE)
     (molecule / 'micelle_template.json').write_text(json.dumps(TEMPLATE if template is None else template))
     (molecule / 'protein.pdb').write_text(PROTEIN_LINE if protein_text is None else protein_text)
+    publish_references(tmp_path)
     return tmp_path
 
 

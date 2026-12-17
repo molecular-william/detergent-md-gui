@@ -16,15 +16,6 @@ if 'MPLCONFIGDIR' not in os.environ:
     os.environ['MPLCONFIGDIR'] = _mpl
     atexit.register(shutil.rmtree, _mpl, ignore_errors=True)
 
-# The Martini 3 set is installed once per test session, not once per temporary workspace: it is 18 MB, and a test that
-# prepares a run would otherwise copy it for every `tmp_path`. The variable is the same override an operator uses, and
-# it also keeps the suite from ever writing into the checkout's live workspace. A test that needs a fresh or a broken
-# install points it somewhere else with `monkeypatch.setenv`.
-if 'DASHBOARD_MARTINI3' not in os.environ:
-    _martini3 = tempfile.mkdtemp(prefix='dashboard-martini3-')
-    os.environ['DASHBOARD_MARTINI3'] = _martini3
-    atexit.register(shutil.rmtree, _martini3, ignore_errors=True)
-
 import pytest
 from dashboard import paths
 

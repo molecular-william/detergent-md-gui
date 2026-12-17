@@ -1,9 +1,9 @@
-"""The installed Martini 3 set: one copy per version that every run reads.
+"""The published Martini 3 set: one copy under `references/` that every run reads.
 
-The checks here are the module's promises, not its file list: an install that records its version and upstream, a
-version that is never rewritten (a second ensure, a moved upstream and a refresh all leave its bytes alone), a
-named version that is refused rather than substituted, and an include that is a *relative* path resolving from the
-directory the topology is read in -- which is the whole reason the install exists rather than a copy per stage.
+The checks here are the module's promises, not its file list: every file of the official set is named once under
+`references/`, a name the set does not hold is refused, and an include is a *relative* path resolving from the
+directory the topology is read in. The published files are append-only by policy; the version string names the
+upstream commit recorded beside them.
 """
 import json
 
@@ -29,118 +29,76 @@ def upstream(tmp_path):
     return root
 
 
-@pytest.fixture
-def installation(tmp_path):
-    return tmp_path / 'martini3'
+def test_every_published_file_is_named_once_under_references(upstream):
+    assert set(martini3.names(upstream)) == {*LIBRARIES, 'README.md', 'LICENSE.txt',
+                                             *martini3.SUGARS}
+    for name in martini3.names(upstream):
+        spelling = martini3.relative(name, project_root=upstream)
+        assert spelling.startswith('references/') and spelling.endswith(name), spelling
+        assert martini3.path(name, project_root=upstream) == upstream / spelling
 
 
-def test_the_set_is_installed_once_at_its_version_and_records_its_witness(upstream, installation):
-    directory = martini3.ensure(installation=installation, project_root=upstream)
+def test_the_published_file_is_read_where_the_repository_holds_it(upstream):
+    source = martini3.path('martini_v3.0.0.itp', project_root=upstream)
 
-    assert directory.parent == installation and directory.name == martini3.VERSION
-    record = json.loads((directory / martini3.MANIFEST_NAME).read_text())
-    assert record['version'] == martini3.VERSION and record['source'] == martini3.SOURCE
-    assert record['installed_at'] and list(record['files']) == list(martini3.names(upstream))
-    for name in LIBRARIES:
-        assert (directory / name).read_text() == (upstream / 'references/M3-Lipid-Parameters/ITPs' / name).read_text()
-
-    before = {path.name: path.stat().st_mtime_ns for path in directory.iterdir()}
-    assert martini3.ensure(installation=installation, project_root=upstream) == directory
-    assert martini3.resolve(installation=installation) == directory
-    assert {path.name: path.stat().st_mtime_ns for path in directory.iterdir()} == before, \
-        'a second ensure rewrote the install'
-    assert martini3.versions(installation=installation) == (martini3.VERSION,)
+    assert source == upstream / 'references/M3-Lipid-Parameters/ITPs/martini_v3.0.0.itp'
+    assert source.is_file()
+    assert martini3.relative('martini_v3.0.0.itp', project_root=upstream) == \
+        'references/M3-Lipid-Parameters/ITPs/martini_v3.0.0.itp'
 
 
-def test_a_version_that_is_not_installed_is_refused_rather_than_substituted(upstream, installation):
-    martini3.ensure(installation=installation, project_root=upstream)
-
-    with pytest.raises(ValueError, match='has no version'):
-        martini3.resolve(installation=installation, version='v9.9.9')
-    with pytest.raises(ValueError, match='has no version'):
-        martini3.ensure(installation=installation, project_root=upstream, version='v9.9.9')
+def test_a_name_the_set_does_not_hold_is_refused(upstream):
+    with pytest.raises(ValueError, match='not a file of the published Martini 3 set'):
+        martini3.path('martini_v9.9.9.itp', project_root=upstream)
+    with pytest.raises(ValueError, match='not a file of the published Martini 3 set'):
+        martini3.relative('README.txt', project_root=upstream)
 
 
-def test_a_witness_that_names_another_version_or_upstream_is_refused(upstream, installation):
-    directory = martini3.ensure(installation=installation, project_root=upstream)
-    witness = json.loads((directory / martini3.MANIFEST_NAME).read_text())
+def test_a_missing_published_file_is_refused(upstream):
+    (upstream / 'references/M3-Lipid-Parameters/ITPs/martini_v3.0.0_ions_v1.itp').unlink()
 
-    (directory / martini3.MANIFEST_NAME).write_text(json.dumps({**witness, 'version': 'v0.0.1'}))
-    with pytest.raises(ValueError, match='states version'):
-        martini3.ensure(installation=installation, project_root=upstream)
-
-    (directory / martini3.MANIFEST_NAME).write_text(
-        json.dumps({**witness, 'source': {**martini3.SOURCE, 'commit': 'other'}}))
-    with pytest.raises(ValueError, match='different upstream'):
-        martini3.ensure(installation=installation, project_root=upstream)
+    with pytest.raises(ValueError, match='not a file of the published Martini 3 set'):
+        martini3.path('martini_v3.0.0_ions_v1.itp', project_root=upstream)
 
 
-def test_a_file_the_witness_names_that_is_missing_is_refused(upstream, installation):
-    directory = martini3.ensure(installation=installation, project_root=upstream)
-    (directory / 'martini_v3.0.0_ions_v1.itp').unlink()
-
-    with pytest.raises(ValueError, match='missing'):
-        martini3.ensure(installation=installation, project_root=upstream)
-
-
-def test_an_installed_version_is_never_rewritten_by_a_moved_upstream(upstream, installation):
-    """The version is the claim: new upstream bytes need a new version, so this install's bytes stay what they are."""
-    directory = martini3.ensure(installation=installation, project_root=upstream)
-    (upstream / 'references/M3-Lipid-Parameters/ITPs/martini_v3.0.0.itp').write_text('; a new release\n')
-
-    assert martini3.ensure(installation=installation, project_root=upstream) == directory
-    assert (directory / 'martini_v3.0.0.itp').read_text() != '; a new release\n', 'an installed version was rewritten'
-
-
-def test_a_flat_install_is_not_a_version_and_the_named_version_is_installed_beside_it(upstream, installation):
-    """The files directly under martini3/ are not a version: only a witness in its own directory is read."""
-    installation.mkdir()
-    (installation / martini3.MANIFEST_NAME).write_text(json.dumps({'source': martini3.SOURCE, 'files': {}}))
-    (installation / 'martini_v3.0.0.itp').write_text('; a flat install\n')
-
-    assert martini3.versions(installation=installation) == ()
-    directory = martini3.ensure(installation=installation, project_root=upstream)
-
-    assert directory == installation / martini3.VERSION
-    assert martini3.versions(installation=installation) == (martini3.VERSION,)
-    assert (installation / 'martini_v3.0.0.itp').read_text() == '; a flat install\n', 'the flat files were rewritten'
-
-
-def test_an_include_is_a_relative_path_that_resolves_where_the_topology_is_read(tmp_path, upstream, installation):
+def test_an_include_is_a_relative_path_that_resolves_where_the_topology_is_read(tmp_path, upstream):
     stage = tmp_path / 'runs' / 'abcdef' / 'stages' / '03_minimisation'
     stage.mkdir(parents=True)
 
-    include = martini3.include('martini_v3.0.0.itp', stage, installation=installation, project_root=upstream)
+    include = martini3.include('martini_v3.0.0.itp', stage, project_root=upstream)
 
-    assert not include.startswith('/'), 'an absolute include does not survive the workspace moving'
-    assert (stage / include).resolve() == martini3.path('martini_v3.0.0.itp', installation=installation,
-                                                        project_root=upstream).resolve()
-    assert martini3.VERSION in include, 'the include names the version it reads'
+    assert not include.startswith('/'), 'an absolute include does not survive a moved tree'
+    assert (stage / include).resolve() == martini3.path('martini_v3.0.0.itp', project_root=upstream).resolve()
 
 
-def test_a_name_the_set_does_not_hold_is_refused(upstream, installation):
-    with pytest.raises(ValueError, match='not a file of the installed Martini 3 set'):
-        martini3.path('martini_v9.9.9.itp', installation=installation, project_root=upstream)
+def test_system_topology_names_the_published_files_from_the_stage(tmp_path, upstream):
+    stage = tmp_path / 'stage'
+    stage.mkdir()
+
+    text = martini3.system_topology(stage, 'model.itp', 'DDM', 'test',
+                                    force_field='martini_v3.0.0.itp',
+                                    solvents='martini_v3.0.0_solvents_v1.itp',
+                                    ions='martini_v3.0.0_ions_v1.itp', project_root=upstream)
+
+    for name in martini3.REQUIRED:
+        assert f'#include "{martini3.include(name, stage, project_root=upstream)}"' in text
 
 
-def test_an_installed_input_is_recorded_under_the_workspace_or_absolutely(tmp_path, upstream):
+def test_a_published_input_records_the_repository_path(tmp_path, upstream):
     workspace = tmp_path / 'workspace'
     workspace.mkdir()
-    inside = martini3.path('martini_v3.0.0.itp', installation=workspace / 'martini3', project_root=upstream)
-    outside = martini3.path('martini_v3.0.0.itp', installation=tmp_path / 'elsewhere', project_root=upstream)
-
     with paths.use(paths.Paths(project_root=upstream, workspace=workspace)):
-        stored = run_inputs.installed('force_field', inside, label='martini_v3.0.0.itp')
-        absolute = run_inputs.installed('force_field', outside, label='martini_v3.0.0.itp')
-        assert (stored['root'], stored['path'], stored['kind']) == \
-            ('workspace', f'martini3/{martini3.VERSION}/martini_v3.0.0.itp', 'published')
-        assert absolute['root'] == 'absolute'
-        for entry in (stored, absolute):
-            assert run_inputs.verify_entry(entry).name == 'martini_v3.0.0.itp'
+        entry = run_inputs.published('martini_force_field',
+                                     martini3.relative('martini_v3.0.0.itp', project_root=upstream),
+                                     label='martini_v3.0.0.itp')
+    assert (entry['root'], entry['kind']) == ('repo', 'published')
+    assert entry['path'] == martini3.relative('martini_v3.0.0.itp', project_root=upstream)
+    assert run_inputs.verify_entry(entry, repo_root=upstream) == martini3.path('martini_v3.0.0.itp',
+                                                                              project_root=upstream)
 
 
-def test_the_published_set_is_tracked_so_a_clone_can_install_it():
-    """A clone must install the force field without a download; the upstream benchmark stays out of git.
+def test_the_published_set_is_tracked_so_a_clone_can_read_it():
+    """A clone must hold the force field without a download; the upstream benchmark stays out of git.
 
     The set lives under `references/`, which is mostly untracked upstream reading, so its presence on a developer's
     disk proves nothing about a clone. This reads git's own index -- `.gitignore`'s exceptions are the contract.
@@ -159,6 +117,15 @@ def test_the_published_set_is_tracked_so_a_clone_can_install_it():
                  'references/martini_v3.0.0_sugars_v2.itp',
                  'references/martini_v3.0.0_sugars_v2.source.json']
     missing = [path for path in required if path not in tracked]
-    assert not missing, f'not tracked, so a clone cannot install the force field: {missing}'
+    assert not missing, f'not tracked, so a clone cannot read the force field: {missing}'
     assert not [path for path in tracked if 'Benchmark' in path or 'autobuild' in path], (
         'the upstream benchmark material and property workbook stay untracked by decision')
+
+
+def test_the_version_names_the_vendored_upstream():
+    """The published version and upstream commit this code serves are the ones recorded beside the vendored set."""
+    source = json.loads((paths.PROJECT_ROOT / 'references/M3-Lipid-Parameters.source.json').read_text())
+    assert martini3.SOURCE['commit'] == source['commit']
+    assert martini3.SOURCE['repository'] == source['repository']
+    assert martini3.SOURCE['doi'] == source['doi']
+    assert martini3.VERSION == f'v3.0.0-{source["commit"]}'

@@ -100,24 +100,6 @@ def published_tree(role, path, *, label, repo_root=None):
     return _entry(role=role, label=label, kind='published', root='repo', path=_relative(directory, root))
 
 
-def installed(role, path, *, label, workspace_root=None):
-    """A file the workspace installed from the repository, read by every run where it lies.
-
-    The Martini 3 set is the case: `prepare` installs it under `martini3/` (see `dashboard.martini3`) and every run
-    reads the installed bytes instead of copying them. Recorded workspace-relative so a moved workspace still
-    verifies it; a caller whose install lives elsewhere (a test with `DASHBOARD_MARTINI3`) records it absolutely,
-    because it has no workspace-relative spelling.
-    """
-    base = _base('workspace', workspace_root=workspace_root)
-    source = _regular_file(Path(path), 'an installed input')
-    try:
-        entry_path = _relative(source, base)
-    except ValueError:
-        return _entry(role=role, label=label, kind='published', root='absolute',
-                      path=source.resolve().as_posix())
-    return _entry(role=role, label=label, kind='published', root='workspace', path=entry_path)
-
-
 def store(role, path, *, label, workspace_root=None):
     """A file in a workspace store: a saved mapping, a parameterization record."""
     base = _base('workspace', workspace_root=workspace_root)

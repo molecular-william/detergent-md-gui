@@ -11,12 +11,10 @@ artifact digests are left exactly as they are. What it changes is:
 
 * a reference record (stages/07_reference/reference.json) that lacks an edition gains edition and the molecule's
   name, after its artifact names are shown to exist;
-* the workspace's Martini 3 set gains a versioned copy at martini3/<version>/, beside the flat install, which is
-  never rewritten;
 * each run's manifest.json and inputs/inputs.json become layout 4: every input names its root and path, the
   input snapshot and per-entry digests are dropped, stage_scripts/python_modules name the code registry entry,
-  a martini3/<file> input points at the versioned copy, a molecule input still spelled at the flat path is
-  rebased onto the version the folder states, a shared_reference pins the source's edition, and a
+  a martini3/ input points at the published file under references/, a molecule input still spelled at the flat
+  path is rebased onto the version the folder states, a shared_reference pins the source's edition, and a
   molecule_snapshot becomes the named selection;
 * a provenance.json is written beside the manifest;
 * each job row's molecule_snapshot becomes the named selection, but only after it is proved to describe the same
@@ -32,7 +30,6 @@ from __future__ import annotations
 import argparse
 import copy
 import json
-import shutil
 from pathlib import Path
 
 from dashboard import files, martini3, paths
@@ -172,17 +169,12 @@ def _plan_references(workspace):
 
 
 def _plan_martini(workspace):
-    base = Path(workspace) / martini3.DIRECTORY
+    """The published set is read from `references/`; there is no per-workspace install to create."""
     try:
-        installed = martini3.versions(installation=base)
+        martini3.names()
     except (OSError, ValueError) as exc:
-        return {'version': martini3.VERSION, 'status': 'blocked', 'reason': str(exc),
-                'directory': f'{martini3.DIRECTORY}/{martini3.VERSION}'}
-    if martini3.VERSION in installed:
-        return {'version': martini3.VERSION, 'status': 'present',
-                'directory': f'{martini3.DIRECTORY}/{martini3.VERSION}'}
-    return {'version': martini3.VERSION, 'status': 'install',
-            'directory': f'{martini3.DIRECTORY}/{martini3.VERSION}'}
+        return {'version': martini3.VERSION, 'status': 'blocked', 'reason': str(exc), 'directory': 'references'}
+    return {'version': martini3.VERSION, 'status': 'present', 'directory': 'references'}
 
 
 def _code_name(declared, root):
@@ -270,21 +262,26 @@ def _convert_input(entry, store_names=None, *, repo_root=None, workspace_root=No
     if missing:
         raise Refusal('an input entry is missing ' + ', '.join(missing))
     path = str(entry['path'])
+    root = entry['root']
     prefix = 'parameterizations/records/'
-    if entry['root'] == 'workspace' and path.startswith(prefix):
+    if root == 'workspace' and path.startswith(prefix):
         head, separator, rest = path[len(prefix):].partition('/')
         token = head.split('.', 1)[0]
         name = (store_names or {}).get(token)
         if name:
             path = prefix + name + head[len(token):] + separator + rest
-    if entry['root'] == 'workspace' and path.startswith(f'{martini3.DIRECTORY}/'):
-        rest = path[len(martini3.DIRECTORY) + 1:]
-        if not rest.startswith(f'{martini3.VERSION}/'):
-            path = f'{martini3.DIRECTORY}/{martini3.VERSION}/{rest}'
-    if entry['root'] in ('repo', 'workspace'):
-        path = _versioned_molecule(path, entry['root'], repo_root=repo_root, workspace_root=workspace_root)
+    if root == 'workspace' and path.startswith('martini3/'):
+        rest = path[len('martini3/'):]
+        name = rest.split('/', 1)[1] if '/' in rest else rest
+        try:
+            path = martini3.relative(name)
+        except (OSError, ValueError) as exc:
+            raise Refusal(f'the Martini input {name!r} is not a published file: {exc}') from exc
+        root = 'repo'
+    if root in ('repo', 'workspace'):
+        path = _versioned_molecule(path, root, repo_root=repo_root, workspace_root=workspace_root)
     return {'role': str(entry['role']), 'label': str(entry['label']), 'kind': entry['kind'],
-            'root': entry['root'], 'path': path}
+            'root': root, 'path': path}
 
 
 def _snapshot_run_type(snapshot):
@@ -520,19 +517,6 @@ def _apply_references(workspace, entries):
     return written
 
 
-def _apply_martini(workspace, entry):
-    if entry['status'] != 'install':
-        return entry
-    base = Path(workspace) / martini3.DIRECTORY
-    try:
-        # martini3.ensure either serves the version this code names or proves the flat install; it has no entry
-        # point that installs a new version beside an existing one, so the migration calls the module's own
-        # versioned install rather than restating the copy-and-witness procedure.
-        martini3._install_version(base, martini3.VERSION, project_root=paths.current().project_root)
-    except (OSError, ValueError) as exc:
-        return {**entry, 'status': 'blocked', 'reason': f'the Martini 3 set could not be installed: {exc}'}
-    return {**entry, 'status': 'installed'}
-
 
 def _apply_manifests(workspace, entries):
     written = []
@@ -584,39 +568,19 @@ def apply(entries, root=None, *, project_root=None):
         for entry in entries['jobs']:
             if entry['status'] == 'write':
                 _backup_job(workspace, entry, rows, records)
-        if entries['martini']['status'] == 'install':
-            base = Path(workspace) / martini3.DIRECTORY
-            records.setdefault('martini', {'version': entries['martini']['version'],
-                                           'directory': entries['martini']['directory'],
-                                           'created': not (base / martini3.VERSION).exists(),
-                                           'base_created': not base.exists(),
-                                           'lock_created': not (base / '.install.lock').exists()})
         if json.dumps(records, sort_keys=True) != before_records:
             # A second apply over a migrated workspace records nothing new; leaving the ledger's bytes alone is
             # what makes "the second run writes nothing" true rather than nearly true.
             _save_ledger(workspace, RECORDS_NAME, records)
 
         written_references = _apply_references(workspace, entries['references'])
-        martini_entry = _apply_martini(workspace, entries['martini'])
-        written_manifests, written_jobs = [], []
-        manifests, jobs = entries['manifests'], entries['jobs']
-        if martini_entry['status'] == 'blocked':
-            # The inputs were going to point at the versioned install; without it the rewritten names would not
-            # resolve, so the manifest and row rewrites wait for a successful install.
-            reason = 'the Martini 3 install did not happen: ' + str(martini_entry.get('reason'))
-            manifests = [{**entry, 'status': 'blocked', 'reason': reason}
-                         if entry['status'] == 'write' else entry for entry in manifests]
-            jobs = [{**entry, 'status': 'blocked', 'reason': reason}
-                    if entry['status'] == 'write' else entry for entry in jobs]
-        else:
-            written_manifests = _apply_manifests(workspace, manifests)
-            written_jobs = _apply_jobs(workspace, jobs)
+        written_manifests = _apply_manifests(workspace, entries['manifests'])
+        written_jobs = _apply_jobs(workspace, entries['jobs'])
         result = {
             **entries,
-            'martini': martini_entry,
             'references': entries['references'],
-            'manifests': manifests,
-            'jobs': jobs,
+            'manifests': entries['manifests'],
+            'jobs': entries['jobs'],
             'written': {'references': [entry['run'] for entry in written_references],
                         'manifests': [entry['run'] for entry in written_manifests],
                         'jobs': [entry['run'] for entry in written_jobs]},
@@ -720,27 +684,6 @@ def rollback(root=None, *, project_root=None):
             else:
                 provenance.unlink(missing_ok=True)
             restored['manifests'].append(run)
-
-        martini = records.get('martini')
-        if martini and martini.get('created'):
-            target = Path(workspace) / martini['directory']
-            witness = target / martini3.MANIFEST_NAME
-            try:
-                stated = _read_json(witness).get('version')
-            except (OSError, ValueError):
-                stated = None
-            if stated == martini.get('version'):
-                shutil.rmtree(target)
-                restored['martini'] = martini['directory']
-                if martini.get('lock_created'):
-                    (Path(workspace) / martini3.DIRECTORY / '.install.lock').unlink(missing_ok=True)
-                if martini.get('base_created'):
-                    base = Path(workspace) / martini3.DIRECTORY
-                    if base.is_dir() and not any(base.iterdir()):
-                        base.rmdir()
-            else:
-                warnings.append({'status': 'warning',
-                                 'reason': f'{target} is not the install the migration created; it is left alone'})
 
         for run, entry in (records.get('references') or {}).items():
             backup = Path(workspace) / BACKUP_DIRECTORY / entry['backup']

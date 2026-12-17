@@ -53,7 +53,7 @@ def _molecule(topology_text, coordinate_text):
 
 
 def bead_types():
-    """Catalog of Martini 3.0.0 atom types plus sugar-fragment annotations, from the installed set."""
+    """Catalog of Martini 3.0.0 atom types plus sugar-fragment annotations, from the published set."""
     path = martini3.path('martini_v3.0.0.itp')
     stat = path.stat()
     return deepcopy(_bead_types(path, stat.st_mtime_ns, stat.st_size))

@@ -39,7 +39,7 @@ def _include(directory, name):
 
 
 def solute_topology(directory, plan, solvent, solvent_count):
-    """The topology for one box: the installed Martini set, the solute, and the one solvent row."""
+    """The topology for one box: the published Martini set, the solute, and the one solvent row."""
     lines = [_include(directory, martini3.REQUIRED[0]), _include(directory, martini3.REQUIRED[1]),
              '#include "solute.itp"', '', '[ system ]',
              f'{plan["molecule"]["residue"]} in {solvent}', '', '[ molecules ]',

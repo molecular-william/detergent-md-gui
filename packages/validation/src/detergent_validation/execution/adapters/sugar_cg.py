@@ -161,7 +161,7 @@ def normalize_settings(settings=None, profile='sugar-cg-v1'):
 
 
 def reference_provenance():
-    """The installed sidecar's identity, read where it lives; the digest is checked against the file."""
+    """The published sidecar's identity, read where it lives; the digest is checked against the file."""
     source = json.loads(Path(martini3.path(SUGAR_PROVENANCE)).read_text())
     return {'path': martini3.relative(SUGAR_REFERENCE),
             'sha256': source.get('sha256') or reference.sha256(),
@@ -266,7 +266,7 @@ def assess(molecule_id, entry, *, molecule_root):
     except (KeyError, OSError) as exc:
         present = False
         blockers.append(str(exc))
-    checks.append({'label': 'Installed sugar reference', 'path': martini3.relative(SUGAR_REFERENCE),
+    checks.append({'label': 'Published sugar reference', 'path': martini3.relative(SUGAR_REFERENCE),
                    'ready': present, 'detail': entry if present else 'Reference entry missing'})
     return {'ready': not blockers, 'checks': checks, 'blockers': blockers, 'candidate': candidate,
             'context': context, 'structure': structure, 'conformance': {'issues': issues},
@@ -362,15 +362,15 @@ def prepare(run_dir, metadata):
         # `assess` already read the molecule successfully; this is only the provenance record.
         molecule_entries = []
     references = [
-        run_inputs.installed('martini_force_field', martini3.path(cg.MARTINI_FF),
+        run_inputs.published('martini_force_field', martini3.relative(cg.MARTINI_FF),
                              label='Martini 3 force field (martini_v3.0.0.itp)'),
-        run_inputs.installed('martini_solvents', martini3.path(cg.MARTINI_SOLVENTS),
+        run_inputs.published('martini_solvents', martini3.relative(cg.MARTINI_SOLVENTS),
                              label='Martini 3 solvents (martini_v3.0.0_solvents_v1.itp)'),
-        run_inputs.installed('martini_ions', martini3.path(cg.MARTINI_IONS),
+        run_inputs.published('martini_ions', martini3.relative(cg.MARTINI_IONS),
                              label='Martini 3 ions (martini_v3.0.0_ions_v1.itp)'),
-        run_inputs.installed('sugar_reference', martini3.path(SUGAR_REFERENCE),
+        run_inputs.published('sugar_reference', martini3.relative(SUGAR_REFERENCE),
                              label='Martini 3 sugar reference (martini_v3.0.0_sugars_v2.itp)'),
-        run_inputs.installed('sugar_reference_provenance', martini3.path(SUGAR_PROVENANCE),
+        run_inputs.published('sugar_reference_provenance', martini3.relative(SUGAR_PROVENANCE),
                              label='Martini 3 sugar reference provenance'),
         run_inputs.published('martini_water', WATER_BOX,
                              label='Martini 3 water box (water.gro)'),

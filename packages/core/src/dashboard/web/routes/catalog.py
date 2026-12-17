@@ -14,7 +14,7 @@ blueprint = Blueprint('catalog', __name__)
 @blueprint.get('/api/compositions/catalog')
 def composition_catalog_api():
     try:
-        # No project root: the models resolve the sugar reference from the workspace's installed Martini 3 set, the
+        # No project root: the models resolve the sugar reference from the published Martini 3 set, the
         # same bytes a run will simulate with.
         return jsonify(compositions.catalog())
     except (ValueError, OSError) as exc:

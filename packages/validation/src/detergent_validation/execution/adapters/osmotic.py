@@ -122,7 +122,7 @@ def build(destination, *, plan, temperature, production_ps=osmotic_mdp.DEFAULT_P
 
     `plan` is `osmotic_box.plan_condition`'s result -- the counts this build is for. The record returned is what the
     manifest and the analysis both read, so the area a force is divided by is the area this build made. `input_paths` is the
-    runner's own input record -- the absolute path of every referenced solute file, of the installed Martini force
+    runner's own input record -- the absolute path of every referenced solute file, of the published Martini force
     field and of its solvents -- and is written into the condition record so the driver reads the files the manifest
     hashed rather than a copy.
     """
@@ -197,7 +197,7 @@ VERSION = 'osmotic-v1'
 PROFILES = ('standard', 'draft-smoke')
 #: The files one molecule's solver needs, in each condition's own `solute/`. Named rather than discovered, so a
 #: missing one is a blocker with its name in it instead of a failure halfway through a build. The Martini solvent
-#: definitions the runner's topology includes are *not* here: they come from the installed set (`dashboard.martini3`),
+#: definitions the runner's topology includes are *not* here: they come from the published set (`dashboard.martini3`),
 #: which every run reads where it lies.
 SOLUTE_FILES = ('solute.gro', 'solute.itp', 'water.gro')
 
@@ -604,7 +604,7 @@ def prepare(run_dir, metadata):
     continues from, and it is why a second entry into the series resumes rather than restarts.
 
     **The layout is every other run type's**: the stages under `stages/` and the generated data under `inputs/`.
-    What the run *reads* -- the molecule's three files and the installed Martini force field and solvents -- already
+    What the run *reads* -- the molecule's three files and the published Martini force field and solvents -- already
     existed when prepare ran, so it is recorded by path and digest and never copied into the run. Each condition's
     `osmotic_condition.json` carries the absolute path of every referenced file, which is what the driver reads; a copy
     in the stage would be a second answer to where the file is.
@@ -630,14 +630,14 @@ def prepare(run_dir, metadata):
     if not root:
         raise ValueError('solute_root is required: a directory holding ' + ', '.join(SOLUTE_FILES))
     references, solute_paths = _solute_references(Path(root), SOLUTE_FILES)
-    force_field = martini3.path('martini_v3.0.0.itp')
-    force_field_entry = run_inputs.installed('force_field', force_field, label=force_field.name)
+    force_field = 'martini_v3.0.0.itp'
+    force_field_entry = run_inputs.published('force_field', martini3.relative(force_field), label=force_field)
     references.append(force_field_entry)
-    solvents = martini3.path('martini_v3.0.0_solvents_v1.itp')
-    solvents_entry = run_inputs.installed('martini_solvents', solvents, label=solvents.name)
+    solvents = 'martini_v3.0.0_solvents_v1.itp'
+    solvents_entry = run_inputs.published('martini_solvents', martini3.relative(solvents), label=solvents)
     references.append(solvents_entry)
     # The runner reads these absolute paths rather than a copy: the molecule's own files come from `solute_root`, and the
-    # force field and solvent definitions from the installed Martini set; all of them are named by the run's own input
+    # force field and solvent definitions from the published Martini set; all of them are named by the run's own input
     # record. The solvents key keeps the name the stage script has always read.
     input_paths = {**solute_paths,
                    'force_field': str(run_inputs.resolve(force_field_entry)),

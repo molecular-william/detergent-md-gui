@@ -21,7 +21,7 @@ from detergent_pdc.execution.adapters import pdc_box, pdc_import, pdc_placement,
 # The coarse-grained parameters a pdc topology has to carry, from the published Martini 3 lipid set: the bead types
 # (which the detergent's own beads need defined), the solvents file that defines water as `W`, and the ions file that
 # defines `NA` and `CL`. Without them `grompp` refuses a solvated system with an undefined molecule type -- which is
-# exactly how the first run that reached solvation failed. Every run reads them from the workspace's installed set
+# exactly how the first run that reached solvation failed. Every run reads them from the published set under references/
 # (`dashboard.martini3`), never from a copy in its own stage directories, and the set's commit and DOI are recorded in
 # every manifest.
 FORCEFIELD_FILES = martini3.REQUIRED
@@ -65,7 +65,7 @@ DEFAULTS = {'salt_molar': 0.15, 'aggregation_number': 150, 'assessment_ns': 100,
             # No `initial_z_nm` entry: a blank starting-box z is "nothing stated" -- the build's insertion box keeps
             # its reviewed 6.0 nm, and the box the stage writes derives its own z. A stated z is a floor.
             'contact_nm': 0.6,
-            # The strength of every protein-water Lennard-Jones well, as a factor on the installed Martini 3 epsilon:
+            # The strength of every protein-water Lennard-Jones well, as a factor on the published Martini 3 epsilon:
             # 1.0 is the force field as installed (the build writes no override block at all), and a value below 1
             # weakens the pair without touching protein-protein, protein-detergent or water-water terms. The
             # literature's 0.9 was used to stop a detergent leaving its micelle for the protein surface instead.
@@ -1532,14 +1532,13 @@ def _prepare_replica(run_dir, supplied: dict) -> None:
         values['dt'] = dt
     write_mdp(REPLICA_PROFILE, stage / REPLICA_MDP, values)
 
-    # The Martini 3 set is read in place, exactly as the seed reads it: the copied topology names the installed files
-    # from its own stage directory, and the manifest records the version and every file the replica read.
+    # The Martini 3 set is read in place from `references/`, exactly as the seed reads it: the copied topology names
+    # the published files from its own stage directory, and the manifest records the version and every file read.
     references = []
-    installation = martini3.ensure()
     for name in FORCEFIELD_FILES:
-        references.append(run_inputs.installed('force_field', installation / name, label=name))
-    numbers['force_field'] = {**FORCEFIELD_SOURCE, 'version': installation.name, 'files': list(FORCEFIELD_FILES),
-                              'root': str(martini3.root())}
+        references.append(run_inputs.published('force_field', martini3.relative(name), label=name))
+    numbers['force_field'] = {**FORCEFIELD_SOURCE, 'version': martini3.VERSION, 'files': list(FORCEFIELD_FILES),
+                              'root': 'references'}
 
     manifest = {}
     if (run_dir / 'manifest.json').is_file():
@@ -1681,17 +1680,14 @@ def prepare(run_dir, *, protein=None, template=None, settings=None, project_root
             continue
         (stage_root / Path(stage.relative).parent).mkdir(parents=True, exist_ok=True)
 
-    # What the run reads that already existed is named by path rather than copied: the workspace's installed Martini 3
-    # libraries, the detergent template's own topology, the protein and the mapping. The force field is recorded by the
-    # version its own witness (martini3.json) proves, not by re-hashing every file: `martini3.ensure` has already refused
-    # a version whose witness disagrees, and the inputs name the versioned paths the stages read.
+    # What the run reads that already existed is named by path rather than copied: the published Martini 3
+    # libraries under `references/`, the detergent template's own topology, the protein and the mapping. The force
+    # field is recorded by its published set version; the inputs name the repository paths the stages read.
     references = []
-    installation = martini3.ensure()
     for name in FORCEFIELD_FILES:
-        references.append(run_inputs.installed('force_field', installation / name, label=name))
-    version = installation.name
-    numbers['force_field'] = {**FORCEFIELD_SOURCE, 'version': version, 'files': list(FORCEFIELD_FILES),
-                              'root': str(martini3.root())}
+        references.append(run_inputs.published('force_field', martini3.relative(name), label=name))
+    numbers['force_field'] = {**FORCEFIELD_SOURCE, 'version': martini3.VERSION, 'files': list(FORCEFIELD_FILES),
+                              'root': 'references'}
     references.append(run_inputs.published('detergent_template', template_path.parent / record.topology,
                                            label=str(record.topology), repo_root=root))
     if protein_path is not None:
