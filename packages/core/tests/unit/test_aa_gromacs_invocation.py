@@ -104,9 +104,19 @@ def test_a_thread_mpi_build_takes_its_ranks_inside_one_process():
     """
     assert aa.mdrun_launch({'mdrun_ranks': 2, 'mdrun_ntomp': 4}, flavour='thread-mpi') == ('', '-ntmpi 2 -ntomp 4')
     assert aa.mdrun_launch({'mdrun_ranks': 2, 'mdrun_ntomp': 4}, flavour='mpi') == ('mpirun -np 2 ', '-ntomp 4')
-    assert aa.mdrun_launch({'mdrun_ranks': 1}, flavour='thread-mpi') == ('', '-ntomp 8')
+    # A thread-MPI build always states its rank count, defaulting to 1; an MPI build never gets -ntmpi.
+    assert aa.mdrun_launch({'mdrun_ranks': 1}, flavour='thread-mpi') == ('', '-ntmpi 1 -ntomp 8')
+    assert aa.mdrun_launch({}, flavour='thread-mpi') == ('', '-ntmpi 1 -ntomp 8')
+    assert aa.mdrun_launch({}, flavour='mpi') == ('', '-ntomp 8')
 
 
 def test_the_flavour_probe_asks_the_binary(flavour):
     assert flavour in ('mpi', 'thread-mpi', 'unknown'), flavour
     assert flavour != 'thread-mpi', 'this host is documented as an MPI build; if that changed, -ntmpi is valid'
+
+
+def test_a_thread_mpi_report_is_classified_as_thread_mpi():
+    """A thread-MPI build prints `MPI library: thread_mpi`, which contains the MPI-build phrase but is not one."""
+    report = 'GROMACS version: 2026.3\nMPI library:         thread_mpi\n'
+    assert aa.gromacs_flavour(report=report) == 'thread-mpi'
+    assert aa.mdrun_launch({}, 'thread-mpi') == ('', '-ntmpi 1 -ntomp 8')

@@ -44,13 +44,13 @@ def two_devices(monkeypatch):
         {'index': 1, 'name': 'NVIDIA A100-SXM4-40GB', 'memory_mib': 40960, 'uuid': 'GPU-bbbb'}])
 
 
-@pytest.mark.parametrize('flavour', ['mpi', 'thread-mpi'])
-def test_untouched_settings_produce_the_command_they_always_did(flavour):
-    assert aa.mdrun_command_flags({}, 'em', flavour) == ('', f'-ntomp 8 {DEFAULT_BRACKET}')
-    assert aa.mdrun_command_flags({}, 'production', flavour) == ('', f'-ntomp 8 {DEFAULT_DYNAMICS}')
+@pytest.mark.parametrize('flavour,rank_flags', [('mpi', ''), ('thread-mpi', '-ntmpi 1 ')])
+def test_untouched_settings_produce_the_command_they_always_did(flavour, rank_flags):
+    assert aa.mdrun_command_flags({}, 'em', flavour) == ('', f'{rank_flags}-ntomp 8 {DEFAULT_BRACKET}')
+    assert aa.mdrun_command_flags({}, 'production', flavour) == ('', f'{rank_flags}-ntomp 8 {DEFAULT_DYNAMICS}')
     # An explicit 0 is the same request as no key at all.
     assert aa.mdrun_command_flags({'mdrun_gpu': 0}, 'production', flavour) == \
-        ('', f'-ntomp 8 {DEFAULT_DYNAMICS}')
+        ('', f'{rank_flags}-ntomp 8 {DEFAULT_DYNAMICS}')
 
 
 @pytest.mark.parametrize('flavour', ['mpi', 'thread-mpi'])

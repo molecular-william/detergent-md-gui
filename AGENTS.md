@@ -155,7 +155,8 @@ analyses derived from them.
 - CG production 20 fs, CG equilibration 5 fs, AA half 2 fs; each MDP is its reviewed `mdp.PROFILES` entry's own.
 - Analyses batch with `np.vecdot`, so `packages/core/pyproject.toml` declares `numpy>=2`; another summation order moves
   a fitted angle across the +-180 branch cut.
-- This GROMACS is an MPI-only build: `-ntomp` is the knob, `-ntmpi` is invalid. In use:
+- This GROMACS is an MPI-only build: `-ntomp` is the knob, `-ntmpi` is invalid. A thread-MPI build instead gets
+  `-ntmpi <ranks>` always (default 1); an MPI build uses `mpirun -np <ranks>` and never `-ntmpi`. In use:
   `/usr/local/gromacs/2026.3/bin/gmx`.
 - Internal consistency is the primary evidence; the reference's own numbers are context, not a pass mark.
 - A mapping states its own ring scale and the guard is a range; ring scale is closed as the cause of the DDM failure,

@@ -80,10 +80,11 @@ def gromacs_flavour(binary=None, *, report=None):
         text = result.stdout + result.stderr
     else:
         text = str(report)
-    # An MPI build links an MPI library and may still mention thread-MPI (as being off), so the library is the
-    # discriminator and the mention only breaks a tie the library left open.
-    if 'MPI library' in text: flavour = 'mpi'
-    elif 'thread MPI' in text: flavour = 'thread-mpi'
+    # A thread-MPI build reports its library as `thread_mpi`; an MPI build reports `MPI`. Check the specific
+    # thread-MPI spellings before the broader library line, or an MPI build that mentions thread-MPI as off
+    # would be read as thread-MPI.
+    if 'thread_mpi' in text or 'thread MPI' in text: flavour = 'thread-mpi'
+    elif 'MPI library' in text: flavour = 'mpi'
     else: flavour = 'unknown'
     if key is not None:
         _flavour_cache[key] = flavour
@@ -102,9 +103,10 @@ def mdrun_launch(settings, flavour=None, *, pme=True):
     Two levers, and on this host only one of them is the second one people expect. `-ntomp` sets OpenMP
     threads per rank and is valid for every build. `-ntmpi` sets thread-MPI ranks and is invalid here:
     /usr/local/gromacs/2026.3/bin/gmx is a symlink to gmx_mpi, so mdrun aborts with "Setting the number of
-    thread-MPI ranks is only supported with thread-MPI". The equivalent lever for an MPI build is the
-    number of ranks under mpirun, which is what `mdrun_ranks` sets; ranks and threads multiply, so the two
-    together are the CPU budget and are checked against the machine rather than left to mdrun to discover.
+    thread-MPI ranks is only supported with thread-MPI". A thread-MPI build therefore gets `-ntmpi <ranks>`
+    always, including the default single rank; an MPI build instead takes its ranks as separate processes under
+    mpirun and never gets `-ntmpi`. Ranks and threads multiply, so the two together are the CPU budget and are
+    checked against the machine rather than left to mdrun to discover.
 
     Sizes are honest about scale: a small solute box saturates well before a machine of this size, so more
     ranks is not automatically faster. The settings exist so the number can be measured rather than assumed.
@@ -124,14 +126,14 @@ def mdrun_launch(settings, flavour=None, *, pme=True):
         raise ValueError(f'mdrun would use {ranks * threads} CPU slots for {cores} cores; '
                          'lower mdrun_ranks or mdrun_ntomp')
     build = flavour or gromacs_flavour()
-    if ranks > 1:
-        if build == 'thread-mpi':
-            # Ranks live inside one process here, so -ntmpi is the flag and mpirun does not exist to use.
-            prefix, rank_flags = '', f'-ntmpi {ranks} '
-        else:
-            # An MPI build (and an unprobed one, which is what this adapter always assumed) takes the ranks as
-            # separate processes. 'unknown' keeps that behaviour and shows up in the manifest.
-            prefix, rank_flags = f'mpirun -np {ranks} ', ''
+    if build == 'thread-mpi':
+        # Ranks live inside one process here, so -ntmpi is the flag and mpirun does not exist to use. It is
+        # always written, including the default single rank, so the command states the rank count explicitly.
+        prefix, rank_flags = '', f'-ntmpi {ranks} '
+    elif ranks > 1:
+        # An MPI build (and an unprobed one, which is what this adapter always assumed) takes the ranks as
+        # separate processes. 'unknown' keeps that behaviour and shows up in the manifest.
+        prefix, rank_flags = f'mpirun -np {ranks} ', ''
     else:
         prefix, rank_flags = '', ''
     # 'auto' emits nothing, so a run that does not touch these settings produces exactly the command it

@@ -281,7 +281,7 @@ One **Nonbonded and constraints** section is shared by every dynamics leg: it ex
 (`execution.nonbonded.overrides`), so an untouched run writes the reviewed MDP byte for byte, and
 `nonbonded.check` refuses at queue time with a 409 the combinations GROMACS itself rejects.
 
-The CPU levers are `mdrun_ntomp` (OpenMP threads per rank) and `mdrun_ranks` (MPI ranks). On this host the ranks are separate processes under `mpirun`; a thread-MPI build would take them inside one process with `-ntmpi`, which is why the adapter asks the binary for its configuration instead of assuming, and records the answer as `resource_usage.gromacs_flavour` in the stage manifest. The product of ranks and threads is checked against the machine's cores before a stage is prepared, and concurrent runs are given disjoint core blocks through `-pinoffset` (see *Runs*: the coordinator's CPU allocation).
+The CPU levers are `mdrun_ntomp` (OpenMP threads per rank) and `mdrun_ranks` (MPI ranks). On this host the ranks are separate processes under `mpirun`; a thread-MPI build would take them inside one process with `-ntmpi` (always written, default 1; an MPI build never gets it), which is why the adapter asks the binary for its configuration instead of assuming, and records the answer as `resource_usage.gromacs_flavour` in the stage manifest. The product of ranks and threads is checked against the machine's cores before a stage is prepared, and concurrent runs are given disjoint core blocks through `-pinoffset` (see *Runs*: the coordinator's CPU allocation).
 
 Each AA dynamics stage — NVT, NPT and production — is a minimisable editor in the form: the summary keeps the
 stage's current facts (`100 ps · 2 fs · 50 000 steps · nstlist 20`) and the body holds that stage's **duration (ps)**,
