@@ -3,10 +3,13 @@
 // /api/parameterization/optimisation route plus the existing model detail; it starts a fit and a
 // verification run only on a click. A completed verification run without mapping-consistency gets that
 // CPU analysis queued once, so the comparison is available on the next read.
-import { api, cell, fixed, liveVisible, plotTheme, setText, shortTime } from '/static/js/shared.js';
+import { api, cachedApi, cell, fixed, liveVisible, plotTheme, setText, shortTime } from '/static/js/shared.js';
 import { ensurePlotly } from '/static/js/plotly-loader.js';
+import { mountBondedPlot } from '/static/js/bonded-plot.js';
+import { beadGeometry, exportNames } from './bead-geometry.js';
 
 const KINDS = new Set(['bonds', 'angles', 'dihedrals']);
+const PLOT_KINDS = new Set(['constraints', 'bonds', 'angles', 'dihedrals']);
 const KIND_LABEL = {bonds: 'Bond', angles: 'Angle', dihedrals: 'Dihedral'};
 const POLL_FIT_MS = 3000;
 const REFRESH_MS = 5000;
@@ -72,6 +75,7 @@ export function createOptimisation() {
     autoRequested: new Set(), busyFit: false, queueing: false,
     manualEdits: new Map(), savingManual: false,
     status: '', fitMessage: '', queueMessage: '', manualMessage: '',
+    plot: null, structure: null,
   };
 
   const workspace = () => document.body.dataset.workspace
@@ -221,6 +225,17 @@ export function createOptimisation() {
     state.selectedRunId = run ? run.id : null;
   }
 
+  async function loadStructure(moleculeId) {
+    if (!moleculeId) return null;
+    try {
+      const payload = await cachedApi('/api/mappings/context?molecule_id=' + encodeURIComponent(moleculeId),
+        {maxAge: 60000});
+      return payload?.molecule || payload?.context || null;
+    } catch {
+      return null;
+    }
+  }
+
   async function loadModel(file) {
     const generation = ++state.generation;
     state.loading = true;
@@ -229,13 +244,17 @@ export function createOptimisation() {
       const model = await api('/api/parameterization/model/' + encodeURIComponent(file));
       const parameterization = model.record?.name || model.mapping?.parameterization_name || '';
       if (!parameterization) throw new Error('This model has no parameterization record');
-      const rounds = await api('/api/parameterization/optimisation/' + encodeURIComponent(parameterization));
+      const [rounds, structure] = await Promise.all([
+        api('/api/parameterization/optimisation/' + encodeURIComponent(parameterization)),
+        loadStructure(model.mapping?.molecule_id),
+      ]);
       if (generation !== state.generation) return;
       const changedModel = state.modelFile !== file;
       state.model = model;
       state.modelFile = file;
       state.parameterization = parameterization;
       state.rounds = rounds;
+      state.structure = structure;
       if (changedModel) {
         state.selectedRevision = null; state.selectedRunId = null; state.selectedTermKey = null;
         state.selectedTerms.clear(); state.manualEdits.clear();
@@ -253,7 +272,7 @@ export function createOptimisation() {
       void autoQueueMissing();
     } catch (error) {
       if (generation !== state.generation) return;
-      state.loading = false; state.model = null; state.rounds = null;
+      state.loading = false; state.model = null; state.rounds = null; state.structure = null;
       say(`The model could not be read: ${error.message}`);
       renderAll();
     }
@@ -357,6 +376,66 @@ export function createOptimisation() {
         <div class="optimisation-round-links">${links}</div>
       </div>
       <div class="optimisation-round-meta">${applied}${runSelect ? ` ${runSelect}` : ''}<br>${reference}</div>`;
+  }
+
+  function ensurePlot() {
+    if (state.plot) return;
+    const host = el('optimisation-molecule-plot');
+    if (!host) return;
+    state.plot = mountBondedPlot(host, {
+      uirevision: 'optimisation-panel',
+      onTermSelection: id => {
+        const term = currentTerms().find(item => item.id === id);
+        if (term) selectTerm(termKey(term));
+      },
+      onPlotError: text => setText(el('optimisation-molecule-plot-status'), text),
+    });
+  }
+
+  function renderMoleculePlot() {
+    ensurePlot();
+    const host = el('optimisation-molecule-plot');
+    const statusHost = el('optimisation-molecule-plot-status');
+    if (!state.plot || !host) return;
+    const revision = currentRevision();
+    const detail = revision ? modelRevision(revision.revision) : null;
+    if (!revision || !detail) {
+      host.hidden = true;
+      if (statusHost) setText(statusHost, 'Select a saved model and revision to draw its 3D parameterization.');
+      return;
+    }
+    const terms = (detail.terms || [])
+      .filter(term => PLOT_KINDS.has(term.kind))
+      .map(term => ({id: term.id, kind: term.kind, beads: term.beads,
+                     function: term.function, parameters: term.parameters}));
+    if (!state.structure) {
+      host.hidden = true;
+      if (statusHost) setText(statusHost, 'The molecule structure could not be read, so its 3D parameterization cannot be drawn.');
+      return;
+    }
+    if (!terms.length) {
+      host.hidden = true;
+      if (statusHost) setText(statusHost, 'This revision has no terms to draw.');
+      return;
+    }
+    const geometry = beadGeometry(state.model.mapping, state.structure);
+    if (!geometry.beads.length) {
+      host.hidden = true;
+      if (statusHost) setText(statusHost, 'The saved mapping has no bead centres to draw.');
+      return;
+    }
+    const selected = currentTerms().find(term => termKey(term) === state.selectedTermKey);
+    const selectedTermId = selected
+      ? (terms.find(term => term.id === selected.id)?.id
+         || terms.find(term => termKey(term) === state.selectedTermKey)?.id || '')
+      : '';
+    host.hidden = false;
+    state.plot.render({beads: geometry.beads, edges: geometry.edges, terms, selectedBeads: [],
+                       selectedTermId, beadAliases: exportNames(state.model.mapping), height: 420});
+    state.plot.resize();
+    if (statusHost) {
+      setText(statusHost, `Revision ${revision.revision} · ${terms.length} term${terms.length === 1 ? '' : 's'} drawn on the mapped beads. Click a term to select its row.`);
+    }
   }
 
   function updateTermsSummary() {
@@ -675,6 +754,7 @@ export function createOptimisation() {
     renderRoundSummary();
     renderEngine();
     renderTerms();
+    renderMoleculePlot();
     renderTermDetail();
     renderActions();
     scheduleRefreshIfNeeded();
@@ -970,6 +1050,7 @@ export function createOptimisation() {
     if (state.selectedTermKey === key) return;
     state.selectedTermKey = key;
     renderTerms();
+    renderMoleculePlot();
     renderTermDetail();
   }
 
@@ -1008,6 +1089,7 @@ export function createOptimisation() {
       state.selectedRunId = select.value;
       updateTermsSummary();
       renderTerms();
+      renderMoleculePlot();
       renderTermDetail();
       renderActions();
     });

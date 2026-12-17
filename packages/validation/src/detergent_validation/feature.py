@@ -36,15 +36,17 @@ def _admission_transfer(data):
     """The payload contract of a transfer run, refused before a job record exists."""
     block = data.get('parameterization')
     if isinstance(block, dict):
-        if block.get('molecule_class') in transfer_references.REFERENCE_CLASSES:
+        if block.get('kind') == 'imported' or block.get('molecule_class') == transfer_references.IMPORTED_CLASS:
+            name = block.get('imported_id') or block.get('record') or block.get('name')
+        elif block.get('molecule_class') in transfer_references.REFERENCE_CLASSES:
             name = block.get('reference')
         else:
             name = block.get('record') or block.get('name')
     else:
         name = block
     if not str(name or '').strip():
-        raise ValueError('A transfer run requires parameterization: the saved model or published reference it '
-                         'consumes')
+        raise ValueError('A transfer run requires parameterization: the saved model, published reference or '
+                         'imported CG model it consumes')
     if data.get('reference_run_id') not in (None, ''):
         raise ValueError('A transfer run takes its solute from a saved parameterization or published reference, '
                          'not from a shared AA reference')
@@ -53,7 +55,9 @@ def _admission_transfer(data):
 def _prepare(job, root):
     """The arguments the osmotic adapter's `prepare` takes. Its settings are the series, not a molecule."""
     return {'settings': job.get('settings') or {}, 'mapping_snapshot': job.get('mapping_snapshot'),
-            'molecule_id': job.get('molecule_id'), 'molecule_root': root / 'molecules'}
+            'molecule_id': job.get('molecule_id'), 'molecule_root': root / 'molecules',
+            'imported_id': (job.get('settings') or {}).get('imported_id'),
+            'parameterization': job.get('parameterization'), 'project_root': str(root)}
 
 
 def _readiness(data, root):
@@ -61,6 +65,8 @@ def _readiness(data, root):
     return protocol.adapter_for('osmotic').readiness({
         'molecule_id': data.get('molecule_id'), 'molecule_root': data.get('molecule_root') or root / 'molecules',
         'project_root': str(root), 'solute_root': data.get('solute_root'),
+        'imported_id': data.get('imported_id') or (data.get('settings') or {}).get('imported_id'),
+        'parameterization': data.get('parameterization'),
         'mapping_snapshot': data.get('mapping_snapshot'), 'settings': data.get('settings') or {}})
 
 

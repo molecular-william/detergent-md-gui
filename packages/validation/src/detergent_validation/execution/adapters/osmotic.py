@@ -250,11 +250,12 @@ DEFAULTS = dict(temperature_k=308.15,
                 osmotic_equilibration_ps=osmotic_mdp.DEFAULT_EQUILIBRATION_PS,
                 osmotic_output_interval_ps=osmotic_mdp.DEFAULT_OUTPUT_INTERVAL_PS,
                 mdrun_ntomp=4, mdrun_ranks=1, mdrun_gpu=0, mdrun_cpt=10,
-                # **The retry ceiling, and a series' policy on a condition that ends failed.** Three is the house
-                # ceiling -- `attempts_max = 3` in `pdc.DEFAULTS` and the loop bound in `pdc_extension.py`. Both are
-                # advertised because a setting the adapter does not name is dropped by the queueing routes without
-                # complaint, and a default the routes do not keep is a capability that never leaves the form.
-                osmotic_attempts_max=3, series_on_failure='carry_on')
+                # **The retry ceiling.** Three is the house ceiling -- `attempts_max = 3` in `pdc.DEFAULTS` and
+                # the loop bound in `pdc_extension.py`. It is advertised because a setting the adapter does not name
+                # is dropped by the queueing routes without complaint, and a default the routes do not keep is a
+                # capability that never leaves the form. After the ceiling the series always carries on; there is
+                # no longer a choice to stop it.
+                osmotic_attempts_max=3)
 SETTING_SPECS = {
     'temperature_k': ('Temperature of the experimental dataset', 200, 400),
     'osmotic_production_ps': ('Production duration', 1, 2000000),
@@ -278,11 +279,7 @@ SETTING_SPECS = {
 #: files could not be found afterwards would be a run type that cannot be resumed.
 CHOICE_SPECS = {'series_id': ('The series this condition belongs to', ()),
                 'solute_root': ('Directory holding the solute, its topology and the water tile', ()),
-                # A series is many runs, so what one condition's failure does to the others is a policy the series
-                # carries rather than a property of a condition. `carry_on` is the existing batch route's contract
-                # (every condition is created up front, so a failure does not cancel queued siblings); `stop` is the
-                # other choice the user asked be offered, and the driver that can honour it is a later task.
-                'series_on_failure': ('What a series does when a condition ends failed', ('carry_on', 'stop'))}
+                'imported_id': ('The imported CG model this series consumes', ())}
 
 
 # --- the series: one run, N concentrations --------------------------------------------------------------------
@@ -470,6 +467,9 @@ def normalize_settings(settings=None, profile='standard'):
     # would answer it with "Unknown osmotic setting" rather than with anything about the values in it.
     requested_molalities = requested.pop(SERIES_KEY, None)
     requested_gpus = requested.pop('mdrun_gpus', None)
+    # A saved run from before the stop choice was retired still carries it in its settings. It is ignored rather
+    # than refused: the series always carries on, so the old run resumes with the policy now in force.
+    requested.pop('series_on_failure', None)
     result = normalize(
         requested, stage_defaults(profile)['values'], specs=SETTING_SPECS, choices=CHOICE_SPECS,
         unknown_prefix='Unknown osmotic setting: ', choice_text=True)
@@ -539,6 +539,63 @@ def _solute_root(metadata):
     return str(metadata.get('solute_root') or settings.get('solute_root') or '').strip()
 
 
+def _imported_id(metadata):
+    """The imported CG model an osmotic payload consumes, if any."""
+    settings = metadata.get('settings') or {}
+    block = metadata.get('parameterization')
+    if isinstance(block, dict) and (block.get('kind') == 'imported' or block.get('imported_id')):
+        return str(block.get('imported_id') or '').strip()
+    return str(metadata.get('imported_id') or settings.get('imported_id') or '').strip()
+
+
+def imported_record(identifier, molecule_id=None):
+    """The stored imported CG model, verified and passing preprocessing, or a refusal naming why not.
+
+    The store's own reader is the single source of what an imported model holds: the files must still match the
+    digests the import recorded, the model must pass the recorded GROMACS preprocessing check, and it must be
+    attached to the molecule this series is for. A model that failed or could not run that check is stored so its
+    reason is visible in the Database, but it is never accepted as a run input.
+    """
+    from dashboard.models import cg_imports
+
+    try:
+        record = cg_imports.get(identifier)
+    except KeyError as exc:
+        raise ValueError(f'No imported CG model {identifier}') from exc
+    if molecule_id is not None and record.get('molecule_id') != molecule_id:
+        raise ValueError(f'Imported CG model {identifier} is attached to {record.get("molecule_id")}, not '
+                         f'{molecule_id}')
+    check = (record.get('checks') or {}).get('preprocess') or {}
+    if check.get('status') != 'passed':
+        detail = str(check.get('detail') or '').strip()
+        raise ValueError(f'Imported CG model {identifier} has not passed GROMACS preprocessing '
+                         f'({check.get("status") or "unknown"})' + (f': {detail}' if detail else ''))
+    cg_imports.verify(record)
+    return record
+
+
+def imported_solute(record):
+    """The imported model's physical bead radii and count, from `cg_imports.solute_beads`.
+
+    Size classes come from the Martini type's first letter (the same `RADII_NM` table the mapping path uses), and
+    mass-zero virtual sites are excluded exactly as the mapping path excludes its virtual-site beads. `solute_beads`
+    returns one row per topology atom, so the count is the number of physical beads that leave room in the box.
+    """
+    from dashboard.models import cg_imports
+    from dashboard.models.sugars import recognition
+
+    beads = [bead for bead in cg_imports.solute_beads(record) if not bead.get('virtual_site')]
+    radii = [recognition.RADII_NM[bead['size']] for bead in beads
+             if bead.get('size') in recognition.RADII_NM]
+    return radii, len(beads)
+
+
+def _imported_root(record):
+    from dashboard.models import cg_imports
+
+    return cg_imports.folder(record['id'])
+
+
 def readiness(metadata):
     """Whether a series can be built, in the shared shape: every check stated, every blocker named."""
     checks, blockers = [], []
@@ -574,21 +631,44 @@ def readiness(metadata):
                               + ', '.join(condition['directory'] for condition in conditions))
                    if conditions else 'No concentration is set, so there is no series to run'})
 
-    # The box is sized from the mapping's own beads -- `plan_condition` subtracts the solute's volume, and a
-    # mapping with no beads leaves it with none. Without this check a run would build at the right molality *of
-    # water* and quietly get the solute volume wrong, which no internal consistency check would notice.
-    mapping = metadata.get('mapping_snapshot') or metadata.get('mapping_candidate') or {}
-    radii = solute_bead_radii(mapping)
-    checks.append({'label': 'CG mapping', 'path': str(mapping.get('file') or 'selected snapshot'),
-                   'ready': bool(radii),
-                   'detail': (f"{len(radii)} bead radii, which size the volume the solute occupies"
-                              if radii else "No beads: the box is sized from the mapping's bead radii "
-                                            '(`osmic.solute_bead_radii`)')})
-    if not radii:
-        blockers.append("a saved CG mapping is required: the box's solute volume is sized from its beads' radii, "
-                        'and a mapping with no beads leaves the solute with no volume to displace')
+    # The box is sized from the solute's own beads: an imported CG model's atoms when one is named, otherwise the
+    # mapping snapshot's beads. `plan_condition` subtracts the solute's volume, and none of these leaves it with none.
+    imported_id = _imported_id(metadata)
+    imported = None
+    if imported_id:
+        try:
+            imported = imported_record(imported_id, molecule_id)
+            radii, count = imported_solute(imported)
+            if not radii:
+                raise ValueError(f'Imported CG model {imported_id} has no physical beads to size the box from')
+        except (KeyError, ValueError, OSError) as exc:
+            imported = None
+            radii, count = [], 0
+            blockers.append(str(exc))
+        checks.append({'label': 'Imported CG model', 'path': str(imported_id), 'ready': bool(radii),
+                       'detail': (f'{imported.get("name")}, {count} physical beads, {len(radii)} radii from its '
+                                  'own Martini type size classes' if radii else
+                                  'No usable imported CG model beads to size the box from')})
+    else:
+        mapping = metadata.get('mapping_snapshot') or metadata.get('mapping_candidate') or {}
+        radii = solute_bead_radii(mapping)
+        checks.append({'label': 'CG mapping', 'path': str(mapping.get('file') or 'selected snapshot'),
+                       'ready': bool(radii),
+                       'detail': (f"{len(radii)} bead radii, which size the volume the solute occupies"
+                                  if radii else "No beads: the box is sized from the mapping's bead radii "
+                                                '(`osmic.solute_bead_radii`)')})
+        if not radii:
+            blockers.append("a saved CG mapping is required: the box's solute volume is sized from its beads' radii, "
+                            'and a mapping with no beads leaves the solute with no volume to displace')
 
     solute_root = _solute_root(metadata)
+    if imported_id and imported is not None and solute_root:
+        try:
+            expected_root = _imported_root(imported)
+        except (OSError, ValueError):
+            expected_root = None
+        if expected_root is not None and Path(solute_root).resolve() != expected_root.resolve():
+            blockers.append(f'solute_root {solute_root} is not the imported CG model folder {expected_root}')
     if not solute_root or not Path(str(solute_root)).is_dir():
         blockers.append('solute_root is required: a directory holding ' + ', '.join(SOLUTE_FILES))
     else:
@@ -648,6 +728,12 @@ def prepare(run_dir, metadata):
     root = _solute_root(metadata)
     if not root:
         raise ValueError('solute_root is required: a directory holding ' + ', '.join(SOLUTE_FILES))
+    imported_id = _imported_id(metadata)
+    imported = imported_record(imported_id, molecule_id) if imported_id else None
+    if imported is not None:
+        expected_root = _imported_root(imported)
+        if Path(root).resolve() != expected_root.resolve():
+            raise ValueError(f'solute_root {root} is not the imported CG model folder {expected_root}')
     references, solute_paths = _solute_references(Path(root), SOLUTE_FILES)
     force_field = 'martini_v3.0.0.itp'
     force_field_entry = run_inputs.published('force_field', martini3.relative(force_field), label=force_field)
@@ -663,10 +749,16 @@ def prepare(run_dir, metadata):
                    'martini_v3.0.0_solvents_v1.itp': str(run_inputs.resolve(solvents_entry))}
 
     conditions = series_conditions(settings[SERIES_KEY])
-    mapping_snapshot = metadata.get('mapping_snapshot') or {}
-    bead_radii = solute_bead_radii(mapping_snapshot)
-    beads_per_molecule = len([bead for bead in (mapping_snapshot.get('beads') or [])
-                              if isinstance(bead, dict) and bead.get('atoms')]) or None
+    if imported is not None:
+        bead_radii, beads_per_molecule = imported_solute(imported)
+        if not bead_radii:
+            raise ValueError(f'Imported CG model {imported_id} has no physical beads to size the box from')
+        beads_per_molecule = beads_per_molecule or None
+    else:
+        mapping_snapshot = metadata.get('mapping_snapshot') or {}
+        bead_radii = solute_bead_radii(mapping_snapshot)
+        beads_per_molecule = len([bead for bead in (mapping_snapshot.get('beads') or [])
+                                  if isinstance(bead, dict) and bead.get('atoms')]) or None
 
     inputs = run_dir / 'inputs'
     stage = run_dir / 'stages' / '01_simulate'
@@ -690,11 +782,12 @@ def prepare(run_dir, metadata):
                                     'and it exists to show the measurement floor rather than a value'},
                            indent=2, sort_keys=True) + '\n')
 
-    # The series' own manifest -- the ordered conditions plus the policy on a failed one. It is the only place the
-    # order is written down, and the runner reads it from its own directory, so both halves read one file.
+    # The series' own manifest -- the ordered conditions plus the retry ceiling. It is the only place the order is
+    # written down, and the runner reads it from its own directory, so both halves read one file.
     series = {'series_id': settings.get('series_id'), 'molecule_id': molecule_id,
-              'series_on_failure': settings.get('series_on_failure', 'carry_on'),
               'attempts_max': int(settings['osmotic_attempts_max']), 'conditions': conditions}
+    if imported is not None:
+        series['imported_id'] = imported['id']
     inputs.mkdir(parents=True, exist_ok=True)
     (inputs / CONDITIONS_MANIFEST).write_text(json.dumps(series, indent=2, sort_keys=True) + '\n')
 
@@ -712,9 +805,17 @@ def prepare(run_dir, metadata):
             if (source / name).is_file():
                 shutil.copy2(source / name, target / name)
 
+    prepared = {'molecule_id': molecule_id, 'settings': dict(settings),
+                'run_type': 'osmotic', 'workflow_version': VERSION, 'series': series}
+    if imported is not None:
+        # The run record names the imported model and the digests its files were imported under.
+        prepared['parameterization'] = {
+            'kind': 'imported', 'imported_id': imported['id'], 'name': imported.get('name'),
+            'molecule_id': imported.get('molecule_id'),
+            'files': {key: dict(value) for key, value in (imported.get('files') or {}).items()},
+        }
     protocol.write_prepared_manifest(
-        run_dir, {'molecule_id': molecule_id, 'settings': dict(settings),
-                  'run_type': 'osmotic', 'workflow_version': VERSION, 'series': series},
+        run_dir, prepared,
         tools=tool_metadata(), plan=[name for name, _ in STAGES], environment=recorded_environment(),
         references=references, scripts={'Osmotic series': OSMOTIC_SCRIPT},
         modules={'osmotic': 'dashboard/execution/adapters/osmotic.py',

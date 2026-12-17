@@ -19,9 +19,6 @@ from tests.harness import browser
 #: The catalogue the panel reads, in the states the repository is actually in: Maltose has a molecule folder, a
 #: saved mapping and its solute files; Sucrose has the first two and is *provisional*; Trehalose is missing one
 #: solute file by name; Glucose has a folder in neither place, so it has no mapping and no box.
-#:
-#: Both failure choices are live, and that is the server's own answer now: the series run's driver honours
-#: `series_on_failure` itself, so nothing outside the run type has to exist for `stop` to act.
 
 CATALOGUE = {
     'sugars': [
@@ -65,18 +62,9 @@ CATALOGUE = {
     'solute_files': ['solute.gro', 'solute.itp', 'water.gro', 'martini_v3.0.0_solvents_v1.itp'],
     'molality_range': [0.0, 2.5],
     'ns_per_day': 2400.0,
-    'failure_policy': {
-        'key': 'series_on_failure', 'default': 'carry_on', 'advertised': True, 'attempts_max': 3,
-        'driver': 'osmotic_simulation.sh',
-        'options': [
-            {'value': 'carry_on', 'available': True, 'reason': None,
-             'label': 'Carry on — the remaining conditions run; a gap is reported'},
-            {'value': 'stop', 'available': True, 'reason': None,
-             'label': 'Stop the series on the first failed condition — the conditions after it are not run'},
-        ],
-    },
     'defaults': {'duration_ns': 500, 'temperature_k': 308.15, 'production_ps': 500000.0,
-                 'equilibration_ps': 10000.0, 'output_interval_ps': 10.0},
+                 'equilibration_ps': 10000.0, 'output_interval_ps': 10.0,
+                 'mdrun_ntomp': 4, 'mdrun_ranks': 1, 'mdrun_cpt': 10, 'attempts_max': 3},
     'setup': {'box_nm': [5.04156, 5.04156, 10.08312], 'box_volume_nm3': 256.286,
               'dividing_area_nm2': 25.41733, 'confinement_nm': 2.52078,
               'confinement_kj_mol_nm2': 1000.0, 'kappa': 500.0,
@@ -294,47 +282,6 @@ def test_the_two_halves_sit_side_by_side_and_stack_at_the_breakpoint(dashboard, 
     assert errors == []
 
 
-def test_the_failure_choice_offers_both_radios_and_both_are_live(dashboard, live_page):
-    """Both choices are offered and both act: the series run's own driver honours `series_on_failure`."""
-    page, errors = live_page
-    serve_catalogue(page)
-    open_panel(page, live_page.base_url)
-
-    assert page.evaluate("() => Array.from(document.querySelectorAll('input[name=osmotic_series_on_failure]'))"
-                         ".map(r => r.value)") == ['carry_on', 'stop']
-    assert page.locator('input[name=osmotic_series_on_failure][value=carry_on]').is_checked(), 'carrying on is the default'
-    assert page.locator('.osmotic-onfail-stop').is_enabled(), 'the series run honours the stop itself'
-    expect(page.locator('.osmotic-stop-reason')).to_be_hidden()
-    expect(page.locator('.osmotic-summary-onfail')).to_have_text(
-        'Resume from the last checkpoint, up to 3 attempts · then carry on')
-    # The retry note names the flag and the ceiling in `code`: written as a text node, the markup showed as
-    # "(code>gmx mdrun -cpi</code>" on the page and the screenshot was what caught it.
-    expect(page.locator('.osmotic-retry-note code')).to_have_count(2)
-    assert '(code>' not in page.locator('.osmotic-retry-note').inner_text()
-    assert errors == []
-
-
-def test_a_choice_the_server_cannot_honour_is_offered_disabled_with_its_reason(dashboard, live_page):
-    """The panel still renders the state a choice with no acting half would be in -- with its reason on it.
-
-    Nothing is in that state today: both choices are the run type's own. The rendering is kept because the answer
-    arrives from the server (`available` and a `reason`), and a panel that rendered an unavailable choice as if it
-    worked would be offering a control that silently does nothing.
-    """
-    page, errors = live_page
-    unavailable = copy.deepcopy(CATALOGUE)
-    unavailable['failure_policy']['options'][1].update(
-        available=False, reason='Not available: the run type does not carry a series_on_failure setting.')
-    serve_catalogue(page, unavailable)
-    open_panel(page, live_page.base_url)
-
-    assert page.locator('.osmotic-onfail-stop').is_disabled()
-    expect(page.locator('.osmotic-stop-reason')).to_contain_text('does not carry a series_on_failure setting')
-    assert page.locator('input[name=osmotic_series_on_failure][value=carry_on]').is_checked(), (
-        'a choice that cannot act is not left selected')
-    assert errors == []
-
-
 def test_clearing_every_gpu_refuses_the_queue_and_names_why(dashboard, live_page):
     """A series needs at least one device when the host offered devices; the start is disabled with that reason."""
     page, errors = live_page
@@ -378,11 +325,56 @@ def test_the_panel_queues_the_payload_the_osmotic_route_reads(dashboard, live_pa
         'mapping_candidate': 'mapping_candidate_maltose.json',
         'molalities': [0.5, 1.0, 1.5, 2.0, 2.5],
         'osmotic_production_ps': 500000,
+        'osmotic_equilibration_ps': 10000,
+        'osmotic_output_interval_ps': 10,
+        'mdrun_ntomp': 4,
+        'mdrun_ranks': 1,
+        'mdrun_cpt': 10,
+        'osmotic_attempts_max': 3,
         'temperature_k': 308.15,
         'solute_root': '/scratch/workspace/osmotic/maltose',
-        'series_on_failure': 'carry_on',
         'mdrun_gpus': [0, 1],
     }, posted
+    assert errors == []
+
+
+def test_the_run_settings_are_editable_and_the_review_and_payload_follow_them(dashboard, live_page):
+    """CPU threads, ranks, checkpoint, retries and durations are the run's own settings, not standing facts."""
+    page, errors = live_page
+    posted = {}
+    serve_catalogue(page)
+
+    def queue(route):
+        if route.request.method != 'POST':
+            route.fallback()
+            return
+        posted.update(route.request.post_data_json or {})
+        route.fulfill(status=201, json={'series_id': 'settings0001', 'run_id': 'run000000004',
+                                        'count': 5, 'molalities': [0.5, 1.0, 1.5, 2.0, 2.5]})
+
+    page.route(re.compile(r'/api/osmotic/series'), queue)
+    open_panel(page, live_page.base_url)
+
+    page.locator('[name=osmotic_mdrun_ntomp]').fill('2')
+    page.locator('[name=osmotic_mdrun_ranks]').fill('1')
+    page.locator('[name=osmotic_mdrun_cpt]').fill('15')
+    page.locator('[name=osmotic_attempts_max]').fill('5')
+    page.locator('[name=osmotic_equilibration_ns]').fill('4')
+    page.locator('[name=osmotic_output_interval_ps]').fill('5')
+    expect(page.locator('.osmotic-summary-cpu')).to_have_text('2 CPU cores per condition (threads 2 × ranks 1)')
+    expect(page.locator('.osmotic-summary-checkpoint')).to_have_text('15 min')
+    expect(page.locator('.osmotic-summary-equilibration')).to_have_text('4 ns')
+    expect(page.locator('.osmotic-summary-output')).to_have_text('5 ps')
+    expect(page.locator('.osmotic-summary-onfail')).to_contain_text('up to 5 attempts')
+
+    page.locator('.osmotic-start').click()
+    expect(page.locator('#notice')).to_contain_text('settings0001', timeout=30000)
+    assert posted['mdrun_ntomp'] == 2, posted
+    assert posted['mdrun_ranks'] == 1, posted
+    assert posted['mdrun_cpt'] == 15, posted
+    assert posted['osmotic_attempts_max'] == 5, posted
+    assert posted['osmotic_equilibration_ps'] == 4000, posted
+    assert posted['osmotic_output_interval_ps'] == 5, posted
     assert errors == []
 
 
@@ -418,37 +410,6 @@ def test_the_series_as_it_stands_is_rendered_from_the_route_and_not_recomputed(d
     expect(rows).to_have_count(2)
     expect(rows.nth(0)).to_contain_text('— control')
     expect(rows.nth(1)).to_contain_text('13.040 ± 0.440 bar')
-    assert errors == []
-
-
-def test_choosing_stop_lands_in_the_review_and_in_the_payload(dashboard, live_page):
-    """When the server can honour a stop -- which it now can -- the radio is live and the choice travels."""
-    page, errors = live_page
-    posted = {}
-    serve_catalogue(page)
-
-    def queue(route):
-        if route.request.method != 'POST':
-            route.fallback()
-            return
-        posted.update(route.request.post_data_json or {})
-        route.fulfill(status=201, json={'series_id': 'stopseries0', 'run_id': 'run000000002',
-                                        'count': 5, 'molalities': [0.5, 1.0, 1.5, 2.0, 2.5]})
-
-    page.route(re.compile(r'/api/osmotic/series'), queue)
-    open_panel(page, live_page.base_url)
-
-    assert page.locator('.osmotic-onfail-stop').is_enabled(), \
-        'the series run is its own driver, so the choice is always available'
-    expect(page.locator('.osmotic-stop-reason')).to_be_hidden()
-
-    page.locator('.osmotic-onfail-stop').check()
-    expect(page.locator('.osmotic-summary-onfail')).to_have_text(
-        'Resume from the last checkpoint, up to 3 attempts · then stop the series')
-
-    page.locator('.osmotic-start').click()
-    expect(page.locator('#notice')).to_contain_text('5 conditions', timeout=30000)
-    assert posted['series_on_failure'] == 'stop', posted
     assert errors == []
 
 
@@ -503,4 +464,50 @@ def test_a_condition_that_failed_is_a_row_that_says_so(dashboard, live_page):
     expect(rows).to_have_count(2)
     expect(rows.nth(0)).to_contain_text('— failed')
     expect(rows.nth(1)).to_contain_text('— not measured')
+    assert errors == []
+
+
+def test_an_imported_cg_model_is_listed_and_queued_instead_of_a_mapping(dashboard, live_page):
+    """The panel offers a carbohydrate's imported model beside its mapping and posts the imported id and folder."""
+    page, errors = live_page
+    catalogue = copy.deepcopy(CATALOGUE)
+    maltose = catalogue['sugars'][0]
+    maltose['mappings'] = []
+    maltose['mapping_ready'] = False
+    maltose['imported_models'] = [{
+        'id': '0123456789abcdef', 'name': 'Imported Maltose', 'molecule_id': 'Maltose',
+        'residue': 'MALT', 'beads': 5, 'charge': 0.0, 'preprocess': 'passed',
+        'solute_root': '/scratch/workspace/imported_cg/0123456789abcdef',
+        'solute_files': ['solute.gro', 'solute.itp', 'water.gro'],
+        'solute_files_present': 3, 'solute_files_missing': [],
+        'ready': True, 'state': 'ready', 'blockers': [],
+    }]
+    maltose['state'] = 'ready'
+    maltose['ready'] = True
+    maltose['blockers'] = []
+    posted = {}
+    serve_catalogue(page, catalogue)
+
+    def queue(route):
+        if route.request.method != 'POST':
+            route.fallback()
+            return
+        posted.update(route.request.post_data_json or {})
+        route.fulfill(status=201, json={'series_id': 'imported0001', 'run_id': 'run000000003',
+                                        'count': 5, 'molalities': [0.5, 1.0, 1.5, 2.0, 2.5]})
+
+    page.route(re.compile(r'/api/osmotic/series'), queue)
+    open_panel(page, live_page.base_url)
+
+    expect(page.locator('.osmotic-imported')).to_have_value('0123456789abcdef')
+    expect(page.locator('.osmotic-mapping')).to_be_disabled()
+    expect(page.locator('.osmotic-summary-mapping')).to_contain_text('Imported Maltose')
+    expect(page.locator('.osmotic-sugar-status')).to_contain_text('Imported CG model')
+    expect(page.locator('.osmotic-start')).to_be_enabled()
+    page.locator('.osmotic-start').click()
+    expect(page.locator('#notice')).to_contain_text('imported0001', timeout=30000)
+    assert posted['imported_id'] == '0123456789abcdef'
+    assert posted['solute_root'] == '/scratch/workspace/imported_cg/0123456789abcdef'
+    assert 'mapping_candidate' not in posted
+    assert posted['molecule_id'] == 'Maltose'
     assert errors == []

@@ -467,7 +467,7 @@ def review_sources():
 
 
 def revision_parameterization(work):
-    """How a run recorded the parameterization it consumed: `revision`, `reference` or `composition`.
+    """How a run recorded the parameterization it consumed: `revision`, `reference`, `composition` or `imported`.
 
     A run written before the `cg` type states its kind in `cg_model_kind`; a run written after it states the same
     fact in `parameterization.kind`. An old `aa_cg` record names neither and was a revision run by definition.
@@ -485,14 +485,15 @@ def revision_parameterization(work):
 def require_revision_parameterization(work, analysis):
     """Refuse an analysis that reads the mapped trajectory a parameterization revision produced.
 
-    A `reference`- or `composition`-kind CG run simulated a model whose coordinates came elsewhere. It owes every
-    run's analyses, but it has no `2_mapping/` frames, so the honest answer is a skip with the reason rather than a
-    failed read of a missing file or, worse, a number read from another run's mapping.
+    A `reference`-, `composition`- or `imported`-kind CG run simulated a model whose coordinates came elsewhere. It
+    owes every run's analyses, but it has no `2_mapping/` frames, so the honest answer is a skip with the reason
+    rather than a failed read of a missing file or, worse, a number read from another run's mapping.
     """
     kind = revision_parameterization(work)
     if kind != 'revision':
+        article = 'an' if kind == 'imported' else 'a'
         raise NoTrajectory(f'{analysis} reads the mapped trajectory a parameterization revision produced; this run '
-                           f'consumed a {kind} parameterization and has none')
+                           f'consumed {article} {kind} parameterization and has none')
 
 
 class NoTrajectory(ValueError):

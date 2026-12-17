@@ -71,7 +71,7 @@ def molecule_id(description, runs_root, root):
     against records the id, so it is read when the residue alone does not answer. Detergents and non-detergents are
     resolved the same way; `known_molecule` decides whether the answer names one this workspace knows.
     """
-    candidates = [description['moleculetype']]
+    candidates = [description.get('molecule_id'), description['moleculetype']]
     run_id = (description.get('aa_reference') or {}).get('run_id')
     if run_id:
         manifest = Path(runs_root) / str(run_id) / 'manifest.json'
@@ -165,8 +165,9 @@ def launch_api():
     if not name:
         abort(400, 'parameterization is required: the saved model or published reference to simulate')
     revision = data.get('revision')
-    if molecule_class in transfer_references.REFERENCE_CLASSES and revision not in (None, ''):
-        abort(400, 'A published reference parameterization has one read-only form; send no revision')
+    if molecule_class in transfer_references.READ_ONLY_CLASSES and revision not in (None, ''):
+        abort(400, 'A published reference parameterization or imported CG model has one read-only form; '
+                   'send no revision')
     profile = data.get('profile') or 'standard'
     adapter = _adapter()
     known = {**adapter.settings_specs(), **adapter.choice_specs()}
@@ -184,17 +185,29 @@ def launch_api():
         abort(400, str(exc))
     label = (str(data.get('label') or '').strip()
              or f"{found} water\u2013octanol transfer")
-    parameterization = {'kind': 'transfer', 'record': description['record'],
-                        'revision': description['revision'],
-                        'moleculetype': description['moleculetype'],
-                        'aa_reference': description['aa_reference']}
-    if description.get('reference'):
-        parameterization.update({
-            'molecule_class': description['reference']['molecule_class'],
-            'reference': description['reference']['entry'],
-            'reference_source': description['reference']['source'],
-            'reference_source_sha256': description['reference']['source_sha256'],
-        })
+    if description.get('imported'):
+        imported = description['imported']
+        parameterization = {'kind': 'imported', 'imported_id': imported['imported_id'],
+                            'name': imported['name'], 'molecule_id': imported['molecule_id'],
+                            'molecule_class': transfer_references.IMPORTED_CLASS,
+                            'record': description['record'], 'revision': None,
+                            'moleculetype': description['moleculetype'],
+                            'aa_reference': description['aa_reference'],
+                            'topology_sha256': description['topology_sha256'],
+                            'coordinates_sha256': description['coordinates_sha256'],
+                            'files': dict(imported.get('files') or {})}
+    else:
+        parameterization = {'kind': 'transfer', 'record': description['record'],
+                            'revision': description['revision'],
+                            'moleculetype': description['moleculetype'],
+                            'aa_reference': description['aa_reference']}
+        if description.get('reference'):
+            parameterization.update({
+                'molecule_class': description['reference']['molecule_class'],
+                'reference': description['reference']['entry'],
+                'reference_source': description['reference']['source'],
+                'reference_source_sha256': description['reference']['source_sha256'],
+            })
     try:
         job = c.create_job(found, 'gromacs', label, profile=profile, settings=settings,
                            run_type='transfer', parameterization=parameterization)
@@ -203,4 +216,5 @@ def launch_api():
     return jsonify({'run_id': job['id'], 'label': job.get('label', ''),
                     'molecule': found, 'revision': description['revision'],
                     'molecule_class': molecule_class,
+                    'imported_id': imported['imported_id'] if description.get('imported') else None,
                     'windows': len(settings[transfer.LAMBDA_KEY]) * len(transfer.transfer_box.SOLVENTS)}), 201

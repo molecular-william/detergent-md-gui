@@ -4,12 +4,7 @@ The panel recomputes nothing: readiness is the server's answer, and the two fact
 molecule's saved CG mapping and its prepared solute files. Both are built here through the routes the editor and
 the runner use, so the test says what the route does with them rather than what this machine happens to hold --
 `paths.current()` redirects the mapping store, the runs directory and the solute directory into the fixture.
-
-The failure-policy half is the same shape: the route reports which of the two choices can act, so a control the
-panel shows is a control the server can honour. Both act now, and the half that acts on the choice is the series
-run's own driver -- so the answer no longer rests on anything outside the run type.
 """
-import dataclasses
 
 from detergent_validation.execution.adapters import osmotic
 
@@ -43,6 +38,7 @@ def test_the_catalogue_names_every_sugar_folder_and_registry_name(dashboard):
     assert 'DDM' not in [item['molecule_id'] for item in body['sugars']]
     assert body['solute_files'] == list(SOLUTE_FILES)
     assert body['molality_range'] == [0.0, 2.5]
+    assert 'failure_policy' not in body, 'the series always carries on; there is no stop choice to advertise'
 
 
 def test_a_carbohydrate_with_no_molecule_folder_is_refused_and_the_blocker_names_the_missing_mapping(dashboard,
@@ -105,48 +101,6 @@ def test_a_sugar_with_a_mapping_and_its_solute_files_is_ready(dashboard):
     assert maltose['mappings'][0]['name'] == saved['name']
 
 
-def test_the_failure_policy_reports_both_choices_as_they_are_acted_on(dashboard):
-    """Both choices act, and the acting half is the run type's own driver rather than something outside it."""
-    policy = _catalogue(dashboard)['failure_policy']
-    assert policy['key'] == 'series_on_failure'
-    assert policy['default'] == 'carry_on'
-    assert policy['attempts_max'] == 3, 'the run type\'s own default: a condition is retried three times'
-    assert policy['driver'] == 'osmotic_simulation.sh', 'the half that acts on the choice, named where it lives'
-    carry_on, stop = policy['options']
-    assert carry_on['value'] == 'carry_on' and carry_on['available'] is True and carry_on['reason'] is None
-    assert stop['value'] == 'stop' and stop['available'] is True, 'the series run honours it itself'
-    assert stop['reason'] is None
-    assert policy['advertised'] is True, 'the run type names the key, so the route keeps it'
-
-
-def test_a_choice_the_run_type_did_not_carry_is_offered_disabled_with_its_reason(dashboard, monkeypatch):
-    """The choice is still *listed* -- with the reason -- rather than hidden or, worse, inert.
-
-    Both options stand on one fact now: the key has to be in the run type's vocabulary, or the queue routes drop it
-    before the job exists and nothing downstream can act on it. This pins what the answer looks like when that fact
-    is false, which is the state a panel has to be able to render rather than the state it is in.
-    """
-    from dashboard.execution import protocol
-    from detergent_validation.web.routes import osmotic as route
-
-    real = protocol.adapter_for
-
-    def without_the_policy(name):
-        adapter = real(name)
-        if name != 'osmotic':
-            return adapter
-        return dataclasses.replace(adapter, choice_specs=lambda: {key: spec for key, spec in
-                                                                  osmotic.CHOICE_SPECS.items()
-                                                                  if key != route.FAILURE_KEY})
-
-    monkeypatch.setattr(protocol, 'adapter_for', without_the_policy)
-    policy = _catalogue(dashboard)['failure_policy']
-    assert policy['advertised'] is False
-    for option in policy['options']:
-        assert option['available'] is False
-        assert route.FAILURE_KEY in option['reason'] and 'dropped' in option['reason'], option['reason']
-
-
 def test_the_standing_setup_is_the_pipelines_own_numbers(dashboard):
     """Shown, never offered: every value is read from the module that decides it."""
     from detergent_validation.execution.adapters import osmotic, osmotic_box, osmotic_mdp
@@ -185,3 +139,7 @@ def test_the_defaults_are_the_panels_own_and_the_production_bar_is_the_papers(da
     assert defaults['temperature_k'] == 308.15
     assert defaults['equilibration_ps'] == 10000.0
     assert defaults['output_interval_ps'] == 10.0
+    assert defaults['mdrun_ntomp'] == osmotic.DEFAULTS['mdrun_ntomp']
+    assert defaults['mdrun_ranks'] == osmotic.DEFAULTS['mdrun_ranks']
+    assert defaults['mdrun_cpt'] == osmotic.DEFAULTS['mdrun_cpt']
+    assert defaults['attempts_max'] == osmotic.DEFAULTS['osmotic_attempts_max']

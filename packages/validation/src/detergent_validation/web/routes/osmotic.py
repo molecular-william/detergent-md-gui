@@ -16,7 +16,7 @@ from pathlib import Path
 from dashboard.analysis.runs import layout
 from dashboard.execution import devices, protocol, tools
 from dashboard.execution.coordination import admission
-from dashboard.models import mappings
+from dashboard.models import cg_imports, mappings
 from dashboard.models.mappings import context as mapping_context
 from dashboard.models.molecules import aa as aa_molecules
 from dashboard.web.routes.common import coordinator, json_object
@@ -66,12 +66,25 @@ def series_api():
     if refused:
         abort(400, refused)
 
+    imported_id = str(data.get('imported_id') or '').strip()
     solute_root = str(data.get('solute_root') or '').strip()
+    imported = None
+    if imported_id:
+        try:
+            imported = osmotic.imported_record(imported_id, molecule_id)
+            folder = cg_imports.folder(imported_id)
+        except (KeyError, ValueError, OSError) as exc:
+            abort(400, str(exc))
+        if solute_root and Path(solute_root).resolve() != folder.resolve():
+            abort(400, f'solute_root {solute_root} is not the imported CG model folder {folder}')
+        # The record folder is the solute root; it is resolved from the store rather than trusted as a free path.
+        solute_root = str(folder)
     if not solute_root:
         abort(400, 'solute_root is required: the directory holding ' + ', '.join(osmotic.SOLUTE_FILES))
 
     try:
-        admission.validate_run_type(dict(data, run_type='osmotic'))
+        admission.validate_run_type(dict(data, run_type='osmotic', solute_root=solute_root,
+                                         imported_id=imported_id or None))
     except ValueError as exc:
         abort(400, str(exc))
 
@@ -87,7 +100,10 @@ def series_api():
     # The concentrations and the GPU pool are both lists, so neither is in the scalar/choice tables. They travel
     # through the run type's own normalizer, which is also where a value outside the box's range or a multi-GPU
     # request on a host with no devices is refused before a job exists.
-    settings = dict(base, **{osmotic.SERIES_KEY: molalities, 'series_id': series_id})
+    settings = dict(base, **{osmotic.SERIES_KEY: molalities, 'series_id': series_id,
+                             'solute_root': solute_root})
+    if imported is not None:
+        settings['imported_id'] = imported['id']
     if data.get('mdrun_gpus') not in (None, ''):
         settings['mdrun_gpus'] = data.get('mdrun_gpus')
     try:
@@ -95,7 +111,7 @@ def series_api():
     except ValueError as exc:
         abort(400, str(exc))
 
-    mapping_candidate = data.get('mapping_candidate')
+    mapping_candidate = None if imported is not None else data.get('mapping_candidate')
     reference_run_id = data.get('reference_run_id') or None
     # The method is how the CG topology was fitted, not which workflow this is -- `pdc` posts `method: 'bartender'`
     # with `run_type: 'pdc'`. Fast_Forward is the method this repository's CG path fits with, so it is the default
@@ -108,6 +124,7 @@ def series_api():
 
     return jsonify({'series_id': series_id, 'run_id': job['id'], 'label': job.get('label', ''),
                     'molecule_id': molecule_id, 'solute_root': solute_root,
+                    'imported_id': imported['id'] if imported is not None else None,
                     'molalities': molalities, 'count': len(molalities),
                     'gpus': [int(gpu) for gpu in str(settings.get('mdrun_gpus') or '').split(',') if gpu]}), 201
 
@@ -302,15 +319,6 @@ PROVISIONAL_MAPPINGS = {
                'Martini parameter set',
 }
 
-#: The key the failure choice travels under, and the house ceiling on a condition's retries -- `attempts_max = 3`
-#: in `pdc.DEFAULTS`, and the loop bound `pdc_extension.py` uses. The panel shows the number; it is not a control.
-FAILURE_KEY = 'series_on_failure'
-ATTEMPTS_MAX_DEFAULT = 3
-
-#: The half that acts on the failure choice, named so the catalogue can say where it lives: the run type's own
-#: driver script. `prepare` writes the run's ceiling and policy into the run beside it, and the driver reads them.
-SERIES_DRIVER = 'osmotic_simulation.sh'
-
 
 def _molecule_folders(root):
     """The molecule directories the repository carries, which is where a mapping context can be built from."""
@@ -334,6 +342,56 @@ def _saved_mappings(root, molecule_id):
 def solute_root_for(coordinator_object, molecule_id):
     """The directory `prepare` copies a molecule's files out of, resolved for the selected workspace."""
     return Path(coordinator_object.RUNS).parent / SOLUTE_DIRECTORY / str(molecule_id).lower()
+
+
+def _imported_model(record):
+    """One imported CG model as the osmotic panel offers it: its folder, files and state.
+
+    The same three states the mapping path uses: `ready` when the model passed preprocessing, its files verify and
+    it supplies physical beads; `blocked` when a solute file or the placement tool is missing; `refused` when the
+    model itself cannot be used (a failed or unavailable preprocessing check, changed files, or no physical beads).
+    """
+    identifier = record['id']
+    name = record.get('name') or identifier
+    model = record.get('model') or {}
+    root = cg_imports.folder(identifier)
+    check = (record.get('checks') or {}).get('preprocess') or {}
+    blockers = []
+    model_error = None
+    if check.get('status') != 'passed':
+        detail = str(check.get('detail') or '').strip()
+        model_error = (f'Imported CG model {name} has not passed GROMACS preprocessing '
+                       f'({check.get("status") or "unknown"})' + (f': {detail}' if detail else ''))
+    else:
+        try:
+            cg_imports.verify(record)
+            radii, count = osmotic.imported_solute(record)
+            if not radii:
+                model_error = f'Imported CG model {name} has no physical beads to size the box from'
+        except (OSError, ValueError) as exc:
+            model_error = str(exc)
+    if model_error:
+        blockers.append(model_error)
+    missing = [name for name in osmotic.SOLUTE_FILES if not (root / name).is_file()]
+    present = [name for name in osmotic.SOLUTE_FILES if name not in missing]
+    if missing:
+        blockers.append(f'Solute files not prepared: {root} is missing ' + ', '.join(missing))
+    polyply = tools.tool_path('polyply')
+    if not polyply:
+        blockers.append('Polyply is not available: declare the polyply executable in config/tools.json')
+    if model_error:
+        state = 'refused'
+    elif missing or not polyply:
+        state = 'blocked'
+    else:
+        state = 'ready'
+    return {'id': identifier, 'name': name, 'molecule_id': record.get('molecule_id'),
+            'model': model, 'residue': model.get('residue'), 'beads': model.get('beads'),
+            'charge': model.get('net_charge'), 'preprocess': check.get('status'),
+            'solute_root': str(root),
+            'solute_files': list(osmotic.SOLUTE_FILES),
+            'solute_files_present': len(present), 'solute_files_missing': missing,
+            'ready': state == 'ready', 'state': state, 'blockers': blockers}
 
 
 def _sugar_record(coordinator_object, molecule_id, folder_exists):
@@ -361,15 +419,28 @@ def _sugar_record(coordinator_object, molecule_id, folder_exists):
     if provisional and saved:
         blockers.append(provisional[0].upper() + provisional[1:])
 
-    # The state is decided here, not in the browser: whether a box can be sized at all (no mapping -> refused),
-    # or whether the mapping is there and a file is not (blocked), or neither (ready).
-    state = 'ready' if (folder_exists and saved and not missing and polyply) else ('refused' if not saved else 'blocked')
+    imported_models = [_imported_model(record) for record in cg_imports.records(molecule_id=molecule_id)]
+    mapping_ready = bool(folder_exists and saved and not missing and polyply)
+    imported_ready = any(item['ready'] for item in imported_models)
+    ready = mapping_ready or imported_ready
+    if ready:
+        state = 'ready'
+    elif not saved and not imported_models:
+        state = 'refused'
+    elif not saved and not any(item['state'] == 'blocked' for item in imported_models):
+        state = 'refused'
+    else:
+        state = 'blocked'
+    if not ready:
+        # The per-model reasons are what the panel shows when no path can build the box.
+        blockers.extend(blocker for item in imported_models for blocker in item['blockers'])
     return {'molecule_id': molecule_id, 'label': molecule_id, 'molecule_folder': bool(folder_exists),
-            'mappings': saved,
+            'mappings': saved, 'mapping_ready': mapping_ready,
+            'imported_models': imported_models,
             'solute_root': str(solute_root),
             'solute_files': list(osmotic.SOLUTE_FILES),
             'solute_files_present': len(present), 'solute_files_missing': missing,
-            'ready': state == 'ready', 'state': state,
+            'ready': ready, 'state': state,
             'blockers': blockers,
             'provisional': bool(provisional)}
 
@@ -377,36 +448,6 @@ def _sugar_record(coordinator_object, molecule_id, folder_exists):
 def _adapter_defaults(adapter):
     """The osmotic run type's own defaults."""
     return dict(adapter.stage_defaults('standard')['values'])
-
-
-def failure_policy(adapter):
-    """Which of the two choices after a condition fails can act, and the reason when one cannot.
-
-    **Both act, and the acting half is the run type's own driver.** `series_on_failure` is carried in the run's
-    settings, and `osmic_simulation.sh` reads it from the manifest `prepare` writes beside the conditions: one
-    driver loop that either enters the next condition after a failure (the default, recording the gap) or ends the
-    series at it. Nothing outside the run has to exist for that to be true, so the question left for this answer to
-    check is the one the queue routes ask -- is the key in the run type's vocabulary, or would it be dropped before
-    the job was built?
-
-    That is why there is no longer a probe of `Coordinator.stop_series` here. `stop_series` still ends a series
-    *made of sibling runs* -- the shape a batch created by hand, and the only shape it can act on -- and the series
-    this route queues is one run, whose policy is its driver's.
-    """
-    vocabulary = set(adapter.settings_specs()) | set(adapter.choice_specs())
-    advertised = FAILURE_KEY in vocabulary
-    reason = None if advertised else (
-        f'Not available: the run type does not carry a {FAILURE_KEY} setting, so the choice would be dropped '
-        'before the job was built and nothing would act on it.')
-    return {'key': FAILURE_KEY, 'default': 'carry_on', 'advertised': advertised,
-            'driver': SERIES_DRIVER,
-            'attempts_max': int(_adapter_defaults(adapter).get('osmotic_attempts_max', ATTEMPTS_MAX_DEFAULT)),
-            'options': [
-                {'value': 'carry_on', 'available': advertised, 'reason': reason,
-                 'label': 'Carry on — the remaining conditions run; a gap is reported'},
-                {'value': 'stop', 'available': advertised, 'reason': reason,
-                 'label': 'Stop the series on the first failed condition — the conditions after it are not run'},
-            ]}
 
 
 def static_setup():
@@ -461,7 +502,6 @@ def catalogue_api():
         'solute_files': list(osmotic.SOLUTE_FILES),
         'molality_range': list(osmotic_box.MOLALITY_RANGE),
         'ns_per_day': 2400.0,
-        'failure_policy': failure_policy(adapter),
         'defaults': {'duration_ns': int(float(defaults.get('osmotic_production_ps',
                                                           osmotic_mdp.DEFAULT_PRODUCTION_PS)) / 1000),
                      'production_ps': float(defaults.get('osmotic_production_ps',
@@ -470,7 +510,12 @@ def catalogue_api():
                                                             osmotic_mdp.DEFAULT_EQUILIBRATION_PS)),
                      'output_interval_ps': float(defaults.get('osmotic_output_interval_ps',
                                                               osmotic_mdp.DEFAULT_OUTPUT_INTERVAL_PS)),
-                     'temperature_k': float(defaults.get('temperature_k', osmotic.DEFAULTS['temperature_k']))},
+                     'temperature_k': float(defaults.get('temperature_k', osmotic.DEFAULTS['temperature_k'])),
+                     'mdrun_ntomp': int(defaults.get('mdrun_ntomp', osmotic.DEFAULTS['mdrun_ntomp'])),
+                     'mdrun_ranks': int(defaults.get('mdrun_ranks', osmotic.DEFAULTS['mdrun_ranks'])),
+                     'mdrun_cpt': int(defaults.get('mdrun_cpt', osmotic.DEFAULTS['mdrun_cpt'])),
+                     'attempts_max': int(defaults.get('osmotic_attempts_max',
+                                                       osmotic.DEFAULTS['osmotic_attempts_max']))},
         'setup': static_setup(),
         # The route's own answer, repeated where the panel can show it: a completed series is execution and
         # measurement, and agreement with the paper's points is evidence about the model and the mapping at once.

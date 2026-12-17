@@ -154,3 +154,38 @@ def test_switching_back_to_own_restores_the_saved_revision_list(dashboard, live_
     expect(revision).to_have_value('2')
     expect(page.locator('select[name="transfer_parameterization"]')).to_have_value('Own-model')
     assert not errors
+
+
+def test_an_imported_cg_model_class_lists_its_records_and_launches_with_the_imported_id(dashboard, live_page):
+    """The Imported CG models class is offered through the catalogue and posts its record id without a revision."""
+    page, errors = live_page
+    captures = {}
+    serve_panel(page, captures)
+    data = catalogue()
+    data['classes'].append({
+        'id': 'imported', 'label': 'Imported CG models', 'reference': False, 'available': True,
+        'reason': None, 'sources': [],
+        'entries': [{'id': '0123456789abcdef', 'moleculetype': 'MALT', 'name': 'Imported Maltose',
+                     'molecule': 'Maltose', 'residue': 'MALT', 'beads': 5, 'charge': 0.0,
+                     'eligible': True, 'reason': None}],
+    })
+    page.route(re.compile(r'/api/transfer/catalogue'), lambda route: route.fulfill(json=data))
+    open_panel(page, live_page.base_url)
+
+    class_select = page.locator('select[name="transfer_molecule_class"]')
+    model_select = page.locator('select[name="transfer_parameterization"]')
+    class_select.select_option('imported')
+    expect(model_select.locator('option').first).to_contain_text('Imported Maltose · Maltose · 5 beads')
+    expect(model_select).to_have_value('0123456789abcdef')
+    expect(page.locator('.transfer-fact-frame')).to_have_text('imported coordinates')
+    expect(page.locator('.transfer-start')).to_be_enabled()
+    page.locator('.transfer-start').click()
+    for _ in range(100):
+        if 'body' in captures:
+            break
+        page.wait_for_timeout(50)
+    body = captures['body']
+    assert body['molecule_class'] == 'imported'
+    assert body['parameterization'] == '0123456789abcdef'
+    assert 'revision' not in body
+    assert not errors

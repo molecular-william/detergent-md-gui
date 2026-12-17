@@ -1,16 +1,17 @@
-"""The `cg` run type: one user-facing CG run over three parameterization kinds.
+"""The `cg` run type: one user-facing CG run over four parameterization kinds.
 
-A CG run never builds its own model. It consumes one of three things, and the kind names which:
+A CG run never builds its own model. It consumes one of four things, and the kind names which:
 
 * ``revision``    -- a saved mapping's chosen parameterization revision (the main case);
 * ``reference``   -- a published Martini 3 sugar entry (the feature's `sugar_cg` adapter);
-* ``composition`` -- a composed CG molecule's derived parameterization (`composition.py`).
+* ``composition`` -- a composed CG molecule's derived parameterization (`composition.py`);
+* ``imported``    -- our own ITP + GRO model attached to a molecule (`cg_import.py`).
 
 Each kind already had a proven stage plan. This module does not restate any of them: each hook reads the kind the
 payload names and forwards the call to that implementation. ``revision`` is the default and the only kind the engine
-itself implements; the other two are delegated, and the feature one is imported lazily because the engine may not
-import a feature at module scope. A build without the validation distribution refuses that kind by name rather than
-failing on an import.
+itself implements; the others are delegated, and the feature one is imported lazily because the engine may not import
+a feature at module scope. A build without the validation distribution refuses that kind by name rather than failing
+on an import.
 """
 from __future__ import annotations
 
@@ -20,9 +21,9 @@ from pathlib import Path
 from ... import files
 from ...models import compositions
 from .. import devices, protocol
-from . import cg, composition
+from . import cg, cg_import, composition
 
-KINDS: tuple[str, ...] = ('revision', 'reference', 'composition')
+KINDS: tuple[str, ...] = ('revision', 'reference', 'composition', 'imported')
 DEFAULT_KIND = 'revision'
 #: The per-run starting-coordinate choice of the revision kind. A `reference` or `composition` run carries its own
 #: coordinates, so the choice is offered for the `revision` kind only.
@@ -62,6 +63,8 @@ def _require(kind: str):
         return cg.PROTOCOL
     if kind == 'composition':
         return composition.PROTOCOL
+    if kind == 'imported':
+        return cg_import.PROTOCOL
     if kind == 'reference':
         sugar = _sugar()
         if sugar is None:
@@ -137,6 +140,11 @@ def _composition_metadata(metadata) -> dict:
     return {**metadata, 'composition_id': payload.get('composition_id') or metadata.get('composition_id')}
 
 
+def _imported_metadata(metadata) -> dict:
+    payload = _payload(metadata)
+    return {**metadata, 'imported_id': payload.get('imported_id') or metadata.get('imported_id')}
+
+
 def stage_contract(metadata):
     """The stage contract of the chosen kind, in that implementation's own terms."""
     kind = kind_of(metadata)
@@ -145,6 +153,8 @@ def stage_contract(metadata):
         return cg.stage_contract_for(prepared, parameterized=_consumes(prepared))
     if kind == 'reference':
         return _require(kind).stage_contract(_sugar_metadata(metadata))
+    if kind == 'imported':
+        return _require(kind).stage_contract(_imported_metadata(metadata))
     return _require(kind).stage_contract(_composition_metadata(metadata))
 
 
@@ -156,6 +166,8 @@ def stages(metadata):
         return cg.stages_for(prepared, parameterized=_consumes(prepared))
     if kind == 'reference':
         return _require(kind).stages(_sugar_metadata(metadata))
+    if kind == 'imported':
+        return _require(kind).stages(_imported_metadata(metadata))
     return _require(kind).stages(_composition_metadata(metadata))
 
 
@@ -171,6 +183,7 @@ def settings_specs():
     if sugar is not None:
         published.update(sugar.PROTOCOL.settings_specs())
     published.update(composition.PROTOCOL.settings_specs())
+    published.update(cg_import.PROTOCOL.settings_specs())
     return published
 
 
@@ -197,6 +210,8 @@ def defaults_for(kind=None, profile=None):
         # A composition run writes its own CG MDPs at the run's numbers; these are the defaults those numbers start
         # from.
         return composition.stage_defaults(profile or protocol.profile_for_run_type('cg'))
+    if kind == 'imported':
+        return cg_import.stage_defaults(profile or protocol.profile_for_run_type('cg'))
     raise ValueError(f'Unknown CG parameterization kind: {kind}')
 
 
@@ -208,6 +223,7 @@ def choice_specs():
     if sugar is not None:
         choices.update(sugar.PROTOCOL.choice_specs())
     choices.update(composition.PROTOCOL.choice_specs())
+    choices.update(cg_import.PROTOCOL.choice_specs())
     return devices.published_choices(choices)
 
 
@@ -243,7 +259,7 @@ def readiness(metadata):
     kind = kind_of(metadata)
     if kind not in KINDS:
         return protocol.blocked(f'Unknown CG parameterization kind: {kind}')
-    if kind in ('revision', 'reference') and not metadata.get('molecule_id'):
+    if kind in ('revision', 'reference', 'imported') and not metadata.get('molecule_id'):
         return protocol.blocked('molecule_id is required to check a CG run')
     if kind == 'revision':
         prepared = _revision_metadata(metadata)
@@ -261,6 +277,8 @@ def readiness(metadata):
         return protocol.blocked(str(exc))
     if kind == 'reference':
         return adapter.readiness(_sugar_metadata(metadata))
+    if kind == 'imported':
+        return adapter.readiness(_imported_metadata(metadata))
     payload = _payload(metadata)
     try:
         _check_composition_molecule(payload.get('composition_id') or metadata.get('composition_id'),
@@ -281,6 +299,9 @@ def prepare(run_dir, metadata):
     if kind == 'revision':
         prepared = _revision_metadata(metadata)
         return cg.PROTOCOL.prepare(run_dir, prepared)
+    if kind == 'imported':
+        # The imported adapter declares its own CG manifest with run_type 'cg' and its parameterization block.
+        return cg_import.PROTOCOL.prepare(run_dir, _imported_metadata(metadata))
     if kind == 'reference':
         sugar = _sugar()
         if sugar is None:

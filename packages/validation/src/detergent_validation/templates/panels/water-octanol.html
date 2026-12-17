@@ -18,7 +18,8 @@
         consumes the revision's own fitted terms and coordinates and never re-fits. The M3 classes offer the published
         Martini 3 reference entries of that molecule class, one read-only parameterization each, so Revision is
         disabled. A reference entry's starting shape is built from its own bonded terms and relaxed by the run's
-        minimisation.</p>
+        minimisation. Imported CG models are the workspace's stored ITP + GRO imports: the run uses their own topology
+        and stored coordinates directly, and the existing neutral-solute rule applies.</p>
         <label>Molecule class<select name="transfer_molecule_class" class="transfer-class"><option value="own">Own Parameterizations</option></select></label>
         <label>Parameterization<select name="transfer_parameterization" class="transfer-model"><option value="">Reading the parameterization catalogue…</option></select></label>
         <label>Revision<select name="transfer_revision" class="transfer-revision"></select></label>

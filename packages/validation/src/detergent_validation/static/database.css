@@ -131,10 +131,68 @@
   background: var(--sheet);
 }
 
+.database-panel .badge.ok {
+  color: var(--done);
+  border-color: var(--done);
+  background: var(--sheet);
+}
+
 .database-panel .badge.warn {
   color: var(--stop);
   border-color: var(--stop);
   background: var(--sheet);
+}
+
+.database-panel .reason {
+  display: block;
+  margin-top: 3px;
+  max-width: 62ch;
+  max-height: 8em;
+  overflow: auto;
+  color: var(--stop);
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.database-panel .database-import-dialog {
+  width: min(640px, 92vw);
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  border: 1px solid var(--rule-strong);
+  border-radius: 6px;
+  padding: 0;
+}
+
+.database-panel .database-import-dialog form {
+  padding: 18px 20px 16px;
+}
+
+.database-panel .database-import-dialog h3 {
+  margin: 0 0 4px;
+}
+
+.database-panel .database-import-dialog label {
+  display: block;
+  margin: 12px 0 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.database-panel .database-import-dialog input[type="text"],
+.database-panel .database-import-dialog input[type="file"] {
+  display: block;
+  width: 100%;
+  font-size: 12.5px;
+}
+
+.database-panel .database-import-dialog .hint {
+  margin: 4px 0 0;
+}
+
+.database-panel .database-import-dialog .toolbar {
+  justify-content: flex-end;
+  margin: 16px 0 0;
 }
 
 .database-panel .database-unattached {

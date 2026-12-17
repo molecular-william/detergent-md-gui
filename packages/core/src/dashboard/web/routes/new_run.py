@@ -53,6 +53,8 @@ def _parameterization_argument():
         value['sugar_entry'] = request.args.get('sugar_entry') or 'SUCR'
     elif kind == 'composition':
         value['composition_id'] = request.args.get('composition_id')
+    elif kind == 'imported':
+        value['imported_id'] = request.args.get('imported_id')
     return value
 
 

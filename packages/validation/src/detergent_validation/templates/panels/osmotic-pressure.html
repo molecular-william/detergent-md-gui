@@ -1,14 +1,14 @@
 {# The osmotic series set-up door. The validation workspace's seventh panel: it collects the settings
-   `execution/adapters/osmotic.py` reads -- the solute, the concentrations, the duration, the temperature and what
-   the series does when a condition ends failed -- and reads the series as it stands from the route that already
-   reported it. Controls are reached through `form.elements` and class hooks rather than panel-only ids, the same
+   `execution/adapters/osmotic.py` reads -- the solute, the concentrations, the durations, the temperature and the
+   execution settings -- and reads the series as it stands from the route that already reported it. Controls are
+   reached through `form.elements` and class hooks rather than panel-only ids, the same
    way the protein-detergent fieldset is, because the DOM-id guard renders this page's ids in both directions.
    Their `name`s carry an `osmotic_` prefix on purpose: `temperature_k` and `mapping_candidate` are already used
    by the single-molecule form in this same document, and a second `[name=temperature_k]` turns every
    `page.locator('[name=temperature_k]')` in the browser tier into a strict-mode violation. The wire keys are
    built in `osmotic.js`, where `osmotic_temperature_k` becomes `temperature_k` on the request. #}
 <section id="osmotic-pressure" class="panel" role="tabpanel" aria-labelledby="tab-osmotic-pressure"{% if panel != 'osmotic-pressure' %} hidden{% endif %}>
-  <div class="section-heading"><div><h2>Osmotic series</h2><p>Set up a concentration series for one carbohydrate: one confined box per molality, run one at a time, and the wall force divided by the box's xy area to give an osmotic pressure.</p></div></div>
+  <div class="section-heading"><div><h2>Osmotic series</h2><p>Set up a concentration series for one carbohydrate: one confined box per molality, each condition on its own GPU, and the wall force divided by the box's xy area to give an osmotic pressure.</p></div></div>
   <form class="osmotic-layout" novalidate>
     <div class="osmotic-inputs">
 
@@ -19,8 +19,11 @@
         carbohydrate with no saved CG mapping has no box to build and is not offered a run.</p>
         <label>Sugar<select name="osmotic_sugar" class="osmotic-sugar"><option value="">Reading the carbohydrate catalogue…</option></select></label>
         <label>CG mapping<select name="osmotic_mapping_candidate" class="osmotic-mapping"></select></label>
+        <label>Imported CG model<select name="osmotic_imported_model" class="osmotic-imported"></select></label>
         <p class="hint">This is what <code>mapping_candidate</code> carries; <code>create_job</code> resolves it to
-        the mapping snapshot the build sizes the box from.</p>
+        the mapping snapshot the build sizes the box from. An imported CG model attached to this carbohydrate supplies
+        its own topology, coordinates and beads instead: its folder is the solute root, and the box is sized from
+        its Martini type size classes. The carbohydrate gate still applies.</p>
         <p class="hint">Temperature of the experimental dataset
         <span class="setting-control"><input name="osmotic_temperature_k" type="number" step="0.01" min="200" max="400" value="308.15"></span> K.
         It is <code>temperature_k</code> (200–400 K); 308.15 K is maltose's, from Ebrahimi &amp; Sadeghi 2016. A
@@ -48,9 +51,7 @@
         </label>
         <p class="hint">Sent as <code>osmotic_production_ps</code> (500 ns = 500000 ps).
         <strong>500 ns is the default</strong> and the paper's production length (Methods 5.3); shorter runs are
-        allowed and are recorded with the duration they actually used. Equilibration is the paper's 10 ns
-        (<code>osmotic_equilibration_ps</code> = 10000) and the trajectory interval is 10 ps
-        (<code>osmotic_output_interval_ps</code>) — both standing, not on this panel.</p>
+        allowed and are recorded with the duration they actually used.</p>
         <div class="osmotic-gpus" role="group" aria-label="GPU devices for the conditions">
           <span class="osmotic-gpus-label">GPU devices</span>
           <div class="osmotic-gpu-options"></div>
@@ -65,6 +66,39 @@
         <div class="osmotic-range-warning" hidden role="status"></div>
       </section>
 
+      <details class="osmotic-run-settings" open>
+        <summary>Run settings</summary>
+        <section class="card">
+          <p class="hint">These values travel with the run and are recorded in its manifest. The defaults are the
+          paper's durations and the thread count measured for this box; change them for this series only.</p>
+          <div class="settings-grid">
+            <label>CPU threads per rank
+              <span class="setting-control"><input name="osmotic_mdrun_ntomp" type="number" min="1" max="72" step="1" value="4"></span>
+            </label>
+            <label>MPI ranks <span class="hint">(separate processes; usually 1)</span>
+              <span class="setting-control"><input name="osmotic_mdrun_ranks" type="number" min="1" max="72" step="1" value="1"></span>
+            </label>
+            <label>Checkpoint interval
+              <span class="setting-control"><input name="osmotic_mdrun_cpt" type="number" min="1" max="100000" step="1" value="10"> min</span>
+            </label>
+            <label>Attempts before a condition ends failed
+              <span class="setting-control"><input name="osmotic_attempts_max" type="number" min="1" max="10" step="1" value="3"></span>
+            </label>
+            <label>Equilibration per condition
+              <span class="setting-control"><input name="osmotic_equilibration_ns" type="number" min="0.001" max="100" step="0.1" value="10"> ns</span>
+            </label>
+            <label>Trajectory output interval
+              <span class="setting-control"><input name="osmotic_output_interval_ps" type="number" min="0.002" max="10000" step="0.002" value="10"> ps</span>
+            </label>
+          </div>
+          <p class="hint">Threads and ranks multiply: one condition uses <code>CPU threads per rank × MPI ranks</code>
+          CPU cores, so with one rank the threads box is the number of cores each condition gets. The selected GPUs
+          form the device pool: each condition that runs on one uses this CPU budget, up to the safe CPU limit. The
+          route refuses a value it cannot run rather than silently replacing it. Production and temperature are set
+          above; the GPU devices are the pool above.</p>
+        </section>
+      </details>
+
       <details class="osmotic-setup" open>
         <summary>The physical setup the run will use</summary>
         <section class="card">
@@ -76,26 +110,6 @@
     </div>
 
     <aside class="osmotic-settings">
-      <section class="card">
-        <span class="eyebrow">SERIES BEHAVIOUR</span><h3>How the series runs</h3>
-        <p><strong>One condition at a time.</strong> <code>config/dashboard.json</code> sets
-        <code>max_concurrent_runs: 1</code> and the coordinator refuses a second run while one is busy. That is a
-        measurement and not a preference: four conditions at once measured ~4.6× slower in aggregate (~291 ns/day
-        each) against ~2400 ns/day for one run alone, and no thread placement recovered it.</p>
-        <p class="osmotic-retry-note"></p>
-        <p>Then, if a condition still ends failed, the series does one of two things — and carrying on is the
-        default. The queue route creates every condition up front and refuses before creating anything if any is
-        wrong, so once the series exists a failed condition does not cancel its siblings unless the series asked it
-        to, and the reader reports the gap rather than drawing a curve through it.</p>
-        <div class="osmotic-onfail-group" role="radiogroup" aria-label="What the series does when a condition ends failed">
-          <label class="osmotic-onfail-option"><input type="radio" name="osmotic_series_on_failure" value="carry_on" class="osmotic-onfail-carryon" checked><span>Carry on — the remaining conditions run; a gap is reported</span></label>
-          <label class="osmotic-onfail-option"><input type="radio" name="osmotic_series_on_failure" value="stop" class="osmotic-onfail-stop"><span>Stop the series on the first failed condition — the conditions after it are not run</span></label>
-        </div>
-        <p class="hint osmotic-stop-reason" role="status"></p>
-        <p class="hint">Starting a series does not start anything until Start series is pressed, and this panel never
-        queues without that.</p>
-      </section>
-
       <section class="card osmotic-review">
         <div class="review-heading"><h3>Review before launch</h3>
           <span class="osmotic-review-status" role="status">Reading the catalogue…</span></div>
@@ -107,6 +121,10 @@
           <dt>Concentrations</dt><dd class="osmotic-summary-conc">—</dd>
           <dt>Duration</dt><dd class="osmotic-summary-duration">—</dd>
           <dt>GPUs</dt><dd class="osmotic-summary-gpus">—</dd>
+          <dt>CPU per condition</dt><dd class="osmotic-summary-cpu">—</dd>
+          <dt>Checkpoint</dt><dd class="osmotic-summary-checkpoint">—</dd>
+          <dt>Equilibration</dt><dd class="osmotic-summary-equilibration">—</dd>
+          <dt>Output interval</dt><dd class="osmotic-summary-output">—</dd>
           <dt>On failure</dt><dd class="osmotic-summary-onfail">—</dd>
           <dt>Temperature</dt><dd class="osmotic-summary-temp">308.15 K</dd>
           <dt>Series id</dt><dd><code>assigned at queue time</code></dd>

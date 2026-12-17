@@ -311,6 +311,8 @@ def _parameterization_argument():
         value['sugar_entry'] = request.args.get('sugar_entry') or 'SUCR'
     elif kind == 'composition':
         value['composition_id'] = request.args.get('composition_id')
+    elif kind == 'imported':
+        value['imported_id'] = request.args.get('imported_id')
     return value
 
 
@@ -328,7 +330,7 @@ def defaults_api():
     if run_type=='aa_only':return jsonify(_with_force_fields(aa.stage_defaults(_requested_profile(profile_for_run_type(run_type)))))
     if run_type not in (None,'cg'):abort(400,'Unknown run type')
     kind = request.args.get('parameterization_kind') or request.args.get('kind')
-    if run_type == 'cg' and kind in ('reference', 'composition'):
+    if run_type == 'cg' and kind in ('reference', 'composition', 'imported'):
         from ...execution.adapters import cg_run
         try:
             return jsonify(_with_force_fields(cg_run.defaults_for(kind)))
@@ -391,7 +393,10 @@ def readiness_api():
     # selection as a missing molecule.
     parameterization = _parameterization_argument() if run_type == 'cg' else {}
     composition_model = run_type == 'cg' and (parameterization or {}).get('kind') == 'composition'
-    if run_type in ('aa_only', 'cg') and 'molecule_id' in request.args and not composition_model:
+    # An imported CG model is attached to a catalogue molecule, but it carries its own topology and coordinates:
+    # the molecule's all-atom inputs are not what the run consumes, so the AA input check is not asked of it.
+    imported_model = run_type == 'cg' and (parameterization or {}).get('kind') == 'imported'
+    if run_type in ('aa_only', 'cg') and 'molecule_id' in request.args and not (composition_model or imported_model):
         try: molecule = aa_molecules.inspect(c.ROOT / 'molecules', request.args['molecule_id'])
         except (OSError, ValueError) as exc: abort(400, str(exc))
         if not molecule['executable']:
@@ -446,6 +451,8 @@ def readiness_api():
             metadata['settings'] = {'sugar_entry': metadata['sugar_entry']}
         if parameterization.get('kind') == 'composition':
             metadata['composition_id'] = parameterization.get('composition_id')
+        if parameterization.get('kind') == 'imported':
+            metadata['imported_id'] = parameterization.get('imported_id')
     # A copy, so decorating the answer for this page cannot reach back into whatever the adapter returned -- an
     # adapter that hands out a module-level dict would otherwise accumulate a molecule from every request.
     answer = dict(adapter_for(run_type).readiness(metadata))

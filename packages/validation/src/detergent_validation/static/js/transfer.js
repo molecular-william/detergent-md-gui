@@ -51,9 +51,12 @@ export function createWaterOctanol() {
     if (!select) return;
     if (isReference()) {
       const list = entries();
+      const imported = classId() === 'imported';
       const options = list.map(item => {
-        const option = new Option(
-          `${item.id} · ${item.beads} beads${item.eligible ? '' : ' · charged'}`, item.id);
+        const label = imported
+          ? `${item.name || item.id}${item.molecule ? ' · ' + item.molecule : ''} · ${item.beads} beads${item.eligible ? '' : ' · ineligible'}`
+          : `${item.id} · ${item.beads} beads${item.eligible ? '' : ' · charged'}`;
+        const option = new Option(label, item.id);
         option.disabled = !item.eligible;
         if (!item.eligible) option.title = item.reason || '';
         return option;
@@ -90,13 +93,17 @@ export function createWaterOctanol() {
     setText($('.transfer-cost-windows', panel()), String(windows * 2));
     setText($('.transfer-cost-clock', panel()), `≈ ${(total / FALLBACK_NS_PER_DAY * 24).toFixed(1)} h`);
     if (model) {
-      const molecule = entry ? entry.id : model.molecule;
-      const summary = entry ? `${entry.id} · ${classInfo()?.label || 'reference'}`
+      const imported = reference && classId() === 'imported';
+      const molecule = entry ? (imported ? (entry.molecule || entry.id) : entry.id) : model.molecule;
+      const summary = entry
+        ? (imported ? `${entry.name || entry.id} · ${classInfo()?.label || 'imported'}`
+          : `${entry.id} · ${classInfo()?.label || 'reference'}`)
         : `${model.molecule} · rev ${controls().transfer_revision?.value || model.revision}`;
       setText($('.transfer-fact-molecule', panel()), molecule);
       setText($('.transfer-fact-beads', panel()), String(model.beads));
       setText($('.transfer-fact-charge', panel()), String(model.charge));
-      setText($('.transfer-fact-frame', panel()), entry ? 'built from the reference topology' : 'mapped.gro');
+      setText($('.transfer-fact-frame', panel()),
+        entry ? (imported ? 'imported coordinates' : 'built from the reference topology') : 'mapped.gro');
       setText($('.transfer-summary-model', panel()), summary);
       setText($('.transfer-summary-facts', panel()), `${model.beads} · ${model.charge}`);
       setText($('.transfer-summary-windows', panel()), `${good ? lambdas.length : '?'} per solvent`);
@@ -129,7 +136,8 @@ export function createWaterOctanol() {
     const select = controls().transfer_revision;
     if (!select) return;
     if (isReference()) {
-      select.replaceChildren(new Option('Published reference (no revisions)', ''));
+      select.replaceChildren(new Option(classId() === 'imported'
+        ? 'Imported CG model (no revisions)' : 'Published reference (no revisions)', ''));
       select.disabled = true;
       return;
     }

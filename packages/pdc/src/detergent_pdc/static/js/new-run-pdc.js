@@ -135,6 +135,8 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
 
   const detergent = () => chosen.get(field('molecule_id').value) || null;
   const templateEntry = () => (catalogue?.templates || []).find(item => item.id === field('template').value) || null;
+  // An imported CG model supplies its own topology and geometry, so the mapping select is not a choice for it.
+  const importedTemplate = () => templateEntry()?.kind === 'imported';
   // The protein entry and the chains it declares: a deposited OPM entry can be an assembly (1AT9 is a trimer), and
   // the catalogue is where that list is read. Absent `chains` means the entry states none, which is not the same as
   // an empty selection -- the whole structure is simulated, as it was before the picker existed.
@@ -259,9 +261,41 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
 
   function describeTemplate() {
     const item = templateEntry();
-    const parts = item ? [...item.limitations] : [];
+    const parts = item ? [...(Array.isArray(item.limitations) ? item.limitations : [])] : [];
+    // An imported CG model is built from its own topology and geometry, not from a saved mapping; say so where the
+    // template's own limitations already sit, so the reason the mapping select is disabled is on screen.
+    if (importedTemplate()) {
+      parts.push("the imported CG model's own topology and geometry are used: no saved mapping is applied");
+    }
     if (item && !item.files_present) parts.push('a build from it would stop at validation rather than later');
     say('.new-pdc-limitation', parts.join(' · '));
+    syncImportedTemplate();
+  }
+
+  // An imported CG model's template is marked `kind: 'imported'`. A stored mapping for the selected detergent would
+  // silently take the mapping branch and ignore the imported files, so the mapping choice is forced to none and the
+  // control is disabled while that template is selected. The original option label is kept so leaving the imported
+  // template restores the ordinary centres-only wording.
+  function syncImportedTemplate() {
+    const mapping = field('mapping_candidate');
+    if (!mapping) return;
+    const imported = importedTemplate();
+    mapping.disabled = imported;
+    if (imported) {
+      mapping.value = '';
+      if (mapping.options[0]) {
+        if (mapping.options[0].dataset.label === undefined) {
+          mapping.options[0].dataset.label = mapping.options[0].textContent;
+        }
+        mapping.options[0].textContent = "No model: the imported CG model\u2019s own topology is used";
+      }
+    } else if (mapping.options[0]?.dataset.label !== undefined) {
+      mapping.options[0].textContent = mapping.options[0].dataset.label;
+      delete mapping.options[0].dataset.label;
+    }
+    mapping.title = imported
+      ? 'Disabled: an imported CG model supplies its own topology and geometry, so no saved mapping is applied.'
+      : '';
   }
 
   async function loadCatalogue() {
@@ -272,7 +306,8 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
     const wantedTemplate = templateSelect.value || saved().template || '';
     const wantedProtein = proteinSelect.value || saved().protein || '';
     templateSelect.replaceChildren(...(templates.length
-      ? templates.map(item => new Option(`${item.name} · ${item.registered_type || 'unregistered'}`, item.id))
+      ? templates.map(item => new Option(`${item.name} · ${item.kind === 'imported'
+        ? 'imported CG model' : (item.registered_type || 'unregistered')}`, item.id))
       : [new Option('No detergent template is registered', '')]));
     if ([...templateSelect.options].some(option => option.value === wantedTemplate)) templateSelect.value = wantedTemplate;
     // An empty micelle is in scope, so the list leads with the absence of a protein.
@@ -327,6 +362,7 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
       ...(models.length ? [group('Models (fitted)', models.filter(model => model.fitted)),
                            group('Mappings with derived terms', models.filter(model => !model.fitted))] : []));
     select.value = mappingFor(molecule, wanted, models);
+    syncImportedTemplate();
   }
 
   // Which model the panel hands the form, and therefore the preview and the run: the detergent's own first one -- a
@@ -933,8 +969,9 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
     const count = field('aggregation_number').value || '—';
     const mapping = field('mapping_candidate');
     setText(summary('detergent'), item ? item.name : 'Select a detergent');
-    setText(summary('mapping'), mapping.value
-      ? (mapping.selectedOptions[0]?.textContent || mapping.value) : 'None: centres-only recorded');
+    setText(summary('mapping'), importedTemplate()
+      ? "None: the imported CG model\u2019s own topology is used"
+      : (mapping.value ? (mapping.selectedOptions[0]?.textContent || mapping.value) : 'None: centres-only recorded'));
     setText(summary('protein'), hasProtein
       ? (field('protein').selectedOptions[0]?.textContent || field('protein').value) : 'none · empty micelle');
     const chains = chainEntries(), chosen = selectedChains();
@@ -2221,6 +2258,11 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
   field('template').addEventListener('change', () => {
     describeTemplate(); store(); syncSummary(); checkReadiness(); previewMoved(); loadShapeLibraries();
     loadShapeRuns();
+    // Leaving an imported template restores the model list and its ordinary default: the select was forced to none
+    // while the imported template was chosen, so the detergent's own mapping is re-read rather than left blank.
+    if (!importedTemplate() && !field('mapping_candidate').value) {
+      loadMappings().then(() => { syncSummary(); renderPreviewState(); checkReadiness(); });
+    }
   });
   field('protein').addEventListener('change', () => { syncChains(); store(); syncSummary(); loadEstimate(); scheduleExtent(); checkReadiness(); renderPreviewState(); });
   // The subunit ticks are rebuilt whenever the chosen entry changes, so the listener sits on the group that holds
@@ -2609,7 +2651,7 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
       const payload = {run_type: 'pdc', molecule_id: field('molecule_id').value,
                        template: templatePath(), protein: field('protein').value || null,
                        label: field('label').value || ''};
-      if (field('mapping_candidate').value) payload.mapping_candidate = field('mapping_candidate').value;
+      if (!importedTemplate() && field('mapping_candidate').value) payload.mapping_candidate = field('mapping_candidate').value;
       // Which subunits the build prepares the protein from, and whether the run ends atomistic: both are settings
       // the adapter reads, sent only when they mean something -- an empty micelle has no chains to select, and the
       // back-map choice is always stated so a run without it cannot be read as a run with it.

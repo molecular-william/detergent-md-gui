@@ -14,8 +14,11 @@ analyses derived from them.
 
 ## Where things are
 - Runs: `aa.py` for an AA run; `cg_run.py` dispatches a CG run's parameterization to `cg.py` (mapping revision),
-  the sugar adapter (published reference) or `composition.py` (derived). A `kind: "cg"` molecule is a pdc detergent
-  only, never an AA source or bead-editor entry; a composition is a CG model with a molecule name, not a folder.
+  the sugar adapter (published reference), `composition.py` (derived) or `cg_import.py` (imported ITP + GRO). An
+  imported model is a named record in `workspace/imported_cg/<id>/` attached to a molecule (`models/cg_imports.py`),
+  never a `molecules/` version; pdc reads its generated template, transfer its imported class, carbohydrate osmotic
+  its solute files. A `kind: "cg"` molecule is a pdc detergent only, never an AA source or bead-editor entry; a
+  composition is a CG model with a molecule name, not a folder.
 - Protein-detergent: `pdc.py` owns the ten stages, each running a repository `pdc_*.sh`; placement is
   `pdc_placement.py` (belt/cylinder, CHARMM-GUI torus) over `micelle/` (lattice, torus and overlap gates). Osmotic:
   `osmotic.py` with `osmotic_box.py`/`osmotic_mdp.py` and the polyply initial-configuration helper `osmotic_initial.py`.
@@ -31,7 +34,7 @@ analyses derived from them.
   find callers by search and pin them with tests.
 
 ## Run contract
-- Run types: `aa_only`, `cg`, `pdc`, `osmotic`, `transfer`; a `cg` run's `parameterization.kind` (revision, reference, composition)
+- Run types: `aa_only`, `cg`, `pdc`, `osmotic`, `transfer`; a `cg` run's `parameterization.kind` (revision, reference, composition, imported)
   picks its adapter and `STAGES`; `pdc`'s ten directories are `01_prepare` … `10_backmap` in `pdc.STAGES`/`stage_by_name`,
   and `pdc.LEGS` names only the three equilibration legs (minimisation, NVT, NPT).
 - A prepared run reads shared inputs in place from `inputs/inputs.json` (layout 4); `stage_scripts`/`python_modules`
@@ -62,9 +65,10 @@ analyses derived from them.
   `funct 1` refuses the topology; one that reads each line as a dihedral measures one torsion eight times, and a writer must collapse the block's lines (`refine`).
 - `ff_assess` scores against histograms it does not make. A revision recording none still runs, and its assessment stage
   records `skipped` with that reason rather than scoring 0.00.
-- A topology carrying `[ nonbond_params ]` override rows costs one grompp warning per row: `topology.override_rows`
-  counts them and `topology.grompp_maxwarn(path, base)` adds the budget, which every grompp reading such a topology
-  must use (`pdc_leg.sh`, `pdc_assessment.sh`, `pdc_replica.sh`, solvation, restart, interaction energy).
+- A topology carrying `[ nonbond_params ]` override rows costs one grompp warning per row: `itp.override_rows`
+  counts them and `itp.grompp_maxwarn(path, base)` adds the budget (pdc re-exports both as `topology.*`), which every
+  grompp reading such a topology must use (`pdc_leg.sh`, `pdc_assessment.sh`, `pdc_replica.sh`, solvation, restart,
+  interaction energy, the imported-CG preprocessing check).
 - `coordinator.automatic_analyses` is the one resolver for a run type's default analyses: `kinds.default_for` is the
   only list, and a `cg` revision run owes exactly that list's kinds while a `pdc` run owes its structure, interaction
   energy and trajectory overview; one with nothing to do records `skipped`, never a fabricated pass.

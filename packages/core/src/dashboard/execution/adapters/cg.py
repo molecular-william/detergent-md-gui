@@ -736,12 +736,17 @@ def shared_inputs(*, data):
     return references
 
 
-def write_simulation_inputs(sim, *, residue_name, final_itp, settings, description):
-    """Write the CG simulation's empty system topology and its three reviewed MDPs at the run's numbers."""
+def write_simulation_inputs(sim, *, residue_name, final_itp, settings, description, molecule_type=None):
+    """Write the CG simulation's empty system topology and its three reviewed MDPs at the run's numbers.
+
+    `residue_name` is the coordinate residue GROMACS selects the molecule by; `molecule_type` is the ITP's
+    `[ moleculetype ]` name written in `[ molecules ]`. They are usually the same, and a caller whose model states
+    them differently passes both.
+    """
     sim = Path(sim)
     (sim / 'inputs').mkdir(parents=True, exist_ok=True)
     (sim / 'system_EMPTY.top').write_text(
-        martini3.system_topology(sim, final_itp, residue_name, description,
+        martini3.system_topology(sim, final_itp, molecule_type or residue_name, description,
                                  force_field=MARTINI_FF, solvents=MARTINI_SOLVENTS, ions=MARTINI_IONS))
     write_mdp('cg-minimization-v1', sim / 'inputs/minimization.mdp', mdp_values(settings, 'cg-minimization-v1'))
     write_mdp('cg-equilibration-v1', sim / 'inputs/eq.mdp', mdp_values(settings, 'cg-equilibration-v1'))

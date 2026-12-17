@@ -150,7 +150,6 @@
 :where([data-theme="dark"]) .osmotic-tally { border:1px solid #263b31; background:var(--surface-2) }
 :where([data-theme="dark"]) .osmotic-range-warning, :where([data-theme="dark"]) .osmotic-sugar-status+.warn { border-left:4px solid #8a6d2c; background:#2c2413; color:#e0b45f }
 :where([data-theme="dark"]) .osmotic-range-warning strong { color:#e0b45f }
-:where([data-theme="dark"]) .osmotic-stop-reason { color:#e0b45f }
 :where([data-theme="dark"]) .osmotic-review-status.ready { color:#7fd3a5 }
 
 :where([data-theme="dark"]) .rvm-claim { background:#2e171b }

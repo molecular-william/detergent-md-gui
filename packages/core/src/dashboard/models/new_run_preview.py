@@ -220,14 +220,15 @@ def cg_preview(root, molecule_id, parameterization=None, *, mapping_candidate=No
     root = Path(root)
     parameterization = dict(parameterization or {})
     kind = parameterization.get('kind') or 'revision'
-    if kind not in ('revision', 'reference', 'composition'):
-        raise ValueError('CG parameterization.kind must be revision, reference or composition')
+    if kind not in ('revision', 'reference', 'composition', 'imported'):
+        raise ValueError('CG parameterization.kind must be revision, reference, composition or imported')
     solute = {'molecule_id': molecule_id, 'label': molecule_id, 'revision': None,
               'starting_coordinates': None}
     if kind != 'revision':
+        article = 'an' if kind == 'imported' else 'a'
         return _unavailable(CG_RUN_TYPE,
-                            f'The stored-coordinate preview is only for a saved parameterization revision; a '
-                            f'{kind} run has no stored mapped coordinates to show.', solute=solute)
+                            f'The stored-coordinate preview is only for a saved parameterization revision; '
+                            f'{article} {kind} run has no stored mapped coordinates to show.', solute=solute)
     starting = parameterization.get('starting_coordinates')
     if starting in (None, ''):
         starting = 'stored'

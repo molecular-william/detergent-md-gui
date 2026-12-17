@@ -684,61 +684,120 @@ def catalog(project_root):
 
 
 def _templates(root):
-    """The pdc templates on disk, one entry per molecule and version that holds one.
+    """The pdc templates on disk, one entry per molecule and version that holds one, and imported CG models.
 
     A molecule folder is `molecules/<id>/` or `molecules/<id>/<version>/`, and the version directories are
     `aa_molecules`' to state: discovery walks each molecule's stated versions through `resolve` rather than
     globbing `molecules/*/micelle_template.json`, which only ever saw the legacy shape. The legacy folder is still
     listed beside a molecule's versions, because an import never replaces one; a versioned entry's id carries the
     version so two folders of one molecule cannot collide in the panel.
+
+    An imported CG model is a template too: its generated `micelle_template.json` lives in the workspace's
+    `imported_cg/<id>/` store, which can be outside the project root, so its path is recorded absolutely. Its entry is
+    marked `kind: 'imported'` so the form can tell it apart from a molecule folder and force the mapping choice to none;
+    `files_present` follows the record's own files and the two the template names.
     """
+    from dashboard.models import cg_imports
     from dashboard.models.molecules import aa as aa_molecules
     root = Path(root)
     molecule_root = root / 'molecules'
-    if not molecule_root.is_dir():
-        return []
     template_name = 'micelle_template.json'
     templates = []
-    for id_folder in sorted(molecule_root.iterdir()):
-        if id_folder.is_symlink() or not id_folder.is_dir():
-            continue
-        try:
-            versions = aa_molecules.versions(molecule_root, id_folder.name)
-            folders = [(id_folder, None)] + [
-                (aa_molecules.resolve(molecule_root, id_folder.name, version)[0], version)
-                for version in versions]
-        except ValueError:
-            continue
-        for folder, version in folders:
-            path = folder / template_name
-            if path.is_symlink() or not path.is_file():
+    if molecule_root.is_dir():
+        for id_folder in sorted(molecule_root.iterdir()):
+            if id_folder.is_symlink() or not id_folder.is_dir():
                 continue
             try:
-                record = json.loads(path.read_text())
-            except (OSError, json.JSONDecodeError):
+                versions = aa_molecules.versions(molecule_root, id_folder.name)
+                folders = [(id_folder, None)] + [
+                    (aa_molecules.resolve(molecule_root, id_folder.name, version)[0], version)
+                    for version in versions]
+            except ValueError:
                 continue
-            molecule = id_folder.name
-            residue = record.get('residue') or molecule
-            missing = [name for name in ('coordinates', 'topology')
-                       if not (folder / str(record.get(name, ''))).is_file()]
-            beads = record.get('beads') or [{}]
-            cg = _cg_molecule(folder)
-            templates.append({'id': f'{molecule}:{residue}' if version is None else f'{molecule}:{residue}:{version}',
-                              'name': record.get('name') or molecule,
-                              'residue': residue,
-                              'molecule': molecule,
-                              'template': str(path.relative_to(root)),
-                              'registered_type': str(beads[0].get('type') or ''),
-                              'files_present': not missing,
-                              'missing_files': missing,
-                              'limitations': (['the template names files that are missing: ' + ', '.join(missing)]
-                                              if missing else
-                                              ['the build places the molecule\'s own beads: this CG-only molecule is '
-                                               'used without a mapping and without a conformation library']
-                                              if cg else
-                                              ['the template states one bead at its own origin and no bead shape: a '
-                                               'build with a mapping takes its beads from the mapping, and a build '
-                                               'without one places one centre per molecule'])})
+            for folder, version in folders:
+                path = folder / template_name
+                if path.is_symlink() or not path.is_file():
+                    continue
+                try:
+                    record = json.loads(path.read_text())
+                except (OSError, json.JSONDecodeError):
+                    continue
+                molecule = id_folder.name
+                residue = record.get('residue') or molecule
+                missing = [name for name in ('coordinates', 'topology')
+                           if not (folder / str(record.get(name, ''))).is_file()]
+                beads = record.get('beads') or [{}]
+                cg = _cg_molecule(folder)
+                templates.append({'id': f'{molecule}:{residue}' if version is None else f'{molecule}:{residue}:{version}',
+                                  'name': record.get('name') or molecule,
+                                  'residue': residue,
+                                  'molecule': molecule,
+                                  'template': str(path.relative_to(root)),
+                                  'registered_type': str(beads[0].get('type') or ''),
+                                  'files_present': not missing,
+                                  'missing_files': missing,
+                                  'limitations': (['the template names files that are missing: ' + ', '.join(missing)]
+                                                  if missing else
+                                                  ['the build places the molecule\'s own beads: this CG-only molecule is '
+                                                   'used without a mapping and without a conformation library']
+                                                  if cg else
+                                                  ['the template states one bead at its own origin and no bead shape: a '
+                                                   'build with a mapping takes its beads from the mapping, and a build '
+                                                   'without one places one centre per molecule'])})
+    for record in cg_imports.records():
+        identifier = record.get('id')
+        if not isinstance(identifier, str):
+            continue
+        try:
+            folder = cg_imports.folder(identifier)
+        except (KeyError, ValueError):
+            continue
+        path = folder / cg_imports.TEMPLATE
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            template = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(template, dict):
+            continue
+        model = record.get('model') if isinstance(record.get('model'), dict) else {}
+        molecule = str(record.get('molecule_id') or '')
+        residue = str(model.get('residue') or template.get('residue') or molecule or record.get('name') or '')
+        stated = record.get('files') if isinstance(record.get('files'), dict) else {}
+        missing = []
+        for key in ('topology', 'coordinates', 'water', 'metadata', 'template'):
+            entry = stated.get(key)
+            name = entry.get('name') if isinstance(entry, dict) else None
+            if not name or not (folder / str(name)).is_file():
+                missing.append(str(name or key))
+        for key in ('coordinates', 'topology'):
+            name = template.get(key)
+            if name and str(name) not in missing and not (folder / str(name)).is_file():
+                missing.append(str(name))
+        missing = list(dict.fromkeys(missing))
+        checks = record.get('checks') if isinstance(record.get('checks'), dict) else {}
+        preprocess = checks.get('preprocess') if isinstance(checks.get('preprocess'), dict) else {}
+        status = preprocess.get('status')
+        if missing:
+            limitations = ['the template names files that are missing: ' + ', '.join(missing)]
+        elif status != 'passed':
+            limitations = [f"the imported CG model {record.get('name') or identifier}'s preprocessing check did not "
+                           f"pass ({status or 'missing'}): the build refuses it"]
+        else:
+            limitations = [f"the build places the imported CG model {record.get('name') or identifier}'s own beads: "
+                           "no mapping and no conformation library are used"]
+        templates.append({'id': f'{molecule}:{residue}:imported:{identifier}',
+                          'name': str(record.get('name') or identifier),
+                          'residue': residue,
+                          'molecule': molecule,
+                          'template': str(path),
+                          'registered_type': 'imported CG model',
+                          'files_present': not missing,
+                          'missing_files': missing,
+                          'kind': 'imported',
+                          'imported_id': identifier,
+                          'limitations': limitations})
     return templates
 
 
@@ -1279,6 +1338,30 @@ def _molecule_id(folder, root):
     return folder.name
 
 
+def _imported_record(folder):
+    """The imported CG record a template folder names, or `None` for a molecule folder.
+
+    An imported model's folder carries `record.json` beside its `metadata.json`; the template's folder is the model,
+    and the record is the only place its attached molecule, name and file digests are stated. A molecule folder has no
+    record and keeps its own id. The record is read through the store, so a folder copied outside it is not mistaken
+    for one.
+    """
+    from dashboard.models import cg_imports
+    folder = Path(folder)
+    if not _cg_molecule(folder) or not (folder / cg_imports.RECORD).is_file():
+        return None
+    try:
+        record = cg_imports.get(folder.name)
+        stored = cg_imports.folder(record['id'])
+    except KeyError as exc:
+        raise ValueError(f'the imported CG record in {folder} is missing') from exc
+    except ValueError as exc:
+        raise ValueError(f'the imported CG record in {folder} cannot be read: {exc}') from exc
+    if stored.resolve() != folder.resolve():
+        raise ValueError(f'{folder} is not the imported CG model its record {record["id"]} names')
+    return record
+
+
 def _cg_draft(folder, root):
     """The detergent draft a CG molecule folder supplies: its beads, positions and topology, with no mapping.
 
@@ -1287,9 +1370,32 @@ def _cg_draft(folder, root):
     relative to the molecule's centroid, which is the frame `pdc_build.stamp` re-centres against anyway. The
     folder may be a version directory, so it is inspected through the molecule id it belongs to rather than read as
     a molecule of its own.
+
+    An imported CG model is a `kind: "cg"` folder too, but its molecule id is the record's attached molecule rather
+    than the folder's own id. Its record is verified against its digests and its preprocessing check must have passed,
+    because a failed or unavailable check is a model the import stored for inspection, never one to build from.
     """
+    from dashboard.models import cg_imports
     from dashboard.models.molecules import aa as aa_molecules
     folder = Path(folder)
+    imported = _imported_record(folder)
+    if imported is not None:
+        checks = imported.get('checks') if isinstance(imported.get('checks'), dict) else {}
+        preprocess = checks.get('preprocess') if isinstance(checks.get('preprocess'), dict) else {}
+        status = preprocess.get('status')
+        if status != 'passed':
+            detail = str(preprocess.get('detail') or 'no detail recorded')
+            raise ValueError(f"the imported CG model {imported.get('name')} ({imported['id']}) cannot be built: its "
+                             f"preprocessing check is {status or 'missing'}: {detail}")
+        try:
+            cg_imports.verify(imported)
+            model = cg_imports.model(imported['id'])
+        except (KeyError, ValueError) as exc:
+            raise ValueError(f"the imported CG model {imported.get('name')} ({imported['id']}) cannot be read: "
+                             f'{exc}') from exc
+        return {'molecule_id': str(imported.get('molecule_id') or ''), 'residue': model['residue'],
+                'beads': model['beads'], 'topology': model['topology'], 'terms': 0, 'reference_terms': 0,
+                'fallback_terms': 0, 'net_charge': model['charge'], 'inputs': model['inputs']}
     molecule_id = _molecule_id(folder, root)
     molecule_root = Path(root) / 'molecules'
     if (molecule_root / molecule_id).is_dir():
@@ -1320,7 +1426,15 @@ def _limitations(model):
 
     A CG-only molecule is a third case: its beads and terms are its own folder's, with no mapping to name and no
     conformation library to match, and saying "one centre per molecule" of it would be false in the other direction.
+    An imported CG model is the same kind of build with a record behind it, so its sentence names the model, its id
+    and the molecule it is attached to.
     """
+    recorded = model.get('parameterization') or {}
+    if recorded.get('kind') == 'imported':
+        return [f"the detergent is the imported CG model {recorded.get('name')} ({recorded.get('imported_id')}) "
+                f"attached to {recorded.get('molecule_id')} ({model.get('residue')}), read from its own topology and "
+                "coordinates: no mapping was given and no conformation library was used, so its bonded terms are the "
+                "model's own and no fitted parameterization was consumed"]
     if model.get('kind') == 'cg':
         return [f"the detergent is the CG-only molecule {model.get('molecule')} ({model.get('residue')}), read from "
                 "its own topology and coordinates: no mapping was given and no conformation library was used, so its "
@@ -1683,13 +1797,26 @@ def prepare(run_dir, *, protein=None, template=None, settings=None, project_root
     # What the run reads that already existed is named by path rather than copied: the published Martini 3
     # libraries under `references/`, the detergent template's own topology, the protein and the mapping. The force
     # field is recorded by its published set version; the inputs name the repository paths the stages read.
+    workspace = paths.current().workspace
+    # An imported CG model's template lives in the workspace store, which may lie outside the project root; the record
+    # is read before any input is recorded so a malformed record refuses rather than being named.
+    imported_record = _imported_record(template_path.parent)
     references = []
     for name in FORCEFIELD_FILES:
         references.append(run_inputs.published('force_field', martini3.relative(name), label=name))
     numbers['force_field'] = {**FORCEFIELD_SOURCE, 'version': martini3.VERSION, 'files': list(FORCEFIELD_FILES),
                               'root': 'references'}
-    references.append(run_inputs.published('detergent_template', template_path.parent / record.topology,
-                                           label=str(record.topology), repo_root=root))
+    template_topology = template_path.parent / record.topology
+    if imported_record is not None:
+        if _contains(workspace, template_topology):
+            references.append(run_inputs.store('detergent_template', template_topology, label=str(record.topology),
+                                               workspace_root=workspace))
+        else:
+            references.append(run_inputs.absolute('detergent_template', template_topology,
+                                                  label=str(record.topology)))
+    else:
+        references.append(run_inputs.published('detergent_template', template_topology,
+                                               label=str(record.topology), repo_root=root))
     if protein_path is not None:
         resolved_protein = protein_path.resolve()
         if _contains(root, resolved_protein):
@@ -1705,7 +1832,6 @@ def prepare(run_dir, *, protein=None, template=None, settings=None, project_root
     # geometry the placement stamps. A build with neither is recorded as centres-only. The workspace is resolved here
     # because two records below are read from it: the mapping's own store entry and, when the run names one, the
     # conformation library.
-    workspace = paths.current().workspace
     model = {'mapping': None, 'terms': 0, 'reference_terms': 0, 'fallback_terms': 0,
              'source': 'no mapping: the detergent is one centre per molecule'}
     model_tail_beads = []
@@ -1752,25 +1878,67 @@ def prepare(run_dir, *, protein=None, template=None, settings=None, project_root
         # The mapping-free branch: the chosen detergent is a first-class `cg` molecule, and its own folder is the
         # model. The same draft shape a mapping derives is synthesized from `[ atoms ]` and the `.gro`, so the build
         # stage reads one geometry file either way; what a mapping would add -- a fitted parameterization and a
-        # conformation library matched bead for bead -- is stated as a limitation rather than invented.
+        # conformation library matched bead for bead -- is stated as a limitation rather than invented. An imported CG
+        # model is the same kind of folder with a record behind it: the folder is the model, the record supplies its
+        # attached molecule id and its own preprocessing check must have passed.
         folder = template_path.parent
-        molecule = _molecule_id(folder, root)
-        draft = _cg_draft(folder, root)
-        (inputs / DETERGENT_TOPOLOGY).write_text(draft['topology'])
-        (inputs / DETERGENT_GEOMETRY).write_text(json.dumps(draft, indent=2, sort_keys=True))
-        model = {'mapping': None, 'kind': 'cg', 'molecule': molecule, 'residue': draft['residue'],
-                 'beads': len(draft['beads']), 'terms': 0, 'reference_terms': 0, 'fallback_terms': 0,
-                 'source': f'the CG molecule {molecule}, read from its own topology and coordinates'}
-        topology_file = folder / draft['inputs']['topology']
-        if _contains(root, topology_file):
-            references.append(run_inputs.published_tree('detergent_model', folder,
-                                                        label=f'molecules/{molecule}', repo_root=root))
+        if imported_record is not None:
+            molecule = str(imported_record.get('molecule_id') or '')
+            draft = _cg_draft(folder, root)
+            (inputs / DETERGENT_TOPOLOGY).write_text(draft['topology'])
+            (inputs / DETERGENT_GEOMETRY).write_text(json.dumps(draft, indent=2, sort_keys=True))
+            recorded_files = imported_record.get('files') if isinstance(imported_record.get('files'), dict) else {}
+            checks = imported_record.get('checks') if isinstance(imported_record.get('checks'), dict) else {}
+            preprocess = checks.get('preprocess') if isinstance(checks.get('preprocess'), dict) else {}
+            topology_entry = (recorded_files.get('topology')
+                              if isinstance(recorded_files.get('topology'), dict) else {})
+            coordinates_entry = (recorded_files.get('coordinates')
+                                 if isinstance(recorded_files.get('coordinates'), dict) else {})
+            parameterization = {'kind': 'imported', 'imported_id': imported_record['id'],
+                                'name': imported_record.get('name'), 'molecule_id': molecule,
+                                'residue': draft['residue'],
+                                'topology_sha256': topology_entry.get('sha256'),
+                                'coordinates_sha256': coordinates_entry.get('sha256'),
+                                'preprocess_check': {'status': preprocess.get('status'),
+                                                     'checked_at': preprocess.get('checked_at'),
+                                                     'force_field': preprocess.get('force_field')}}
+            model = {'mapping': None, 'kind': 'cg', 'molecule': molecule, 'residue': draft['residue'],
+                     'beads': len(draft['beads']), 'terms': 0, 'reference_terms': 0, 'fallback_terms': 0,
+                     'imported_id': imported_record['id'], 'imported_name': imported_record.get('name'),
+                     'parameterization': parameterization,
+                     'source': f"the imported CG model {imported_record.get('name')} "
+                               f"({imported_record['id']}), read from its own topology and coordinates"}
+            topology_file = folder / draft['inputs']['topology']
+            label = f'imported_cg/{imported_record["id"]}'
+            if _contains(workspace, folder):
+                references.append(run_inputs.store('detergent_model', topology_file, label=label,
+                                                   workspace_root=workspace))
+            elif _contains(root, folder):
+                references.append(run_inputs.published_tree('detergent_model', folder, label=label, repo_root=root))
+            else:
+                references.append(run_inputs.absolute('detergent_model', topology_file, label=label))
+            model_tail_beads = [str(bead['name']) for bead in draft['beads']
+                                if pdc_placement.tail_bead(bead)]
+            tail_beads_source = ("the imported CG model's own topology: beads of the aliphatic carbon family "
+                                 "(C, SC, TC), because the template names no tail roles")
         else:
-            references.append(run_inputs.absolute('detergent_model', topology_file, label=f'molecules/{molecule}'))
-        model_tail_beads = [str(bead['name']) for bead in draft['beads']
-                            if pdc_placement.tail_bead(bead)]
-        tail_beads_source = ("the CG molecule's own topology: beads of the aliphatic carbon family (C, SC, TC), "
-                             'because the template names no tail roles')
+            molecule = _molecule_id(folder, root)
+            draft = _cg_draft(folder, root)
+            (inputs / DETERGENT_TOPOLOGY).write_text(draft['topology'])
+            (inputs / DETERGENT_GEOMETRY).write_text(json.dumps(draft, indent=2, sort_keys=True))
+            model = {'mapping': None, 'kind': 'cg', 'molecule': molecule, 'residue': draft['residue'],
+                     'beads': len(draft['beads']), 'terms': 0, 'reference_terms': 0, 'fallback_terms': 0,
+                     'source': f'the CG molecule {molecule}, read from its own topology and coordinates'}
+            topology_file = folder / draft['inputs']['topology']
+            if _contains(root, topology_file):
+                references.append(run_inputs.published_tree('detergent_model', folder,
+                                                            label=f'molecules/{molecule}', repo_root=root))
+            else:
+                references.append(run_inputs.absolute('detergent_model', topology_file, label=f'molecules/{molecule}'))
+            model_tail_beads = [str(bead['name']) for bead in draft['beads']
+                                if pdc_placement.tail_bead(bead)]
+            tail_beads_source = ("the CG molecule's own topology: beads of the aliphatic carbon family (C, SC, TC), "
+                                 'because the template names no tail roles')
     numbers['detergent_model'] = model
     if not numbers['tail_beads'] and model_tail_beads:
         # The template is the long-term home for this, but the skeleton names no roles: the run's own model answers
@@ -1964,6 +2132,33 @@ def readiness(protein=None, template=None, project_root=None, settings=None, run
         checks.append({'label': 'Template files',
                        'path': f'{template_path.name}', 'ready': not issues, 'detail': detail})
         blockers.extend(issues)
+        # An imported CG model's template is only buildable when its record's preprocessing check passed and its files
+        # still match the recorded digests; `_cg_draft` is the same reader `prepare` uses, so readiness and the build
+        # cannot disagree about which imported model is usable.
+        if _cg_molecule(template_path.parent):
+            try:
+                imported = _imported_record(template_path.parent)
+            except ValueError as exc:
+                imported, failed = None, str(exc)
+            else:
+                failed = None
+            if imported is not None:
+                try:
+                    _cg_draft(template_path.parent, root)
+                except (OSError, ValueError) as exc:
+                    ok, detail = False, str(exc)
+                    blockers.append(detail)
+                else:
+                    ok = True
+                    detail = (f"imported CG model {imported.get('name')} ({imported['id']}): "
+                              'preprocessing check passed')
+                checks.append({'label': 'Imported CG model',
+                               'path': str(imported.get('name') or imported['id']),
+                               'ready': ok, 'detail': detail})
+            elif failed is not None:
+                checks.append({'label': 'Imported CG model', 'path': template_path.parent.name,
+                               'ready': False, 'detail': failed})
+                blockers.append(failed)
 
     for name in ('gmx', 'martinize2'):
         executable = tools.tool_path(name)

@@ -14,6 +14,7 @@ import { api, cachedApi, fillMoleculeOptions, liveVisible, setText, shortTime, w
 import { mountBondedPlot } from '/static/js/bonded-plot.js';
 import { mountOverlay3d } from '/static/js/mapping-ngl.js';
 import { createEditor, addBead, removeBead, renameBead } from '/static/js/mapping-state.js';
+import { beadGeometry, exportNames, pad } from './bead-geometry.js';
 
 const AUTO = '__auto__';
 const NEW_MAPPING = '__new__';
@@ -50,7 +51,6 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, character => (
   {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[character]));
 const sourceLabel = source => SOURCE_LABELS[source] || source || '—';
 const sourceClass = source => SOURCE_CLASSES[source] || '';
-const pad = value => String(value).padStart(2, '0');
 
 function referenceTitle(references) {
   const located = (references || []).filter(item => item && item.path);
@@ -110,14 +110,6 @@ function termKey(kind, beads) {
   return `${kind}|${canonicalBeads(kind, beads)}`;
 }
 
-function exportNames(mapping) {
-  const names = new Map();
-  (mapping?.beads || []).forEach((bead, index) => {
-    names.set(`B${pad(index + 1)}`, bead.name);
-  });
-  return names;
-}
-
 function beadInfoMap(mapping) {
   const infos = new Map();
   (mapping?.beads || []).forEach((bead, index) => {
@@ -161,52 +153,6 @@ function findVariants(record, startingKind = 'initial') {
   const current = revisionNumber(record?.current);
   const starting = startingKind === 'manual' ? manual : initial;
   return {initial, manual, starting, refined, current, revisions};
-}
-
-function beadGeometry(mapping, context) {
-  const atoms = new Map(((context?.atoms) || []).map(atom => [Number(atom.id), atom]));
-  const legacyAngstrom = !context?.molecule_id && !context?.snapshot;
-  const factor = legacyAngstrom ? 0.1 : 1;
-  const centres = new Map();
-  for (const bead of mapping?.beads || []) {
-    if (bead.virtual_site && !(bead.atoms || []).length) continue;
-    const points = (bead.atoms || []).map(id => atoms.get(Number(id))?.xyz).filter(Boolean);
-    if (points.length) centres.set(bead.name, points[0].map((_, axis) => points.reduce((sum, point) => sum + point[axis], 0) / points.length));
-  }
-  for (const bead of mapping?.beads || []) {
-    if (!bead.virtual_site || centres.has(bead.name)) continue;
-    const site = bead.virtual_site;
-    const points = (site.parents || []).map(name => centres.get(name)).filter(Boolean);
-    if (!points.length) continue;
-    if ((site.kind === '3out' || site.function === 4) && points.length === 3) {
-      const [first, second, third] = points;
-      const [a, b, c] = (site.coefficients || []).map(Number);
-      const u = second.map((value, index) => value - first[index]);
-      const v = third.map((value, index) => value - first[index]);
-      const cross = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-      centres.set(bead.name, first.map((value, index) =>
-        value + (a || 0) * u[index] + (b || 0) * v[index] + (c || 0) * cross[index]));
-    } else {
-      centres.set(bead.name, points[0].map((_, axis) => points.reduce((sum, point) => sum + point[axis], 0) / points.length));
-    }
-  }
-  const physical = new Set((mapping?.beads || []).filter(bead => !bead.virtual_site).map(bead => bead.name));
-  let edges = (mapping?.connections || []).map(pair => [...pair]);
-  if (!edges.length) {
-    const owners = new Map();
-    for (const bead of mapping?.beads || []) for (const atomId of bead.atoms || []) owners.set(Number(atomId), bead.name);
-    edges = ((context?.bonds) || []).map(edge => (Array.isArray(edge) ? edge : [edge.a, edge.b]))
-      .map(([first, second]) => [owners.get(Number(first)), owners.get(Number(second))])
-      .filter(([first, second]) => first && second && first !== second && physical.has(first) && physical.has(second));
-  }
-  return {
-    beads: [...centres].map(([name, position]) => {
-      const definition = (mapping?.beads || []).find(bead => bead.name === name) || {};
-      return {name, position: position.map(value => Number(value) * factor), size: definition.size || 'R',
-              type: definition.type || 'Unspecified', virtual_site: definition.virtual_site};
-    }),
-    edges,
-  };
 }
 
 function parameterLabels(term) {

@@ -8,8 +8,9 @@ Three subjects, and they are different:
 * **What one condition does.** A stub `gmx` fails the equilibration every time, writing a checkpoint as it dies;
   the condition's own entry into the runner then has to end `failed` after three attempts with no fourth launch.
 * **What the series does.** The stage is one driver over N condition directories. A condition that fails does
-  not take the ones after it with it unless the run asked to stop, and a condition that already finished is not
-  entered again -- which is what makes a second entry into the series a *resume* rather than a restart.
+  not take the ones after it with it -- the series always carries on and records the gap -- and a condition that
+  already finished is not entered again, which is what makes a second entry into the series a *resume* rather than
+  a restart.
 
 The stub writes `eq.cpt` because that is what a real equilibration does when it dies mid-run, and it is the only
 way to exercise *both* branches: attempt 1 has no checkpoint (restart cleanly) and attempts 2 and 3 resume. The
@@ -308,7 +309,7 @@ def test_a_series_runs_its_conditions_one_at_a_time_in_order(tmp_path):
 
 @pytest.mark.slow
 def test_a_failed_condition_does_not_take_the_conditions_after_it_with_it(tmp_path):
-    """`carry_on` is the series' contract, and in one run it is the driver that has to honour it.
+    """The series always carries on, and in one run it is the driver that has to honour it.
 
     The failed condition is *recorded* -- it is the gap the reader shows -- and the ones after it still run.
     """
@@ -319,18 +320,6 @@ def test_a_failed_condition_does_not_take_the_conditions_after_it_with_it(tmp_pa
            ['complete', 'failed', 'complete']
     assert '02_1.5molal:md' in _launches(tmp_path), 'the condition after the failure ran'
     assert result.returncode != 0, 'the series ran to its end, and one of its conditions failed'
-
-
-@pytest.mark.slow
-def test_a_series_asked_to_stop_does_not_run_the_conditions_after_the_failure(tmp_path):
-    """`stop` is the other choice: the first condition that ends failed ends the series."""
-    _prepare(tmp_path, [0.5, 1.0, 1.5], series_on_failure='stop')
-    result = _run(tmp_path, failing=('01_1molal',))
-
-    assert result.returncode != 0
-    assert [_status(tmp_path, name) for name in ('00_0.5molal', '01_1molal', '02_1.5molal')] == \
-           ['complete', 'failed', None], 'the third condition was never entered'
-    assert not [line for line in _launches(tmp_path) if line.startswith('02_1.5molal')], _launches(tmp_path)
 
 
 @pytest.mark.slow
@@ -500,24 +489,6 @@ def test_a_multi_gpu_hardware_file_assigns_each_condition_its_gpu_flags(tmp_path
         launches = [line for line in args if line.startswith(directory + ':')]
         assert len(launches) == 3, launches
         assert all(expected in line for line in launches), launches
-
-
-def test_stop_policy_stays_sequential_even_with_a_multi_gpu_hardware_file(tmp_path):
-    _prepare(tmp_path, [0.5, 1.0, 1.5], series_on_failure='stop')
-    hardware = tmp_path / 'mdrun-hardware.json'
-    hardware.write_text(json.dumps({
-        'concurrency': 2,
-        'order': ['0', '1'],
-        'gpus': {'0': {'flags': '-nb gpu -pinoffset 0 -ntomp 2', 'pinoffset': 0},
-                 '1': {'flags': '-nb gpu -pinoffset 4 -ntomp 2', 'pinoffset': 4}},
-    }))
-    result = _run(tmp_path, failing=('01_1molal',), MDRUN_HARDWARE=str(hardware))
-
-    assert result.returncode != 0
-    assert [_status(tmp_path, name) for name in ('00_0.5molal', '01_1molal', '02_1.5molal')] == \
-           ['complete', 'failed', None]
-    assert not [line for line in _launches(tmp_path) if line.startswith('02_1.5molal')]
-    assert all('-pinoffset 0 -ntomp 2' in line for line in _mdrun_args(tmp_path))
 
 
 def test_without_a_hardware_file_the_old_injected_mdrun_flags_are_used(tmp_path):

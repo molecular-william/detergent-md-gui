@@ -211,6 +211,11 @@
   margin-left: auto;
 }
 
+.optimisation-panel .optimisation-molecule-plot {
+  width: 100%;
+  min-height: 420px;
+}
+
 .optimisation-panel .optimisation-terms-table {
   width: 100%;
   border-collapse: collapse;

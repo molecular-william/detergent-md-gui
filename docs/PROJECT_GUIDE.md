@@ -38,11 +38,12 @@ section order, the `DASHBOARD_TABS` filter and the engine's own fallback workspa
 A feature distribution advertises itself with the `detergent_md.features` entry point, so installing a wheel is
 how a dashboard gains a workspace; the engine never imports one.
 * execution/ owns coordination and stage execution: adapters/cg.py (generic CG stage pipeline), aa.py (AA-only),
-  cg_names.py, composition.py, stages.py,
+  cg_names.py, composition.py, cg_import.py (imported ITP + GRO), stages.py,
   workflow.py, environment.py, and coordination/ (coordinator, worker, admission, analysis_coordinator, resources,
   temporary, manifest).
 * models/ owns molecular definitions: mappings/ (candidate schema, storage, context, graph, exports, suggestions,
-  references, depiction over a public facade), bonded/, sugars/, compositions/, molecules/ (AA input discovery, model
+  references, depiction over a public facade), bonded/, sugars/, compositions/, cg_imports.py (imported CG models),
+  molecules/ (AA input discovery, model
   registry, evidence gates, draft models, packaged DDM source), repository.py (JSON record storage) and catalog.py.
 * analysis/runs/ owns the readers every run type shares: layout.py (registered stage directories, roles, review order,
   topology resolvers), segments.py (registered segmenters), structures.py (the GROMACS structure and CONECT writer),
@@ -51,9 +52,9 @@ how a dashboard gains a workspace; the engine never imports one.
   bartender_fit.py, references.py and figures.py. analysis/validation/carbohydrate_targets.py is the target registry
   that the mapping route and the validation analyses both read. kinds.py keeps the engine's own vocabulary
   (bartender-fit, bonded-cross-check, dihedral-fit); a feature adds its rows.
-* web/ owns the shell: the routes every run type shares (runs, mappings, catalog, maintenance, the analyses queue),
-  templates/dashboard.html and the shell's static JS. cli/ owns the `detergent-dashboard` and `detergent-import-run`
-  console scripts.
+* web/ owns the shell: the routes every run type shares (runs, mappings, catalog, cg_imports, maintenance, the
+  analyses queue), templates/dashboard.html and the shell's static JS. cli/ owns the `detergent-dashboard` and
+  `detergent-import-run` console scripts.
 
 detergent-validation (`packages/validation/src/detergent_validation/`): web/routes/ (bonded, parameterization, optimisation, osmotic, targets, the analyses payload and the comparison/diagnostics endpoints), models/parameterization_builder.py (builder v0.1 automatic mapping and initial parameterization) and models/optimisation.py (the Optimisation panel's read-only joins and readings), templates/panels/{parameterization,manual-param,optimisation,database}.html with static/js/{parameterization,optimisation,database}.js and static/{parameterization,optimisation,database}.css (Auto Param., Manual Param., Optimisation and the Database deletion home), execution/adapters/osmotic.py with
 osmotic_box/osmotic_mdp/osmotic_initial and the series runner,
@@ -120,7 +121,7 @@ Fast_Forward also needs lmfit, cgsmiles, matplotlib, MDAnalysis, numba, pbr, pys
 Readiness checks tool executables and imports before launch. Every run captures resolved tool paths, versions, commands, environment, and input/script hashes. No package installation happens inside simulation jobs.
 
 ## Paths, state, canonical inputs
-dashboard/paths.py owns application path configuration. A workspace contains jobs.sqlite3, runs/, uploads/, mapping_drafts/, parameterizations/, model_registry/, compositions/, proteins/, preview/ and conformations/. `proteins/` holds structures a pdc run imported (each with a sidecar recording its stated half-thickness and chains); `preview/` holds the New Run panel's martinize2 cache, which a run never reads. `conformations/` is the detergent conformation store (`<residue>/<key>/library.json` and `library.sha256`, written by `detergent_pdc/conformations/` and read in place by a run that names one); it is not tracked in git, and a copied directory is usable by key. The one Martini 3 set lives in the checkout, under `references/`, and every run reads it in place (`dashboard.martini3`): the official lipidome ITPs in `references/M3-Lipid-Parameters/ITPs/`, the sugar reference and its provenance, `LICENSE.txt` and `README.md`. There is no per-workspace install. The set is append-only by policy: an existing published v3.0.0 file is never edited in place, a new upstream release adds new files (or a new directory), and runs record the published `VERSION` and upstream `SOURCE`. Because a topology names the set by a relative `#include`, a run folder must stay at the same relative position to the checkout. The rest of `references/` (PDFs, partial clones, the upstream benchmark material and workbook) is not tracked; a clone ships the published files. SQLite is the only live job store; old JSON job snapshots are not read.
+dashboard/paths.py owns application path configuration. A workspace contains jobs.sqlite3, runs/, uploads/, mapping_drafts/, parameterizations/, model_registry/, compositions/, imported_cg/, proteins/, preview/ and conformations/. `proteins/` holds structures a pdc run imported (each with a sidecar recording its stated half-thickness and chains); `preview/` holds the New Run panel's martinize2 cache, which a run never reads. `conformations/` is the detergent conformation store (`<residue>/<key>/library.json` and `library.sha256`, written by `detergent_pdc/conformations/` and read in place by a run that names one); it is not tracked in git, and a copied directory is usable by key. The one Martini 3 set lives in the checkout, under `references/`, and every run reads it in place (`dashboard.martini3`): the official lipidome ITPs in `references/M3-Lipid-Parameters/ITPs/`, the sugar reference and its provenance, `LICENSE.txt` and `README.md`. There is no per-workspace install. The set is append-only by policy: an existing published v3.0.0 file is never edited in place, a new upstream release adds new files (or a new directory), and runs record the published `VERSION` and upstream `SOURCE`. Because a topology names the set by a relative `#include`, a run folder must stay at the same relative position to the checkout. The rest of `references/` (PDFs, partial clones, the upstream benchmark material and workbook) is not tracked; a clone ships the published files. SQLite is the only live job store; old JSON job snapshots are not read.
 
 A run is **two things**: `runs/<id>/` and the job row that lists it, and the dashboard reads the row — the Runs list pages the store, and every panel resolves a run through `Coordinator.lookup`. A directory copied in by hand (`cp -r`, a zip, another checkout) has no row, so it is invisible until registered. `detergent-import-run` moves both when the sender's workspace is at hand; a pasted directory is registered in place with `python -m dashboard.cli.import_run --adopt --workspace <ws> --run <id> [--apply]` or `POST /api/runs/adopt {"run": "<id>"}`, and `GET /api/runs/unregistered` lists directories the workspace holds but no row names; when that list is non-empty the Runs panel shows a banner, and its dialog registers the ticked directories (AA-only first, one `POST /api/runs/adopt` each). Adoption rebuilds the row from the manifest (`execution/adoption.py`), verifies the copy's inputs against this checkout, rebuilds its analysis attempts from `analyses/*/*/*/manifest.json`, and sets `reference_eligible` only when `references.verify` passes. A `cg` run whose `reference_run_id` is not registered is refused by name: adopt the AA source first. The row records `adopted_at`; display fields the manifest never wrote (`label`, `created`, `method`, `profile`) are derived, not recovered.
 
@@ -187,7 +188,7 @@ nothing is integrated. The osmotic series builds its MDPs in `osmotic_mdp` and t
 `stages/` belongs to every type: `aa_only` has `common/` plus `01_solvation` … `07_reference`; a `cg` run's
 revision kind has `1_AA-reference`, `2_mapping`, `3_initial_CG`, `4_CG_sim`, `5_assessment`, `6_SASA` (stage 1 is
 `reused` and stage 2 is either the mapper or `stage_coordinates.sh`), its reference kind the sugar simulation, and
-its composition kind `4_CG_sim` plus a skip-only `5_assessment`; `pdc` the ten numbered directories `01_prepare` …
+its composition and imported kinds `4_CG_sim` plus a skip-only `5_assessment`; `pdc` the ten numbered directories `01_prepare` …
 `10_backmap`; `osmotic` `01_simulate`. A
 stage the settings say will not run has no directory at all: `pdc` records it in the manifest's
 `skipped_stages` with its reason, and `workflow.run` records it `skipped` and carries on. A stage that exists and
@@ -261,7 +262,7 @@ Publication retains full-system GRO/TPR/XTC/CPT/EDR/log outputs and solute GRO/T
 Completion, technical reference eligibility, and scientific validation are separate. The short AA adapter acceptance report demonstrates execution and sharing; it does not validate a molecular model.
 
 ## DDM draft execution test
-A CG run is queued under the profile its kind owns — `protocol.profile_for_run_type` answers `cg.AA_CG_PROFILE` (`draft-smoke-reference`) for a revision run and `/api/defaults?run_type=cg&parameterization_kind=…` resolves the reference and composition presets. The panel offers no profile control and sends no `profile` key, so the durations a form shows are the durations the run uses.
+A CG run is queued under the profile its kind owns — `protocol.profile_for_run_type` answers `cg.AA_CG_PROFILE` (`draft-smoke-reference`) for a revision run and `/api/defaults?run_type=cg&parameterization_kind=…` resolves the reference, composition and imported presets. The panel offers no profile control and sends no `profile` key, so the durations a form shows are the durations the run uses.
 
 A caller that names no mapping still falls back to the run-local `mapping_candidate_smoke.json`: a connected 11-bead draft covering all 35 heavy atoms with one documented S-bead size exception. C1 tail beads follow the local dodecane reference; polar bead assignments are uncalibrated chemical guesses. These are software test inputs, not a validated DDM model, and the panel requires a saved mapping before it can queue anything.
 
@@ -375,6 +376,33 @@ and coordinates, plus a `CG assessment` stage that records `skipped` because the
 against. It never fabricates a score and never claims to be fitted. Composition artifacts and their hashes are
 immutable, so changing a choice creates another record.
 
+### Imported CG models
+A named **imported CG model** is our own coarse-grained parameterization attached to a catalogue molecule: one `.itp`
+(one moleculetype, Martini 3 bead types from the published set) and one `.gro` holding exactly those beads in order.
+`models/cg_imports.py` stores it under `<workspace>/imported_cg/<id>/` (16-hex id, name unique per molecule) with
+`solute.itp`, `solute.gro`, the published water box `water.gro`, `metadata.json` (`kind: cg`), a generated
+`micelle_template.json` (topology/coordinates, the beads, headgroup at the origin, tail direction `(0,0,-1)`) and
+`record.json` (molecule binding, submitted names and hashes, model facts, checks). It is not a `molecules/` version:
+the molecule's AA files, mappings and parameterizations are untouched.
+
+`POST /api/cg-imports` (`{molecule_id, name, source?, topology:{name,text}, coordinates:{name,text}}`) takes at most
+one `.itp` and one `.gro` (8 MiB each); a published `#include "martini_v3.0.0.itp"` line is removed from the stored
+topology and any other include is refused. The catalogue's CG reader (`aa_molecules.cg_model`) checks the files; the
+import then runs `gmx grompp` in a temporary one-molecule system with the published Martini 3 force field (warning
+budget `itp.grompp_maxwarn`). The result is recorded as `passed`, `failed` (tail of GROMACS' message) or `unavailable`
+(no gmx); a structurally valid import is stored even when that check fails, and only `passed` can start a run.
+`GET /api/cg-imports?molecule_id=`, `GET /api/cg-imports/<id>` and `DELETE /api/cg-imports/<id>` (`{confirm: true}`,
+refused while a queued or running run consumes the model; osmotic records name it in their settings) serve the store;
+the Database panel owns the UI and is the only caller of the delete.
+
+The single-molecule `cg` run has an `imported` kind (`parameterization: {kind: "imported", imported_id}`): like the
+composition kind it runs one CG simulation and records the assessment `skipped` (no AA reference), and its manifest
+records the imported id/name, attached molecule, residue, file digests and check. The pdc template list includes
+imported models (attached molecule id; selecting one forces the mapping choice to none), the transfer catalogue has an
+**Imported CG models** molecule class (the stored coordinates are the starting frame; the existing neutral-solute rule
+applies), and the osmotic series offers imported models for carbohydrate molecules only (the record folder is the
+solute root; bead radii come from the Martini type size classes, mass-zero virtual sites excluded).
+
 ### Runs
 Run admission is per GPU: `Coordinator.admit_device` reads every device the run names (`settings.mdrun_gpus`, a
 comma-separated pool of CUDA ordinals; a run without it keeps the scalar `mdrun_gpu`) and refuses a start only while a
@@ -389,8 +417,8 @@ releases it when the worker ends, and passes the offset as `-pinoffset` through 
 (threads above the physical core count) prevents another run from starting until it ends. For an osmotic series with
 more than one GPU, `workflow.run` writes `stages/01_simulate/mdrun-hardware.json` with one flag set and disjoint pin
 offset per device (built by `aa.mdrun_command_flags`) and exports `MDRUN_HARDWARE`; the runner reads it and starts
-conditions in batches, one per selected GPU, up to the CPU-safe concurrency. `series_on_failure=stop` keeps batch size
-one so its contract is unchanged. The header's **resource meter** (`#resource-meter`, `static/js/resources.js`)
+conditions in batches, one per selected GPU, up to the CPU-safe concurrency. A failed condition is a gap and the
+series carries on; there is no stop choice. The header's **resource meter** (`#resource-meter`, `static/js/resources.js`)
 polls `GET /api/resources` at boot and every 10 s while visible: it shows distinct devices with an active run over the
 host's device count, and physical CPU cores reserved by active runs over the host's physical core count, with the
 active run count and logical-CPU (hyperthread) total in the tooltip. The answer comes from the coordinator's own
@@ -610,7 +638,7 @@ Shape is the exception: it replaces the map with the surfaces analysis's primary
 ### New run
 Shows the exact packaged input paths, executable availability, and missing workflow requirements. The same readiness check runs server-side on submission and retry. Unsupported methods and incomplete workflows cannot be queued. The dashboard accepts registered molecule directories; arbitrary uploads and SMILES are not offered.
 
-The form offers two run types: **AA run** (`aa_only`) and **CG run** (`cg`; `osmotic` has its own panel). A CG run chooses a **Parameterization** of the selected molecule — a saved mapping revision, a published reference, or a composition — and no mapping/AA pickers of its own. **Starting coordinates** is `stored` (default: the frame the fit saved with the revision) or `remap` (re-read the AA reference for analyses that need `mapped.xtc`); a revision with no stored frame refuses `stored` and says so. The "Input files consistent" block is a closed `<details>` whose summary keeps the verdict and molecule facts. Stage settings are saved as named per-workspace presets (`/api/setting-presets`), with one default per run type; a run records the preset it used as `settings_preset`. A blank label is generated as `[molecule]-[AA|CG]-[length]ns-[YYYYMMDD]` (e.g. `Lactose-CG-15ns-20261110`), with the length summing equilibration and production; the field stays editable and a **Suggest** button restores the suggestion. The retired `aa_cg`/`sugar_cg`/`cg_composition` records are migrated to `cg` by `cli/migrate_run_types.py` (manifest + job row; stages untouched); a record still naming one is refused with the CLI's name.
+The form offers two run types: **AA run** (`aa_only`) and **CG run** (`cg`; `osmotic` has its own panel). A CG run chooses a **Parameterization** of the selected molecule — a saved mapping revision, a published reference, a composition, or an imported CG model — and no mapping/AA pickers of its own. An imported model's own topology and coordinates are simulated; the molecule input block states that no AA inputs are used. **Starting coordinates** is `stored` (default: the frame the fit saved with the revision) or `remap` (re-read the AA reference for analyses that need `mapped.xtc`); a revision with no stored frame refuses `stored` and says so. The "Input files consistent" block is a closed `<details>` whose summary keeps the verdict and molecule facts. Stage settings are saved as named per-workspace presets (`/api/setting-presets`), with one default per run type; a run records the preset it used as `settings_preset`. A blank label is generated as `[molecule]-[AA|CG]-[length]ns-[YYYYMMDD]` (e.g. `Lactose-CG-15ns-20261110`), with the length summing equilibration and production; the field stays editable and a **Suggest** button restores the suggestion. The retired `aa_cg`/`sugar_cg`/`cg_composition` records are migrated to `cg` by `cli/migrate_run_types.py` (manifest + job row; stages untouched); a record still naming one is refused with the CLI's name.
 
 
 Exposes the AA and CG stage editors, temperature, trajectory output interval, and SASA probe radius. Each numeric value has a Default button; the two random seeds have **Generate**, which draws an integer in `1..YYYYMMDD` (today in local time) rather than a fixed default. Defaults come from the packaged Fast_Forward/CHARMM/Martini MDPs at the profile the run type owns: a CG revision run starts at 10 ps equilibration and 10000 ps production, a composition run at the same preset, and an AA-only run at the standard durations. Submitted settings are range-checked, converted to stage-specific nsteps, recorded in the manifest, and applied only inside that run directory.
@@ -899,9 +927,9 @@ group of one, the peak table has no member column, and a pinned record keeps the
 newer attempt is published.
 
 ### Osmotic Series
-A sugar concentration series is **one run owning N concentrations** (`settings.molalities`), gated to sugars and built by `execution/adapters/osmotic.py`; the old one-concentration `osmotic_molality` shape is removed rather than deprecated. Each concentration gets its own directory (`condition_directory`) and its own checkpoint, resumed with `gmx mdrun -cpi` up to `osmotic_attempts_max` attempts, and a failed condition either carries on or stops the series (`series_on_failure`). The panel reads `GET /api/osmotic/catalogue`, queues the series with `POST /api/osmotic/series`, and reads the series as it stands from `GET /api/osmotic/conditions`. The dividing area and the water/solute counts are recorded at build time so the analysis divides by the number the build agreed to.
+A sugar concentration series is **one run owning N concentrations** (`settings.molalities`), gated to sugars and built by `execution/adapters/osmotic.py`; the old one-concentration `osmotic_molality` shape is removed rather than deprecated. A carbohydrate's imported CG models are offered beside its mappings: the imported record folder is the solute root (`solute.itp`, `solute.gro`, `water.gro`), its physical beads size the box (`solute_beads`, Martini size classes, mass-zero sites excluded), and the sugar gate is unchanged. The job's settings name the `imported_id`, and the prepared manifest records the model and file digests; a failed preprocessing check is refused at the catalogue, the door and prepare. Each concentration gets its own directory (`condition_directory`) and its own checkpoint, resumed with `gmx mdrun -cpi` up to `osmotic_attempts_max` attempts; a failed condition is recorded as a gap and the series always carries on (the stop choice was retired). The panel reads `GET /api/osmotic/catalogue`, queues the series with `POST /api/osmotic/series`, and reads the series as it stands from `GET /api/osmotic/conditions`. The dividing area and the water/solute counts are recorded at build time so the analysis divides by the number the build agreed to.
 
-The initial configuration is built with **polyply** in two passes: solute alone in a box whose z is the slab height, then the centred solute fixed while water fills the full `5.04156 x 5.04156 x 10.08312` nm box. The reference bead is inserted between solute and water. The flat-bottom walls are a PLUMED `CUSTOM` difference of each molecule's COM z from that restrained bead's z, with `refcoord-scaling = all`, so the walls follow the box centre as the z barostat changes it. The trajectory analysis reads the same relative coordinate, validates the wall file against the condition record, reads bead masses from `solute.itp` or `md.tpr`, and quotes the **block standard error** of the per-frame pressure series (`pressure_error_bar`). Production duration defaults to 500 ns but remains editable; a shorter run is recorded with its actual duration. `settings.mdrun_gpus` is an ordered pool of CUDA ordinals; the scheduler claims every device, the runner starts conditions in batches one per selected GPU (CPU-safe concurrency), and `series_on_failure=stop` stays sequential.
+The initial configuration is built with **polyply** in two passes: solute alone in a box whose z is the slab height, then the centred solute fixed while water fills the full `5.04156 x 5.04156 x 10.08312` nm box. The reference bead is inserted between solute and water. The flat-bottom walls are a PLUMED `CUSTOM` difference of each molecule's COM z from that restrained bead's z, with `refcoord-scaling = all`, so the walls follow the box centre as the z barostat changes it. The trajectory analysis reads the same relative coordinate, validates the wall file against the condition record, reads bead masses from `solute.itp` or `md.tpr`, and quotes the **block standard error** of the per-frame pressure series (`pressure_error_bar`). Production duration defaults to 500 ns but remains editable; a shorter run is recorded with its actual duration. `settings.mdrun_gpus` is an ordered pool of CUDA ordinals; the scheduler claims every device, and the runner starts conditions in batches one per selected GPU (CPU-safe concurrency).
 
 ### Water–Octanol Transfer
 The validation workspace's **Water–Octanol Transfer** tab takes any saved parameterization revision it can build -- a
@@ -916,8 +944,11 @@ the worker's readiness and `prepare` read the same record the panel launched.
 the three published Martini 3 reference sets: **M3 Sugars** (`references/martini_v3.0.0_sugars_v2.itp`), **M3 Lipids**
 (`references/M3-Lipid-Parameters/ITPs`, the lipidome) and **M3 Small Molecules**
 (`references/M3-Small-Molecules/models/martini_v3.0.0_small_molecules_v1.itp`, the published Alessandri et al.
-collection). For a reference class the Parameterization list is every moleculetype of that set, one read-only
-parameterization each, and Revision is disabled. A charged entry (any nonzero `[ atoms ]` charge, even net zero such
+collection), and **Imported CG models** (the workspace's stored ITP + GRO imports). For a reference or imported class
+the Parameterization list is every moleculetype of that set (for an imported class, every stored model), one
+read-only parameterization each, and Revision is disabled. An imported model is described from its own topology and
+stored coordinates; the existing neutral-solute rule refuses a charged model, and its parameterization block records
+`kind: "imported"`, the imported id, name, molecule and file digests. A charged entry (any nonzero `[ atoms ]` charge, even net zero such
 as DOPC) stays listed but disabled with the reason, and the launch route refuses it; `transfer_references` parses the
 vendored upstream under the project root (the same tree `mappings/references.py` reads). Lipid ITP rows name
 `b_*`/`a_*` tokens defined by `#define` in the lipidome's `martini_v3.0.0_ffbonded_v2.itp`; the copied topology has
@@ -991,7 +1022,7 @@ The validation tab **Optimisation** (`optimisation`) shows one saved parameteriz
 The panel starts only what the person clicks: the next fit posts the existing `POST /api/bonded-parameterizations` with the tested revision's `base_revision`, ticked `selection`, its pinned AA reference and its recorded options; a verification run is queued for any revision that records an AA reference: the panel copies the settings of the revision's own latest run (a re-run), else the nearest ancestor's completed run (else any run), else another run of the same model; a model with no run at all posts the first run to `POST /` with the adapter's default settings. The run uses the revision's stored coordinates when it has them and otherwise re-maps the AA reference, so rounds differ by their terms rather than their protocol. **Save manual revision** sends the changed parameter rows to `POST /api/parameterization/manual` (`source=initial` with the selected initial revision) or to `POST /api/bonded-parameterizations/<name>/terms` (`mode=new`, the record's current revision and the selected revision's `revision_sha256`); the new revision becomes current and keeps the AA reference, stored coordinates and distributions, so no fit engine or AA reference is needed for a hand edit and no simulation starts. When the panel sees a completed verification run with no `mapping-consistency` record yet, it posts that CPU analysis once; no fit, simulation or parameter change starts automatically. No stopping rule or composite verdict is computed. The model detail (`/api/parameterization/model/<file>`) also carries each revision's `options`, `has_coordinates`, `revision_sha256` and edit-gate fields for this panel.
 
 ### Database
-The validation tab **Database** (`database`) lists every saved mapping, its parameterization and every revision, grouped by molecule, and is the one place deletion lives. `GET /api/parameterization/database` returns every molecule in the catalogue (including one with no mappings), each saved mapping (an unreadable file is shown with its error so its file can still be deleted; a built-in, unsaved mapping carries `saved: false`), and every stored parameterization record with light revision rows (number, source label, created time, current flag). Records whose name no saved mapping uses are listed under "Unattached parameterizations" rather than hidden. Each record carries `busy`, true while a fit for it is queued or running; the page disables all three delete controls for that record with the reason, and both parameterization delete routes also refuse with `409` while such a fit exists.
+The validation tab **Database** (`database`) lists every saved mapping, its parameterization and every revision, grouped by molecule, and is the one place deletion lives. `GET /api/parameterization/database` returns every molecule in the catalogue (including one with no mappings), each saved mapping (an unreadable file is shown with its error so its file can still be deleted; a built-in, unsaved mapping carries `saved: false`), every stored parameterization record with light revision rows (number, source label, created time, current flag), and each molecule's `cg_models` (imported CG models: identity, source, model facts and preprocessing status; a model whose molecule is no longer in the catalogue is listed in a `missing` group). Records whose name no saved mapping uses are listed under "Unattached parameterizations" rather than hidden. Each record carries `busy`, true while a fit for it is queued or running; the page disables all three delete controls for that record with the reason, and both parameterization delete routes also refuse with `409` while such a fit exists. Each molecule card has an **Import CG files** button opening the import dialog (`name`, optional `source`, `.itp`, `.gro`); the page reads the files as text and posts them to `/api/cg-imports`, then reloads and reports the preprocessing result. A failed or unavailable check is listed with its reason and cannot start a run. **Delete CG model** confirms and calls `DELETE /api/cg-imports/<id>` with `{confirm: true}`; a queued or running run that consumes the model refuses it with `409`.
 
 - **Delete mapping** calls `DELETE /api/mappings/drafts/<file>` and removes the mapping and any parameterization stored under its name, unless another mapping holds the same parameterization.
 - **Delete parameterization** calls `DELETE /api/bonded-parameterizations/<slug>` with `{confirm: true, revision: <current>}`; it removes the revisions, fit jobs, work/frames and recorded histograms, and leaves the saved mapping. The route refuses with `409` when the named current revision has moved on since the page read it.
@@ -1435,9 +1466,9 @@ done is recorded in `skipped_stages`. `Energy minimisation`, `NVT` and `NPT` (`p
 `../05_npt/`.
 
 The osmotic run type is one run owning N concentrations, listed in `settings.molalities` and gated to sugars: each
-concentration gets its own directory and its own checkpoint (resumed with `gmx mdrun -cpi`), and `series_on_failure` is
-`carry_on` or `stop`. `mdrun_gpus` is the optional GPU pool (the first device remains `mdrun_gpu`); `carry_on` can run
-conditions in parallel across it, while `stop` keeps them sequential. The old one-concentration shape
+concentration gets its own directory and its own checkpoint (resumed with `gmx mdrun -cpi`). A failed condition is
+recorded as a gap and the series always carries on; the stop choice was retired. `mdrun_gpus` is the optional GPU
+pool (the first device remains `mdrun_gpu`), and conditions can run in parallel across it. The old one-concentration shape
 (`osmotic_molality`) is removed from the vocabulary, so it cannot be rebuilt by accident.
 
 ### The detergent's own terms: a fitted mapping or the derivation

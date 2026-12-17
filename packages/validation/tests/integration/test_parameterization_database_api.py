@@ -9,12 +9,56 @@ from __future__ import annotations
 import hashlib
 import json
 
+from dashboard.models import cg_imports
 from dashboard.models.bonded import parameterization
 from dashboard.models.mappings import context as mapping_context
 from detergent_pdc import conformations
 
 from tests.harness import conformation_fixtures
-from tests.harness.support import parameterization_mapping, parameterization_revision
+from tests.harness.support import PROJECT_ROOT, gro_atom_line, parameterization_mapping, parameterization_revision
+
+CG_TOPOLOGY = (
+    '[ moleculetype ]\n'
+    'TEST 1\n\n'
+    '[ atoms ]\n'
+    '1 C1 1 TEST B01 1 0 72\n'
+    '2 C1 1 TEST B02 2 0 72\n'
+)
+
+
+def cg_coordinates():
+    return '\n'.join([
+        'Imported test CG model',
+        '2',
+        gro_atom_line(1, 'TEST', 'B01', 1, (0.0, 0.0, 0.0)),
+        gro_atom_line(1, 'TEST', 'B02', 2, (0.3, 0.0, 0.0)),
+        '   1.00000   1.00000   1.00000',
+        '',
+    ])
+
+
+def stub_preprocess(monkeypatch):
+    """Answer the GROMACS preprocessing check, so the listing test does not depend on a host gmx."""
+    state = {'status': 'passed', 'detail': 'grompp completed'}
+
+    def check(topology_text, coordinates_text, molecule_type, *, project_root=None):
+        return {'status': state['status'], 'detail': state['detail'],
+                'checked_at': '2026-12-17T10:00:00+00:00',
+                'force_field': {'name': 'martini_v3.0.0.itp', 'version': '3.0.0'},
+                'gromacs': {'path': '/usr/local/gromacs/bin/gmx', 'version': '2026.3'}}
+
+    monkeypatch.setattr(cg_imports, 'preprocess_check', check)
+    return state
+
+
+def import_cg_model(dashboard, *, molecule_id='DDM', name, source=''):
+    response = dashboard.client.post('/api/cg-imports', json={
+        'molecule_id': molecule_id, 'name': name, 'source': source,
+        'topology': {'name': 'model.itp', 'text': CG_TOPOLOGY},
+        'coordinates': {'name': 'model.gro', 'text': cg_coordinates()},
+    })
+    assert response.status_code == 201, response.get_data(as_text=True)
+    return response.get_json()['record']
 
 
 def save_mapping(dashboard, molecule_id='OM', *, name=None, mutate=None):
@@ -44,6 +88,8 @@ def test_the_database_lists_every_molecule_mapping_parameterization_and_revision
     assert empty.json['unattached'] == []
     assert empty.json['totals']['mappings'] == 0
     assert empty.json['totals']['parameterizations'] == 0
+    assert empty.json['totals']['imported'] == 0
+    assert all(group['cg_models'] == [] for group in empty.json['molecules'])
 
     with_parameterization = save_mapping(dashboard, 'OM', name='OM database model')
     with_parameterization = dashboard.client.post(
@@ -85,6 +131,45 @@ def test_the_database_lists_every_molecule_mapping_parameterization_and_revision
     assert data['totals']['mappings'] == 3
     assert data['totals']['parameterizations'] == 2
     assert data['totals']['revisions'] == 3
+
+
+def test_the_database_lists_imported_cg_models_with_checks_and_counts_them(dashboard, tmp_path, monkeypatch):
+    state = stub_preprocess(monkeypatch)
+    passed = import_cg_model(dashboard, name='DDM Martini 3 (paper A)',
+                             source='Supporting information of paper A, 2025')
+    state.update(status='failed', detail='grompp: No default bond types for atom types ...')
+    failed = import_cg_model(dashboard, name='DDM test from email')
+    (tmp_path / 'molecules' / 'GONE').mkdir(parents=True)
+    orphan = cg_imports.create(
+        molecule_id='GONE', name='Model of a removed molecule',
+        topology_name='gone.itp', topology_text=CG_TOPOLOGY,
+        coordinates_name='gone.gro', coordinates_text=cg_coordinates(),
+        molecule_root=tmp_path / 'molecules', project_root=PROJECT_ROOT)
+
+    response = dashboard.client.get('/api/parameterization/database')
+
+    assert response.status_code == 200
+    data = response.json
+    ddm = next(group for group in data['molecules'] if group['molecule_id'] == 'DDM')
+    assert [row['name'] for row in ddm['cg_models']] == [
+        'DDM Martini 3 (paper A)', 'DDM test from email']
+    first, second = ddm['cg_models']
+    assert first['id'] == passed['id']
+    assert first['source'] == 'Supporting information of paper A, 2025'
+    assert first['imported_at'] == passed['imported_at']
+    assert first['model'] == passed['model']
+    assert first['checks']['preprocess']['status'] == 'passed'
+    assert first['checks']['preprocess']['detail'] == 'grompp completed'
+    assert second['id'] == failed['id']
+    assert second['model'] == {'molecule_type': 'TEST', 'residue': 'TEST', 'beads': 2, 'net_charge': 0}
+    assert second['checks']['preprocess']['status'] == 'failed'
+    assert 'No default bond types' in second['checks']['preprocess']['detail']
+    fc12 = next(group for group in data['molecules'] if group['molecule_id'] == 'FC12')
+    assert fc12['cg_models'] == []
+    gone = next(group for group in data['molecules'] if group['molecule_id'] == 'GONE')
+    assert gone['missing'] is True
+    assert [row['id'] for row in gone['cg_models']] == [orphan['id']]
+    assert data['totals']['imported'] == 3
 
 
 def test_the_database_marks_a_record_busy_while_a_fit_is_queued(dashboard):

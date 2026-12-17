@@ -10,6 +10,7 @@ line. Whether a `#` line is content or a directive stays the caller's decision, 
 `dashboard/models/bonded/__init__.py` deliberately does not import this: the file is copied alone into a run
 directory as `bonded.py`, so it keeps its own self-contained parser.
 """
+from pathlib import Path
 
 
 def _content_lines(text):
@@ -103,3 +104,35 @@ def rows(text, section, defines=None):
         if name == wanted:
             found.extend((number, line.split()) for number, line in lines)
     return found
+
+
+def override_rows(text: str) -> int:
+    """How many `[ nonbond_params ]` rows a topology restates over the force field it includes.
+
+    A run that scales an interaction writes such a block; `grompp` accepts the override but reports one warning per
+    row, so every command that runs `grompp` on that topology has to allow them on top of its own budget. The force
+    field's own rows are in its include, so every row in this text is an override. A row is counted only when it has
+    the five columns a nonbonded pair states.
+    """
+    rows_count = 0
+    for name, entries in sections(text):
+        if name != 'nonbond_params':
+            continue
+        for _number, line in entries:
+            fields = line.split()
+            if len(fields) >= 5 and fields[2].replace('.', '', 1).isdigit():
+                rows_count += 1
+    return rows_count
+
+
+def grompp_maxwarn(topology, base: int = 1) -> int:
+    """`base` plus one warning per overridden row, for a `grompp` a caller runs on `topology`.
+
+    A topology that cannot be read adds nothing: the command then fails with its own message, rather than the
+    caller failing earlier with a budget it could not compute.
+    """
+    try:
+        rows_count = override_rows(Path(topology).read_text())
+    except OSError:
+        rows_count = 0
+    return int(base) + rows_count

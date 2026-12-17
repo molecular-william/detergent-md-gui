@@ -180,7 +180,7 @@ def test_cg_preview_remap_note_and_reference_unavailable_state(dashboard, worksp
     ({'run_type': 'cg', 'molecule_id': 'CAM', 'parameterization': '[1]'},
      'parameterization must be a JSON object'),
     ({'run_type': 'cg', 'molecule_id': 'CAM', 'parameterization_kind': 'other'},
-     'parameterization.kind must be revision, reference or composition'),
+     'parameterization.kind must be revision, reference, composition or imported'),
     ({'run_type': 'cg', 'molecule_id': 'CAM',
       'parameterization': json.dumps({'kind': 'revision', 'mapping_candidate': 'missing.json'})},
      'Selected mapping is unavailable'),

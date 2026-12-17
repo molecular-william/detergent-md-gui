@@ -135,18 +135,24 @@ def requested(metadata):
     """The molecule class, identifier and revision a job names, in one shape for readiness and `prepare`.
 
     A prepared job's record carries `parameterization` as the block this run wrote. An own run's block is
-    `{record, revision, ...}`; a reference run's carries `{molecule_class, reference, revision: null, ...}`. The
-    panel's request carries the same choices as flat fields, so both spellings are read here.
+    `{record, revision, ...}`; a reference run's carries `{molecule_class, reference, revision: null, ...}`; an
+    imported run's carries `{kind: "imported", imported_id, ...}`. The panel's request carries the same choices as
+    flat fields, so both spellings are read here.
     """
     metadata = metadata or {}
     block = metadata.get('parameterization')
     if isinstance(block, dict):
         group = str(block.get('molecule_class') or 'own').strip()
+        if block.get('kind') == 'imported' or group == transfer_references.IMPORTED_CLASS:
+            identifier = block.get('imported_id') or block.get('record') or block.get('name')
+            return transfer_references.IMPORTED_CLASS, str(identifier or '').strip(), None
         if group in transfer_references.REFERENCE_CLASSES:
             identifier = block.get('reference') or block.get('entry') or block.get('record')
             return group, str(identifier or '').strip(), None
         return 'own', str(block.get('record') or block.get('name') or '').strip(), block.get('revision')
     group = str(metadata.get('molecule_class') or 'own').strip()
+    if group == transfer_references.IMPORTED_CLASS:
+        return group, str(block or '').strip(), None
     if group in transfer_references.REFERENCE_CLASSES:
         return group, str(block or '').strip(), None
     return 'own', str(block or '').strip(), metadata.get('revision')
@@ -215,6 +221,8 @@ def describe(identifier, revision=None, settings=None, *, molecule_class='own', 
     reason a run cannot be built -- the readiness answer and the route share this one reader.
     """
     group = str(molecule_class or 'own').strip()
+    if group == transfer_references.IMPORTED_CLASS:
+        return _describe_imported(identifier, settings=settings, project_root=project_root)
     if group in transfer_references.REFERENCE_CLASSES:
         return _describe_reference(identifier, settings=settings, molecule_class=group,
                                    project_root=project_root)
@@ -291,6 +299,44 @@ def _describe_reference(identifier, *, settings, molecule_class, project_root):
     }
 
 
+def _describe_imported(identifier, *, settings, project_root):
+    """One stored imported CG model described like a published reference, from its own topology and coordinates.
+
+    The layer never builds a conformer here: the import's `solute.gro` is its starting frame, verified against the
+    digest the record made, and the normalisation of `transfer_box.centered_solute` places it in the box exactly as
+    the own-revision branch does. The neutral-solute rule is the same one every transfer model follows.
+    """
+    root = Path(project_root) if project_root else paths.current().project_root
+    item = transfer_references.entry(transfer_references.IMPORTED_CLASS, identifier, root)
+    if not item['eligible']:
+        raise ValueError(item['reason'])
+    topology = item['topology']
+    moleculetype = item['moleculetype']
+    charges = transfer_box.charges(topology)
+    if any(abs(value) > 0 for value in charges):
+        raise ValueError(f'{moleculetype} carries a nonzero bead charge; the transfer protocol decouples an '
+                         'uncharged model only')
+    settings = normalize_settings({'transfer_box_nm': transfer_box.BOX_EDGE_NM,
+                                   **(settings or {})}, 'standard')
+    box = float(settings['transfer_box_nm'])
+    solute_gro, facts = transfer_box.centered_solute(
+        item['coordinates_text'], box, virtual_atoms=transfer_box.virtual_atoms(topology))
+    solvent = _solvent_model()
+    count = transfer_box.octanol_molecules(box)
+    imported = {'imported_id': item['id'], 'name': item['name'], 'molecule_id': item['molecule_id'],
+                'residue': item['residue'], 'files': dict(item.get('files') or {})}
+    return {
+        'record': item['id'], 'revision': None, 'moleculetype': moleculetype,
+        'beads': len(charges), 'charge': sum(charges), 'topology': topology,
+        'solute_gro': solute_gro, 'coordinates': {}, 'facts': facts,
+        'aa_reference': {}, 'octanol': solvent, 'octanol_molecules': count,
+        'octanol_density': transfer_box.achieved_density(box, count), 'box_nm': box,
+        'topology_sha256': hashlib.sha256(topology.encode()).hexdigest(),
+        'coordinates_sha256': {'solute.gro': item['coordinates_sha256']},
+        'reference': None, 'imported': imported, 'molecule_id': item['molecule_id'],
+    }
+
+
 def _molecule_plan(description):
     molecule = {
         'record': description['record'], 'revision': description['revision'],
@@ -301,13 +347,20 @@ def _molecule_plan(description):
     }
     if description.get('reference'):
         molecule['reference'] = dict(description['reference'])
+    if description.get('imported'):
+        imported = description['imported']
+        molecule['imported_id'] = imported['imported_id']
+        molecule['imported_name'] = imported['name']
+        molecule['molecule_id'] = imported['molecule_id']
     return molecule
 
 
 def _plan(description, settings, revision):
     reference = description.get('reference')
-    source = (f'published {transfer_references.CLASS_LABELS[reference["molecule_class"]]} reference '
-              f'{reference["entry"]} ({reference["source"]})' if reference
+    imported = description.get('imported')
+    source = (f'imported CG model {imported["name"]} ({imported["imported_id"]})' if imported
+              else f'published {transfer_references.CLASS_LABELS[reference["molecule_class"]]} reference '
+                   f'{reference["entry"]} ({reference["source"]})' if reference
               else f'parameterization {description["record"]} revision {description["revision"]}')
     return {
         'schema_version': 1,
@@ -342,7 +395,14 @@ def readiness(metadata):
     try:
         description = describe(identifier, revision, (metadata or {}).get('settings'),
                                molecule_class=molecule_class, project_root=root)
-        if description.get('reference'):
+        if description.get('imported'):
+            imported = description['imported']
+            checks.append({'label': 'Imported CG model', 'path': imported['imported_id'], 'ready': True,
+                           'detail': f'{imported["name"]} attached to {imported["molecule_id"]}, '
+                                     f'{description["beads"]} beads, net charge {description["charge"]:g}'})
+            checks.append({'label': 'Stored starting coordinates', 'path': 'solute.gro', 'ready': True,
+                           'detail': 'the imported coordinates verified against the recorded digest'})
+        elif description.get('reference'):
             reference = description['reference']
             checks.append({'label': 'Published reference parameterization', 'path': reference['source'],
                            'ready': True,
@@ -374,6 +434,15 @@ def readiness(metadata):
 
 def _parameterization_block(description):
     """What the run records about the model it consumed; a reference keeps its published source and entry."""
+    imported = description.get('imported')
+    if imported:
+        return {'kind': 'imported', 'imported_id': imported['imported_id'], 'name': imported['name'],
+                'molecule_id': imported['molecule_id'], 'molecule_class': transfer_references.IMPORTED_CLASS,
+                'record': description['record'], 'revision': None,
+                'moleculetype': description['moleculetype'], 'aa_reference': description['aa_reference'],
+                'topology_sha256': description['topology_sha256'],
+                'coordinates_sha256': description['coordinates_sha256'],
+                'files': dict(imported.get('files') or {})}
     block = {'kind': 'transfer', 'record': description['record'], 'revision': description['revision'],
              'moleculetype': description['moleculetype'], 'aa_reference': description['aa_reference'],
              'topology_sha256': description['topology_sha256'],

@@ -1478,3 +1478,46 @@ def test_the_four_cards_are_in_order_and_the_right_rail_has_only_preview_and_rev
     advanced.locator(':scope > summary').click()
     expect(page.locator('#run-form fieldset.new-pdc-stages')).to_be_visible()
     assert errors == [], errors
+
+
+#: One imported CG model as `/api/pdc/catalog` lists it: kind `imported`, the attached molecule, its own absolute
+#: template path and the limitation the server gives. The panel must lock the mapping choice to none for it.
+IMPORTED_TEMPLATE = {
+    'id': 'DDM:OG:imported:0123456789abcdef', 'name': 'our imported OG', 'molecule': 'DDM', 'residue': 'OG',
+    'template': '/workspace/imported_cg/0123456789abcdef/micelle_template.json',
+    'registered_type': 'imported CG model', 'files_present': True, 'missing_files': [], 'kind': 'imported',
+    'imported_id': '0123456789abcdef',
+    'limitations': ["the build places the imported CG model our imported OG's own beads: no mapping and no "
+                    'conformation library are used'],
+}
+
+
+def test_an_imported_cg_template_forces_the_mapping_choice_to_none(dashboard, live_page):
+    """An imported model carries its own topology and geometry, so a stored mapping must not silently take over."""
+    page, errors = live_page
+    entries = [dict(item) for item in CATALOG['templates']] + [IMPORTED_TEMPLATE]
+    page.route(re.compile(r'/api/pdc/catalog'),
+               lambda route: route.fulfill(json={**CATALOG, 'templates': entries, 'proteins': []}))
+    page.route(re.compile(r'/api/pdc/models\?'), lambda route: route.fulfill(json=MODELS))
+    page.route(re.compile(r'/api/readiness\?'),
+               lambda route: route.fulfill(json={'ready': True, 'checks': [], 'blockers': []}))
+    open_panel(page, live_page.base_url)
+
+    page.wait_for_function("() => document.querySelectorAll('#new-mapping option').length > 1", timeout=30000)
+    expect(page.locator('#new-mapping')).to_have_value(FITTED['file'])
+    page.locator('#new-template').select_option(IMPORTED_TEMPLATE['id'])
+
+    expect(page.locator('#new-mapping')).to_be_disabled()
+    expect(page.locator('#new-mapping')).to_have_value('')
+    expect(page.locator('#new-template option:checked')).to_contain_text('imported CG model')
+    expect(page.locator('.new-pdc-limitation')).to_contain_text(
+        "the imported CG model's own topology and geometry are used")
+    expect(page.locator('[data-new-summary=mapping]')).to_contain_text('imported CG model')
+
+    page.locator('#new-template').select_option('DDM:DDM')
+
+    expect(page.locator('#new-mapping')).to_be_enabled()
+    page.wait_for_function("() => document.querySelector('#new-mapping').value !== ''", timeout=30000)
+    expect(page.locator('#new-mapping')).to_have_value(FITTED['file'])
+    expect(page.locator('[data-new-summary=mapping]')).to_contain_text(FITTED['label'])
+    assert errors == [], errors

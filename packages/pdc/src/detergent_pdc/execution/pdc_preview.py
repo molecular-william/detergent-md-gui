@@ -494,7 +494,11 @@ def _frame(*, beads, placement, box, model, library, record, cg, basis, cost, st
             cost['seconds'] = time.perf_counter() - started
             return None, str(error)
         topology = pdc_view.read_moleculetype_text(model['topology'], source=DETERGENT_TOPOLOGY)
-        basis['detergent_representation'] = 'the mapping\u2019s beads'
+        # A mapping's own beads are what a mapped build stamps; a CG model -- a `kind: "cg"` molecule folder or an
+        # imported record -- stamps its own folder's beads with no mapping, so the card says that instead of
+        # "one centre per molecule".
+        basis['detergent_representation'] = ('the CG model\u2019s beads' if model.get('kind') == 'cg'
+                                              else 'the mapping\u2019s beads')
         # The card says these bonds are the model's own, so it also says *which* model's: the sentence the run's own
         # record carries, the count of the topology drawn, and -- when the mapping was fitted -- the revision it came
         # from. A fitted run and a derived one are different systems, and this is the only place a reader is told.
@@ -564,19 +568,20 @@ def preview(*, project_root, cache_root, template, seed, protein=None, chains=No
     from it.
 
     `basis['detergent']` and `basis['residue']` name the molecule the frame is drawn from, and when a detergent model
-    was derived -- from the mapping, or from the conformation library's own derive -- both come from that model rather
-    than from the template: the catalogue ships DDM's skeleton for every detergent, and an OG mapping previewed with
-    the template's residue would write its beads as protein. A centres-only build has no model and keeps the
-    template's residue.
+    was derived -- from the mapping, from a CG template folder's own topology and coordinates, or from the
+    conformation library's own derive -- both come from that model rather than from the template: the catalogue ships
+    DDM's skeleton for every detergent, and an OG mapping previewed with the template's residue would write its beads
+    as protein. A centres-only build has no model and keeps the template's residue.
 
     `basis['protein_residues']` is the number of distinct protein residue keys `(residue.upper(), residue_id)` the
     frame's leading protein atoms hold -- the origin of the residue numbers `system_pdb` gives them. It is `0` for an
     empty micelle, and the browser reads it to draw only the detergent (`residue number > protein_residues`).
 
     `basis['detergent_terms']` is which terms the picture's bonds are: `{source, terms, revision}` when the mapping
-    was given. `source` is the sentence the run's own record carries (`detergent_cg.terms_source`), `terms` the count
-    of the topology drawn, and `revision` the parameterization revision that topology was adopted from, or `None` for
-    a derivation. It is `None` for a centres-only build, which draws no bonds to attribute.
+    was given, and `{source, terms: 0, revision: None}` for a CG template folder's own model. `source` is the sentence
+    the run's own record carries (`detergent_cg.terms_source` or the CG/imported model sentence), `terms` the count of
+    the topology drawn, and `revision` the parameterization revision that topology was adopted from, or `None` for a
+    derivation. It is `None` for a centres-only build, which draws no bonds to attribute.
 
     `prepare_protein` is the plan's step 1, and it is the reader's choice rather than the service's: with it, the
     protein is rebuilt and protonated by `pdb2pqr` (or `prepare_executable`, where the route has resolved one) before
@@ -776,6 +781,24 @@ def preview(*, project_root, cache_root, template, seed, protein=None, chains=No
         if molecule_id and str(model['molecule_id']) != str(molecule_id):
             raise ValueError(f'the mapping {mapping_path.name} is of {model["molecule_id"]}, not of {molecule_id}')
         basis['mapping'] = mapping_path.name
+    elif pdc_adapter._cg_molecule(template_path.parent):
+        # No mapping, and the template's folder is a first-class CG model: a CG-only molecule folder or an imported CG
+        # model's record folder. The same draft the build reads is synthesized from its own topology and coordinates;
+        # the preview stamps its beads and draws its own bonds instead of a single centre per molecule.
+        try:
+            draft = pdc_adapter._cg_draft(template_path.parent, root)
+            imported = pdc_adapter._imported_record(template_path.parent)
+        except (OSError, ValueError) as error:
+            return _refusal('detergent model', [str(error)], basis, cost, subject=template_path, started=started)
+        if imported is not None:
+            source = (f"the imported CG model {imported.get('name')} ({imported['id']}), read from its own topology "
+                      'and coordinates')
+        else:
+            source = (f"the CG molecule {draft['molecule_id']}, read from its own topology and coordinates")
+        model = {'mapping': None, 'kind': 'cg', 'molecule_id': draft['molecule_id'], 'residue': draft['residue'],
+                 'beads': draft['beads'], 'topology': draft['topology'], 'terms': 0, 'source': source}
+        if imported is not None:
+            model['imported'] = True
     if conformations_package is not None:
         workspace_root = Path(workspace) if workspace is not None else paths.current().workspace
         store = conformations_package.store_root(workspace_root)

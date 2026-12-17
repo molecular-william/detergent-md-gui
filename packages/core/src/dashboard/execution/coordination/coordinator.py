@@ -859,9 +859,10 @@ class Coordinator:
                 composition_id = parameterization.get('composition_id')
         shared = run_type == 'cg' and parameterization.get('kind') == 'revision'
         # A composition's molecule is the saved CG model itself, not an `molecules/` folder: its `molecule_id` is the
-        # composition record's id, and the composition adapter is what validates the binding. Reading it through the
-        # atomistic catalogue would refuse a well-formed composition run as a missing molecule.
-        composition_model = run_type == 'cg' and parameterization.get('kind') == 'composition'
+        # composition record's id, and the composition adapter is what validates the binding. An imported CG model
+        # likewise carries its own topology and coordinates and only names the catalogue molecule it is attached to.
+        # Reading either through the atomistic catalogue would refuse a well-formed run as a missing AA molecule.
+        composition_model = run_type == 'cg' and parameterization.get('kind') in ('composition', 'imported')
         if shared and molecule_id is None:
             molecule_id = detergent
         if molecule_id is not None:

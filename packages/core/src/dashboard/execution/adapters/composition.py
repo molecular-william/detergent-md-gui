@@ -80,11 +80,12 @@ def _profile(profile):
     return profile or 'standard'
 
 
-def stage_defaults(profile='standard'):
+def stage_defaults(profile='standard', *, subject='composition', version=VERSION):
     """The values a composition run starts from: the CG profile's own numbers plus the execution defaults.
 
     Read from `cg.stage_defaults` rather than restated, so a review that moves a duration moves the form and the run
-    together. The AA durations that function also carries are dropped: this run has no atomistic half.
+    together. The AA durations that function also carries are dropped: this run has no atomistic half. The CG-only
+    run kinds share this dialect, so `subject`/`version` name the kind in the returned sources.
     """
     values = cg.stage_defaults(_profile(profile))['values']
     result = {key: values[key] for key in SETTING_SPECS if key in values}
@@ -93,22 +94,22 @@ def stage_defaults(profile='standard'):
     # The shared section's choices (van der Waals type/modifier, Coulomb type) start on the reviewed CG profile's
     # values, which `cg.stage_defaults` already carries.
     result.update({key: values[key] for key in CHOICE_SPECS if key in values and key not in result})
-    return {'values': result, 'sources': {'CG': 'cg.stage_defaults', 'composition': VERSION},
+    return {'values': result, 'sources': {'CG': 'cg.stage_defaults', subject: version},
             'profile': _profile(profile)}
 
 
-def normalize_settings(settings=None, profile='standard'):
+def normalize_settings(settings=None, profile='standard', *, subject='composition'):
     """Normalize the run's numbers in the CG-only dialect, at the profile the run is stamped with."""
     if settings is not None and not isinstance(settings, dict):
-        raise ValueError('Composition CG settings must be an object')
+        raise ValueError(f'{subject.capitalize()} CG settings must be an object')
     # The CG legs are reaction-field, so a PME scheme is not a setting of this run: retire it -- from the payload
     # and from the normalized result, because the defaults would put it back -- rather than carry a flag GROMACS
     # refuses, and so a job or preset that names one can still run.
     settings = {key: value for key, value in (settings or {}).items() if key not in aa_adapter.PME_SETTINGS}
     values = normalize(
         settings, stage_defaults(_profile(profile))['values'], specs=SETTING_SPECS, choices=CHOICE_SPECS,
-        object_message='Composition CG settings must be an object',
-        unknown_prefix='Unknown composition CG setting: ', label_messages=True, integrals=_INTEGRALS)
+        object_message=f'{subject.capitalize()} CG settings must be an object',
+        unknown_prefix=f'Unknown {subject} CG setting: ', label_messages=True, integrals=_INTEGRALS)
     nonbonded.check(values, cg._shared_defaults(), coulombtype=values.get('coulombtype'))
     for key in aa_adapter.PME_SETTINGS:
         values.pop(key, None)

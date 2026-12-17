@@ -102,18 +102,19 @@ def test_settings_are_range_checked_and_a_ragged_duration_is_refused():
         osmotic.normalize_settings({'molalities': ['a lot']})
 
 
-def test_the_retry_ceiling_and_the_series_policy_are_advertised_where_the_routes_read_them():
-    """`runs.py:queue` and the series route both keep a setting only when the run type advertises it, so the keys
-    the panel posts have to be in the route's own union or they are silently dropped."""
+def test_the_retry_ceiling_is_advertised_where_the_routes_read_it():
+    """`runs.py:queue` and the series route both keep a setting only when the run type advertises it, so the key
+    the panel posts has to be in the route's own union or it is silently dropped."""
     advertised = set(osmotic.SETTING_SPECS) | set(osmotic.CHOICE_SPECS)
 
-    assert {'osmotic_attempts_max', 'series_on_failure'} <= advertised
-    # And both carry a default, because a default is what makes the retry a capability rather than a claim.
+    assert 'osmotic_attempts_max' in advertised
+    # A default is what makes the retry a capability rather than a claim. The stop-or-carry choice is retired: the
+    # series always carries on, so there is no policy setting to advertise.
     values = osmotic.stage_defaults()['values']
     assert values['osmotic_attempts_max'] == 3
-    assert values['series_on_failure'] == 'carry_on'
     assert osmotic.DEFAULTS['osmotic_attempts_max'] == 3
-    assert osmotic.DEFAULTS['series_on_failure'] == 'carry_on'
+    assert 'series_on_failure' not in advertised
+    assert 'series_on_failure' not in osmotic.DEFAULTS
 
 
 def test_the_retry_ceiling_is_bounded_and_a_fractional_attempt_is_refused():
@@ -127,13 +128,18 @@ def test_the_retry_ceiling_is_bounded_and_a_fractional_attempt_is_refused():
         osmotic.normalize_settings({'molalities': [1.0], 'osmotic_attempts_max': 2.5})
 
 
-def test_a_series_carries_on_by_default_and_may_be_told_to_stop():
-    """`carry_on` is the existing route's contract; `stop` is the other choice, and anything else is refused."""
-    assert osmotic.normalize_settings({'molalities': [1.0]})['series_on_failure'] == 'carry_on'
-    assert osmotic.normalize_settings({'molalities': [1.0], 'series_on_failure': 'stop'})['series_on_failure'] == 'stop'
+def test_a_legacy_stop_setting_is_ignored_so_an_old_run_resumes_and_carries_on(tmp_path):
+    """The stop choice is retired, but a saved run still carries it in its settings; it is dropped, not refused."""
+    settings = osmotic.normalize_settings({'molalities': [1.0], 'series_on_failure': 'stop'})
 
-    with pytest.raises(ValueError, match='must be one of'):
-        osmotic.normalize_settings({'molalities': [1.0], 'series_on_failure': 'abandon'})
+    assert 'series_on_failure' not in settings
+
+    osmotic.prepare(tmp_path, {'molecule_id': 'Maltose', 'solute_root': str(solute_root(tmp_path)),
+                               'mapping_snapshot': MAPPING,
+                               'settings': {'molalities': [1.0], 'series_on_failure': 'stop'}})
+    series = json.loads((tmp_path / 'stages' / '01_simulate' / 'conditions.json').read_text())
+    assert 'series_on_failure' not in series
+    assert series['attempts_max'] == osmotic.DEFAULTS['osmotic_attempts_max']
 
 
 def test_the_retry_ceiling_reaches_the_runner_as_data_and_never_as_a_stamped_script(tmp_path):
@@ -262,10 +268,10 @@ def test_prepare_builds_a_run_the_executor_could_start(tmp_path):
     assert set(osmotic.SOLUTE_FILES) <= set(kinds)
     assert kinds['martini_v3.0.0.itp']['kind'] == 'published'
     assert 'input_snapshot_sha256' not in document, 'a named record carries no change-detection digest'
-    # And the series itself, which is what the runner reads: the ordered conditions and the policy on a failed one.
+    # And the series itself, which is what the runner reads: the ordered conditions and the retry ceiling.
     series = json.loads((stage / 'conditions.json').read_text())
     assert [item['molality'] for item in series['conditions']] == [1.0]
-    assert series['series_on_failure'] == 'carry_on'
+    assert series['attempts_max'] == osmotic.DEFAULTS['osmotic_attempts_max']
 
 
 def test_a_zero_molality_condition_says_it_is_a_control(tmp_path):

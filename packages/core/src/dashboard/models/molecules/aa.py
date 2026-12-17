@@ -341,10 +341,13 @@ def cg_model(folder, *, discovered=None):
     if not all(math.isfinite(value) for atom in coordinates for value in atom['position']):
         raise ValueError('Coordinates are nonfinite')
     centroid = [sum(atom['position'][axis] for atom in coordinates) / len(coordinates) for axis in range(3)]
-    beads = [{'name': name, 'residue': molecule_type[:5], 'type': bead_type,
+    # The residue the coordinates actually name: a moleculetype may be longer than the five-character residue
+    # name its atoms carry, and GROMACS selects trajectories by the residue name, not the moleculetype.
+    residue = atoms[0][0]
+    beads = [{'name': name, 'residue': residue, 'type': bead_type,
               'position': [value - centre for value, centre in zip(atom['position'], centroid)]}
              for atom, (_, name, bead_type) in zip(coordinates, atoms)]
-    return {'molecule_id': folder.name, 'molecule_type': molecule_type, 'residue': molecule_type[:5],
+    return {'molecule_id': folder.name, 'molecule_type': molecule_type, 'residue': residue,
             'beads': beads, 'topology': expanded, 'charge': charge,
             'inputs': inputs, 'dependencies': dependencies, 'coordinate_bytes': coordinate_bytes}
 

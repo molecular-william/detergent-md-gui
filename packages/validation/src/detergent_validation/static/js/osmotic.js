@@ -40,15 +40,39 @@ export function createOsmoticSeries() {
     return ((catalogue || {}).sugars || []).find(sugar => sugar.molecule_id === (element && element.value)) || null;
   }
 
+  function importedModels(sugar) {
+    return (sugar && sugar.imported_models) || [];
+  }
+
+  function selectedImported() {
+    const value = (controls().osmotic_imported_model || {}).value || '';
+    if (!value) return null;
+    return importedModels(selectedSugar()).find(item => item.id === value) || null;
+  }
+
+  function mappingReady(sugar) {
+    if (!sugar) return false;
+    if (sugar.mapping_ready !== undefined) return Boolean(sugar.mapping_ready);
+    return (sugar.mappings || []).length > 0 && sugar.state === 'ready';
+  }
+
   function durationNs() {
     const element = numberInput();
     const value = Math.floor(Number(element && element.value) || 0);
     return value > 0 ? value : 1;
   }
 
-  function chosenFailure() {
-    const chosen = document.querySelector('.osmotic-onfail-group input:checked');
-    return chosen ? chosen.value : 'carry_on';
+  // Read a setting exactly as typed. An empty box is the run type's default; a typed 0 or 1.5 is sent as-is so the
+  // route refuses it instead of the panel quietly replacing a number the user chose.
+  function settingNumber(name, fallback) {
+    const element = controls()[name];
+    if (!element) return fallback;
+    const raw = String(element.value).trim();
+    return raw === '' ? fallback : Number(raw);
+  }
+
+  function attemptsMax() {
+    return settingNumber('osmotic_attempts_max', (catalogue || {}).defaults?.attempts_max ?? 3);
   }
 
   function selectedGpus() {
@@ -154,15 +178,23 @@ export function createOsmoticSeries() {
     }
     if (sugar.state === 'refused') {
       status.className = 'osmotic-sugar-status bad';
-      status.innerHTML = '<strong>Refused — no saved CG mapping.</strong> ' + sugar.blockers.join(' ');
+      status.innerHTML = '<strong>Refused — no usable solute model.</strong> ' + sugar.blockers.join(' ');
     } else if (sugar.state === 'blocked') {
       status.className = 'osmotic-sugar-status bad';
-      status.innerHTML = '<strong>Blocked — the solute files are not there.</strong> ' + sugar.blockers.join(' ');
+      status.innerHTML = '<strong>Blocked — the solute files or a solver tool are not there.</strong> '
+        + sugar.blockers.join(' ');
     } else {
+      const imported = selectedImported();
       status.className = 'osmotic-sugar-status ok';
-      status.innerHTML = '<strong>Ready.</strong> ' + sugar.mappings.length
-        + (sugar.mappings.length === 1 ? ' mapping, its solute files present in ' : ' mappings, their solute files present in ')
-        + '<code>' + sugar.solute_root + '</code>, and the box sized from the mapping\'s own beads.';
+      if (imported) {
+        status.innerHTML = '<strong>Ready.</strong> Imported CG model <code>' + imported.name
+          + '</code> supplies its solute files in <code>' + imported.solute_root
+          + '</code>, and the box is sized from its own beads\' Martini size classes.';
+      } else {
+        status.innerHTML = '<strong>Ready.</strong> ' + sugar.mappings.length
+          + (sugar.mappings.length === 1 ? ' mapping, its solute files present in ' : ' mappings, their solute files present in ')
+          + '<code>' + sugar.solute_root + '</code>, and the box sized from the mapping\'s own beads.';
+      }
     }
   }
 
@@ -196,38 +228,28 @@ export function createOsmoticSeries() {
     select.replaceChildren(...(mappings.length
       ? mappings.map(mapping => new Option(mapping.name, mapping.file))
       : [new Option('— none offered —', '')]));
-    select.disabled = !mappings.length;
+    select.disabled = !mappings.length || Boolean(selectedImported());
   }
 
-  function renderFailureGroup() {
-    const policy = (catalogue || {}).failure_policy || {};
-    const options = policy.options || [];
-    $$('input[name=osmotic_series_on_failure]', panel()).forEach(radio => {
-      const option = options.find(candidate => candidate.value === radio.value);
-      // Carrying on is the route's own contract, so an absent option for it is never a reason to disable it.
-      const available = option ? option.available : radio.value === 'carry_on';
-      radio.disabled = !available;
-      radio.title = available ? '' : (option && option.reason) || '';
-      if (!available && radio.checked) {
-        const carryOn = $$('input[name=osmotic_series_on_failure]', panel()).find(other => other.value === 'carry_on');
-        if (carryOn) carryOn.checked = true;
-      }
-    });
-    const stop = options.find(option => option.value === 'stop');
-    const reason = $('.osmotic-stop-reason', panel());
-    if (reason) {
-      reason.hidden = !stop || stop.available;
-      setText(reason, stop && !stop.available ? stop.reason : '');
+  function renderImported(sugar) {
+    const select = controls().osmotic_imported_model;
+    if (!select) return;
+    const items = importedModels(sugar);
+    const mapReady = mappingReady(sugar);
+    const options = [new Option('— use the CG mapping —', '')];
+    if (!mapReady) options[0].disabled = true;
+    for (const item of items) {
+      const detail = item.state === 'ready' ? '' : ' · ' + item.state;
+      const option = new Option(
+        item.name + ' · ' + (item.residue || '') + ' · ' + item.beads + ' beads' + detail, item.id);
+      option.disabled = item.state !== 'ready';
+      if (item.state !== 'ready') option.title = (item.blockers || []).join(' ');
+      options.push(option);
     }
-    // `innerHTML`, not `setText`: the note names the flag and the ceiling in `code`, and a text-node write made
-    // the markup visible on the page -- "(code>gmx mdrun -cpi</code>)" -- which the screenshot caught.
-    const retry = $('.osmotic-retry-note', panel());
-    if (retry) {
-      retry.innerHTML = 'A failed condition is resumed, not restarted: it continues from the run\'s last usable '
-        + 'checkpoint (<code>gmx mdrun -cpi</code>) and is retried up to ' + (policy.attempts_max || 3)
-        + ' times before it is called failed. ' + (policy.attempts_max || 3)
-        + ' is the house ceiling — <code>attempts_max</code>, as in the PDC pipeline.';
-    }
+    select.replaceChildren(...options);
+    select.disabled = !items.length;
+    const firstReady = items.find(item => item.state === 'ready');
+    select.value = mapReady || !firstReady ? '' : firstReady.id;
   }
 
   function review() {
@@ -235,7 +257,6 @@ export function createOsmoticSeries() {
     renderSugarStatus(sugar);
     const summaryCount = $('.osmotic-summary-count', panel());
     const count = summaryCount ? Number(summaryCount.textContent) || 0 : 0;
-    const policy = (catalogue || {}).failure_policy || {};
     const status = $('.osmotic-review-status', panel());
     const noteEl = $('.osmotic-review-note', panel());
     const start = $('.osmotic-start', panel());
@@ -247,24 +268,49 @@ export function createOsmoticSeries() {
             gpuChoice.length
               ? (gpus.length ? gpus.length + ' selected (' + gpus.join(', ') + ')' : 'none selected')
               : 'no GPU reported — one mdrun at a time');
-    const mapping = sugar && sugar.mappings.find(entry => entry.file === (controls().osmotic_mapping_candidate || {}).value);
-    setText($('.osmotic-summary-mapping', panel()), mapping ? mapping.name : '—');
+    const imported = selectedImported();
+    const mapping = sugar && (sugar.mappings || []).find(
+      entry => entry.file === (controls().osmotic_mapping_candidate || {}).value);
+    setText($('.osmotic-summary-mapping', panel()),
+            imported ? imported.name + ' · imported' : (mapping ? mapping.name : '—'));
     setText($('.osmotic-summary-solute', panel()), sugar
-      ? (sugar.state === 'refused'
-        ? '— not prepared —'
-        : sugar.solute_root + ' · ' + sugar.solute_files_present + ' of ' + sugar.solute_files.length + ' present')
+      ? (imported
+        ? imported.solute_root + ' · ' + imported.solute_files_present + ' of ' + imported.solute_files.length
+          + ' present'
+        : (sugar.state === 'refused'
+          ? '— not prepared —'
+          : sugar.solute_root + ' · ' + sugar.solute_files_present + ' of ' + sugar.solute_files.length
+            + ' present'))
       : '—');
+    const threads = settingNumber('osmotic_mdrun_ntomp', 4);
+    const ranks = settingNumber('osmotic_mdrun_ranks', 1);
+    const cpu = threads * ranks;
+    const checkpoint = settingNumber('osmotic_mdrun_cpt', 10);
+    const equilibration = settingNumber('osmotic_equilibration_ns', 10);
+    const output = settingNumber('osmotic_output_interval_ps', 10);
+    setText($('.osmotic-summary-cpu', panel()),
+            cpu + ' CPU core' + (cpu === 1 ? '' : 's') + ' per condition (threads ' + threads
+            + ' × ranks ' + ranks + ')');
+    setText($('.osmotic-summary-checkpoint', panel()), checkpoint + ' min');
+    setText($('.osmotic-summary-equilibration', panel()), equilibration + ' ns');
+    setText($('.osmotic-summary-output', panel()), output + ' ps');
     setText($('.osmotic-summary-onfail', panel()),
-            'Resume from the last checkpoint, up to ' + (policy.attempts_max || 3) + ' attempts · '
-            + (chosenFailure() === 'stop' ? 'then stop the series' : 'then carry on'));
+            'Resume from the last checkpoint, up to ' + attemptsMax()
+            + ' attempts · then carry on past a failed condition');
 
-    const refused = !sugar || sugar.state === 'refused';
-    const blocked = !refused && sugar.state === 'blocked';
+    const refused = !sugar
+      || (imported ? imported.state === 'refused' : sugar.state === 'refused');
+    const blocked = !refused
+      && (imported ? imported.state === 'blocked' : sugar.state === 'blocked');
     const noGpu = gpuChoice.length > 0 && !gpus.length;
     let statusText = 'Ready', note = '';
     if (refused) {
       statusText = 'Blocked';
-      note = 'Start is disabled: this carbohydrate has no mapping, so the box cannot be sized.';
+      note = imported
+        ? 'Start is disabled: this imported CG model is not ready ('
+          + (imported.blockers || []).join(' ') + ').'
+        : 'Start is disabled: this carbohydrate has no mapping and no ready imported CG model, so the box '
+          + 'cannot be sized.';
     } else if (blocked) {
       statusText = 'Blocked';
       note = 'Start is disabled: the run would fail in prepare, where the missing file is named.';
@@ -311,9 +357,6 @@ export function createOsmoticSeries() {
       ['Salt', 'none added — the osmometry it compares against measured salt-free solutions'],
       ['Seed', 'the mdps fix <code>gen-seed = -1</code>; polyply generates the initial configuration. '
         + 'Not a control: a series is comparable because its conditions share these'],
-      ['mdrun', 'one mdrun per condition, up to the selected GPU count in parallel. <code>-ntomp ' + setup.mdrun_ntomp
-        + '</code> threads per rank, ' + setup.mdrun_ranks + ' MPI rank, with the device and CPU pin block from '
-        + '<code>aa.mdrun_command_flags</code>; <code>-nb gpu -pin on</code>'],
     ];
     body.replaceChildren(...rows.map(([label, text]) => {
       const tr = document.createElement('tr');
@@ -409,28 +452,34 @@ export function createOsmoticSeries() {
   function queue(event) {
     event.preventDefault();
     const sugar = selectedSugar();
-    if (!sugar || sugar.state !== 'ready') return;
-    const policy = (catalogue || {}).failure_policy || {};
+    const imported = selectedImported();
+    if (!sugar || (!imported && sugar.state !== 'ready')) return;
+    if (imported && imported.state !== 'ready') return;
     const body = {
       molecule_id: sugar.molecule_id,
-      mapping_candidate: controls().osmotic_mapping_candidate.value,
       molalities: readRows().good,
       osmotic_production_ps: durationNs() * 1000,
+      osmotic_equilibration_ps: settingNumber('osmotic_equilibration_ns', 10) * 1000,
+      osmotic_output_interval_ps: settingNumber('osmotic_output_interval_ps', 10),
+      mdrun_ntomp: settingNumber('osmotic_mdrun_ntomp', 4),
+      mdrun_ranks: settingNumber('osmotic_mdrun_ranks', 1),
+      mdrun_cpt: settingNumber('osmotic_mdrun_cpt', 10),
+      osmotic_attempts_max: attemptsMax(),
       temperature_k: Number(controls().osmotic_temperature_k.value),
-      solute_root: sugar.solute_root,
+      solute_root: imported ? imported.solute_root : sugar.solute_root,
     };
+    if (imported) body.imported_id = imported.id;
+    else body.mapping_candidate = controls().osmotic_mapping_candidate.value;
     const gpus = selectedGpus();
     if (gpuControls().length) body.mdrun_gpus = gpus;
-    // Only a choice the run type carries: an unadvertised key is dropped by the queue route without complaint,
-    // and a choice that silently does not travel is worse than one that was never offered.
-    if (policy.advertised) body[policy.key || 'series_on_failure'] = chosenFailure();
     const start = $('.osmotic-start', panel());
     if (start) start.disabled = true;
     return post('/api/osmotic/series', body).then(result => {
       const count = result.count || (result.molalities || []).length;
       notice('Series queued: ' + count + ' condition' + (count === 1 ? '' : 's') + ' in run '
-        + (result.run_id || '') + ' (series ' + (result.series_id || '') + '). One run owns them all, so they run '
-        + 'one at a time. Scientific validation is not established by a completed series.');
+        + (result.run_id || '') + ' (series ' + (result.series_id || '') + '). One run owns them all: conditions '
+        + 'run across the selected GPUs and the series carries on past a failed condition. Scientific validation '
+        + 'is not established by a completed series.');
     }, error => {
       notice('The series was not queued: ' + error.message);
     }).finally(review);
@@ -457,15 +506,23 @@ export function createOsmoticSeries() {
     $('.osmotic-reset-conc', panel()).addEventListener('click', () => fill(DEFAULT_SERIES));
     numberInput().addEventListener('input', recount);
     root.addEventListener('change', event => {
-      if (event.target.name === 'osmotic_sugar') { renderMapping(selectedSugar()); recount(); }
+      if (event.target.name === 'osmotic_sugar') {
+        renderImported(selectedSugar());
+        renderMapping(selectedSugar());
+        recount();
+      }
+      if (event.target.name === 'osmotic_imported_model') {
+        renderMapping(selectedSugar());
+        recount();
+      }
       if (event.target.name === 'osmotic_mapping_candidate') recount();
-      if (event.target.name === 'osmotic_series_on_failure') recount();
       if (event.target.name === 'osmotic_gpu') recount();
     });
     root.addEventListener('input', event => {
       if (event.target.name === 'osmotic_temperature_k') {
         setText($('.osmotic-summary-temp', panel()), (Number(event.target.value) || 0).toFixed(2) + ' K');
       }
+      if (event.target.closest('.osmotic-run-settings')) recount();
     });
     root.addEventListener('submit', queue);
   }
@@ -480,17 +537,36 @@ export function createOsmoticSeries() {
     // The ready sugar opens selected when there is one -- the panel is usable without a decision nobody has
     // made yet -- otherwise the first, whose refusal is then the panel's own statement.
     const preferred = sugars.find(sugar => sugar.state === 'ready') || sugars[0];
+    const mappings = sugar => (sugar.mappings || []);
+    const imported = sugar => (sugar.imported_models || []);
     select.replaceChildren(...sugars.map(sugar => new Option(
       sugar.molecule_id + ' · ' + (sugar.state === 'ready'
-        ? sugar.mappings.length + (sugar.mappings.length === 1 ? ' mapping, solute files present' : ' mappings, solute files present')
-        : sugar.state === 'blocked' ? 'mapping exists, no solute files' : 'no CG mapping (refused)'),
+        ? (mappingReady(sugar)
+          ? mappings(sugar).length + (mappings(sugar).length === 1 ? ' mapping, solute files present'
+            : ' mappings, solute files present')
+          : imported(sugar).length + (imported(sugar).length === 1 ? ' imported model, ready'
+            : ' imported models, ready'))
+        : sugar.state === 'blocked' ? 'blocked or files missing' : 'no usable solute model (refused)'),
       sugar.molecule_id)));
     if (preferred) select.value = preferred.molecule_id;
+    renderImported(selectedSugar());
     renderMapping(selectedSugar());
-    renderFailureGroup();
+    const defaults = catalogue.defaults || {};
+    const setup = catalogue.setup || {};
+    const settingDefaults = {
+      osmotic_mdrun_ntomp: defaults.mdrun_ntomp ?? setup.mdrun_ntomp,
+      osmotic_mdrun_ranks: defaults.mdrun_ranks ?? setup.mdrun_ranks,
+      osmotic_mdrun_cpt: defaults.mdrun_cpt,
+      osmotic_attempts_max: defaults.attempts_max,
+      osmotic_equilibration_ns: defaults.equilibration_ps === undefined
+        ? undefined : defaults.equilibration_ps / 1000,
+      osmotic_output_interval_ps: defaults.output_interval_ps,
+    };
+    for (const [name, value] of Object.entries(settingDefaults)) {
+      if (value !== undefined && value !== null && controls()[name]) controls()[name].value = value;
+    }
     renderSetup(catalogue.setup);
     renderGpus(catalogue.setup);
-    const defaults = catalogue.defaults || {};
     if (defaults.temperature_k && controls().osmotic_temperature_k) {
       controls().osmotic_temperature_k.value = defaults.temperature_k;
     }

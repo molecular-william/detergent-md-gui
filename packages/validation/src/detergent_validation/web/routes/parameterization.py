@@ -17,7 +17,7 @@ Contract:
   POST /api/parameterization/manual                body {mapping_file, source, revision?, edits}: validate,
                                                    round and append a manual revision (always a new revision)
 """
-from dashboard.models import mappings
+from dashboard.models import cg_imports, mappings
 from dashboard.models.bonded import fitting, parameterization
 from dashboard.models.mappings import context as mapping_context
 from dashboard.models.molecules import aa as aa_molecules
@@ -161,15 +161,32 @@ def _database_parameterization(record, mapping_files, busy):
     }
 
 
+def _database_cg_model(record):
+    """One imported CG model row for the Database: identity, source, model summary and its preprocessing check."""
+    checks = record.get('checks') if isinstance(record.get('checks'), dict) else {}
+    preprocess = checks.get('preprocess') if isinstance(checks.get('preprocess'), dict) else {}
+    return {
+        'id': record.get('id'),
+        'name': record.get('name'),
+        'molecule_id': record.get('molecule_id') or None,
+        'source': record.get('source') or '',
+        'imported_at': record.get('imported_at'),
+        'model': record.get('model') if isinstance(record.get('model'), dict) else {},
+        'checks': {'preprocess': preprocess},
+    }
+
+
 @blueprint.get('/api/parameterization/database')
 def parameterization_database():
-    """Every molecule, saved mapping, parameterization and revision, grouped for the Database panel.
+    """Every molecule, saved mapping, parameterization, revision and imported CG model, grouped for the panel.
 
     Molecules come from the catalogue itself, so a molecule with no mappings is still shown. Mappings are the
     mapping store's own saved list (including an unreadable candidate, which is shown with its error so its file
     can still be deleted). Parameterizations are every stored record; a record whose name no mapping uses is
-    returned under `unattached` rather than hidden. `busy` is whether a fit for that record is queued or running,
-    which is the page's guard for all three delete controls.
+    returned under `unattached` rather than hidden. Imported CG models are attached to their molecule's group,
+    with the same group appended under `missing` when their molecule is no longer in the catalogue, so none is
+    hidden. `busy` is whether a fit for that record is queued or running, which is the page's guard for the mapping,
+    parameterization and revision delete controls.
     """
     root = coordinator().ROOT
     groups = {}
@@ -184,7 +201,33 @@ def parameterization_database():
             'missing': False,
             'mappings': [],
             'parameterizations': [],
+            'cg_models': [],
         }
+
+    def group_for(molecule_id):
+        key = molecule_id or ''
+        group = groups.get(key)
+        if group is None:
+            group = {
+                'molecule_id': molecule_id or None,
+                'name': molecule_id or 'Unspecified molecule',
+                'kind': None,
+                'version': None,
+                'valid': False,
+                'missing': bool(molecule_id),
+                'mappings': [],
+                'parameterizations': [],
+                'cg_models': [],
+            }
+            groups[key] = group
+        return group
+
+    cg_model_rows = []
+    for record in cg_imports.records():
+        row = _database_cg_model(record)
+        cg_model_rows.append(row)
+        group_for(record.get('molecule_id') or '')['cg_models'].append(row)
+
     records = {}
     for record in parameterization.records():
         name = record.get('name')
@@ -215,21 +258,7 @@ def parameterization_database():
             'saved': (mappings.storage_root() / file).is_file(),
         }
         mapping_rows.append(row)
-        group = groups.get(molecule_id)
-        if group is None:
-            key = molecule_id or ''
-            group = {
-                'molecule_id': molecule_id or None,
-                'name': molecule_id or 'Unspecified molecule',
-                'kind': None,
-                'version': None,
-                'valid': False,
-                'missing': bool(molecule_id),
-                'mappings': [],
-                'parameterizations': [],
-            }
-            groups[key] = group
-        group['mappings'].append(row)
+        group_for(molecule_id)['mappings'].append(row)
         if parameterization_name:
             files_for_record.setdefault(parameterization_name, []).append(file)
         molecules_for_file.setdefault(file, set()).add(molecule_id or '')
@@ -255,6 +284,7 @@ def parameterization_database():
     for group in groups.values():
         group['mappings'].sort(key=lambda row: ((row.get('name') or '').casefold(), row.get('file') or ''))
         group['parameterizations'].sort(key=lambda item: (item.get('name') or '').casefold())
+        group['cg_models'].sort(key=lambda row: ((row.get('name') or '').casefold(), row.get('id') or ''))
         ordered.append(group)
     unattached = sorted((entry for name, entry in entries.items() if name not in attached),
                         key=lambda item: (item.get('name') or '').casefold())
@@ -263,6 +293,7 @@ def parameterization_database():
         'mappings': len(mapping_rows),
         'parameterizations': len(entries),
         'revisions': sum(len(entry['revisions']) for entry in entries.values()),
+        'imported': len(cg_model_rows),
     }
     return jsonify(molecules=ordered, unattached=unattached, totals=totals)
 

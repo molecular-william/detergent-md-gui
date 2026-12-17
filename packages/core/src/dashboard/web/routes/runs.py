@@ -316,6 +316,8 @@ def _parameterization_of(job):
         return {'kind': 'reference', 'sugar_entry': (job.get('sugar') or {}).get('entry')}
     if kind == 'composition':
         return {'kind': 'composition', 'composition_id': job.get('composition_id')}
+    if kind == 'imported':
+        return {'kind': 'imported', 'imported_id': job.get('imported_id')}
     return None
 
 

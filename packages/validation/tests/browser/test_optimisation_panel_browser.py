@@ -90,6 +90,19 @@ def rounds_payload(mapping_consistency='published'):
     }
 
 
+def plotting_context():
+    centres = ((0.0, 0.0, 0.0), (0.25, 0.0, 0.0), (0.4, 0.2, 0.05),
+               (0.55, 0.05, 0.25), (0.7, 0.4, 0.0))
+    atoms = []
+    for index, centre in enumerate(centres):
+        for offset in (0, 1):
+            atoms.append({'id': index * 2 + offset + 1,
+                          'xyz': [centre[0] + 0.01 * offset, centre[1], centre[2]]})
+    context = {'molecule_id': 'Maltose', 'snapshot': {'molecule_id': 'Maltose', 'version': 'v1'},
+               'atoms': atoms, 'bonds': []}
+    return {'context': context, 'molecule': context, 'bead_types': []}
+
+
 def model_detail():
     terms = revision_terms()
     revisions = []
@@ -115,9 +128,13 @@ def model_detail():
         'file': MODEL_FILE, 'name': 'Maltose model',
         'mapping': {
             'name': 'Maltose model', 'molecule_id': 'Maltose',
-            'beads': [{'export_name': 'B01', 'type': 'SP1r'}, {'export_name': 'B02', 'type': 'SP1r'},
-                      {'export_name': 'B03', 'type': 'SP1r'}, {'export_name': 'B04', 'type': 'SP1r'},
-                      {'export_name': 'B05', 'type': 'TP1'}],
+            'beads': [
+                {'name': 'M1', 'export_name': 'B01', 'type': 'SP1r', 'size': 'S', 'atoms': [1, 2]},
+                {'name': 'M2', 'export_name': 'B02', 'type': 'SP1r', 'size': 'S', 'atoms': [3, 4]},
+                {'name': 'M3', 'export_name': 'B03', 'type': 'SP1r', 'size': 'S', 'atoms': [5, 6]},
+                {'name': 'M4', 'export_name': 'B04', 'type': 'SP1r', 'size': 'S', 'atoms': [7, 8]},
+                {'name': 'M5', 'export_name': 'B05', 'type': 'TP1', 'size': 'R', 'atoms': [9, 10]},
+            ],
         },
         'record': {'name': PARAM, 'current': {'revision': 4, 'engine': 'fast-forward',
                                                'engine_label': 'Fast-Forward fit (ff_inter)'},
@@ -139,6 +156,9 @@ def install(page, *, rounds=None):
 
     def model(route):
         route.fulfill(json=model_detail())
+
+    def context(route):
+        route.fulfill(json=plotting_context())
 
     def optimise(route):
         route.fulfill(json=copy.deepcopy(rounds_data))
@@ -192,6 +212,7 @@ def install(page, *, rounds=None):
     page.route(re.compile(r'/$'), first_run)
     page.route(re.compile(r'/api/parameterization/models$'), models)
     page.route(re.compile(r'/api/parameterization/model/[^/]+$'), model)
+    page.route(re.compile(r'/api/mappings/context'), context)
     page.route(re.compile(r'/api/parameterization/optimisation/[^/]+$'), optimise)
     page.route(re.compile(r'/api/parameterization/manual$'), manual)
     page.route(re.compile(r'/api/bonded-parameterizations/engines$'), engines)
@@ -228,6 +249,20 @@ def test_the_panel_lists_rounds_and_terms_and_shows_the_selected_dihedral_distri
     expect(page.locator('#optimisation-round-summary')).to_contain_text(ROUND)
     expect(page.locator('#optimisation-round-summary')).to_contain_text(AA_RUN)
     expect(page.locator('#optimisation-terms-summary')).to_contain_text('4 terms')
+    page.wait_for_function(
+        "() => document.querySelector('#optimisation-molecule-plot')?.classList.contains('js-plotly-plot')",
+        timeout=30000)
+    expect(page.locator('#optimisation-molecule-plot-status')).to_contain_text('Revision 4')
+    assert page.evaluate("""() => {
+      const plot = document.querySelector('#optimisation-molecule-plot');
+      const terms = document.querySelector('#optimisation-terms');
+      return plot.compareDocumentPosition(terms) & Node.DOCUMENT_POSITION_FOLLOWING ? true : false;
+    }"""), 'the 3D parameterization must sit above the Flexible terms table'
+    assert page.evaluate("""() => {
+      const host = document.querySelector('#optimisation-molecule-plot');
+      const selected = host.data.find(trace => trace.meta === 'term' && trace.line?.width === 10);
+      return selected ? selected.name : null;
+    }""") == 'bonds · B02 · B05'
     expect(page.locator('#optimisation-engine')).to_have_value('fast-forward')
     expect(page.locator('#optimisation-fit-options')).to_contain_text('Options follow revision 4')
     expect(page.locator('#optimisation-terms tbody tr')).to_have_count(4)
@@ -238,6 +273,9 @@ def test_the_panel_lists_rounds_and_terms_and_shows_the_selected_dihedral_distri
 
     page.locator('#optimisation-terms tr[data-term-key="dihedrals:B01|B02|B05|B04"] .optimisation-term-cell').click()
 
+    page.wait_for_function("""() => document.querySelector('#optimisation-molecule-plot').data.some(
+      trace => trace.meta === 'term' && trace.line?.width === 10 && String(trace.name).startsWith('dihedrals'))""",
+      timeout=30000)
     expect(page.locator('#optimisation-term-detail')).to_be_visible()
     expect(page.locator('#optimisation-term-body')).to_be_visible()
     expect(page.locator('#optimisation-term-detail')).to_contain_text('peaks shifted')

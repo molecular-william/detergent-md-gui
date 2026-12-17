@@ -240,7 +240,6 @@ def test_prepare_writes_one_directory_per_concentration_each_able_to_carry_its_o
     manifest = json.loads((stage / 'conditions.json').read_text())
     assert [condition['directory'] for condition in manifest['conditions']] == ['00_0.5molal', '01_1.5molal']
     assert manifest['attempts_max'] == osmotic.DEFAULTS['osmotic_attempts_max']
-    assert manifest['series_on_failure'] == 'carry_on'
     assert manifest['molecule_id'] == 'Maltose'
     # The executor checks the stage's declared inputs before it runs the stage, and every one of them is a glob
     # over the conditions the build wrote. Nothing else would catch a declaration that names one directory.
@@ -268,17 +267,6 @@ def test_the_checkpoint_ceiling_travels_in_the_series_record_not_a_stamped_scrip
     assert not (stage / 'run.sh').exists(), 'the driver is the repository script, not a copy in the run'
     manifest = json.loads((tmp_path / 'manifest.json').read_text())
     assert manifest['stage_scripts']['Osmotic series'] == {'name': 'osmotic_simulation', 'version': 2}
-
-
-def test_the_series_policy_travels_into_the_run_the_runner_reads(tmp_path):
-    """The two choices have to reach the process that can enforce them: one driver loop, one policy file."""
-    osmotic.prepare(tmp_path, metadata(tmp_path, molalities=[0.5, 1.0],
-                                       settings={'molalities': [0.5, 1.0], 'series_on_failure': 'stop'}))
-
-    manifest = json.loads((tmp_path / 'stages' / '01_simulate' / 'conditions.json').read_text())
-    assert manifest['series_on_failure'] == 'stop'
-    # The runner reads the policy from that file by name, so the name is part of the contract.
-    assert osmotic.CONDITIONS_MANIFEST == 'conditions.json'
 
 
 # --- the declaration: what the driver is GIVEN, not what it works in ------------------------------------------

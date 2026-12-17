@@ -80,6 +80,7 @@ AREAS = {
         'unit/test_transfer_mdp.py', 'unit/test_transfer_box.py', 'unit/test_transfer_prepare.py',
         'unit/test_transfer_analysis.py', 'unit/test_transfer_progress.py', 'integration/test_transfer_api.py',
         'unit/test_transfer_references.py', 'browser/test_transfer_panel_browser.py',
+        'unit/test_transfer_imported.py', 'integration/test_transfer_imported_api.py',
     ),
     'molecules': (
         'unit/test_detergent_*', 'unit/test_composition_*', 'unit/test_properties_*', 'unit/test_identity.py',
@@ -88,6 +89,8 @@ AREAS = {
         'unit/test_gro_readers.py', 'unit/test_topology_readers.py',
         'integration/test_detergent_list.py', 'integration/test_compositions_api.py',
         'integration/test_molecule_discovery.py',
+        # Imported CG parameterizations: the named ITP + GRO store and its single-molecule CG run kind.
+        'unit/test_cg_imports.py', 'integration/test_cg_import_run.py',
     ),
     'web': (
         'unit/test_dashboard_factory.py', 'unit/test_sections.py', 'unit/test_paths.py', 'unit/test_json_repository.py',

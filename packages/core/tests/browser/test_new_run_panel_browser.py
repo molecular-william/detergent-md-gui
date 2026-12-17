@@ -119,3 +119,48 @@ def test_no_run_type_offers_a_profile_or_method_control(dashboard, live_page):
         expect(page.locator('#start-run')).to_have_text('Queue run on GPU')
         expect(page.locator('#start-run-share')).to_have_text('Share run on GPU')
     assert errors == [], errors
+
+
+def test_an_imported_cg_model_is_offered_and_posted(dashboard, live_page):
+    """An imported ITP + GRO model is a parameterization of its molecule, posted as its own kind."""
+    page, errors = live_page
+    record = {'id': '0123456789abcdef', 'name': 'DDM own M3', 'molecule_id': 'DDM', 'source': 'a paper',
+              'imported_at': '2026-12-17T00:00:00+00:00',
+              'model': {'molecule_type': 'DDM', 'residue': 'DDM', 'beads': 9, 'net_charge': 0.0},
+              'checks': {'file': {'status': 'passed'}, 'preprocess': {'status': 'passed'}},
+              'files': {}}
+    posted = {}
+    page.route(re.compile(r'/api/cg-imports\?.*'), lambda route: route.fulfill(json={'models': [record]}))
+    page.route(re.compile(r'/api/mappings\?view=summary&molecule_id=.*'), lambda route: route.fulfill(
+        json={'candidates': []}))
+    page.route(re.compile(r'/api/mappings/reference/.*'), lambda route: route.fulfill(
+        status=404, json={'error': 'no published entry'}))
+    page.route(re.compile(r'/api/defaults\?.*'), lambda route: route.fulfill(
+        json={'values': {'cg_equil_ps': 10, 'cg_production_ps': 10000, 'temperature_k': 300},
+              'sources': {'stub': 'stub'}, 'profile': 'stub', 'force_fields': []}))
+    page.route(re.compile(r'/api/setting-presets\?.*'), lambda route: route.fulfill(
+        json={'presets': [], 'default': None}))
+    page.route(re.compile(r'/api/readiness\?'),
+               lambda route: route.fulfill(json={'ready': True, 'checks': [], 'blockers': []}))
+
+    def queue(route):
+        if route.request.method != 'POST':
+            route.fallback()
+            return
+        posted.update(route.request.post_data_json or {})
+        route.fulfill(status=201, json={'id': 'cgqueued0002', 'run_type': 'cg'})
+
+    page.route(re.compile(r'^http://127\.0\.0\.1:\d+/$'), queue)
+    open_panel(page, live_page.base_url)
+    page.locator('[name=molecule_id]').select_option('DDM')
+    expect(page.locator('#run-parameterization option[value="imported:0123456789abcdef"]')).to_have_count(1)
+    expect(page.locator('#run-parameterization')).to_have_value('imported:0123456789abcdef')
+    expect(page.locator('#run-aa-summary')).to_have_text('no AA stage')
+    expect(page.locator('#run-coordinates-summary')).to_have_text("the imported model's own coordinates")
+    expect(page.locator('#molecule-inputs-status')).to_contain_text('No AA inputs: imported CG model')
+    expect(page.locator('#start-run')).to_be_enabled()
+    page.locator('#start-run').click()
+    expect(page.locator('#notice')).to_contain_text('Run queued.')
+    assert posted['parameterization'] == {'kind': 'imported', 'imported_id': '0123456789abcdef'}, posted
+    assert posted['molecule_id'] == 'DDM'
+    assert errors == [], errors

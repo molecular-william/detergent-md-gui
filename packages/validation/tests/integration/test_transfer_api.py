@@ -141,8 +141,9 @@ def test_the_catalogue_lists_the_published_reference_classes(dashboard):
     with dashboard.client as c:
         body = c.get('/api/transfer/catalogue').get_json()
     classes = {item['id']: item for item in body['classes']}
-    assert list(classes) == ['own', 'sugars', 'lipids', 'small-molecules']
+    assert list(classes) == ['own', 'sugars', 'lipids', 'small-molecules', 'imported']
     assert classes['own'] == {'id': 'own', 'label': 'Own Parameterizations', 'reference': False}
+    assert classes['imported']['label'] == 'Imported CG models'
     assert classes['sugars']['label'] == 'M3 Sugars' and classes['sugars']['available'] is True
     assert {'SUCR', 'TREH', 'LAC', 'GLC'} <= {entry['id'] for entry in classes['sugars']['entries']}
     assert classes['lipids']['label'] == 'M3 Lipids' and classes['lipids']['available'] is True

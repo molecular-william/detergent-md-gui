@@ -1,12 +1,13 @@
-// Database: every saved mapping, its parameterization and every revision, grouped by molecule. This is the one
-// place the delete buttons for a mapping, a parameterization and a single revision live; the other panels edit
-// models and leave deletion to this page. The page reads GET /api/parameterization/database and calls the existing
-// mapping and parameterization delete routes plus DELETE /api/bonded-parameterizations/<name>/revisions/<n>.
+// Database: every saved mapping, its parameterization, every revision and every imported CG model, grouped by
+// molecule. This is the one place the delete buttons for a mapping, a parameterization, a single revision and an
+// imported CG model live; the other panels edit models and leave deletion to this page. The page reads
+// GET /api/parameterization/database and calls the mapping and parameterization delete routes,
+// DELETE /api/bonded-parameterizations/<name>/revisions/<n>, POST /api/cg-imports and DELETE /api/cg-imports/<id>.
 import { api, cell, invalidateResource, plural, setText, shortTime } from '/static/js/shared.js';
 
 export function createDatabase() {
   const el = id => document.getElementById(id);
-  const state = {data: null, working: false, loading: false, wired: false};
+  const state = {data: null, working: false, loading: false, wired: false, importing: false, importMolecule: null};
   let statusHost = null;
 
   const say = message => setText(statusHost || (statusHost = el('database-status')), message);
@@ -19,13 +20,17 @@ export function createDatabase() {
   const mappingEntry = file => (state.data?.molecules || [])
     .flatMap(group => group.mappings || [])
     .find(item => item.file === file) || null;
+  const cgModelEntry = id => (state.data?.molecules || [])
+    .flatMap(group => group.cg_models || [])
+    .find(item => item.id === id) || null;
   const mappingLabel = mapping => mapping ? `${mapping.name || mapping.file} (${mapping.file})` : 'this model';
 
   function countText(totals) {
     return `${plural(totals.molecules || 0, 'molecule', 'molecules')} · `
       + `${plural(totals.mappings || 0, 'mapping', 'mappings')} · `
       + `${plural(totals.parameterizations || 0, 'parameterization', 'parameterizations')} · `
-      + `${plural(totals.revisions || 0, 'revision', 'revisions')}`;
+      + `${plural(totals.revisions || 0, 'revision', 'revisions')} · `
+      + `${plural(totals.imported || 0, 'CG model', 'CG models')}`;
   }
 
   function mappingRows(group) {
@@ -121,18 +126,61 @@ export function createDatabase() {
     </div>`;
   }
 
+  function cgModelRows(group) {
+    const rows = (group.cg_models || []).map(cgModel => {
+      const preprocess = cgModel.checks?.preprocess || {};
+      const status = preprocess.status || 'unknown';
+      const badgeClass = status === 'passed' ? 'ok' : 'warn';
+      const reason = status !== 'passed' && preprocess.detail
+        ? `<span class="reason">${cell(preprocess.detail)}</span>` : '';
+      const model = cgModel.model || {};
+      const residue = model.residue || model.molecule_type || 'unknown residue';
+      const beadValue = model.beads;
+      const beadCount = beadValue == null || beadValue === '' ? NaN : Number(beadValue);
+      const beads = Number.isFinite(beadCount) ? plural(beadCount, 'bead') : 'beads unknown';
+      const chargeValue = model.net_charge;
+      const charge = chargeValue == null || chargeValue === '' ? NaN : Number(chargeValue);
+      const chargeText = !Number.isFinite(charge) ? 'charge unknown'
+        : charge === 0 ? 'neutral' : `net charge ${charge}`;
+      const disabled = state.working;
+      const title = state.working
+        ? 'A delete is already in progress.'
+        : `Delete the imported CG model ${cgModel.name || cgModel.id}.`;
+      return `<tr data-cg-model="${cell(cgModel.id)}">
+        <td>${cell(cgModel.name || cgModel.id)}</td>
+        <td class="hint">${cell(cgModel.source || '—')}</td>
+        <td class="mono">${cell(`${residue} · ${beads} · ${chargeText}`)}</td>
+        <td class="num">${cell(shortTime(cgModel.imported_at) || '—')}</td>
+        <td><span class="badge ${badgeClass}">preprocessing ${cell(status)}</span>${reason}</td>
+        <td class="actions"><button type="button" class="secondary danger" data-delete="cg-model"
+          data-id="${cell(cgModel.id)}"${disabled ? ' disabled' : ''} title="${cell(title)}">Delete CG model</button></td>
+      </tr>`;
+    }).join('');
+    return `<div class="table-scroll"><table>
+      <caption class="sr-only">Imported CG models for ${cell(group.name)}</caption>
+      <thead><tr><th>Name</th><th>Source</th><th>Residue / beads / charge</th><th>Imported</th><th>Check</th><th><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="6" class="hint">No imported CG models for this molecule yet.</td></tr>'}</tbody>
+    </table></div>`;
+  }
+
   function moleculeCard(group) {
     const params = group.parameterizations || [];
+    const cgModels = group.cg_models || [];
     const badge = group.missing
       ? '<span class="badge warn">molecule folder missing</span>'
       : group.kind ? `<span class="badge">${cell(group.kind)} molecule</span>` : '';
     const validity = group.valid === false && !group.missing
       ? ' <span class="badge warn">not valid</span>' : '';
+    const importButton = !group.missing && group.molecule_id
+      ? `<button type="button" class="secondary head-import" data-import-cg="${cell(group.molecule_id)}"
+          ${state.working ? 'disabled' : ''} title="Import a coarse-grained .itp and .gro for ${cell(group.name || group.molecule_id)}">Import CG files</button>`
+      : '';
     return `<section class="card database-molecule" data-molecule="${cell(group.molecule_id || '')}">
       <div class="database-molecule-head">
         <h3>${cell(group.name || group.molecule_id || 'Unspecified molecule')}</h3>
         ${badge}${validity}
-        <span class="hint database-molecule-meta">${(group.mappings || []).length} mapping${(group.mappings || []).length === 1 ? '' : 's'} · ${params.length} parameterization${params.length === 1 ? '' : 's'}</span>
+        <span class="hint database-molecule-meta">${(group.mappings || []).length} mapping${(group.mappings || []).length === 1 ? '' : 's'} · ${params.length} parameterization${params.length === 1 ? '' : 's'} · ${cgModels.length} CG model${cgModels.length === 1 ? '' : 's'}</span>
+        ${importButton}
       </div>
       <h4>Mappings</h4>
       ${mappingRows(group)}
@@ -140,6 +188,10 @@ export function createDatabase() {
       ${params.length
         ? params.map(parameterizationCard).join('')
         : '<p class="hint">No parameterization has been built or fitted for this molecule yet.</p>'}
+      <h4>CG models (imported)</h4>
+      <p class="hint">Our own coarse-grained topologies for ${cell(group.name || group.molecule_id || 'this molecule')}.
+      Only the GROMACS preprocessing check is recorded here; it does not run a simulation.</p>
+      ${cgModelRows(group)}
     </section>`;
   }
 
@@ -168,7 +220,7 @@ export function createDatabase() {
           ${unattached.map(parameterizationCard).join('')}
         </section>`
       : '';
-    host.innerHTML = (cards + orphan) || '<p class="hint">The database has no mappings or parameterizations yet.</p>';
+    host.innerHTML = (cards + orphan) || '<p class="hint">The database has no mappings, parameterizations or imported CG models yet.</p>';
   }
 
   async function load({announce = true} = {}) {
@@ -320,6 +372,100 @@ export function createDatabase() {
     }
   }
 
+  function openImportDialog(moleculeId) {
+    const group = (state.data?.molecules || []).find(item => item.molecule_id === moleculeId);
+    const dialog = el('import-cg-dialog');
+    const form = dialog?.querySelector('form');
+    if (!group || !group.molecule_id || !dialog || !form) return;
+    state.importMolecule = {id: group.molecule_id, name: group.name || group.molecule_id};
+    form.reset();
+    setText(el('import-cg-title'), `Import CG files for ${state.importMolecule.name}`);
+    setText(el('import-cg-status'), '');
+    const confirm = el('import-cg-confirm');
+    if (confirm) { confirm.disabled = false; confirm.textContent = 'Check and import'; }
+    el('import-cg-cancel')?.removeAttribute('disabled');
+    state.importing = false;
+    dialog.showModal();
+    el('import-cg-name')?.focus();
+  }
+
+  async function submitImport(event) {
+    event.preventDefault();
+    if (state.importing || !state.importMolecule) return;
+    const dialog = el('import-cg-dialog');
+    const status = el('import-cg-status');
+    const nameInput = el('import-cg-name');
+    const sourceInput = el('import-cg-source');
+    const topologyInput = el('import-cg-topology');
+    const coordinatesInput = el('import-cg-coordinates');
+    const confirm = el('import-cg-confirm');
+    const cancel = el('import-cg-cancel');
+    const name = nameInput?.value.trim() || '';
+    const topologyFile = topologyInput?.files?.[0] || null;
+    const coordinatesFile = coordinatesInput?.files?.[0] || null;
+    if (!name) { setText(status, 'Enter a name for the CG model.'); nameInput?.focus(); return; }
+    if (!topologyFile) { setText(status, 'Choose the topology .itp file.'); return; }
+    if (!coordinatesFile) { setText(status, 'Choose the coordinates .gro file.'); return; }
+    const target = state.importMolecule;
+    state.importing = true;
+    if (confirm) { confirm.disabled = true; confirm.textContent = 'Checking and importing…'; }
+    if (cancel) cancel.disabled = true;
+    setText(status, 'Checking the files and running GROMACS preprocessing…');
+    try {
+      const [topologyText, coordinatesText] = await Promise.all([
+        topologyFile.text(), coordinatesFile.text(),
+      ]);
+      const answer = await api('/api/cg-imports', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        timeoutMs: 180000,
+        body: JSON.stringify({
+          molecule_id: target.id,
+          name,
+          source: sourceInput?.value.trim() || '',
+          topology: {name: topologyFile.name, text: topologyText},
+          coordinates: {name: coordinatesFile.name, text: coordinatesText},
+        }),
+      });
+      const record = answer?.record || {};
+      const check = record.checks?.preprocess?.status || 'unknown';
+      invalidateResource('/api/cg-imports');
+      dialog?.close();
+      await load({announce: false});
+      say(`CG model imported: ${record.name || name} (preprocessing ${check}).`);
+    } catch (error) {
+      setText(status, error.message);
+    } finally {
+      state.importing = false;
+      if (confirm) { confirm.disabled = false; confirm.textContent = 'Check and import'; }
+      if (cancel) cancel.disabled = false;
+    }
+  }
+
+  async function deleteCgModel(id) {
+    const model = cgModelEntry(id);
+    if (!model) return;
+    const agreed = window.confirm(
+      `Delete the imported CG model ${model.name || model.id}?\n\n`
+      + 'It removes the stored topology, coordinates and recorded checks. Runs that already consumed it keep their '
+      + 'own staged copy. The molecule and its AA files stay.');
+    if (!agreed) return;
+    setWorking(true);
+    say(`Deleting the CG model ${model.name || model.id}…`);
+    try {
+      await api('/api/cg-imports/' + encodeURIComponent(model.id), {
+        method: 'DELETE', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({confirm: true}),
+      });
+      invalidateResource('/api/cg-imports');
+      await load({announce: false});
+      say(`CG model deleted: ${model.name || model.id}. Runs that already consumed it keep their copy.`);
+    } catch (error) {
+      say(`The CG model was not deleted: ${error.message}`);
+    } finally {
+      setWorking(false);
+    }
+  }
+
   function wire() {
     if (state.wired) return;
     state.wired = true;
@@ -327,13 +473,19 @@ export function createDatabase() {
       if (!state.working && !state.loading) load();
     });
     el('database-content')?.addEventListener('click', event => {
+      if (state.working) return;
+      const importButton = event.target.closest?.('button[data-import-cg]');
+      if (importButton) { openImportDialog(importButton.dataset.importCg); return; }
       const button = event.target.closest?.('button[data-delete]');
-      if (!button || state.working) return;
+      if (!button) return;
       const kind = button.dataset.delete;
       if (kind === 'mapping') deleteMapping(button.dataset.file);
       else if (kind === 'parameterization') deleteParameterization(button.dataset.name);
       else if (kind === 'revision') deleteRevision(button.dataset.name, Number(button.dataset.revision));
+      else if (kind === 'cg-model') deleteCgModel(button.dataset.id);
     });
+    el('import-cg-cancel')?.addEventListener('click', () => el('import-cg-dialog')?.close());
+    el('import-cg-dialog')?.querySelector('form')?.addEventListener('submit', submitImport);
   }
 
   async function mount() {

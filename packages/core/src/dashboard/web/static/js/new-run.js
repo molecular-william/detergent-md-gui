@@ -524,6 +524,31 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
     syncVirtualSites(null);
   }
 
+  // An imported CG model is attached to a catalogue molecule, but the run consumes its own topology and
+  // coordinates, not the molecule's all-atom files. Say so where the input verdict normally stands.
+  function showImportedModel(model) {
+    const details = $('#molecule-inputs'), status = $('#molecule-inputs-status'), panel = $('#molecule-details');
+    if (!details || !status || !panel) return;
+    inputsKey = 'imported:' + model.id;
+    const open = inputsOpen.get(inputsKey) ?? false;
+    if (details.open !== open) details.open = open;
+    details.querySelector('.status-dot').dataset.state = model.status === 'passed' ? 'ok' : 'warn';
+    status.replaceChildren();
+    setText($('#run-molecule-summary'), moleculeRecords.find(record => record.id === form.elements.molecule_id.value)?.name
+      || form.elements.molecule_id.value);
+    const title = document.createElement('strong');
+    title.textContent = 'No AA inputs: imported CG model';
+    const facts = document.createElement('span'); facts.className = 'hint';
+    facts.textContent = ` · ${model.name} · ${model.status === 'passed' ? 'GROMACS preprocessing passed'
+      : `GROMACS preprocessing ${model.status}`}`;
+    status.append(title, facts);
+    const note = document.createElement('p'); note.className = 'hint';
+    note.textContent = "This run reads the imported model's own topology and coordinates. There is no AA stage, "
+      + 'no mapping and no fit.';
+    panel.replaceChildren(note);
+    syncVirtualSites(null);
+  }
+
   // The run label ------------------------------------------------------------------------------------------------
   //
   // `[molecule]-[AA|CG]-[length]ns-[YYYYMMDD]`, suggested until the reader types one. The length is the total
@@ -584,6 +609,10 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
       return catalog.find(model => model.kind === 'composition'
         && model.id === (wanted.composition_id || wanted.id)) || null;
     }
+    if (wanted.kind === 'imported') {
+      return catalog.find(model => model.kind === 'imported'
+        && model.id === (wanted.imported_id || wanted.id)) || null;
+    }
     const file = wanted.mapping_candidate || wanted.mapping;
     const address = wanted.mapping;
     if (!file && !address) return null;
@@ -598,7 +627,8 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
    * published reference. It only reads -- a mount must never make a revision current. */
   function defaultModel(catalog) {
     return catalog.find(model => model.current) || catalog.find(model => model.kind === 'draft')
-        || catalog.find(model => model.kind === 'reference') || null;
+        || catalog.find(model => model.kind === 'reference')
+        || catalog.find(model => model.kind === 'imported') || null;
   }
 
   async function loadParameterizations() {
@@ -648,8 +678,15 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
     } catch (error) {
       reference = null;
     }
+    let imported = [];
+    try {
+      imported = (await cachedApi('/api/cg-imports?molecule_id=' + encodeURIComponent(molecule),
+                                   {maxAge: CATALOGUE_MAX_AGE}))?.models || [];
+    } catch (error) {
+      imported = [];
+    }
     if (generation !== modelsGeneration || molecule !== form.elements.molecule_id.value) return;
-    fillModels(candidates, records, reference, wanted);
+    fillModels(candidates, records, reference, wanted, imported);
   }
 
   /** The composition's current parameterization: revision 0 (the derived model), or a stored later revision. */
@@ -680,7 +717,7 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
     applyModel();
   }
 
-  function fillModels(candidates, records, reference, wanted = '') {
+  function fillModels(candidates, records, reference, wanted = '', imported = []) {
     const catalog = [], groups = [];
     for (const candidate of candidates) {
       const record = records.get(candidate.file);
@@ -730,6 +767,24 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
       group.append(option);
       groups.push(group);
     }
+    if (imported.length) {
+      const group = document.createElement('optgroup');
+      group.label = 'Imported CG models';
+      for (const record of imported) {
+        const key = `imported:${record.id}`;
+        const status = record.checks?.preprocess?.status || 'unchecked';
+        const label = `${record.name} · imported CG · ${status === 'passed' ? 'preprocessing passed' : status}`;
+        const option = new Option(label, key);
+        option.dataset.kind = 'imported';
+        option.dataset.imported = record.id;
+        option.dataset.coordinates = 'own';
+        catalog.push({key, kind: 'imported', id: record.id, name: record.name, moleculeId: record.molecule_id,
+                      model: record, status: record.checks?.preprocess?.status || 'unchecked',
+                      current: false, hasCoordinates: false, revisionRecord: null});
+        group.append(option);
+      }
+      groups.push(group);
+    }
     modelCatalog = catalog;
     if (!groups.length) {
       parameterizationSelect?.replaceChildren(new Option('No saved parameterization for this molecule', ''));
@@ -750,6 +805,7 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
     const model = selectedModel();
     if (model?.kind === 'reference') return 'reference';
     if (model?.kind === 'composition') return 'composition';
+    if (model?.kind === 'imported') return 'imported';
     return 'revision';
   }
   /** The `parameterization` object the payload and the readiness question both use, so they cannot disagree. */
@@ -762,6 +818,7 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
       return {kind: 'composition', composition_id: model.id,
               composition_revision: model.model?.revision ?? 0};
     }
+    if (model?.kind === 'imported') return {kind: 'imported', imported_id: model.id};
     // The model is named by its record name; the saved candidate file stays beside it because the queue route
     // resolves the snapshot through the mapping store with it. A mapping with no record yet still has a name, so a
     // run records the model it consumed either way.
@@ -778,6 +835,7 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
     const model = selectedModel();
     if (model?.kind === 'reference') return 'no AA stage';
     if (model?.kind === 'composition') return 'no AA stage';
+    if (model?.kind === 'imported') return 'no AA stage';
     if (model?.kind !== 'revision') return 'no parameterization selected';
     // The revision records the run it was fitted against: the source is a fact of the model, not a form choice.
     const reference = model.revisionRecord?.aa_reference || {};
@@ -792,6 +850,7 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
     const model = selectedModel();
     if (model?.kind === 'reference') return 'Mapped AA geometry';
     if (model?.kind === 'composition') return "the composition's own geometry";
+    if (model?.kind === 'imported') return "the imported model's own coordinates";
     if (model?.kind === 'revision') return model.hasCoordinates ? `stored · revision ${model.revision}` : 're-map the AA reference';
     if (model?.kind === 'draft') return 'no parameterization';
     return '—';
@@ -866,9 +925,10 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
     const runType = form.elements.run_type.value, aaOnly = runType === 'aa_only';
     const kind = currentKind(), reference = !aaOnly && kind === 'reference';
     const composition = !aaOnly && kind === 'composition';
-    // A reference or a composition is a read-only model with no atomistic half, so the AA-only settings and the
-    // force-field choice (which neither adapter advertises) are out of the form.
-    const derived = reference || composition;
+    const imported = !aaOnly && kind === 'imported';
+    // A reference, a composition or an imported model carries its own topology and coordinates, so the AA-only
+    // settings and the force-field choice (which none of those adapters advertises) are out of the form.
+    const derived = reference || composition || imported;
     $('#cg-inputs').classList.toggle('hidden', aaOnly);
     $$('.cg-setting').forEach(label => label.classList.toggle('hidden', aaOnly));
     // The CG equilibration barostat is the revision adapter's vocabulary; a reference or composition run keeps the
@@ -896,6 +956,8 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
       ? 'Standalone AA execution is selected. It publishes a reference a CG parameterization can later be fitted against; the CG model controls are not needed.'
       : composition
         ? 'CG-only run of a saved composition. Its model is derived from the tail recipe and the head reference terms; there is no AA stage, no fit and no AA reference distribution to score against.'
+        : imported
+          ? 'CG-only run of an imported ITP + GRO model. Its own topology and coordinates are simulated; there is no AA stage, mapping or fit and the assessment records skipped.'
         : reference
           ? 'CG-only run from the published Martini 3 sugar reference. The AA coordinates place the beads; there is no AA stage, mapping comparison or fit.'
           : 'A CG run consumes an existing parameterization of this molecule. It does not run an AA simulation; the parameterization names the AA reference it was fitted against.');
@@ -905,6 +967,12 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
   let lastKind = null;
   function applyModel() {
     if (startingSelect) startingSelect.value = 'stored';
+    const chosen = selectedModel();
+    if (form.elements.run_type.value === 'cg' && chosen?.kind === 'imported') showImportedModel(chosen);
+    else if (form.elements.run_type.value === 'cg' && chosen?.kind !== 'composition') {
+      const record = moleculeRecords.find(item => item.id === form.elements.molecule_id.value);
+      if (record) showMolecule(record);
+    }
     syncModel();
   }
   function syncModel() {
@@ -941,7 +1009,7 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
     const query = new URLSearchParams({run_type: runType});
     // The reference and composition kinds are different adapters with different defaults; the revision kind's are
     // already `cg`'s. `/api/defaults` reads this before a payload exists.
-    if (runType === 'cg' && (kind === 'reference' || kind === 'composition')) query.set('parameterization_kind', kind);
+    if (runType === 'cg' && (kind === 'reference' || kind === 'composition' || kind === 'imported')) query.set('parameterization_kind', kind);
     const result = await cachedApi('/api/defaults?' + query);
     // The answer is dropped if the form now asks about another run type or kind: both decide which values it holds.
     if (runType !== form.elements.run_type.value || kind !== currentKind()) return;
@@ -1019,6 +1087,8 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
     invalidateResource('/api/mappings');
     // A saved composition is offered here as a CG molecule, so refreshing this picker reads that catalogue too.
     invalidateResource('/api/cg-models');
+    // Imported CG models are attached to catalogue molecules and listed with the molecule's parameterizations.
+    invalidateResource('/api/cg-imports');
     mount().catch(error => setText($('#molecule-details'), error.message));
   };
   form.elements.molecule_id.addEventListener('change', updateMolecule);
@@ -1122,7 +1192,7 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
   function presetFields(runType = form.elements.run_type.value, kind = currentKind()) {
     if (runType === 'aa_only') return AA_ONLY_FIELDS;
     if (kind === 'reference') return REFERENCE_FIELDS;
-    if (kind === 'composition') return COMPOSITION_FIELDS;
+    if (kind === 'composition' || kind === 'imported') return COMPOSITION_FIELDS;
     return REVISION_FIELDS;
   }
   function currentStageSettings() {

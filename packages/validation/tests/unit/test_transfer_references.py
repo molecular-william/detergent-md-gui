@@ -22,9 +22,10 @@ def _entry(class_id, entry_id):
 
 def test_the_classes_offer_every_entry_of_each_published_set():
     classes = transfer.published_classes(PROJECT_ROOT)
-    assert [item['id'] for item in classes] == ['own', 'sugars', 'lipids', 'small-molecules']
+    assert [item['id'] for item in classes] == ['own', 'sugars', 'lipids', 'small-molecules', 'imported']
     by_id = {item['id']: item for item in classes}
     assert by_id['own']['reference'] is False and 'entries' not in by_id['own']
+    assert by_id['imported']['label'] == 'Imported CG models' and by_id['imported']['reference'] is False
     assert by_id['sugars']['reference'] is True and by_id['sugars']['available'] is True
     assert {'SUCR', 'TREH', 'LAC', 'GLC'} <= {entry['id'] for entry in by_id['sugars']['entries']}
     assert len(by_id['sugars']['entries']) == 15

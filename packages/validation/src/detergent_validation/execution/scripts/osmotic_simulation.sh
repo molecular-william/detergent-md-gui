@@ -8,12 +8,11 @@
 # the box, the slab, and a reference whose centre of mass IS the box centre.
 #
 # **The series is one stage and N concentrations, and the two halves of that are this file's structure.** Invoked
-# with no `OSMOTIC_CONDITION`, this script is the driver: it reads `conditions.json`, and for each concentration in
-# the caller's order it runs one condition to the end before starting the next -- that is what "one at a time"
-# means here, and it is the stage's own loop rather than anything the queue has to enforce. Invoked with
-# `OSMOTIC_CONDITION=<directory>`, it runs that one condition with the condition's own directory as its working
-# directory. The process boundary is deliberate: a condition's exit code is its own outcome, so the driver can
-# record it and honour the series' policy on it.
+# with no `OSMOTIC_CONDITION`, this script is the driver: it reads `conditions.json` and runs its conditions in the
+# caller's order (one per selected GPU when the hardware schedule says so), recording each condition's outcome. A
+# failed condition is a gap and the series carries on; the driver never ends early because one condition failed.
+# Invoked with `OSMOTIC_CONDITION=<directory>`, it runs that one condition with the condition's own directory as its
+# working directory. The process boundary is deliberate: a condition's exit code is its own outcome.
 #
 # **A condition that already finished is not entered again, and a condition that died resumes.** Each condition's
 # `min/eq/md.cpt`, its `attempts.json` and a terminal `condition.json` live in its own directory. The driver skips a
@@ -460,10 +459,7 @@ except (OSError, ValueError):
 PY
 }
 
-SERIES_POLICY="$("$PYTHON" -c "
-import json
-print(json.load(open('$CONDITIONS_MANIFEST')).get('series_on_failure') or 'carry_on')")"
-echo "series: policy on a failed condition is $SERIES_POLICY, ceiling $OSMOTIC_ATTEMPTS_MAX attempts per condition"
+echo "series: ceiling $OSMOTIC_ATTEMPTS_MAX attempts per condition; a failed condition is a gap and the series carries on"
 
 failed=0
 CONDITIONS="$("$PYTHON" -c "
@@ -479,7 +475,6 @@ fi
 
 # The scheduler writes `MDRUN_HARDWARE` for a multi-GPU run: its order, CPU-safe concurrency and each GPU's flags.
 # Read it into shell-safe variables; a single-GPU host or a run without the file keeps the old `MDRUN_FLAGS` path.
-# `series_on_failure=stop` stays sequential (batch size one) so "stop on the first failed condition" is unchanged.
 USE_HARDWARE=0
 SCHEDULE_BATCH_SIZE=1
 SCHEDULE_SLOTS=""
@@ -488,13 +483,13 @@ if [ -n "${MDRUN_HARDWARE:-}" ]; then
         echo "### MDRUN_HARDWARE points at $MDRUN_HARDWARE, which is not a file" >&2
         exit 1
     fi
-    "$PYTHON" - "$MDRUN_HARDWARE" "$SERIES_POLICY" <<'PY'
+    "$PYTHON" - "$MDRUN_HARDWARE" <<'PY'
 import json
 import shlex
 import sys
 from pathlib import Path
 
-path, policy = Path(sys.argv[1]), sys.argv[2]
+path = Path(sys.argv[1])
 try:
     hardware = json.loads(path.read_text())
 except (OSError, ValueError) as exc:
@@ -519,10 +514,8 @@ else:
         entry = gpus.get(gpu)
         if not isinstance(entry, dict) or not isinstance(entry.get('flags'), str):
             raise SystemExit(f'MDRUN_HARDWARE {path} has no flags for GPU {gpu}')
-    batch_size = 1 if policy == 'stop' else len(slots)
-    used = slots[:batch_size]
-    lines = ['USE_HARDWARE=1', f'SCHEDULE_BATCH_SIZE={batch_size}',
-             'SCHEDULE_SLOTS=' + shlex.quote(' '.join(used))]
+    lines = ['USE_HARDWARE=1', f'SCHEDULE_BATCH_SIZE={len(slots)}',
+             'SCHEDULE_SLOTS=' + shlex.quote(' '.join(slots))]
 Path('gpu_schedule.sh').write_text('\n'.join(lines) + '\n')
 PY
     . ./gpu_schedule.sh
@@ -561,11 +554,6 @@ run_batch() {
             continue
         fi
         failed=$((failed + 1))
-        if [ "$SERIES_POLICY" = stop ]; then
-            echo "### the series stops here: the $directory condition ended failed" >&2
-            rmdir "$status_dir" 2>/dev/null || true
-            exit 1
-        fi
         echo "### the $directory condition ended failed; the series carries on and this is its gap" >&2
     done
     rmdir "$status_dir" 2>/dev/null || true
@@ -614,10 +602,6 @@ else
             continue
         fi
         failed=$((failed + 1))
-        if [ "$SERIES_POLICY" = stop ]; then
-            echo "### the series stops here: the $directory condition ended failed" >&2
-            exit 1
-        fi
         echo "### the $directory condition ended failed; the series carries on and this is its gap" >&2
     done
 fi

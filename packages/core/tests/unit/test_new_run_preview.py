@@ -221,7 +221,7 @@ def test_cg_preview_refuses_a_revision_with_no_stored_frame_for_stored_and_remap
     assert remap['warnings'] == []
 
 
-@pytest.mark.parametrize('kind', ['reference', 'composition'])
+@pytest.mark.parametrize('kind', ['reference', 'composition', 'imported'])
 def test_cg_preview_answers_an_honest_unavailable_state_for_other_kinds(tmp_path, kind):
     preview = new_run_preview.cg_preview(tmp_path / 'root', 'DDM', {'kind': kind})
     assert preview['run_type'] == 'cg' and preview['mode'] == 'cg'

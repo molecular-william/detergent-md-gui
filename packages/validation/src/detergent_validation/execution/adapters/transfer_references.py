@@ -22,14 +22,20 @@ import re
 from pathlib import Path
 
 from dashboard import files, itp
+from dashboard.models import cg_imports
 
+#: The imported CG models are the workspace's own stored ITP + GRO imports, not a published reference set.
+IMPORTED_CLASS = 'imported'
 CLASSES = (
     {'id': 'own', 'label': 'Own Parameterizations', 'reference': False},
     {'id': 'sugars', 'label': 'M3 Sugars', 'reference': True},
     {'id': 'lipids', 'label': 'M3 Lipids', 'reference': True},
     {'id': 'small-molecules', 'label': 'M3 Small Molecules', 'reference': True},
+    {'id': IMPORTED_CLASS, 'label': 'Imported CG models', 'reference': False},
 )
 REFERENCE_CLASSES = tuple(item['id'] for item in CLASSES if item['reference'])
+#: The classes with one read-only form and no revisions: published references and stored imported models.
+READ_ONLY_CLASSES = (*REFERENCE_CLASSES, IMPORTED_CLASS)
 CLASS_LABELS = {item['id']: item['label'] for item in CLASSES}
 
 SUGARS_SOURCE = 'references/martini_v3.0.0_sugars_v2.itp'
@@ -198,6 +204,70 @@ def _class_data(root, class_id):
             'sources': sources, 'entries': entries}
 
 
+def _imported_entry(record, *, include_topology=False):
+    """One stored imported CG model as the transfer class and adapter read it.
+
+    Its own files are the authority: the record's preprocessing status and the catalogue's own reader decide
+    eligibility, including the transfer protocol's neutral-solute rule (no nonzero bead charge, even if the net
+    charge is zero). The coordinates are the record's stored `solute.gro`; no conformer is built.
+    """
+    identifier = record['id']
+    name = record.get('name') or identifier
+    check = (record.get('checks') or {}).get('preprocess') or {}
+    model = entry = None
+    reason = None
+    if check.get('status') != 'passed':
+        detail = str(check.get('detail') or '').strip()
+        reason = (f'imported CG model {name} has not passed GROMACS preprocessing '
+                  f'({check.get("status") or "unknown"})' + (f': {detail}' if detail else ''))
+    else:
+        try:
+            model = cg_imports.model(identifier)
+        except (KeyError, ValueError, OSError, UnicodeError) as exc:
+            reason = str(exc)
+        else:
+            entry = _entry(model['topology'], f'imported_cg/{identifier}', '')
+            if entry is None:
+                reason = f'imported CG model {name} has no readable moleculetype'
+            else:
+                reason = entry['reason']
+    model_fields = record.get('model') or {}
+    files = record.get('files') or {}
+    data = {
+        'id': identifier, 'moleculetype': (model or {}).get('molecule_type') or (entry or {}).get('id') or '',
+        'name': name, 'molecule': record.get('molecule_id'),
+        'residue': (model or {}).get('residue') or model_fields.get('residue') or '',
+        'beads': (entry or {}).get('beads') or model_fields.get('beads') or 0,
+        'charge': (entry or {}).get('charge') if entry else (model_fields.get('net_charge') or 0.0),
+        'eligible': reason is None, 'reason': reason, 'preprocess': check.get('status'),
+        'source': f'imported_cg/{identifier}',
+        'source_sha256': ((files.get('topology') or {}).get('sha256') or ''),
+    }
+    if include_topology:
+        data.update({
+            'topology': (model or {}).get('topology') or '',
+            'coordinates_text': (model or {}).get('coordinate_bytes', b'').decode() if model else '',
+            'atom_names': (entry or {}).get('atom_names') or [],
+            'files': files, 'molecule_id': record.get('molecule_id'), 'record': record,
+            'coordinates_sha256': ((files.get('coordinates') or {}).get('sha256') or ''),
+        })
+    return data
+
+
+def _imported_class():
+    entries = []
+    for record in cg_imports.records():
+        item = _imported_entry(record)
+        entries.append({key: item[key] for key in
+                        ('id', 'moleculetype', 'name', 'molecule', 'residue', 'beads', 'charge', 'eligible',
+                         'reason')})
+    label = CLASS_LABELS[IMPORTED_CLASS]
+    return {'id': IMPORTED_CLASS, 'label': label, 'reference': False,
+            'available': bool(entries),
+            'reason': None if entries else 'No imported CG model is stored in this workspace',
+            'sources': [], 'entries': entries}
+
+
 def _full(root):
     root = Path(root)
     paths = []
@@ -213,6 +283,14 @@ def catalogue(root):
     classes = []
     full = _full(root)
     for definition in CLASSES:
+        if definition['id'] == IMPORTED_CLASS:
+            data = _imported_class()
+            classes.append({
+                'id': data['id'], 'label': data['label'], 'reference': False,
+                'available': data['available'], 'reason': data['reason'], 'sources': [],
+                'entries': data['entries'],
+            })
+            continue
         if not definition['reference']:
             classes.append(dict(definition))
             continue
@@ -228,9 +306,19 @@ def catalogue(root):
 
 
 def entry(class_id, entry_id, root):
-    """One reference entry, topology included, or a refusal naming the class or entry."""
+    """One reference or imported entry, topology included, or a refusal naming the class or entry."""
+    if class_id == IMPORTED_CLASS:
+        wanted = str(entry_id or '').strip()
+        if not wanted:
+            raise ValueError(f'{CLASS_LABELS[IMPORTED_CLASS]} needs an imported record id to simulate')
+        try:
+            record = cg_imports.get(wanted)
+        except KeyError as exc:
+            raise ValueError(f'{CLASS_LABELS[IMPORTED_CLASS]} has no imported model named {wanted}') from exc
+        return _imported_entry(record, include_topology=True)
     if class_id not in REFERENCE_CLASSES:
-        raise ValueError(f'unknown molecule class {class_id!r}; expected one of {", ".join(REFERENCE_CLASSES)}')
+        raise ValueError(f'unknown molecule class {class_id!r}; expected one of '
+                         + ', '.join((*REFERENCE_CLASSES, IMPORTED_CLASS)))
     data = _full(root)[class_id]
     if not data['available']:
         raise ValueError(data['reason'])
