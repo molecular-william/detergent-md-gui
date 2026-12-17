@@ -39,7 +39,7 @@ def test_seed_returns_rounded_mapping_and_initial_terms_with_refusals(dashboard)
     assert body['file'] == file and body['source'] == 'mapping' and body['revision'] is None
     assert body['terms']
     for term in body['terms']:
-        assert set(term) == {'id', 'kind', 'beads', 'function', 'parameters', 'source'}
+        assert set(term) - {'references'} == {'id', 'kind', 'beads', 'function', 'parameters', 'source'}
         if term['kind'] in ('constraints', 'bonds'):
             assert decimals(term['parameters'][0]) <= 3, term
         if term['kind'] in ('angles', 'dihedrals'):
@@ -74,12 +74,14 @@ def test_manual_save_from_the_mapping_seed_rounds_edits_and_preserves_provenance
     file = saved['file']
     terms = dashboard.client.get(f'/api/parameterization/seed/{file}?source=mapping').json['terms']
     rows = {term['id']: term for term in terms}
-    assert {'constraints:1', 'bonds:1', 'angles:1', 'dihedrals:1'} <= set(rows)
+    assert {'constraints:1', 'bonds:1', 'angles:1'} <= set(rows)
+    # OM's mapping seed has no dihedral: its inter-ring linkage has no published torsion matching its bead
+    # types, and torsions inside a constrained ring are not emitted (pinned by test_parameterization_builder).
+    assert 'dihedrals:1' not in rows
     edits = [
         {'id': 'constraints:1', 'parameters': [0.123456]},
         {'id': 'bonds:1', 'parameters': [0.512345, 1234.5678]},
         {'id': 'angles:1', 'parameters': [147.234, 25.555]},
-        {'id': 'dihedrals:1', 'parameters': [-102.345, 36.636, 2]},
     ]
 
     response = dashboard.client.post('/api/parameterization/manual',
@@ -99,15 +101,13 @@ def test_manual_save_from_the_mapping_seed_rounds_edits_and_preserves_provenance
     assert edited['constraints:1']['parameters'] == ['0.123'] and edited['constraints:1']['source'] == 'manual'
     assert edited['bonds:1']['parameters'] == ['0.512', '1234.5678'] and edited['bonds:1']['source'] == 'manual'
     assert edited['angles:1']['parameters'] == ['147.2', '25.555'] and edited['angles:1']['source'] == 'manual'
-    assert edited['dihedrals:1']['parameters'] == ['-102.3', '36.636', '2']
-    assert edited['dihedrals:1']['source'] == 'manual'
     sources = {term['source'] for term in revision['terms']}
     assert {'mapping', 'published', 'geometry', 'manual'} <= sources
     assert edited['constraints:2']['source'] == 'mapping'
     assert edited['bonds:2']['source'] == 'published', 'the unedited linkage bond keeps its published source'
     assert edited['bonds:3']['source'] == 'published', 'the unedited tail bond keeps its published source'
     assert any(term['source'] == 'geometry' and term['id'] not in
-               {'constraints:1', 'bonds:1', 'angles:1', 'dihedrals:1'}
+               {'constraints:1', 'bonds:1', 'angles:1'}
                for term in revision['terms']), 'unedited geometry-start rows keep their geometry source'
 
     name = saved['parameterization_name']
@@ -118,7 +118,7 @@ def test_manual_save_from_the_mapping_seed_rounds_edits_and_preserves_provenance
     assert {row['id']: row['after'] for row in stored['edited_terms']}['constraints:1'] == [0.123]
     assert {row['id']: row['before'] for row in stored['edited_terms']}['constraints:1'] == [0.361]
     assert '1 2 1 0.123' in stored['topology']
-    assert '2 1 3 1 147.2 25.555' in stored['topology']
+    assert '2 1 10 1 147.2 25.555' in stored['topology']
 
     second = dashboard.client.post('/api/parameterization/manual', json={
         'mapping_file': file, 'source': 'mapping',
@@ -148,6 +148,10 @@ def test_manual_save_from_an_initial_revision_keeps_base_revision_and_durable_pr
     revision = body['model']['record']['revisions'][-1]
     assert revision['engine'] == 'manual' and revision['is_manual'] is True
     assert revision['base_revision'] == 1
+    assert revision['has_coordinates'] is True, 'the clone still has the stored starting frame'
+    stored_initial, stored_manual = parameterization.one(saved['parameterization_name'])['revisions']
+    assert stored_initial['coordinates']
+    assert stored_manual['coordinates'] == stored_initial['coordinates']
     assert revision['terms'][0]['source'] == 'manual'
     assert {term['source'] for term in revision['terms']} >= {'mapping', 'published', 'geometry', 'manual'}
     later = dashboard.client.get(f'/api/parameterization/model/{file}').json['record']['revisions']

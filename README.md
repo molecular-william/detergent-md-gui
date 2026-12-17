@@ -265,6 +265,9 @@ running is adopted as failed because no worker here owns it.
   workspace at `workspace/dashboard/martini3` from `references/M3-Lipid-Parameters/ITPs` (tracked here, Apache-2.0),
   never from a per-run copy.
 * `tools/cg2at/` — CG2AT2, vendored, used by the `pdc` back-map stage with the `martini_3-0_charmm36` fragment DB.
+* `apps/cg-mapping-comparer/` — a standalone browser app for overlaying CG mappings from local folders (one `.itp` and
+  one coordinate file per model), aligning them on shared head-group atoms and comparing bonded terms. Open its
+  `index.html` directly; it needs no dashboard or server and reads files locally. Details: its `README.md`.
 * `config/` — workspace selection and declared tools (`config/tools.json`, resolved by `dashboard.execution.tools`;
   GROMACS here is `/usr/local/gromacs/2026.3/bin/gmx`, an MPI-only build, so `-ntomp` is the thread knob).
 * `reports/dashboard/`, `reports/validation/` — scientific reports and acceptance evidence.

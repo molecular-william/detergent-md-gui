@@ -51,8 +51,10 @@ def test_a_fit_with_base_revision_and_selection_passes_the_canonical_selection(d
     terms = model['record']['revisions'][0]['terms']
     bond = next(term for term in terms if term['kind'] == 'bonds')
     angle = next(term for term in terms if term['kind'] == 'angles')
+    constraint = next(term for term in terms if term['kind'] == 'constraints')
     selection = [{'kind': 'bonds', 'beads': list(reversed(bond['beads']))},
-                 {'kind': 'angles', 'beads': angle['beads']}]
+                 {'kind': 'angles', 'beads': angle['beads']},
+                 {'kind': 'constraints', 'beads': constraint['beads']}]
 
     response = dashboard.client.post('/api/bonded-parameterizations', json={
         'mapping': mapping, 'engine': 'fast-forward', 'aa_reference': 'a' * 12,
@@ -63,6 +65,7 @@ def test_a_fit_with_base_revision_and_selection_passes_the_canonical_selection(d
     call = calls[0]
     assert call['base_revision'] == 1
     assert call['selection'] == [
+        {'kind': 'constraints', 'beads': constraint['beads']},
         {'kind': 'bonds', 'beads': bond['beads']},
         {'kind': 'angles', 'beads': angle['beads']},
     ]
@@ -89,8 +92,9 @@ def test_fit_selection_refusals_are_400_and_queue_nothing(dashboard, monkeypatch
         ({'base_revision': 1}, 'given together'),
         ({'selection': valid}, 'given together'),
         ({'base_revision': 1, 'selection': []}, 'at least one'),
-        ({'base_revision': 1, 'selection': [{'kind': 'constraints', 'beads': constraint['beads']}]},
-         'fixed and cannot be selected'),
+        ({'engine': 'bartender', 'base_revision': 1,
+          'selection': [{'kind': 'constraints', 'beads': constraint['beads']}]},
+         'Fast-Forward fit'),
         ({'base_revision': 1, 'selection': [{'kind': 'bonds', 'beads': ['B99', 'B98']}]},
          'does not exist'),
         ({'base_revision': 1, 'selection': [*valid, {'kind': 'bonds', 'beads': list(reversed(bond['beads']))}]},

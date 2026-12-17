@@ -108,7 +108,7 @@ def test_deleting_one_revision_removes_only_that_revision(dashboard):
     dashboard.client.post('/api/parameterization/initial', json={'mapping_file': saved['file']})
     name = saved['parameterization_name']
     directory = parameterization.revisions_root(name) / '1'
-    directory.mkdir(parents=True)
+    directory.mkdir(parents=True, exist_ok=True)
     (directory / 'recorded.dat').write_text('x')
 
     response = dashboard.client.delete(

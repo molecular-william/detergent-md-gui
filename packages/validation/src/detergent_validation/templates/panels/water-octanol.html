@@ -8,22 +8,25 @@
    panel is, because the DOM-id guard renders this page's ids in both directions. Their `name`s carry a `transfer_`
    prefix where the wire key does too, and the wire keys are built in `transfer.js`. #}
 <section id="water-octanol" class="panel" role="tabpanel" aria-labelledby="tab-water-octanol"{% if panel != 'water-octanol' %} hidden{% endif %}>
-  <div class="section-heading"><div><h2>Water-octanol transfer</h2><p>How strongly one detergent you have parameterized prefers octanol over water: the free energy of moving it between the two, from a soft-core decoupling in each solvent.</p></div></div>
+  <div class="section-heading"><div><h2>Water-octanol transfer</h2><p>How strongly one molecule you have parameterized prefers octanol over water: the free energy of moving it between the two, from a soft-core decoupling in each solvent.</p></div></div>
   <form class="transfer-layout" novalidate>
     <div class="transfer-inputs">
 
       <section class="card">
-        <span class="eyebrow">THE DETERGENT</span><h3>Which saved model this run consumes</h3>
-        <p class="hint">Only a saved parameterization that has a stored starting frame is offered: the run consumes the
-        revision's own fitted terms and coordinates, it never re-fits. The AA reference it was fitted against is
-        pinned by the revision and recorded in the run.</p>
+        <span class="eyebrow">THE MOLECULE</span><h3>Which model this run consumes</h3>
+        <p class="hint">Own parameterizations offer every saved revision that has a stored starting frame: the run
+        consumes the revision's own fitted terms and coordinates and never re-fits. The M3 classes offer the published
+        Martini 3 reference entries of that molecule class, one read-only parameterization each, so Revision is
+        disabled. A reference entry's starting shape is built from its own bonded terms and relaxed by the run's
+        minimisation.</p>
+        <label>Molecule class<select name="transfer_molecule_class" class="transfer-class"><option value="own">Own Parameterizations</option></select></label>
         <label>Parameterization<select name="transfer_parameterization" class="transfer-model"><option value="">Reading the parameterization catalogue…</option></select></label>
         <label>Revision<select name="transfer_revision" class="transfer-revision"></select></label>
         <div class="transfer-facts">
           <div><span>Molecule</span><strong class="transfer-fact-molecule">—</strong></div>
           <div><span>Beads</span><strong class="transfer-fact-beads">—</strong></div>
           <div><span>Net charge</span><strong class="transfer-fact-charge">—</strong></div>
-          <div><span>Stored frame</span><strong class="transfer-fact-frame">—</strong></div>
+          <div><span>Starting frame</span><strong class="transfer-fact-frame">—</strong></div>
         </div>
         <div class="transfer-refusal bad" role="status" hidden><strong></strong><span></span></div>
       </section>
@@ -58,13 +61,39 @@
       </section>
 
       <details class="card transfer-advanced" open>
-        <summary>Advanced settings · box, mdrun, cutoffs</summary>
+        <summary>Advanced settings · box, MDP intervals, mdrun, cutoffs</summary>
         <div class="transfer-two">
           <label>Box edge
             <span class="setting-control"><input name="transfer_box_nm" type="number" min="4" max="20" step="0.5" value="6"> nm</span>
           </label>
+          <label>Log interval
+            <span class="setting-control"><input name="transfer_nstlog" type="number" min="1" max="1000000" step="1" value="1000"> steps</span>
+          </label>
+          <label>Energy interval
+            <span class="setting-control"><input name="transfer_nstenergy" type="number" min="1" max="1000000" step="1" value="1000"> steps</span>
+          </label>
+          <label>Neighbour list rebuild
+            <span class="setting-control"><input name="transfer_nstlist" type="number" min="1" max="10000" step="1" value="20"> steps</span>
+          </label>
+          <label>Centre-of-mass removal
+            <span class="setting-control"><input name="transfer_nstcomm" type="number" min="1" max="1000000" step="1" value="100"> steps</span>
+          </label>
+          <label>Neighbour cut-off
+            <span class="setting-control"><input name="transfer_rlist" type="number" min="0.1" max="5" step="0.05" value="1.35"> nm</span>
+          </label>
+          <label>Coulomb cut-off
+            <span class="setting-control"><input name="transfer_rcoulomb" type="number" min="0.1" max="5" step="0.05" value="1.1"> nm</span>
+          </label>
+          <label>Van der Waals cut-off
+            <span class="setting-control"><input name="transfer_rvdw" type="number" min="0.1" max="5" step="0.05" value="1.1"> nm</span>
+          </label>
+        </div>
+        <div class="transfer-two">
           <label>OpenMP threads per rank
             <span class="setting-control"><input name="transfer_mdrun_ntomp" type="number" min="1" max="72" step="1" value="8"></span>
+          </label>
+          <label>MPI ranks
+            <span class="setting-control"><input name="transfer_mdrun_ranks" type="number" min="1" max="72" step="1" value="1"></span>
           </label>
           <label>GPU device
             <span class="setting-control"><input name="transfer_mdrun_gpu" type="number" min="0" max="64" step="1" value="0"></span>
@@ -72,9 +101,25 @@
           <label>Checkpoint interval
             <span class="setting-control"><input name="transfer_mdrun_cpt" type="number" min="1" step="1" value="10"> min</span>
           </label>
+          <label>Progress line interval
+            <span class="setting-control"><input name="transfer_mdrun_stepout" type="number" min="1" max="1000000" step="1" value="100"> steps</span>
+          </label>
+          <label>Nonbonded scheme
+            <span class="setting-control"><select name="transfer_mdrun_nb">
+              <option value="auto">auto</option><option value="cpu">cpu</option><option value="gpu">gpu</option>
+            </select></span>
+          </label>
+          <label>Update and constraints
+            <span class="setting-control"><select name="transfer_mdrun_update">
+              <option value="auto">auto</option><option value="cpu">cpu</option><option value="gpu">gpu</option>
+            </select></span>
+          </label>
         </div>
         <p class="hint">The box is the solute's single-molecule cell. Water is placed by Insane, octanol by
-        <code>gmx insert-molecules</code>, and each window's own equilibration relaxes what the packing left.</p>
+        <code>gmx insert-molecules</code>, and each window's own equilibration relaxes what the packing left. Log and
+        energy intervals are capped at each window's own step count. Transfer windows use reaction-field
+        electrostatics, so there is no PME scheme to choose; the neighbour cut-off must be at least the Coulomb and
+        van der Waals cut-offs, and those two must be equal.</p>
       </details>
     </div>
 
@@ -94,7 +139,7 @@
       <section class="card">
         <div class="transfer-review-head"><h3>Review before launch</h3><span class="transfer-review-status" role="status">Reading…</span></div>
         <dl class="transfer-review-grid">
-          <dt>Detergent</dt><dd class="transfer-summary-model">—</dd>
+          <dt>Molecule</dt><dd class="transfer-summary-model">—</dd>
           <dt>Beads · charge</dt><dd class="transfer-summary-facts">—</dd>
           <dt>Solvents</dt><dd>water, octanol</dd>
           <dt>Windows</dt><dd class="transfer-summary-windows">—</dd>

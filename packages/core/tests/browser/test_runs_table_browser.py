@@ -375,12 +375,13 @@ def test_a_run_card_states_how_much_of_it_is_trajectory(dashboard, live_page):
 
 
 def test_the_run_row_keeps_open_continue_and_delete_when_the_server_allows(dashboard, live_page):
-    """The ledger keeps one door per run, plus Continue, a queued Cancel and Delete.
+    """The ledger keeps one door per run, plus Continue, Cancel when allowed and Delete.
 
     Continue is the row's shortcut to the stopped run's recovery path and Delete is how a finished run leaves the
     table; Clone, Rename, Resume and Restart stay in the Run view. Continue is drawn disabled for a finished or
-    running run, and Delete is the server's `can_delete`, so a running run offers none. The queued-only Cancel is
-    absent here. Opening a run still lands on the full actions block.
+    running run, and Delete is the server's `can_delete`, so a running run offers none. Cancel follows the server's
+    `can_cancel`: this running record has no worker owned here, so its Cancel is absent. Opening a run still lands
+    on the full actions block.
     """
     runs = dashboard.coordinator.RUNS
     done, active = '00000000000e', '00000000000f'
@@ -412,13 +413,13 @@ def test_the_run_row_keeps_open_continue_and_delete_when_the_server_allows(dashb
     expect(cont).to_be_disabled()
     expect(cont).to_have_attribute('title', 'This run is finished.')
     assert card.locator('.run-summary .job-view-run').count() == 0, 'the link is not riding the title'
-    # Continue and Delete are the row's stateful controls; Cancel is queued-only, and the other actions remain the
-    # Run view's.
+    # Continue and Delete are the row's stateful controls; Cancel follows can_cancel, and the other actions remain
+    # the Run view's.
     assert card.locator('.run-actions .job-clone, .run-actions .job-rename, '
                         '.run-actions .job-retry, .run-actions .job-resume, '
                         '.run-actions .resume-control').count() == 0, 'the row gained another action'
     expect(card.locator('.run-actions .job-cancel')).to_be_hidden()
-    # A run still going is neither continuable nor deletable, so its row offers no working control.
+    # A run still going with no worker owned here is neither cancellable nor continuable nor deletable.
     expect(page.locator(f'.job[data-id="{active}"] .run-actions .job-continue')).to_be_disabled()
     expect(page.locator(f'.job[data-id="{active}"] .run-actions .job-cancel')).to_be_hidden()
     expect(page.locator(f'.job[data-id="{active}"] .run-actions .job-delete')).to_be_hidden()
@@ -533,12 +534,12 @@ def test_the_row_continues_from_its_checkpoint_or_last_stage_only_when_stopped(d
     assert errors == [], errors
 
 
-def test_the_row_cancels_a_queued_run_and_only_a_queued_run(dashboard, live_page):
-    """Cancel is the row's queued-only control; a running run keeps its Cancel in the Run view.
+def test_the_row_cancels_a_queued_or_running_run(dashboard, live_page):
+    """Cancel is the row's control while the server still lets the reader stop the run: queued or running.
 
-    A queued run has not started, so the server can end it without a stage to stop: a held queue entry is cancelled
-    outright and an active one moves to `cancelling` when its worker acknowledges. The row draws the button only while
-    the status is `queued` -- the running record below carries `can_cancel: true` and still gets no button.
+    A queued run is ended outright when it is held and moves to cancelling when a worker owns it; a running run
+    moves to cancelling when its worker is signalled. The row draws Cancel only when the server says can_cancel,
+    and a poll hides it once the run has left those two states. A finished run never offers it.
     """
     queued, running, done = '0000000000d1', '0000000000d2', '0000000000d3'
 
@@ -566,27 +567,40 @@ def test_the_row_cancels_a_queued_run_and_only_a_queued_run(dashboard, live_page
         job_id = re.search(r'/control/([^/]+)/cancel$', route.request.url).group(1)
         asked.append({'method': route.request.method, 'url': route.request.url,
                       'body': json.loads(route.request.post_data or 'null')})
-        state['jobs'] = [{**job, 'status': 'cancelled', 'can_cancel': False, 'can_delete': True}
+        status = 'cancelling' if job_id == running else 'cancelled'
+        state['jobs'] = [{**job, 'status': status, 'can_cancel': False,
+                          'can_delete': status == 'cancelled'}
                          if job['id'] == job_id else job for job in state['jobs']]
-        route.fulfill(json={'id': job_id, 'status': 'cancelled'})
+        route.fulfill(status=202 if status == 'cancelling' else 200, json={'id': job_id, 'status': status})
 
     page, errors = live_page
     page.route(re.compile(r'/api/jobs\?\S*$'), serve_jobs)
     page.route(re.compile(r'/control/[^/]+/cancel$'), serve_cancel)
     page.goto(f'{live_page.base_url}/detergent-validation/runs')
 
-    cancel = page.locator(f'.job[data-id="{queued}"] .run-actions .job-cancel')
-    expect(cancel).to_be_visible()
-    expect(cancel).to_have_text('Cancel')
-    expect(cancel).to_be_enabled()
-    expect(page.locator(f'.job[data-id="{running}"] .run-actions .job-cancel')).to_be_hidden()
-    expect(page.locator(f'.job[data-id="{done}"] .run-actions .job-cancel')).to_be_hidden()
+    queued_cancel = page.locator(f'.job[data-id="{queued}"] .run-actions .job-cancel')
+    running_cancel = page.locator(f'.job[data-id="{running}"] .run-actions .job-cancel')
+    done_cancel = page.locator(f'.job[data-id="{done}"] .run-actions .job-cancel')
+    expect(queued_cancel).to_be_visible()
+    expect(queued_cancel).to_have_text('Cancel')
+    expect(queued_cancel).to_be_enabled()
+    expect(running_cancel).to_be_visible()
+    expect(running_cancel).to_have_text('Cancel')
+    expect(running_cancel).to_be_enabled()
+    expect(done_cancel).to_be_hidden()
 
-    cancel.click()
+    queued_cancel.click()
     expect(page.locator('#notice')).to_contain_text('Run cancelled.')
-    expect(cancel).to_be_hidden()
+    expect(queued_cancel).to_be_hidden()
 
-    assert asked == [{'method': 'POST', 'url': f'{live_page.base_url}/control/{queued}/cancel', 'body': {}}], asked
+    running_cancel.click()
+    expect(page.locator('#notice')).to_contain_text('Cancelling')
+    expect(running_cancel).to_be_hidden()
+
+    assert asked == [
+        {'method': 'POST', 'url': f'{live_page.base_url}/control/{queued}/cancel', 'body': {}},
+        {'method': 'POST', 'url': f'{live_page.base_url}/control/{running}/cancel', 'body': {}},
+    ], asked
     assert errors == [], errors
 
 
@@ -916,3 +930,84 @@ def test_the_search_sits_in_the_page_head_and_the_filters_below(live_page):
     assert below['y'] > opened['y'] + opened['height'] - 1, 'the pager moved under the opened panel'
     assert head['y'] <= search_box['y'] + 2, 'the page head did not move'
     assert errors == [], errors
+
+
+def test_a_narrow_runs_frame_stacks_each_run_as_a_labelled_card(dashboard, live_page):
+    """The Runs list switches to its narrow view whenever the frame cannot hold the table's 1280 px.
+
+    It is the same table DOM: the header is visually clipped, each field's data-label is drawn above its value, and
+    the actions wrap left. No sideways scroll remains at a mid width or at the dashboard's minimum width. The
+    switch follows the frame, so widening the window brings the table back without a reload.
+    """
+    runs = dashboard.coordinator.RUNS
+    jobs = [
+        {'id': '00000000000e', 'label': 'A completed DDM run', 'detergent': 'DDM', 'method': 'fast_forward',
+         'status': 'completed', 'stage': 'complete', 'created': '2026-09-16T10:00:00+00:00',
+         'started_at': '2026-09-16T10:00:00+00:00', 'layout_version': 2},
+        {'id': '00000000000f', 'label': 'A failed OG run', 'detergent': 'OG', 'method': 'fast_forward',
+         'status': 'failed', 'stage': 'CG simulation', 'created': '2026-09-15T10:00:00+00:00',
+         'started_at': '2026-09-15T10:00:00+00:00', 'layout_version': 2},
+    ]
+    dashboard.coordinator.database().replace(jobs)
+    for job in jobs:
+        directory = runs / job['id']
+        (directory / 'logs').mkdir(parents=True)
+        files.atomic_json(directory / 'manifest.json',
+                          {'stage_plan': ['AA reference', 'CG simulation'],
+                           'stages': [{'name': 'AA reference', 'status': 'completed'},
+                                      {'name': 'CG simulation', 'status': job['status']}]})
+
+    page, errors = live_page
+    # A long recorded label is what makes a four-column group wider than its card if the table cells refuse to wrap.
+    settings = {'id': '00000000000e', 'stage_settings': {'groups': [{
+        'stage': 'AA production', 'label': 'AA production', 'fields': [
+            {'key': 'aa_production_steps', 'label': 'Production neighbour list rebuild (steps)', 'value': 20},
+            {'key': 'aa_production_tolerance', 'label': 'Production Verlet buffer tolerance', 'value': 0.005}]}],
+        'segments': None, 'total_steps': None}}
+    page.route(re.compile(r'/api/jobs/00000000000e$'), lambda route: route.fulfill(json=settings))
+    page.goto(f'{live_page.base_url}/detergent-validation/runs')
+    frame = page.locator('.run-table-scroll')
+    expect(page.locator('#jobs > tbody.job')).to_have_count(2)
+    expect(frame).to_have_attribute('aria-label', 'Runs list')
+    wide_cell = page.locator('#jobs > tbody.job .job-molecule').first
+    expect(page.locator('#jobs > thead')).to_have_css('position', 'static')
+    headers = page.locator('#jobs > thead th').evaluate_all('els => els.map(el => el.textContent.trim())')
+    assert headers == ['Run', 'Status', 'Molecule', 'Method', 'Created', 'Duration', 'Actions'], headers
+    assert wide_cell.evaluate("el => getComputedStyle(el, '::before').content") == 'none'
+    assert frame.evaluate('el => el.scrollWidth <= el.clientWidth + 1')
+
+    page.set_viewport_size({'width': 1000, 'height': 1000})
+    expect(page.locator('#jobs > thead')).to_have_css('position', 'absolute')
+    head_box = page.locator('#jobs > thead').bounding_box()
+    assert head_box['width'] <= 1 and head_box['height'] <= 1, head_box
+    labels = page.locator('#jobs > tbody.job').first.locator('td[data-label]').evaluate_all(
+        "els => els.map(el => [el.dataset.label, getComputedStyle(el, '::before').content])")
+    assert labels == [['Run', 'none'], ['Status', '"Status"'], ['Molecule', '"Molecule"'],
+                      ['Method', '"Method"'], ['Created', '"Created"'], ['Duration', '"Duration"'],
+                      ['Actions', 'none']], labels
+    first = page.locator('#jobs > tbody.job').first
+    second = page.locator('#jobs > tbody.job').nth(1)
+    first_box, second_box = first.bounding_box(), second.bounding_box()
+    assert first_box['y'] + first_box['height'] <= second_box['y'] + 1, 'the runs stack one below the next'
+    assert first.evaluate("el => getComputedStyle(el.querySelector('.run-actions')).textAlign") == 'left'
+    assert first.evaluate(
+        "el => getComputedStyle(el.querySelector('.run-actions .toolbar')).justifyContent") == 'flex-start'
+    browser.assert_no_horizontal_scroll(page)
+    assert frame.evaluate('el => el.scrollWidth <= el.clientWidth + 1')
+    # An open four-column Stage settings group wraps its long labels inside the card.
+    first.locator('.job-stage-settings > summary').click()
+    expect(first.locator('.stage-settings-host')).to_contain_text('Production neighbour list rebuild (steps)')
+    assert frame.evaluate('el => el.scrollWidth <= el.clientWidth + 1')
+
+    # The same cards at the dashboard's minimum width, with no scroll past the shell's minimum.
+    page.set_viewport_size({'width': 768, 'height': 1000})
+    expect(page.locator('#jobs > thead')).to_have_css('position', 'absolute')
+    browser.assert_dashboard_minimum_width(page)
+    assert frame.evaluate('el => el.scrollWidth <= el.clientWidth + 1')
+
+    # The width is the switch, not a reload: the wide table comes back in the same page.
+    page.set_viewport_size({'width': 1700, 'height': 1050})
+    expect(page.locator('#jobs > thead')).to_have_css('position', 'static')
+    assert wide_cell.evaluate("el => getComputedStyle(el, '::before').content") == 'none'
+    assert frame.evaluate('el => el.scrollWidth <= el.clientWidth + 1')
+    assert not errors, errors

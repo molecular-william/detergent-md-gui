@@ -55,6 +55,19 @@ def test_a_seeds_replicas_are_one_summary_row_and_unfold_on_request(dashboard, l
     group.get_by_role('button', name='Hide replicas').click()
     for job_id in REPLICAS:
         expect(page.locator(f'#jobs > tbody.job[data-id="{job_id}"]')).to_be_hidden()
+
+    # The narrow view draws the family summary as a labelled card too: its replica links and toggle stay reachable.
+    page.set_viewport_size({'width': 1000, 'height': 900})
+    expect(group).to_be_visible()
+    expect(group.locator('.job-family-members a')).to_have_count(3)
+    method_label = group.locator('.job-method').evaluate("el => getComputedStyle(el, '::before').content")
+    assert method_label == '"Method"', method_label
+    browser.assert_no_horizontal_scroll(page)
+    assert page.locator('.run-table-scroll').evaluate('el => el.scrollWidth <= el.clientWidth + 1')
+    group.get_by_role('button', name='Show replicas').click()
+    for job_id in REPLICAS:
+        expect(page.locator(f'#jobs > tbody.job[data-id="{job_id}"]')).to_be_visible()
+
     assert errors == [], errors
 
 

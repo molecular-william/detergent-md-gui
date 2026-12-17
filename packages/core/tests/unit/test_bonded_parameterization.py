@@ -496,6 +496,7 @@ def test_saving_terms_as_new_clones_the_shown_revision_and_leaves_it_alone():
 
     assert (record['revision'], cloned['revision']) == (2, 2)
     assert parameterization.get(candidate, 1) == before, 'the source revision is not rewritten'
+    assert cloned['base_revision'] == 1, 'the clone can copy a verification run from the revision it came from'
     assert '2 3 1 0.33 6200' in cloned['topology']
     for key in ('engine', 'ensemble', 'aa_reference', 'options', 'engine_default_source'):
         assert cloned[key] == before[key], key
@@ -637,3 +638,19 @@ def test_make_current_does_not_let_a_later_revision_reuse_a_number():
     parameterization.make_current(candidate, 1)
 
     assert parameterization.save(candidate, revision())['revision'] == 3, 'revision 2 still exists and is not reused'
+
+
+def test_annotating_topology_labels_only_uncommented_flexible_rows():
+    """Fast-Forward names interaction groups by comments; the automatic initial rows have none."""
+    topology = (
+        '[ moleculetype ]\nDDM 1\n\n[ atoms ]\n'
+        '1 C1 1 DDM B01 1 0 72\n2 C1 1 DDM B02 2 0 72\n3 C1 1 DDM B03 3 0 72\n\n'
+        '[ constraints ]\n1 2 1 0.31\n\n'
+        '[ bonds ]\n1 2 1 0.31 5000\n\n'
+        '[ angles ]\n1 2 3 1 120 25 ; already_grouped\n'
+    )
+    annotated = parameterization.annotated_topology(topology)
+    assert '[ constraints ]\n1 2 1 0.31\n' in annotated
+    assert '1 2 1 0.31 5000 ; B01_B02\n' in annotated
+    assert '1 2 3 1 120 25 ; already_grouped\n' in annotated
+    assert parameterization.annotated_topology(annotated) == annotated

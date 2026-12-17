@@ -11,6 +11,7 @@ The two legacy builders these tests used to compare against (`aa.mdp`, `cg.mdp_i
 independent statement of what it must produce.
 """
 import math
+import re
 import shutil
 from dataclasses import replace
 
@@ -440,7 +441,7 @@ def test_osmotic_profiles_match_osmotic_mdps(production_ps, equilibration_ps, in
 def test_every_profile_is_registered_under_its_versioned_name():
     for name, profile in PROFILES.items():
         assert profile.version == name
-        assert name.endswith('-v1'), f'{name} carries no version'
+        assert re.search(r'-v\d+$', name), f'{name} carries no version'
     assert {'aa-nvt-v1', 'cg-equilibration-v1', 'pdc-assessment-v1', 'osmotic-production-v1'} <= set(PROFILES)
 
 

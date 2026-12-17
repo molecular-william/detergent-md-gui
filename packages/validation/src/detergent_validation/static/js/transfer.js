@@ -21,7 +21,14 @@ export function createWaterOctanol() {
   const panel = () => $('.transfer-layout');
   const controls = () => (panel() ? panel().elements : {});
   const models = () => (catalogue || {}).models || [];
+  const classId = () => controls().transfer_molecule_class?.value || 'own';
+  const classInfo = () => ((catalogue || {}).classes || []).find(item => item.id === classId()) || null;
+  const isReference = () => classId() !== 'own';
+  const entries = () => (classInfo() || {}).entries || [];
   const selected = () => models().find(model => model.record === controls().transfer_parameterization?.value) || null;
+  const selectedEntry = () => entries().find(item => item.id === controls().transfer_parameterization?.value)
+    || (isReference() ? entries()[0] || null : null);
+  const chosen = () => (isReference() ? selectedEntry() : selected());
 
   function parseLambdas() {
     const text = String(controls().transfer_lambdas_text?.value || '');
@@ -39,8 +46,37 @@ export function createWaterOctanol() {
     return {production, equilibration};
   }
 
+  function renderParameterizations() {
+    const select = controls().transfer_parameterization;
+    if (!select) return;
+    if (isReference()) {
+      const list = entries();
+      const options = list.map(item => {
+        const option = new Option(
+          `${item.id} · ${item.beads} beads${item.eligible ? '' : ' · charged'}`, item.id);
+        option.disabled = !item.eligible;
+        if (!item.eligible) option.title = item.reason || '';
+        return option;
+      });
+      if (!options.length) {
+        options.push(new Option(classInfo()?.reason || 'No published reference is installed', ''));
+      }
+      select.replaceChildren(...options);
+      const first = list.find(item => item.eligible) || list[0];
+      select.value = first ? first.id : '';
+      return;
+    }
+    const options = models().map(model => new Option(
+      `${model.record} · ${model.molecule} · ${model.beads} beads`, model.record));
+    select.replaceChildren(...(options.length ? options : [new Option('No parameterized molecule is available', '')]));
+    // The first usable model opens selected: the panel is usable without a decision nobody has made yet.
+    if (options.length) select.value = options[0].value;
+  }
+
   function render() {
-    const model = selected();
+    const reference = isReference();
+    const model = chosen();
+    const entry = reference ? model : null;
     const lambdas = parseLambdas();
     const good = validLambdas(lambdas);
     const {production, equilibration} = durations();
@@ -54,11 +90,14 @@ export function createWaterOctanol() {
     setText($('.transfer-cost-windows', panel()), String(windows * 2));
     setText($('.transfer-cost-clock', panel()), `≈ ${(total / FALLBACK_NS_PER_DAY * 24).toFixed(1)} h`);
     if (model) {
-      setText($('.transfer-fact-molecule', panel()), model.molecule);
+      const molecule = entry ? entry.id : model.molecule;
+      const summary = entry ? `${entry.id} · ${classInfo()?.label || 'reference'}`
+        : `${model.molecule} · rev ${controls().transfer_revision?.value || model.revision}`;
+      setText($('.transfer-fact-molecule', panel()), molecule);
       setText($('.transfer-fact-beads', panel()), String(model.beads));
       setText($('.transfer-fact-charge', panel()), String(model.charge));
-      setText($('.transfer-fact-frame', panel()), 'mapped.gro');
-      setText($('.transfer-summary-model', panel()), `${model.molecule} · rev ${controls().transfer_revision?.value || model.revision}`);
+      setText($('.transfer-fact-frame', panel()), entry ? 'built from the reference topology' : 'mapped.gro');
+      setText($('.transfer-summary-model', panel()), summary);
       setText($('.transfer-summary-facts', panel()), `${model.beads} · ${model.charge}`);
       setText($('.transfer-summary-windows', panel()), `${good ? lambdas.length : '?'} per solvent`);
       setText($('.transfer-summary-sampling', panel()), `${(production + equilibration).toFixed(1)} ns × ${windows * 2}`);
@@ -66,24 +105,39 @@ export function createWaterOctanol() {
     const temperature = Number(controls().transfer_temperature_k?.value) || 0;
     setText($('.transfer-summary-temp', panel()), `${temperature} K`);
     const refusal = $('.transfer-refusal', panel());
-    // A model the catalogue refused is not in the list at all; the one refusal the form can state is an unreadable
-    // lambda list, so it is stated where the reader is looking.
-    const reason = !good && lambdas.length ? 'The λ list must start at 0, end at 1 and strictly increase.' : '';
+    let title = '', reason = '';
+    if (entry && entry.eligible === false) {
+      title = 'This entry cannot be transfer-sampled.';
+      reason = entry.reason || 'The transfer protocol decouples uncharged models only.';
+    } else if (reference && entries().length === 0) {
+      title = 'This reference class has no entry.';
+      reason = classInfo()?.reason || 'No published reference is installed.';
+    } else if (!good && lambdas.length) {
+      title = 'The window list cannot be read.';
+      reason = 'The λ list must start at 0, end at 1 and strictly increase.';
+    }
     refusal.hidden = !reason;
-    if (reason) { setText($('strong', refusal), 'The window list cannot be read.'); setText($('span', refusal), reason); }
-    const ready = Boolean(model) && good && temperature >= 200 && temperature <= 400;
+    if (reason) { setText($('strong', refusal), title); setText($('span', refusal), reason); }
+    const eligible = !entry || entry.eligible !== false;
+    const ready = Boolean(model) && eligible && good && temperature >= 200 && temperature <= 400;
     const button = $('.transfer-start', panel());
     button.disabled = !ready || busy;
     setText($('.transfer-review-status', panel()), busy ? 'Queuing…' : ready ? 'Ready' : 'Not ready');
   }
 
   function renderRevisions() {
-    const model = selected();
     const select = controls().transfer_revision;
     if (!select) return;
+    if (isReference()) {
+      select.replaceChildren(new Option('Published reference (no revisions)', ''));
+      select.disabled = true;
+      return;
+    }
+    const model = selected();
+    select.disabled = false;
     const revisions = (model && model.revisions) || [];
     select.replaceChildren(...revisions.map(item => new Option(
-      `revision ${item.revision}${item.revision === model.revision ? ' · current' : ''}`, String(item.revision))));
+      `revision ${item.revision}${item.current ? ' · current' : ''}`, String(item.revision))));
     if (model) select.value = String(model.revision);
   }
 
@@ -131,24 +185,41 @@ export function createWaterOctanol() {
   async function launch(event) {
     event.preventDefault();
     if (busy) return;
-    const model = selected();
+    const reference = isReference();
+    const model = chosen();
     if (!model) return;
+    if (reference && model.eligible === false) {
+      notice(model.reason || 'This entry cannot be transfer-sampled: the transfer protocol decouples uncharged models only.');
+      return;
+    }
     const {production, equilibration} = durations();
     const lambdas = parseLambdas();
     if (!validLambdas(lambdas)) { notice('The λ list must start at 0, end at 1 and strictly increase.'); return; }
     const body = {
-      parameterization: model.record,
-      revision: Number(controls().transfer_revision?.value || model.revision),
+      molecule_class: classId(),
+      parameterization: reference ? model.id : model.record,
       transfer_lambdas: lambdas,
       transfer_temperature_k: Number(controls().transfer_temperature_k?.value || 300),
       transfer_production_ps: production * 1000,
       transfer_equilibration_ps: equilibration * 1000,
       transfer_box_nm: Number(controls().transfer_box_nm?.value || 6),
+      nstlog: Number(controls().transfer_nstlog?.value || 1000),
+      nstenergy: Number(controls().transfer_nstenergy?.value || 1000),
+      nstlist: Number(controls().transfer_nstlist?.value || 20),
+      nstcomm: Number(controls().transfer_nstcomm?.value || 100),
+      rlist: Number(controls().transfer_rlist?.value || 1.35),
+      rcoulomb: Number(controls().transfer_rcoulomb?.value || 1.1),
+      rvdw: Number(controls().transfer_rvdw?.value || 1.1),
       mdrun_ntomp: Number(controls().transfer_mdrun_ntomp?.value || 8),
+      mdrun_ranks: Number(controls().transfer_mdrun_ranks?.value || 1),
       mdrun_gpu: Number(controls().transfer_mdrun_gpu?.value || 0),
       mdrun_cpt: Number(controls().transfer_mdrun_cpt?.value || 10),
+      mdrun_stepout: Number(controls().transfer_mdrun_stepout?.value || 100),
+      mdrun_nb: controls().transfer_mdrun_nb?.value || 'auto',
+      mdrun_update: controls().transfer_mdrun_update?.value || 'auto',
       profile: 'standard',
     };
+    if (!reference) body.revision = Number(controls().transfer_revision?.value || model.revision);
     busy = true;
     render();
     try {
@@ -170,6 +241,11 @@ export function createWaterOctanol() {
     form.addEventListener('input', render);
     form.addEventListener('change', render);
     form.addEventListener('submit', launch);
+    controls().transfer_molecule_class?.addEventListener('change', () => {
+      renderParameterizations();
+      renderRevisions();
+      render();
+    });
     controls().transfer_parameterization?.addEventListener('change', () => { renderRevisions(); render(); });
     controls().transfer_revision?.addEventListener('change', render);
   }
@@ -183,12 +259,14 @@ export function createWaterOctanol() {
       notice(`The transfer catalogue could not be read: ${error.message}`);
       return;
     }
-    const select = controls().transfer_parameterization;
-    const options = (catalogue.models || []).map(model => new Option(
-      `${model.record} · ${model.molecule} · ${model.beads} beads`, model.record));
-    select.replaceChildren(...(options.length ? options : [new Option('No parameterized detergent is available', '')]));
-    // The first usable model opens selected: the panel is usable without a decision nobody has made yet.
-    if (options.length) select.value = options[0].value;
+    const classSelect = controls().transfer_molecule_class;
+    const classes = catalogue.classes || [];
+    if (classSelect) {
+      classSelect.replaceChildren(...(classes.length ? classes.map(item => new Option(item.label, item.id))
+        : [new Option('Own Parameterizations', 'own')]));
+      classSelect.value = classes.some(item => item.id === 'own') ? 'own' : (classes[0]?.id || 'own');
+    }
+    renderParameterizations();
     const defaults = catalogue.defaults || {};
     if (defaults.transfer_temperature_k) controls().transfer_temperature_k.value = defaults.transfer_temperature_k;
     if (defaults.transfer_production_ps) {
@@ -198,9 +276,20 @@ export function createWaterOctanol() {
       controls().transfer_equilibration_ns.value = Number(defaults.transfer_equilibration_ps) / 1000;
     }
     if (defaults.transfer_box_nm) controls().transfer_box_nm.value = defaults.transfer_box_nm;
+    if (defaults.nstlog) controls().transfer_nstlog.value = defaults.nstlog;
+    if (defaults.nstenergy) controls().transfer_nstenergy.value = defaults.nstenergy;
+    if (defaults.nstlist) controls().transfer_nstlist.value = defaults.nstlist;
+    if (defaults.nstcomm) controls().transfer_nstcomm.value = defaults.nstcomm;
+    if (defaults.rlist) controls().transfer_rlist.value = defaults.rlist;
+    if (defaults.rcoulomb) controls().transfer_rcoulomb.value = defaults.rcoulomb;
+    if (defaults.rvdw) controls().transfer_rvdw.value = defaults.rvdw;
     if (defaults.mdrun_ntomp) controls().transfer_mdrun_ntomp.value = defaults.mdrun_ntomp;
+    if (defaults.mdrun_ranks) controls().transfer_mdrun_ranks.value = defaults.mdrun_ranks;
     if (defaults.mdrun_gpu !== undefined) controls().transfer_mdrun_gpu.value = defaults.mdrun_gpu;
     if (defaults.mdrun_cpt) controls().transfer_mdrun_cpt.value = defaults.mdrun_cpt;
+    if (defaults.mdrun_stepout) controls().transfer_mdrun_stepout.value = defaults.mdrun_stepout;
+    if (defaults.mdrun_nb) controls().transfer_mdrun_nb.value = defaults.mdrun_nb;
+    if (defaults.mdrun_update) controls().transfer_mdrun_update.value = defaults.mdrun_update;
     controls().transfer_lambdas_text.value = (catalogue.lambdas || []).map(value => value.toFixed(3)).join(', ');
     renderRevisions();
     render();

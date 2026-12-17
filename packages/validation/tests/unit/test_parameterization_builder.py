@@ -188,6 +188,14 @@ def test_initial_payload_uses_published_terms_and_mapped_geometry(dashboard):
     assert rows[('constraints', ('B01', 'B02'))]['source'] == 'mapping'
     assert rows[('bonds', ('B09', 'B10'))]['source'] == 'published', 'the tail bond is a published M3 default'
     assert rows[('virtual_sitesn', ('B04',))]['source'] == 'mapping'
+    published = [row for row in rows.values() if row['source'] == 'published']
+    assert published and all(row.get('references') for row in published)
+    located = [ref for row in published for ref in row['references']]
+    assert located and all(ref['path'] and isinstance(ref['line'], int) for ref in located)
+    assert not rows[('angles', ('B02', 'B01', 'B10'))].get('references'), 'geometry start has no published source'
+    ring_beads = [set(ring['beads']) for ring in mapping['rings']]
+    assert not [row for row in rows.values()
+                if row['kind'] == 'angles' and any(set(row['beads']) <= ring for ring in ring_beads)]
 
     terms = {(term['kind'], tuple(term['beads'])): term for term in stored['engine_terms']}
     joint = terms[('bonds', ('B01', 'B10'))]['provenance']
@@ -234,9 +242,11 @@ def test_initial_bond_lengths_and_angles_are_rounded_to_their_precision(dashboar
             assert _decimal_places(term['parameters'][0]) <= 3
         elif term['kind'] == 'angles':
             assert _decimal_places(term['parameters'][0]) <= 1
-    # Force constants and dihedral terms keep their stored precision.
+    # Force constants keep their stored precision; a published dihedral does too (see the generation test).
     assert rows[('bonds', ('B02', 'B05'))]['parameters'][1] == '6200'
-    assert any(term['kind'] == 'dihedrals' for term in payload['engine_terms'])
+    # OM's two-ring head has no published inter-ring torsion matching its bead types; the old type match across
+    # a ring constraint was not a linkage torsion and is no longer emitted.
+    assert not any(term['kind'] == 'dihedrals' for term in payload['engine_terms'])
 
 
 def test_the_initial_source_is_read_only_and_never_a_fit_engine(dashboard):
@@ -280,3 +290,32 @@ def test_manual_rounding_caps_lengths_and_angles_but_keeps_forces_and_multiplici
     assert builder.round_edit_parameters('bonds', '1', [0.512345, 1234.5678]) == [0.512, 1234.5678]
     assert builder.round_edit_parameters('angles', '10', [141.66, 26.8]) == [141.7, 26.8]
     assert builder.round_edit_parameters('dihedrals', '2', [-102.345, 36.636]) == [-102.3, 36.636]
+
+
+def test_initial_revision_returns_and_stores_a_starting_frame(dashboard):
+    import hashlib
+
+    from dashboard.analysis.runs import structures
+
+    root = dashboard.coordinator.ROOT
+    context = mapping_context.build_context(root / 'molecules', 'OM')
+    candidate = builder.automatic_mapping(context, root=root)
+    saved = mappings.save_draft(candidate, context=context)
+    mapping, _context = builder.load_saved_mapping(root, saved['file'])
+
+    payload, coordinates = builder.initial_revision(mapping, root)
+
+    assert set(coordinates) == {'mapped.gro'}
+    atoms = structures.read_gro_text(coordinates['mapped.gro'], check_numbering=True, finite_box=True)
+    topology = structures.read_moleculetype_text(payload['topology'], source='revision topology')
+    assert [atom['name'] for atom in atoms] == list(topology['atoms'])
+    box = [float(value) for value in coordinates['mapped.gro'].splitlines()[-1].split()]
+    assert len(box) == 3 and all(value > 0 for value in box)
+
+    stored = parameterization.save_initial(mapping, payload, coordinates=coordinates)
+    recorded = stored['coordinates']
+    assert [item['name'] for item in recorded['files']] == ['mapped.gro']
+    stored_coordinates = parameterization.coordinates(mapping)
+    path = stored_coordinates['directory'] / 'mapped.gro'
+    assert path.read_text() == coordinates['mapped.gro']
+    assert recorded['files'][0]['sha256'] == hashlib.sha256(path.read_bytes()).hexdigest()

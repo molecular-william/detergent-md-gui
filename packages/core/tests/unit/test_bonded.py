@@ -135,7 +135,7 @@ def _sugar_topology(*dihedrals):
 
 
 def test_a_future_pure_sugar_fit_writes_one_proper_periodic_link_dihedral(tmp_path):
-    np.savetxt(tmp_path / 'B01_B02_B05_B06_dihedrals.dat', SUGAR_LINK_SAMPLES)
+    np.savetxt(tmp_path / 'fit_1_dihedrals.dat', SUGAR_LINK_SAMPLES)
     seeded = _sugar_topology('1 2 5 6 2 -113.331 23.139 ; fit_1')
     expected = dihedral_fit.fit_dihedral(SUGAR_LINK_SAMPLES, 300, max_terms=1)['dihedrals'][0]
 
@@ -159,7 +159,7 @@ def test_a_future_pure_sugar_fit_writes_one_proper_periodic_link_dihedral(tmp_pa
 
 
 def test_a_sugar_link_ff_series_becomes_one_function_1_line(tmp_path):
-    np.savetxt(tmp_path / 'B01_B02_B05_B06_dihedrals.dat', SUGAR_LINK_SAMPLES)
+    np.savetxt(tmp_path / 'fit_1_dihedrals.dat', SUGAR_LINK_SAMPLES)
     seeded = _sugar_topology('1 2 5 6 9 0.1 2.0 1 ; fit_1', '1 2 5 6 9 0.2 3.0 2 ; fit_1')
 
     result, report = bonded.refine(seeded, PURE_SUGAR_LINK, tmp_path, 300, selection_only=True)
@@ -181,7 +181,7 @@ def test_selection_only_leaves_an_unselected_sugar_link_dihedral_for_its_existin
 
 
 def test_a_detergent_with_a_sugar_head_keeps_its_own_torsion_model(tmp_path):
-    np.savetxt(tmp_path / 'B01_B02_B05_B06_dihedrals.dat', SUGAR_LINK_SAMPLES)
+    np.savetxt(tmp_path / 'fit_1_dihedrals.dat', SUGAR_LINK_SAMPLES)
     seeded = _sugar_topology('1 2 5 6 2 -113.331 23.139 ; fit_1')
     detergent = {**PURE_SUGAR_LINK,
                  'beads': PURE_SUGAR_LINK['beads'] + [{'name': 'TAIL1'}],

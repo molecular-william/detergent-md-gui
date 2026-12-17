@@ -1,0 +1,16 @@
+{
+  "version": "v1",
+  "name": "FC12",
+  "molecule_type": "LIG1",
+  "net_charge": 0,
+  "force_field": "charmm36-feb2026_cgenff-4.6.ff",
+  "water_model": "tip3p",
+  "generated": true,
+  "parameterization": "CGenFF 4.6",
+  "parameterization_version": "cgenff-4.6",
+  "caveats": [
+    "CGenFF stream reports parameter penalty 0.000 and charge penalty 0.000.",
+    "The stream header says it was generated for CGenFF parameter files 5.0, although it was converted and verified against the project's 4.6 tree; confirm the server selection if the version pairing matters."
+  ],
+  "provenance": "CGenFF stream converted with cgenff_charmm2gmx; coordinates and charges from the CGenFF mol2. GROMACS preprocessing must resolve parameters; scientific validation is not established."
+}

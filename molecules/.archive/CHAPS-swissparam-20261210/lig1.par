@@ -1,0 +1,183 @@
+*  ---- 
+* Built RTF for smiles_corr_2.mol2
+*    by user SwissParam     Thu 10 Dec 2026 03:07:38 CEST
+* ---- 
+*
+
+ATOMS
+MASS    -1 CR    12.011000
+MASS    -1 C=O   12.011000
+MASS    -1 O=C   15.999400
+MASS    -1 NC=O  14.006700
+MASS    -1 NRP   14.006700
+MASS    -1 SO2   32.066000
+MASS    -1 O2CM  15.999400
+MASS    -1 OR    15.999400
+MASS    -1 HCMM   1.007940
+MASS    -1 HNCO   1.007940
+MASS    -1 HOS    1.007940
+MASS    -1 HOR    1.007940
+
+BONDS
+CR   CR    306.432     1.5080 
+CR   C=O   301.539     1.4920 
+C=O  O=C   931.963     1.2220 
+C=O  NC=O  419.491     1.3690 
+NC=O CR    335.651     1.4360 
+CR   NRP   276.638     1.4800 
+CR   SO2   234.466     1.7720 
+SO2  O2CM  773.493     1.4500 
+SO2  OR    383.292     1.6300 
+CR   OR    363.214     1.4180 
+CR   HCMM  342.991     1.0930 
+NC=O HNCO  479.511     1.0150 
+OR   HOS   514.055     0.9860 
+OR   HOR   560.905     0.9720 
+
+ANGLES
+CR   CR   HCMM   45.770    110.5490 
+HCMM CR   HCMM   37.134    108.8360 
+CR   CR   CR     61.243    109.6080 
+CR   CR   C=O    55.917    107.5170 
+C=O  CR   HCMM   46.778    108.3850 
+CR   C=O  O=C    67.504    124.4100 
+CR   C=O  NC=O   70.814    112.7350 
+O=C  C=O  NC=O   65.273    127.1520 
+C=O  NC=O CR     59.084    119.6000 
+C=O  NC=O HNCO   41.380    120.2770 
+CR   NC=O HNCO   39.725    120.0660 
+NC=O CR   CR     75.564    109.9600 
+NC=O CR   HCMM   53.255    107.6460 
+CR   CR   NRP    84.848    106.4930 
+NRP  CR   HCMM   62.754    106.2240 
+CR   NRP  CR     62.034    112.2510 
+CR   CR   SO2    78.658    109.3150 
+SO2  CR   HCMM   47.713    106.8550 
+CR   SO2  O2CM  104.062    107.0660 
+CR   SO2  OR    125.508    95.6710 
+O2CM SO2  O2CM  112.914    120.9240 
+O2CM SO2  OR    132.201    108.0630 
+SO2  OR   HOS    58.436    115.3640 
+CR   CR   OR     71.390    108.1330 
+OR   CR   HCMM   56.205    108.5770 
+CR   OR   HOR    57.069    106.5030 
+
+DIHEDRALS
+CR   CR   CR   CR       0.051  1     0.00 
+CR   CR   CR   CR       0.341  2   180.00 
+CR   CR   CR   CR       0.166  3     0.00 
+CR   CR   CR   HCMM     0.320  1     0.00 
+CR   CR   CR   HCMM    -0.315  2   180.00 
+CR   CR   CR   HCMM     0.132  3     0.00 
+CR   CR   CR   C=O      0.033  1     0.00 
+CR   CR   CR   C=O     -0.078  2   180.00 
+CR   CR   CR   C=O      0.071  3     0.00 
+CR   CR   C=O  O=C      0.412  1     0.00 
+CR   CR   C=O  O=C      0.070  2   180.00 
+CR   CR   C=O  O=C      0.163  3     0.00 
+CR   CR   C=O  NC=O    -0.464  1     0.00 
+CR   CR   C=O  NC=O     0.556  2   180.00 
+CR   CR   C=O  NC=O     0.694  3     0.00 
+CR   C=O  NC=O CR       0.324  1     0.00 
+CR   C=O  NC=O CR       3.079  2   180.00 
+CR   C=O  NC=O CR       0.254  3     0.00 
+CR   C=O  NC=O HNCO    -0.147  1     0.00 
+CR   C=O  NC=O HNCO     2.902  2   180.00 
+CR   C=O  NC=O HNCO     0.671  3     0.00 
+C=O  CR   CR   HCMM    -0.128  1     0.00 
+C=O  CR   CR   HCMM     0.029  2   180.00 
+C=O  NC=O CR   CR      -0.513  1     0.00 
+C=O  NC=O CR   CR       0.347  2   180.00 
+C=O  NC=O CR   CR       0.474  3     0.00 
+C=O  NC=O CR   HCMM    -1.050  1     0.00 
+C=O  NC=O CR   HCMM     0.681  2   180.00 
+C=O  NC=O CR   HCMM     0.011  3     0.00 
+O=C  C=O  CR   HCMM     0.330  1     0.00 
+O=C  C=O  CR   HCMM    -0.704  2   180.00 
+O=C  C=O  CR   HCMM     0.154  3     0.00 
+O=C  C=O  NC=O CR      -0.160  1     0.00 
+O=C  C=O  NC=O CR       3.147  2   180.00 
+O=C  C=O  NC=O CR      -0.073  3     0.00 
+O=C  C=O  NC=O HNCO     0.718  1     0.00 
+O=C  C=O  NC=O HNCO     2.487  2   180.00 
+O=C  C=O  NC=O HNCO    -0.227  3     0.00 
+NC=O C=O  CR   HCMM    -0.206  1     0.00 
+NC=O C=O  CR   HCMM     0.346  2   180.00 
+NC=O C=O  CR   HCMM     0.043  3     0.00 
+NC=O CR   CR   CR       0.150  3     0.00 
+NC=O CR   CR   HCMM     0.213  3     0.00 
+CR   CR   CR   NRP     -0.324  1     0.00 
+CR   CR   CR   NRP      0.275  2   180.00 
+CR   CR   CR   NRP      0.295  3     0.00 
+CR   CR   NC=O HNCO     0.276  1     0.00 
+CR   CR   NC=O HNCO    -0.190  2   180.00 
+CR   CR   NC=O HNCO     0.163  3     0.00 
+CR   CR   NRP  CR       0.125  3     0.00 
+CR   NRP  CR   HCMM     0.123  3     0.00 
+NRP  CR   CR   HCMM     0.346  1     0.00 
+NRP  CR   CR   HCMM    -0.265  2   180.00 
+NRP  CR   CR   HCMM     0.139  3     0.00 
+CR   CR   CR   SO2      0.150  3     0.00 
+CR   CR   SO2  O2CM     0.050  3     0.00 
+CR   CR   SO2  OR       0.050  3     0.00 
+CR   SO2  OR   HOS     -0.260  1     0.00 
+CR   SO2  OR   HOS     -0.235  2   180.00 
+CR   SO2  OR   HOS     -0.134  3     0.00 
+SO2  CR   CR   HCMM     0.150  3     0.00 
+O2CM SO2  CR   HCMM     0.292  2   180.00 
+O2CM SO2  CR   HCMM     0.194  3     0.00 
+O2CM SO2  OR   HOS      0.808  1     0.00 
+O2CM SO2  OR   HOS      0.212  2   180.00 
+O2CM SO2  OR   HOS      0.096  3     0.00 
+OR   SO2  CR   HCMM     0.050  3     0.00 
+CR   CR   CR   OR      -0.344  1     0.00 
+CR   CR   CR   OR       0.878  2   180.00 
+CR   CR   CR   OR       0.238  3     0.00 
+CR   CR   OR   HOR      0.135  2   180.00 
+CR   CR   OR   HOR      0.118  3     0.00 
+OR   CR   CR   HCMM    -0.327  1     0.00 
+OR   CR   CR   HCMM     0.536  2   180.00 
+OR   CR   CR   HCMM     0.140  3     0.00 
+HCMM CR   CR   HCMM     0.142  1     0.00 
+HCMM CR   CR   HCMM    -0.693  2   180.00 
+HCMM CR   CR   HCMM     0.157  3     0.00 
+HNCO NC=O CR   HCMM    -0.308  1     0.00 
+HNCO NC=O CR   HCMM     0.137  3     0.00 
+HCMM CR   OR   HOR      0.298  1     0.00 
+HCMM CR   OR   HOR     -0.138  2   180.00 
+HCMM CR   OR   HOR      0.173  3     0.00 
+
+IMPROPER
+CR   HCMM CR   HCMM     0.000  0     0.00 
+CR   CR   CR   CR       0.000  0     0.00 
+CR   CR   CR   HCMM     0.000  0     0.00 
+CR   C=O  CR   HCMM     0.000  0     0.00 
+C=O  NC=O CR   O=C      9.284  0     0.00 
+NC=O CR   C=O  HNCO    -1.439  0     0.00 
+CR   CR   NC=O HCMM     0.000  0     0.00 
+CR   NRP  CR   HCMM     0.000  0     0.00 
+NRP  CR   CR   CR       0.000  0     0.00 
+CR   CR   NRP  HCMM     0.000  0     0.00 
+CR   SO2  CR   HCMM     0.000  0     0.00 
+SO2  OR   CR   O2CM     0.000  0     0.00 
+SO2  O2CM CR   O2CM     0.000  0     0.00 
+CR   CR   CR   OR       0.000  0     0.00 
+CR   OR   CR   HCMM     0.000  0     0.00 
+CR   HCMM NRP  HCMM     0.000  0     0.00 
+
+NONBONDED nbxmod  5 atom cdiel shift vatom vdistance vswitch - 
+cutnb 14.0 ctofnb 12.0 ctonnb 10.0 eps 1.0 e14fac 1.0 wmin 1.5 
+CR      0.000000  -0.056000     2.010000   0.000000  -0.010000     1.900000    
+C=O     0.000000  -0.110000     2.000000    
+O=C     0.000000  -0.120000     1.700000   0.000000  -0.120000     1.400000    
+NC=O    0.000000  -0.200000     1.850000   0.000000  -0.200000     1.550000    
+NRP     0.000000  -0.200000     1.850000    
+SO2     0.000000  -0.470000     2.200000    
+O2CM    0.000000  -0.120000     1.700000    
+OR      0.000000  -0.152100     1.770000    
+HCMM    0.000000  -0.022000     1.320000    
+HNCO    0.000000  -0.046000     0.224500    
+HOS     0.000000  -0.100000     0.450000    
+HOR     0.000000  -0.046000     0.224500    
+
+

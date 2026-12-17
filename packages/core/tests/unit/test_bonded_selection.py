@@ -55,7 +55,7 @@ def test_selection_is_canonical_and_order_insensitive():
     (None, 'at least one'),
     ([], 'at least one'),
     ([{'kind': 'bonds'}], 'needs kind and beads'),
-    ([{'kind': 'constraints', 'beads': ['B01', 'B02']}], 'fixed and cannot be selected'),
+    ([{'kind': 'constraints', 'beads': ['B01', 'B02']}], 'Fast-Forward fit'),
     ([{'kind': 'virtual_sitesn', 'beads': ['B05']}], 'Virtual sites'),
     ([{'kind': 'impropers', 'beads': ['B01', 'B02', 'B03']}], 'Only bonds, angles and dihedrals'),
     ([{'kind': 'bonds', 'beads': ['B02', 'B03']}, {'kind': 'bonds', 'beads': ['B03', 'B02']}], 'Duplicate'),
@@ -83,6 +83,18 @@ def test_commented_topology_marks_only_selected_rows_with_unique_comments():
     assert '3 4 1 0.33 5000' in lines and ';' not in lines['3 4 1 0.33 5000']
     assert '2 3 4 1 130 25' in lines and ';' not in lines['2 3 4 1 130 25']
     assert '1 2 1 0.310' in lines and ';' not in lines['1 2 1 0.310'], 'constraints are retained un-commented'
+
+
+def test_fast_forward_may_select_a_constraint_and_marks_only_it():
+    selected = [{'kind': 'constraints', 'beads': ['B01', 'B02']}]
+    chosen = selection.normalise_selection(TOPOLOGY, selected, allow_constraints=True)
+    assert chosen == selected
+
+    prepared = selection.commented_topology(TOPOLOGY, selected, allow_constraints=True)
+    lines = {line.split(';', 1)[0].strip(): line for line in prepared.splitlines()}
+    assert lines['1 2 1 0.310'].endswith('; fit_1')
+    assert all(';' not in lines[body] for body in ('2 3 1 0.32 5000', '1 2 3 1 120 25',
+                                                    '1 2 3 4 1 -100 10 2'))
     assert '1 2 3 4 1 -100 10 2' in lines and ';' not in lines['1 2 3 4 1 -100 10 2']
     assert '5 1 1 2 3' in lines and '5 1 2 3' in lines, 'virtual sites and exclusions stay'
 

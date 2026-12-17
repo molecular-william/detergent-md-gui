@@ -1,0 +1,450 @@
+"""Optimisation: the round view, the next-fit payload, the verification copy and the one automatic analysis."""
+import copy
+import json
+import re
+import urllib.parse
+
+from playwright.sync_api import expect
+
+from tests.harness import browser
+
+MODEL_FILE = 'mapping_candidate_maltose.json'
+PARAM = 'maltose-optimisation-model'
+AA_RUN = 'Maltose-AA-200ns-20261109'
+ROUND = 'Maltose-CG-verification-rev4'
+
+
+def revision_terms():
+    return [
+        {'id': 'constraints:1', 'kind': 'constraints', 'beads': ['B01', 'B02'], 'function': '1', 'parameters': ['0.30']},
+        {'id': 'bonds:1', 'kind': 'bonds', 'beads': ['B02', 'B05'], 'function': '1', 'parameters': ['0.274', '10000'],
+         'constraint': {'id': 'constraints:2', 'kind': 'constraints', 'parameters': ['0.274']}},
+        {'id': 'angles:1', 'kind': 'angles', 'beads': ['B01', 'B02', 'B05'], 'function': '1', 'parameters': ['105', '25']},
+        {'id': 'angles:2', 'kind': 'angles', 'beads': ['B02', 'B05', 'B04'], 'function': '1', 'parameters': ['112', '25']},
+        {'id': 'dihedrals:1', 'kind': 'dihedrals', 'beads': ['B01', 'B02', 'B05', 'B04'], 'function': '1',
+         'parameters': ['5', '10', '1']},
+    ]
+
+
+def comparison_terms():
+    base = {
+        'function': '1', 'parameters': [], 'unit': 'nm', 'circular': False,
+        'peak_count_aa': None, 'peak_count_cg': None, 'peak_shift_deg': None,
+        'mapping_consistency_note': None, 'ff_interactions_note': None,
+        'reference': None, 'simulated': None, 'dihedral_fit': None,
+    }
+    return [
+        {**base, 'id': 'bonds:1', 'kind': 'bonds', 'beads': ['B02', 'B05'], 'function': '1',
+         'parameters': ['0.274', '10000'], 'constraint': {'id': 'constraints:2', 'kind': 'constraints',
+                                                            'parameters': ['0.274']},
+         'centre_aa': 0.410, 'centre_cg': 0.418, 'centre_difference': 0.008, 'width_ratio': 1.16,
+         'overlap': 0.62, 'wasserstein': 0.018, 'hellinger': 0.41, 'ff_score': 0.5,
+         'hints': [{'kind': 'shift', 'text': 'centre shifted'}, {'kind': 'width', 'text': 'wider'}],
+         'reference': {'x': [0.39, 0.41, 0.43], 'density': [0.1, 1.0, 0.1]},
+         'simulated': {'x': [0.39, 0.41, 0.43], 'density': [0.2, 0.8, 0.2]}},
+        {**base, 'id': 'angles:1', 'kind': 'angles', 'beads': ['B01', 'B02', 'B05'], 'unit': 'degrees',
+         'parameters': ['105', '25'], 'centre_aa': 105.0, 'centre_cg': 109.5, 'centre_difference': 4.5,
+         'width_ratio': 1.05, 'overlap': 0.71, 'wasserstein': 2.1, 'hellinger': 0.34, 'ff_score': 0.4,
+         'hints': [{'kind': 'shift', 'text': 'centre shifted'}]},
+        {**base, 'id': 'angles:2', 'kind': 'angles', 'beads': ['B02', 'B05', 'B04'], 'unit': 'degrees',
+         'parameters': ['112', '25'], 'centre_aa': 112.4, 'centre_cg': 112.4, 'centre_difference': 0.0,
+         'width_ratio': 1.0, 'overlap': 0.88, 'wasserstein': 0.8, 'hellinger': 0.18, 'ff_score': 0.2,
+         'hints': []},
+        {**base, 'id': 'dihedrals:1', 'kind': 'dihedrals', 'beads': ['B01', 'B02', 'B05', 'B04'], 'unit': 'degrees',
+         'parameters': ['5', '10', '1'], 'circular': True,
+         'centre_aa': 0.0, 'centre_cg': 5.0, 'centre_difference': 5.0, 'width_ratio': 1.28,
+         'overlap': 0.58, 'wasserstein': 12.4, 'hellinger': 0.47, 'ff_score': 0.55,
+         'peak_count_aa': 2, 'peak_count_cg': 2, 'peak_shift_deg': 6.0,
+         'hints': [{'kind': 'width', 'text': 'wider'}, {'kind': 'shift', 'text': 'peaks shifted'}],
+         'reference': {'x': [-180, -90, 0, 90, 180], 'density': [0.0, 1.0, 0.0, 1.0, 0.0]},
+         'simulated': {'x': [-180, -90, 0, 90, 180], 'density': [0.0, 0.8, 0.0, 0.8, 0.0]},
+         'dihedral_fit': {'fit': {'terms': 1, 'dihedrals': [
+             {'multiplicity': 1, 'force_constant_kj_mol': 11.2, 'phase_deg': -193.0}]},
+             'ours': {'phase_deg': 5.0, 'force_constant': 10.0, 'multiplicity': 1}, 'multiplicities_agree': True}},
+    ]
+
+
+def rounds_payload(mapping_consistency='published'):
+    return {
+        'parameterization': PARAM,
+        'current': 4,
+        'revisions': [
+            {'revision': 5, 'engine': 'fast-forward', 'engine_label': 'Fast-Forward fit (ff_inter)',
+             'created_at': '2026-12-16T11:00:00+00:00', 'current': False, 'is_initial': False, 'is_fit': True,
+             'is_manual': False, 'base_revision': 4, 'runs': []},
+            {'revision': 4, 'engine': 'fast-forward', 'engine_label': 'Fast-Forward fit (ff_inter)',
+             'created_at': '2026-12-16T10:00:00+00:00', 'current': True, 'is_initial': False, 'is_fit': True,
+             'is_manual': False, 'base_revision': 3, 'runs': [{
+                 'id': 'runrev4', 'label': ROUND, 'status': 'completed', 'stage': 'complete',
+                 'created': '2026-12-16T10:05:00+00:00', 'started_at': '2026-12-16T10:05:00+00:00',
+                 'ended_at': '2026-12-16T10:35:00+00:00', 'production_ns': 20.0, 'temperature_k': 300.0,
+                 'analysis_states': {'mapping-consistency': mapping_consistency,
+                                     'ff-interactions': 'published', 'dihedral-fit': 'published'},
+                 'summary': {'mean_overlap': 0.6975, 'mean_hellinger': 0.35},
+                 'terms': comparison_terms(),
+             }]},
+            {'revision': 3, 'engine': 'initial', 'engine_label': 'Automatic initial parameterization (builder v0.1)',
+             'created_at': '2026-12-16T09:00:00+00:00', 'current': False, 'is_initial': True, 'is_fit': False,
+             'is_manual': False, 'base_revision': None, 'runs': []},
+        ],
+    }
+
+
+def model_detail():
+    terms = revision_terms()
+    revisions = []
+    for number, base in ((5, 4), (4, 3), (3, None)):
+        revisions.append({
+            'revision': number, 'engine': 'fast-forward' if number > 3 else 'initial',
+            'engine_label': 'Fast-Forward fit (ff_inter)' if number > 3 else 'Automatic initial parameterization (builder v0.1)',
+            'created_at': f'2026-12-16T0{number}:00:00+00:00',
+            'is_initial': number == 3, 'is_fit': number > 3, 'is_manual': False,
+            'terms': terms,
+            'aa_reference': {'run_id': AA_RUN, 'temperature_k': 300.0} if number > 3 else None,
+            'base_revision': base,
+            'options': {'constraints_threshold': 10000.0, 'temperature_k': 300.0,
+                        'torsion_model': 'legacy', 'torsion_scale': 1.0},
+            'has_coordinates': True,
+            'revision_sha256': ('a' * 63 + str(number)),
+            'parameters_editable': number > 3,
+            'save_in_place': False,
+            'save_in_place_reason': ('fitted by fast-forward; Save as new to edit it' if number > 3
+                                     else 'an automatic initial parameterization is read-only'),
+        })
+    return {
+        'file': MODEL_FILE, 'name': 'Maltose model',
+        'mapping': {
+            'name': 'Maltose model', 'molecule_id': 'Maltose',
+            'beads': [{'export_name': 'B01', 'type': 'SP1r'}, {'export_name': 'B02', 'type': 'SP1r'},
+                      {'export_name': 'B03', 'type': 'SP1r'}, {'export_name': 'B04', 'type': 'SP1r'},
+                      {'export_name': 'B05', 'type': 'TP1'}],
+        },
+        'record': {'name': PARAM, 'current': {'revision': 4, 'engine': 'fast-forward',
+                                               'engine_label': 'Fast-Forward fit (ff_inter)'},
+                   'revisions': revisions},
+        'recipe': {}, 'builder_version': '0.1',
+    }
+
+
+def install(page, *, rounds=None):
+    captured = {'requests': [], 'fit': None, 'clone': None, 'first': None, 'analysis': [], 'terms': None, 'manual': None}
+    rounds_data = rounds if rounds is not None else rounds_payload()
+
+    def models(route):
+        route.fulfill(json={'models': [{
+            'file': MODEL_FILE, 'name': 'Maltose model', 'molecule_id': 'Maltose',
+            'parameterization_name': PARAM, 'current': {'revision': 4, 'engine': 'fast-forward',
+                                                         'engine_label': 'Fast-Forward fit (ff_inter)'},
+            'revision_count': 3}]})
+
+    def model(route):
+        route.fulfill(json=model_detail())
+
+    def optimise(route):
+        route.fulfill(json=copy.deepcopy(rounds_data))
+
+    def engines(route):
+        route.fulfill(json={'engines': [
+            {'value': 'fast-forward', 'label': 'Fast-Forward fit (ff_inter)', 'needs_reference': True},
+            {'value': 'bartender', 'label': 'BARTENDER fit (-refit -owntraj)', 'needs_reference': True},
+        ]})
+
+    def jobs(route):
+        route.fulfill(json={'jobs': []})
+
+    def start_fit(route):
+        body = json.loads(route.request.post_data or '{}')
+        captured['fit'] = body
+        captured['requests'].append(('POST', '/api/bonded-parameterizations', body))
+        route.fulfill(status=201, json={'id': 'fitjob', 'status': 'completed', 'revision': 5,
+                                        'engine': body.get('engine')})
+
+    def clone(route):
+        body = json.loads(route.request.post_data or '{}')
+        captured['clone'] = body
+        captured['requests'].append(('POST', route.request.url, body))
+        route.fulfill(status=201, json={'id': 'newrun', 'label': body.get('label'), 'status': 'queued'})
+
+    def terms(route):
+        body = json.loads(route.request.post_data or '{}')
+        captured['terms'] = body
+        captured['requests'].append(('POST', route.request.url, body))
+        route.fulfill(status=200, json={'current': {'revision': 6}, 'revision': 6})
+
+    def manual(route):
+        body = json.loads(route.request.post_data or '{}')
+        captured['manual'] = body
+        captured['requests'].append(('POST', route.request.url, body))
+        route.fulfill(status=201, json={'revision': 6})
+
+    def analysis(route):
+        body = json.loads(route.request.post_data or '{}')
+        captured['analysis'].append((urllib.parse.urlsplit(route.request.url).path, body))
+        captured['requests'].append(('POST', route.request.url, body))
+        route.fulfill(status=202, json={'id': 'analysis1', 'kind': 'mapping-consistency', 'status': 'queued'})
+
+    def first_run(route):
+        body = json.loads(route.request.post_data or '{}')
+        captured['first'] = body
+        captured['requests'].append(('POST', route.request.url, body))
+        route.fulfill(status=201, json={'id': 'firstrun', 'label': 'Maltose-CG-202ns-20261216', 'status': 'queued'})
+
+    page.route(re.compile(r'/$'), first_run)
+    page.route(re.compile(r'/api/parameterization/models$'), models)
+    page.route(re.compile(r'/api/parameterization/model/[^/]+$'), model)
+    page.route(re.compile(r'/api/parameterization/optimisation/[^/]+$'), optimise)
+    page.route(re.compile(r'/api/parameterization/manual$'), manual)
+    page.route(re.compile(r'/api/bonded-parameterizations/engines$'), engines)
+    page.route(re.compile(r'/api/bonded-parameterizations/jobs(?:\?.*)?$'), jobs)
+    page.route(re.compile(r'/api/bonded-parameterizations$'), start_fit)
+    page.route(re.compile(r'/api/bonded-parameterizations/[^/]+/terms$'), terms)
+    page.route(re.compile(r'/api/jobs/[^/]+/clone$'), clone)
+    page.route(re.compile(r'/api/jobs/[^/]+/mapping-consistency$'), analysis)
+    return captured
+
+
+def open_panel(page, base_url):
+    def ready(page):
+        expect(page.locator('#optimisation:not([hidden])')).to_be_visible()
+        page.wait_for_function(
+            "() => document.querySelectorAll('#optimisation-rounds button[data-revision]').length > 0",
+            timeout=30000)
+
+    return browser.open_panel(page, base_url, '/detergent-validation/optimisation', ready=ready)
+
+
+def test_the_panel_lists_rounds_and_terms_and_shows_the_selected_dihedral_distribution(dashboard, live_page):
+    page, errors = live_page
+    captured = install(page)
+    open_panel(page, live_page.base_url)
+
+    expect(page.locator('#optimisation h2')).to_have_text('Optimisation')
+    expect(page.get_by_role('tab', name='Optimisation', exact=True)).to_be_visible()
+    expect(page.locator('#optimisation-model')).to_be_visible()
+    expect(page.locator('#optimisation-refresh')).to_be_visible()
+    expect(page.locator('#optimisation-rounds-summary')).to_contain_text('3 revisions')
+    expect(page.locator('#optimisation-rounds button[data-revision]')).to_have_count(3)
+    expect(page.locator('#optimisation-rounds button[data-revision="4"]')).to_contain_text('Maltose-CG-verification-rev4')
+    expect(page.locator('#optimisation-round-summary')).to_contain_text(ROUND)
+    expect(page.locator('#optimisation-round-summary')).to_contain_text(AA_RUN)
+    expect(page.locator('#optimisation-terms-summary')).to_contain_text('4 terms')
+    expect(page.locator('#optimisation-engine')).to_have_value('fast-forward')
+    expect(page.locator('#optimisation-fit-options')).to_contain_text('Options follow revision 4')
+    expect(page.locator('#optimisation-terms tbody tr')).to_have_count(4)
+    expect(page.locator('#optimisation-terms')).to_contain_text('centre shifted')
+    expect(page.locator('#optimisation-terms')).to_contain_text('wider')
+    expect(page.locator('#optimisation-terms')).to_contain_text('peaks shifted')
+    expect(page.locator('#optimisation-start-fit')).to_be_disabled()
+
+    page.locator('#optimisation-terms tr[data-term-key="dihedrals:B01|B02|B05|B04"] .optimisation-term-cell').click()
+
+    expect(page.locator('#optimisation-term-detail')).to_be_visible()
+    expect(page.locator('#optimisation-term-body')).to_be_visible()
+    expect(page.locator('#optimisation-term-detail')).to_contain_text('peaks shifted')
+    expect(page.locator('#optimisation-term-detail')).to_contain_text('Dihedral-fit candidate')
+    expect(page.locator('#optimisation-term-detail')).to_contain_text('n = 1')
+    expect(page.locator('#optimisation-term-chart')).to_be_visible()
+    # Loading the view starts no fit and no simulation; the run already had its comparison.
+    assert captured['fit'] is None and captured['clone'] is None
+    assert not any(path.startswith('/api/jobs/runrev4/clone') for _method, path, _body in captured['requests'])
+    assert errors == []
+
+
+def test_ticked_terms_start_a_fit_from_the_evaluated_revision_with_its_own_options(dashboard, live_page):
+    page, errors = live_page
+    captured = install(page)
+    open_panel(page, live_page.base_url)
+
+    page.locator('#optimisation-terms input[data-fit-term="bonds:B02|B05"]').check()
+    page.locator('#optimisation-terms input[data-fit-term="dihedrals:B01|B02|B05|B04"]').check()
+
+    expect(page.locator('#optimisation-start-fit')).to_be_enabled()
+    expect(page.locator('#optimisation-start-fit')).to_have_text('Start next fit (2 terms)')
+    expect(page.locator('#optimisation-fit-copy')).to_contain_text('against ' + AA_RUN)
+    page.locator('#optimisation-start-fit').click()
+    expect(page.locator('#optimisation-fit-status')).to_contain_text('Fit completed and wrote revision 5', timeout=30000)
+
+    body = captured['fit']
+    assert body['engine'] == 'fast-forward'
+    assert body['base_revision'] == 4
+    assert body['aa_reference'] == AA_RUN
+    assert body['options']['temperature_k'] == 300.0
+    assert body['selection'] == [
+        {'kind': 'bonds', 'beads': ['B02', 'B05']},
+        {'kind': 'dihedrals', 'beads': ['B01', 'B02', 'B05', 'B04']},
+    ]
+    assert body['mapping']['name'] == 'Maltose model'
+    assert errors == []
+
+
+def test_a_revision_without_a_run_copies_the_tested_run_with_its_new_revision(dashboard, live_page):
+    page, errors = live_page
+    captured = install(page)
+    open_panel(page, live_page.base_url)
+
+    page.locator('#optimisation-rounds button[data-revision="5"]').click()
+    expect(page.locator('#optimisation-queue-copy')).to_contain_text('Maltose-CG-verification-rev4')
+    expect(page.locator('#optimisation-queue-run')).to_be_enabled()
+    page.locator('#optimisation-queue-run').click()
+    expect(page.locator('#optimisation-queue-status')).to_contain_text('Verification run queued', timeout=30000)
+
+    body = captured['clone']
+    assert body['parameterization'] == {
+        'kind': 'revision', 'mapping': PARAM, 'mapping_candidate': MODEL_FILE,
+        'revision': 5, 'starting_coordinates': 'stored'}
+    assert body['label'] == 'Maltose-CG-verification-rev4 · rev 5'
+    assert errors == []
+
+
+def test_a_tested_revision_can_be_rerun_with_the_same_settings(dashboard, live_page):
+    page, errors = live_page
+    captured = install(page)
+    open_panel(page, live_page.base_url)
+
+    expect(page.locator('#optimisation-queue-copy')).to_contain_text('Re-runs with the settings of ' + ROUND)
+    expect(page.locator('#optimisation-queue-run')).to_be_enabled()
+    page.locator('#optimisation-queue-run').click()
+    expect(page.locator('#optimisation-queue-status')).to_contain_text('Verification run queued', timeout=30000)
+
+    body = captured['clone']
+    assert body['label'] == ROUND
+    assert body['parameterization'] == {
+        'kind': 'revision', 'mapping': PARAM, 'mapping_candidate': MODEL_FILE,
+        'revision': 4, 'starting_coordinates': 'stored'}
+    assert errors == []
+
+
+def test_a_revision_whose_base_has_no_run_copies_the_nearest_tested_ancestor(dashboard, live_page):
+    page, errors = live_page
+    rounds = rounds_payload()
+    inherited = copy.deepcopy(rounds['revisions'][1]['runs'][0])
+    inherited.update(id='runrev3', label='Maltose-CG-verification-rev3')
+    rounds['revisions'][1]['runs'] = []
+    rounds['revisions'][2]['runs'] = [inherited]
+    captured = install(page, rounds=rounds)
+    open_panel(page, live_page.base_url)
+
+    page.locator('#optimisation-rounds button[data-revision="5"]').click()
+    expect(page.locator('#optimisation-queue-copy')).to_contain_text('Maltose-CG-verification-rev3')
+    expect(page.locator('#optimisation-queue-copy')).to_contain_text('revision 3')
+    expect(page.locator('#optimisation-queue-run')).to_be_enabled()
+    page.locator('#optimisation-queue-run').click()
+    expect(page.locator('#optimisation-queue-status')).to_contain_text('Verification run queued', timeout=30000)
+
+    body = captured['clone']
+    assert body['label'] == 'Maltose-CG-verification-rev3 · rev 5'
+    assert body['parameterization']['revision'] == 5
+    assert body['parameterization']['starting_coordinates'] == 'stored'
+    assert errors == []
+
+
+def test_a_model_with_no_run_starts_its_first_verification_run_from_defaults(dashboard, live_page):
+    page, errors = live_page
+    rounds = rounds_payload()
+    for revision in rounds['revisions']:
+        revision['runs'] = []
+    captured = install(page, rounds=rounds)
+    open_panel(page, live_page.base_url)
+
+    expect(page.locator('#optimisation-queue-copy')).to_contain_text('first verification run for revision 5')
+    expect(page.locator('#optimisation-queue-run')).to_be_enabled()
+    page.locator('#optimisation-queue-run').click()
+    expect(page.locator('#optimisation-queue-status')).to_contain_text('Verification run queued', timeout=30000)
+
+    assert captured['first'] == {
+        'run_type': 'cg', 'molecule_id': 'Maltose', 'detergent': 'Maltose', 'gpu_sharing': 'queue',
+        'parameterization': {
+            'kind': 'revision', 'mapping': PARAM, 'mapping_candidate': MODEL_FILE,
+            'revision': 5, 'starting_coordinates': 'stored'}}
+    assert errors == []
+
+
+def test_a_revision_without_an_aa_reference_cannot_queue_a_verification_run(dashboard, live_page):
+    page, errors = live_page
+    rounds = rounds_payload()
+    for revision in rounds['revisions']:
+        revision['runs'] = []
+    install(page, rounds=rounds)
+    open_panel(page, live_page.base_url)
+
+    page.locator('#optimisation-rounds button[data-revision="3"]').click()
+    expect(page.locator('#optimisation-queue-run')).to_be_disabled()
+    expect(page.locator('#optimisation-queue-copy')).to_contain_text('no AA reference')
+    assert errors == []
+
+
+def test_a_completed_verification_run_without_mapping_consistency_gets_one_queue_request(dashboard, live_page):
+    page, errors = live_page
+    captured = install(page, rounds=rounds_payload(mapping_consistency='absent'))
+    open_panel(page, live_page.base_url)
+
+    expect(page.locator('#optimisation-status')).to_contain_text('Queued mapping-consistency', timeout=30000)
+    assert captured['analysis'] == [('/api/jobs/runrev4/mapping-consistency', {})]
+    # The panel does not queue the comparison twice in one visit.
+    assert len(captured['analysis']) == 1
+    assert captured['fit'] is None and captured['clone'] is None
+    assert errors == []
+
+
+
+
+def test_a_hand_edit_of_an_angle_saves_a_new_revision_from_the_fitted_one(dashboard, live_page):
+    page, errors = live_page
+    captured = install(page)
+    open_panel(page, live_page.base_url)
+
+    angle = page.locator('#optimisation-terms tr[data-term-key="angles:B01|B02|B05"]')
+    angle.locator('input.optimisation-edit-input').nth(1).fill('40')
+
+    expect(page.locator('#optimisation-terms-summary')).to_contain_text('1 edited by hand')
+    expect(page.locator('#optimisation-save-manual')).to_be_enabled()
+    expect(page.locator('#optimisation-save-manual')).to_have_text('Save manual revision (1 term)')
+    page.locator('#optimisation-save-manual').click()
+
+    expect(page.locator('#optimisation-manual-status')).to_contain_text('Saved manual revision 6', timeout=30000)
+    body = captured['terms']
+    assert body == {
+        'mode': 'new', 'revision': 4, 'expected_revision': 4,
+        'expected_sha256': 'a' * 63 + '4',
+        'terms': [{'id': 'angles:1', 'parameters': [105, 40]}],
+    }
+    assert errors == []
+
+
+def test_editing_a_fitted_bond_edits_the_constraint_the_cg_run_actually_uses(dashboard, live_page):
+    """Fast-Forward's bond above the threshold is a dormant spring; the active row is its constraint."""
+    page, errors = live_page
+    captured = install(page)
+    open_panel(page, live_page.base_url)
+
+    bond = page.locator('#optimisation-terms tr[data-term-key="bonds:B02|B05"]')
+    expect(bond).to_contain_text('simulated as a rigid constraint')
+    expect(bond.locator('input.optimisation-edit-input')).to_have_count(1)
+    bond.locator('input.optimisation-edit-input').fill('0.250')
+
+    expect(page.locator('#optimisation-save-manual')).to_be_enabled()
+    page.locator('#optimisation-save-manual').click()
+
+    expect(page.locator('#optimisation-manual-status')).to_contain_text('Saved manual revision 6', timeout=30000)
+    assert captured['terms']['terms'] == [{'id': 'constraints:2', 'parameters': [0.25]}]
+    assert errors == []
+
+
+def test_a_hand_edit_of_an_initial_revision_goes_through_the_manual_door(dashboard, live_page):
+    page, errors = live_page
+    captured = install(page)
+    open_panel(page, live_page.base_url)
+
+    page.locator('#optimisation-rounds button[data-revision="3"]').click()
+    angle = page.locator('#optimisation-terms tr[data-term-key="angles:B01|B02|B05"]')
+    angle.locator('input.optimisation-edit-input').nth(1).fill('30')
+    expect(page.locator('#optimisation-manual-copy')).to_contain_text('new manual revision')
+    page.locator('#optimisation-save-manual').click()
+
+    expect(page.locator('#optimisation-manual-status')).to_contain_text('Saved manual revision 6', timeout=30000)
+    assert captured['manual'] == {
+        'mapping_file': MODEL_FILE, 'source': 'initial', 'revision': 3,
+        'edits': [{'id': 'angles:1', 'parameters': [105, 30]}],
+    }
+    assert captured['terms'] is None
+    assert errors == []

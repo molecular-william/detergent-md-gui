@@ -42,6 +42,7 @@ def open_panel(page, base_url):
     """The panel with the reads its mode card and mount make answered, and its busy state waited out."""
     browser.serve_files(page,
                         (re.compile(r'/api/pdc/catalog'), CATALOG),
+                        (re.compile(r'/api/detergents'), browser.DETERGENTS),
                         (re.compile(r'/api/pdc/conformations/runs'), {'runs': []}),
                         (re.compile(r'/api/pdc/conformations/libraries'), {'libraries': []}),
                         (re.compile(r'/api/setting-presets'), {'presets': [], 'default': None}),

@@ -93,7 +93,7 @@ def test_the_model_route_returns_mapping_record_terms_recipe_and_a_404(dashboard
     assert revision['is_initial'] is True and revision['is_fit'] is False
     assert revision['aa_reference'] is None
     terms = revision['terms']
-    assert terms and all(set(term) == {'id', 'kind', 'beads', 'function', 'parameters', 'source'}
+    assert terms and all(set(term) - {'references'} == {'id', 'kind', 'beads', 'function', 'parameters', 'source'}
                          for term in terms)
     rows = {(term['kind'], tuple(term['beads'])): term for term in terms}
     assert {'mapping', 'published', 'geometry'} <= {term['source'] for term in terms}
@@ -215,3 +215,18 @@ def test_the_old_panel_engine_picker_is_unchanged(dashboard):
     assert response.status_code == 200
     assert [item['value'] for item in response.json['engines']] == ['fast-forward', 'bartender']
     assert all(item['needs_reference'] for item in response.json['engines'])
+
+
+def test_the_initial_route_stores_the_starting_frame_it_read(dashboard):
+    import hashlib
+    from pathlib import Path
+
+    posted = dashboard.client.post('/api/parameterization/initial', json={'molecule_id': 'OM'})
+    assert posted.status_code == 201, posted.get_data(as_text=True)
+    name = posted.json['model']['record']['name']
+    revision = parameterization.one(name)['current']
+
+    assert [item['name'] for item in revision['coordinates']['files']] == ['mapped.gro']
+    path = (Path(parameterization.storage_root()) / revision['coordinates']['directory'] / 'mapped.gro')
+    assert path.is_file()
+    assert revision['coordinates']['files'][0]['sha256'] == hashlib.sha256(path.read_bytes()).hexdigest()

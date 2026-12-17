@@ -32,10 +32,14 @@ _FEATURE_PREFIXES: list[tuple[str, str, str]] = []
 #: behaviour changes, and that is what refuses a not-yet-run stage: there is no digest to re-measure. The name is
 #: human-readable and unique; `path` is the declared repository spelling the resolver already understands.
 CODE_VERSIONS: dict[str, dict] = {
-    'aa_reference': {'path': 'dashboard/execution/scripts/aa_reference.sh', 'version': 1},
+    # Version 2: a resumed stage now also runs the post-processing commands that write `prod/lig.*`; version 1's
+    # resume exit skipped them, so the stage completed its mdrun but failed its required outputs.
+    'aa_reference': {'path': 'dashboard/execution/scripts/aa_reference.sh', 'version': 2},
     'map_trajectory': {'path': 'dashboard/execution/scripts/map_trajectory.sh', 'version': 1},
     'fit_topology': {'path': 'dashboard/execution/scripts/fit_topology.sh', 'version': 1},
-    'cg_simulation': {'path': 'dashboard/execution/scripts/cg_simulation.sh', 'version': 1},
+    # Version 2: a resumed stage now also runs the post-processing commands that write `prod/lig_CG.*`; version 1's
+    # resume exit skipped them, so a resumed simulation completed but failed its required outputs.
+    'cg_simulation': {'path': 'dashboard/execution/scripts/cg_simulation.sh', 'version': 2},
     'use_parameterization': {'path': 'dashboard/execution/scripts/use_parameterization.sh', 'version': 1},
     'stage_coordinates': {'path': 'dashboard/execution/scripts/stage_coordinates.sh', 'version': 1},
     'assess': {'path': 'dashboard/execution/scripts/assess.sh', 'version': 1},
@@ -45,10 +49,16 @@ CODE_VERSIONS: dict[str, dict] = {
     # GROMACS guess them, which moves the AA surface ~2%.
     'sasa': {'path': 'dashboard/execution/scripts/sasa.sh', 'version': 3},
     'composition_assessment': {'path': 'dashboard/execution/scripts/composition_assessment.sh', 'version': 1},
-    'sugar_cg_simulation': {'path': 'dashboard/execution/scripts/sugar_cg_simulation.sh', 'version': 1},
+    # Version 2: a resumed stage now also runs the post-processing commands that write `prod/lig_CG.*`; version 1's
+    # resume exit skipped them, so a resumed simulation completed but failed its required outputs.
+    'sugar_cg_simulation': {'path': 'dashboard/execution/scripts/sugar_cg_simulation.sh', 'version': 2},
     'osmotic_simulation': {'path': 'dashboard/execution/scripts/osmotic_simulation.sh', 'version': 1},
-    'transfer_simulation': {'path': 'dashboard/execution/scripts/transfer_simulation.sh', 'version': 1},
-    'transfer_windows': {'path': 'dashboard/execution/scripts/transfer_windows.py', 'version': 1},
+    # Version 2: every grompp now receives the `-r` reference frame the anchored solute's position restraint
+    # needs; version 1 would build a tpr whose restraint cannot use the box's centred solute.
+    'transfer_simulation': {'path': 'dashboard/execution/scripts/transfer_simulation.sh', 'version': 2},
+    # Version 2: the window directories copy the prepared MDPs instead of re-writing them from a plan that did not
+    # carry the run's advanced settings. Version 1 silently ran the defaults.
+    'transfer_windows': {'path': 'dashboard/execution/scripts/transfer_windows.py', 'version': 2},
     'pdc_prepare': {'path': 'dashboard/execution/scripts/pdc_prepare.sh', 'version': 1},
     # Version 2: the build this stage runs now asks martinize2 for the backbone position-restraint block
     # (`pdc_protein.POSITION_RESTRAINTS`), so a run prepared under version 1 would not produce the file its own
@@ -85,9 +95,16 @@ CODE_VERSIONS: dict[str, dict] = {
     'bonded_models': {'path': 'dashboard/models/bonded/__init__.py', 'version': 2},
     'osmotic_adapter': {'path': 'dashboard/execution/adapters/osmotic.py', 'version': 1},
     'osmotic_mdp': {'path': 'dashboard/execution/adapters/osmotic_mdp.py', 'version': 1},
-    'transfer_adapter': {'path': 'dashboard/execution/adapters/transfer.py', 'version': 1},
-    'transfer_box': {'path': 'dashboard/execution/adapters/transfer_box.py', 'version': 1},
-    'transfer_mdp': {'path': 'dashboard/execution/adapters/transfer_mdp.py', 'version': 1},
+    # Version 2: the run's solute topology is anchored with a flat-bottom position restraint, and the plan records
+    # the anchor. Version 1's prepared runs have no anchor and must not be re-executed under this code.
+    # Version 3: a run also consumes a published Martini 3 reference entry (sugars, lipids, small molecules), whose
+    # starting frame is built from that entry's topology.
+    'transfer_adapter': {'path': 'dashboard/execution/adapters/transfer.py', 'version': 3},
+    # Version 3: the anchor skips virtual-site atoms; their positions are reconstructed from their parents.
+    'transfer_box': {'path': 'dashboard/execution/adapters/transfer_box.py', 'version': 3},
+    # Version 2: equilibration is 10 fs and the reference scale is set; version 3: the window legs use stochastic
+    # dynamics, because the nearly decoupled solute's ghost state is unstable with velocity-rescale md.
+    'transfer_mdp': {'path': 'dashboard/execution/adapters/transfer_mdp.py', 'version': 3},
     'execution_tools': {'path': 'dashboard/execution/tools.py', 'version': 1},
 }
 

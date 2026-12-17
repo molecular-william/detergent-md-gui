@@ -147,8 +147,9 @@ export function createRunView({openClone, openRename, onDeleted, refreshJobs} = 
   }
 
 
-  // The selected run's own actions. The ledger keeps Open, Continue, a queued run's Cancel and Delete per row; this
-  // block is where the run's secondary actions live: Clone, Rename, Cancel, Retry, Resume, Restart and Delete. It acts
+  // The selected run's own actions. The ledger keeps Open, Continue, Cancel (queued or running when the server allows)
+  // and Delete per row; this block is where the run's secondary actions live: Clone, Rename, Cancel, Retry, Resume,
+  // Restart and Delete. It acts
   // on the run in the first monitor,
   // the one a deep link names, and re-reads the job detail whenever that run changes (a polled row cannot tell it
   // what a completed run's can_* fields are).

@@ -1,14 +1,14 @@
 """The MDPs for one water-to-octanol transfer window.
 
 The CG templates' physics (`resources/templates/small_mols_fast_forward/4_CG_sim/inputs`) with one method added:
-GROMACS' free-energy block switches the solute's *intermolecular* interactions off along the run's lambda list
-(`couple-lambda0 = vdw-q`, `couple-lambda1 = none`), keeps its own bonded terms (`couple-intramol = no`), and asks
-for the energy differences to the neighbouring states (`calc-lambda-neighbors = 1`) so that `gmx bar` can average
-them. The solvent is not named here: the box decides which itp is included, and the physics of a water box and an
+GROMACS' free-energy block switches the solute's *intermolecular* interactions and its internal non-bonded terms off
+along the run's lambda list (`couple-lambda0 = vdw-q`, `couple-lambda1 = none`, `couple-intramol = yes`), keeps its
+bonded terms and 1-4 pairs, and asks for the energy differences to the neighbouring states
+(`calc-lambda-neighbors = 1`) so that `gmx bar` can average them. The solvent is not named here: the box decides which itp is included, and the physics of a water box and an
 octanol box differ only in that file.
 
 This module computes the numbers a window's MDPs take and writes them from the reviewed profiles
-(`transfer-equilibration-v1`, `transfer-production-v1`). It does not write a second MDP text: the profile is the one
+(`transfer-equilibration-v3`, `transfer-production-v3`). It does not write a second MDP text: the profile is the one
 implementation, which is why there is no parity map here to keep in step.
 """
 from __future__ import annotations
@@ -22,8 +22,9 @@ from dashboard.execution.mdp import write_mdp
 LAMBDA_WINDOWS = (0.0, 0.005, 0.01, 0.02, 0.04, 0.08, 0.16, 0.24, 0.32,
                   0.40, 0.50, 0.60, 0.68, 0.76, 0.84, 0.92, 0.96, 0.98, 1.0)
 
-#: The CG split this repository uses everywhere: 5 fs equilibrating, 20 fs producing.
-EQUILIBRATION_DT = 0.005
+#: The transfer split: 10 fs equilibrating, 20 fs producing. The equilibration step is twice the CG template's 5 fs;
+#: the window's own equilibrated, anchored state is then continued at 20 fs for production.
+EQUILIBRATION_DT = 0.01
 PRODUCTION_DT = 0.02
 DEFAULT_TEMPERATURE_K = 300.0
 DEFAULT_PRODUCTION_PS = 20000.0     # 20 ns per window
@@ -31,9 +32,12 @@ DEFAULT_EQUILIBRATION_PS = 500.0    # 0.5 ns per window
 MINIMIZATION_STEPS = 20000
 #: The energy and dhdl sampling cadence, in steps. `gmx bar` needs samples; a 20 ns window at 20 fs gives 10 000.
 DHDL_STEPS = 100
+DEFAULT_RLIST_NM = 1.35
+DEFAULT_RCOULOMB_NM = 1.1
+DEFAULT_RVDW_NM = 1.1
 MINIMIZATION_PROFILE = 'transfer-minimization-v1'
-EQUILIBRATION_PROFILE = 'transfer-equilibration-v1'
-PRODUCTION_PROFILE = 'transfer-production-v1'
+EQUILIBRATION_PROFILE = 'transfer-equilibration-v3'
+PRODUCTION_PROFILE = 'transfer-production-v3'
 
 
 def validate_lambdas(values=LAMBDA_WINDOWS):
@@ -68,12 +72,58 @@ def _steps(duration_ps, dt, what):
     return int(round(steps))
 
 
+def _cadence(value, steps, what):
+    """A leg's log/energy interval: the run's choice, capped at the leg's own step count; 1000 when unnamed."""
+    if value is None:
+        return min(steps, 1000)
+    interval = int(value)
+    if interval < 1:
+        raise ValueError(f'{what} must be a positive integer')
+    return min(steps, interval)
+
+
+def _count(value, what):
+    if value is None:
+        return None
+    number = int(value)
+    if number < 1:
+        raise ValueError(f'{what} must be a positive integer')
+    return number
+
+
+def _cutoff(value, what):
+    if value is None:
+        return None
+    number = float(value)
+    if number <= 0:
+        raise ValueError(f'{what} must be positive')
+    return number
+
+
+def _shared_counts(nstlist=None, nstcomm=None, rlist=None, rcoulomb=None, rvdw=None):
+    """The shared profile counts and cut-offs the run may override; absent keys keep the profile's own."""
+    values = {}
+    for key, value in (('nstlist', nstlist), ('nstcomm', nstcomm)):
+        checked = _count(value, key)
+        if checked is not None:
+            values[key] = checked
+    for key, value in (('rlist', rlist), ('rcoulomb', rcoulomb), ('rvdw', rvdw)):
+        checked = _cutoff(value, key)
+        if checked is not None:
+            values[key] = checked
+    return values
+
+
 def window_values(*, moleculetype, lambdas, window, temperature=DEFAULT_TEMPERATURE_K,
-                  production_ps=DEFAULT_PRODUCTION_PS, equilibration_ps=DEFAULT_EQUILIBRATION_PS):
+                  production_ps=DEFAULT_PRODUCTION_PS, equilibration_ps=DEFAULT_EQUILIBRATION_PS,
+                  nstlog=None, nstenergy=None, nstlist=None, nstcomm=None,
+                  rlist=None, rcoulomb=None, rvdw=None):
     """The numbers one window's two dynamic MDPs take, keyed by the leg they belong to.
 
     `window` is one of the list's values, and its index is `init-lambda-state`: the MDP names the state, not a
     separate lambda, because the list has to be the same in every window's file for `gmx bar` to order them.
+    `nstlog` and `nstenergy` are the run's cadences, capped at the leg's step count; the other counts and
+    cut-offs are the profile's own unless the run names one.
     """
     windows = validate_lambdas(lambdas)
     try:
@@ -86,31 +136,41 @@ def window_values(*, moleculetype, lambdas, window, temperature=DEFAULT_TEMPERAT
     temperature = float(temperature)
     shared = {'fep-lambdas': windows, 'init-lambda-state': index, 'couple-moltype': moleculetype,
               'ref-t': temperature, 'gen-temp': temperature}
+    shared.update(_shared_counts(nstlist=nstlist, nstcomm=nstcomm, rlist=rlist, rcoulomb=rcoulomb, rvdw=rvdw))
     equilibration_steps = _steps(equilibration_ps, EQUILIBRATION_DT, 'equilibration')
     production_steps = _steps(production_ps, PRODUCTION_DT, 'production')
     return {
         'equilibration': dict(shared, nsteps=equilibration_steps,
-                              nstenergy=min(equilibration_steps, 1000), nstlog=min(equilibration_steps, 1000)),
+                              nstenergy=_cadence(nstenergy, equilibration_steps, 'nstenergy'),
+                              nstlog=_cadence(nstlog, equilibration_steps, 'nstlog')),
         'production': dict(shared, nsteps=production_steps,
-                           nstenergy=min(production_steps, 1000), nstlog=min(production_steps, 1000)),
+                           nstenergy=_cadence(nstenergy, production_steps, 'nstenergy'),
+                           nstlog=_cadence(nstlog, production_steps, 'nstlog')),
     }
 
 
 def write_window(directory, *, moleculetype, lambdas, window, temperature=DEFAULT_TEMPERATURE_K,
-                 production_ps=DEFAULT_PRODUCTION_PS, equilibration_ps=DEFAULT_EQUILIBRATION_PS):
+                 production_ps=DEFAULT_PRODUCTION_PS, equilibration_ps=DEFAULT_EQUILIBRATION_PS,
+                 nstlog=None, nstenergy=None, nstlist=None, nstcomm=None,
+                 rlist=None, rcoulomb=None, rvdw=None):
     """Write one window's `eq.mdp` and `prod.mdp`; return the paths written, keyed by leg."""
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     values = window_values(moleculetype=moleculetype, lambdas=lambdas, window=window, temperature=temperature,
-                           production_ps=production_ps, equilibration_ps=equilibration_ps)
+                           production_ps=production_ps, equilibration_ps=equilibration_ps,
+                           nstlog=nstlog, nstenergy=nstenergy, nstlist=nstlist, nstcomm=nstcomm,
+                           rlist=rlist, rcoulomb=rcoulomb, rvdw=rvdw)
     return {'equilibration': write_mdp(EQUILIBRATION_PROFILE, directory / 'eq.mdp', values['equilibration']),
             'production': write_mdp(PRODUCTION_PROFILE, directory / 'prod.mdp', values['production'])}
 
 
-def write_minimization(path):
+def write_minimization(path, *, nstlist=None, rlist=None, rcoulomb=None, rvdw=None):
     """The one minimization every solvent box shares, at lambda 0 -- the fully coupled state.
 
     A minimization is not a sampled state: it relaxes the packed solvent and the solute's placement, so it runs
     before the windows and without the free-energy block. Each window's equilibration starts from its output.
+    The shared neighbour-list and cut-off settings reach it too, so the system is built on one set of cut-offs.
     """
-    return write_mdp(MINIMIZATION_PROFILE, path, {'nsteps': MINIMIZATION_STEPS})
+    values = {'nsteps': MINIMIZATION_STEPS,
+              **_shared_counts(nstlist=nstlist, rlist=rlist, rcoulomb=rcoulomb, rvdw=rvdw)}
+    return write_mdp(MINIMIZATION_PROFILE, path, values)

@@ -152,7 +152,7 @@ def test_apply_rewrites_every_legacy_spelling(world):
         'role': 'martini_force_field', 'label': 'Martini 3 force field', 'kind': 'published',
         'root': 'workspace', 'path': f'martini3/{martini3.VERSION}/{MARTINI}'}
     assert set(manifest['inputs'][0]) == {'role', 'label', 'kind', 'root', 'path'}
-    assert manifest['stage_scripts']['CG simulation'] == {'name': 'cg_simulation', 'version': 1}
+    assert manifest['stage_scripts']['CG simulation'] == {'name': 'cg_simulation', 'version': 2}
     assert manifest['python_modules']['aa_references'] == {'name': 'references', 'version': 1}
     assert manifest['shared_reference'] == {'source_run_id': SOURCE, 'edition': 1}
     assert manifest['molecule_snapshot'] == aa.selection(

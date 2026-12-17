@@ -14,7 +14,7 @@
 # Inputs, in the stage directory (written by `prepare` under `inputs/`):
 #   plan.json   the solvents, the lambda list, the box, the temperature, the durations and the molecule
 #   solute.itp, solute.gro, octanol.gro, min.mdp, windows/<solvent>/wNN/{eq,prod}.mdp
-# Environment: PYTHON, PROJECT_ROOT, GROMACS, MDRUN_LAUNCHER, MDRUN_FLAGS.
+# Environment: PYTHON, PROJECT_ROOT, GROMACS, MDRUN_LAUNCHER, MDRUN_FLAGS_AUTO (minimisation), MDRUN_FLAGS.
 set -euxo pipefail
 GMX="${GROMACS:-/usr/local/gromacs/2026.3/bin/gmx}"
 export PATH="$(dirname "$GMX"):$PATH"
@@ -45,11 +45,11 @@ sample_window() {
     (
         cd "$window"
         if [ ! -f eq.cpt ]; then
-            gmx grompp -f eq.mdp -p system.top -c ../min.gro -o eq.tpr -maxwarn 2
+            gmx grompp -f eq.mdp -p system.top -c ../min.gro -r ../min.gro -o eq.tpr -maxwarn 2
         fi
         retry "$solvent/$window equilibration" ${MDRUN_LAUNCHER:-}gmx mdrun -deffnm eq \
             ${MDRUN_FLAGS:--ntomp 8} -cpi eq.cpt -v
-        gmx grompp -f prod.mdp -p system.top -c eq.gro -t eq.cpt -o prod.tpr -maxwarn 2
+        gmx grompp -f prod.mdp -p system.top -c eq.gro -r ../min.gro -t eq.cpt -o prod.tpr -maxwarn 2
         retry "$solvent/$window production" ${MDRUN_LAUNCHER:-}gmx mdrun -deffnm prod \
             ${MDRUN_FLAGS:--ntomp 8} -cpi prod.cpt -v
     )
@@ -59,8 +59,8 @@ sample_solvent() {
     local solvent="$1" window
     cd "$solvent"
     if [ ! -f min.gro ]; then
-        gmx grompp -f ../../../inputs/min.mdp -p system.top -c system.gro -o min.tpr -maxwarn 2
-        retry "$solvent minimization" ${MDRUN_LAUNCHER:-}gmx mdrun -deffnm min ${MDRUN_FLAGS:--ntomp 8} -v
+        gmx grompp -f ../../../inputs/min.mdp -p system.top -c system.gro -r system.gro -o min.tpr -maxwarn 2
+        retry "$solvent minimization" ${MDRUN_LAUNCHER:-}gmx mdrun -deffnm min ${MDRUN_FLAGS_AUTO:--ntomp 8} -v
     fi
     for window in w*; do
         if [ ! -d "$window" ]; then continue; fi

@@ -235,6 +235,33 @@ def test_a_record_the_run_cannot_read_is_a_blocker_and_not_a_promise_to_fit(tmp_
     assert 'stage 3' not in state['statement'], 'no promise to fit over a fit that was made and lost'
 
 
+def test_a_consumed_model_stages_its_own_annotated_topology_for_assessment(tmp_path, monkeypatch):
+    """The assessment seed is the model's own annotated topology, not the mapping draft's different rows.
+
+    The automatic initial parameterization may choose terms the draft seed does not carry (Maltose's dihedral),
+    and its rows carry no comments for Fast-Forward's grouping. Stage 5 scores `$INITIAL_ITP`; it must therefore
+    read the model's rows with group labels, while the model's own final topology stays unannotated.
+    """
+    candidate = saved_mapping()
+    beads = candidate['beads']
+    atoms = ''.join(f"{index} C1 1 DDM {bead['name']} {index} 0 72\n"
+                    for index, bead in enumerate(beads, 1))
+    topology = ('[ moleculetype ]\nDDM 1\n\n[ atoms ]\n' + atoms
+                + '\n[ bonds ]\n1 2 1 0.31 5000\n\n'
+                + '[ dihedrals ]\n1 2 3 4 1 0 10 1\n')
+    revision = parameterization.save(candidate, {**REVISION, 'topology': topology})
+
+    run = prepared(tmp_path, monkeypatch, mapping_candidate=candidate)
+
+    seed = (run / '3_initial_CG/DDM_initial.itp').read_text()
+    labels = [bead['name'] for bead in beads[:4]]
+    assert f'1 2 1 0.31 5000 ; {labels[0]}_{labels[1]}' in seed
+    assert f'1 2 3 4 1 0 10 1 ; {"_".join(labels)}' in seed
+    staged = json.loads((run / '3_initial_CG/parameterization.json').read_text())
+    assert staged['topology'] == topology, 'the model topology records the terms, not the assessment labels'
+    assert revision['revision'] == 1
+
+
 def test_the_consuming_stage_writes_the_model_terms_and_the_record_that_it_did_not_fit(tmp_path):
     """The stage's own artefact, run for real: the model's terms under both names the run's readers
     use, and a record that says fitted `false`. `bonded_fit.json` -- what a fitting stage writes -- is

@@ -47,9 +47,8 @@
       <div>
         <h4>Mapped shape <span class="hint">click a bead row to select it</span></h4>
         <div class="parameterization-overlay" id="manual-overlay" aria-label="Mapped molecule overlay"></div>
-        <p class="hint">Atom numbers are the heavy-atom indices in the AA reference. The term tables name beads by
-        export name (<span class="parameterization-code">B01..</span>, virtual sites included); the mapping's own
-        names are kept in the saved file.</p>
+        <p class="hint">Atom numbers are the heavy-atom indices in the AA reference. The term tables name beads by the
+        mapping's own names (virtual sites included); the internal B01.. export names are not shown.</p>
         <h4>Checks <span class="hint">the same checks that guard a save</span></h4>
         <p class="hint" id="manual-validation-summary">Choose a mapping to run its checks.</p>
         <ul class="parameterization-issues" id="manual-validation-issues"></ul>
@@ -91,7 +90,7 @@
           <p class="hint" id="manual-plot-status">Select a mapping to draw its bonds and angles.</p>
           <div class="parameterization-libnote">
             <b>What Fit means.</b> A ticked row is handed to the shared refiner and may change; an unticked row keeps
-            the value shown here. Ring constraints are fixed geometry, so they have no Fit box.
+            the value shown here. Ring constraints can be ticked too: Fast-Forward fits them; BARTENDER leaves them fixed.
             <dl class="parameterization-kv">
               <dt>Lengths</dt><dd>at most 3 decimal places (nm), bonds and constraints</dd>
               <dt>Angles</dt><dd>at most 1 decimal place (°), including dihedral phase</dd>
@@ -116,7 +115,7 @@
     <p class="hint">The same refine component is used in Auto Param. and Manual Param. It starts from this panel's
     starting variant (<b>manual</b>), fits only the terms marked <b>Fit</b> in step 1, and appends a refined revision.
     The starting variant stays. Refining queues an analysis job, not a simulation. Both engines fit only the ticked
-    terms; constraints are not refitted.</p>
+    terms. Fast-Forward fits the ticked terms including constraints; BARTENDER fits only the ticked bonds, angles and dihedrals.</p>
     <div class="parameterization-refine-bar">
       <label>Atomistic reference
         <select id="manual-ref-aa"></select>

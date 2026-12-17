@@ -633,3 +633,96 @@ def test_the_job_log_keeps_only_its_tail(tmp_path):
 
     assert len(text) <= fitting.LOG_LIMIT
     assert 'the tail' in text, 'the end of the output is what a reader diagnoses from'
+
+
+class MeasuringRecorder(Recorder):
+    """Stand-in for the reference measurement: the same mapper and fit script, plus the histograms it writes.
+
+    The interaction files are named from the comments actually present in the staged topology, so a topology that
+    was not annotated measures no bonded interaction and the job's own guard refuses it.
+    """
+
+    def __call__(self, command, cwd, *, env=None, timeout=None, job_id=None, log=None):
+        result = super().__call__(command, cwd, env=env, timeout=timeout, job_id=job_id, log=log)
+        joined = ' '.join(str(part) for part in command)
+        if 'fit_topology.sh' in joined and not self.fail_fit:
+            text = (Path(cwd) / env['INITIAL_ITP']).read_text()
+            section = None
+            for line in text.splitlines():
+                body = line.split(';', 1)[0].strip()
+                if body.startswith('['):
+                    section = body.strip('[] ').lower()
+                elif section in ('bonds', 'angles', 'dihedrals') and ';' in line:
+                    label = line.split(';', 1)[1].strip()
+                    (Path(cwd) / f'{label}_{section}_distr.dat').write_text('interaction')
+            (Path(cwd) / '1_B01_1_B02_distances_distr.dat').write_text('pair')
+        return result
+
+
+def initial_payload(candidate):
+    """The automatic builder's revision shape: terms, no AA reference, no frames."""
+    return {
+        'engine': 'initial', 'engine_default_source': 'published',
+        'topology': ('[ moleculetype ]\nDDM 1\n\n[ atoms ]\n1 C1 1 DDM B01 1 0 72\n'
+                     '2 C1 1 DDM B02 2 0 72\n\n[ bonds ]\n1 2 1 0.31 5000\n'),
+        'options': parameterization.normalise_options(candidate),
+        'ensemble': {'frames': None, 'source': ['the saved mapping and its molecule coordinates']},
+        'aa_reference': None, 'checks': {}, 'builder_version': '0.1', 'engine_terms': [],
+    }
+
+
+def test_a_reference_measurement_keeps_the_terms_and_attaches_the_aa_reference(candidate):
+    """The auto terms stay byte-for-byte; a new revision gains frames, reference and histograms."""
+    parameterization.save_initial(candidate, initial_payload(candidate))
+    before = parameterization.current(candidate)
+    recorder = MeasuringRecorder()
+
+    record = fitting.start_reference(candidate, base_revision=1, reference=REFERENCE,
+                                     molecule_root=MOLECULES, background=False, runner=recorder)
+
+    assert record['status'] == 'completed'
+    assert record['operation'] == 'reference-measurement'
+    assert record['completed_steps'] == list(fitting.MEASURE_STEPS)
+    revision = parameterization.current(candidate)
+    assert revision['revision'] == 2
+    assert revision['engine'] == 'initial'
+    assert revision['topology'] == before['topology']
+    assert revision['engine_terms'] == before['engine_terms']
+    assert revision['base_revision'] == 1
+    assert revision['aa_reference']['run_id'] == REFERENCE['run_id']
+    assert revision['ensemble']['frames'] == 5
+    assert revision['reference_measurement']['histograms'] == 2
+    assert 'AA reference' in parameterization.describe(revision)
+    assert {entry['name'] for entry in revision['distributions']['files']} == {
+        '1_B01_1_B02_distances_distr.dat', 'B01_B02_bonds_distr.dat'}
+    assert {entry['name'] for entry in revision['coordinates']['files']} == {'mapped.gro', 'mapped.xtc'}
+    assert not revision['checks']
+    seed = next((Path(record['work']) / '3_initial_CG').glob('*_initial.itp')).read_text()
+    assert '; B01_B02' in seed, 'the measurement stages the annotated topology the assessment will read'
+
+
+def test_a_reference_measurement_refuses_a_missing_interaction_baseline(candidate):
+    """A topology with bonded rows and only pairwise histograms would fail later at assessment; refuse it here."""
+    parameterization.save_initial(candidate, initial_payload(candidate))
+
+    class PairOnly(Recorder):
+        def __call__(self, command, cwd, *, env=None, timeout=None, job_id=None, log=None):
+            result = super().__call__(command, cwd, env=env, timeout=timeout, job_id=job_id, log=log)
+            if 'fit_topology.sh' in ' '.join(str(part) for part in command) and not self.fail_fit:
+                (Path(cwd) / '1_B01_1_B02_distances_distr.dat').write_text('pair')
+            return result
+
+    with pytest.raises(RuntimeError, match='no bond, angle or dihedral histograms'):
+        fitting.start_reference(candidate, base_revision=1, reference=REFERENCE,
+                                molecule_root=MOLECULES, background=False, runner=PairOnly())
+    assert parameterization.current(candidate)['revision'] == 1
+
+
+def test_a_reference_measurement_refuses_fitted_terms(candidate):
+    """A fit's terms belong to the reference they were fitted against; measuring another would misstate them."""
+    run_job(candidate, Recorder())
+    jobs_before = len(fitting.jobs())
+    with pytest.raises(ValueError, match='fitted revision'):
+        fitting.start_reference(candidate, base_revision=1, reference=REFERENCE,
+                                molecule_root=MOLECULES, background=False, runner=Recorder())
+    assert len(fitting.jobs()) == jobs_before

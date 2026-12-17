@@ -19,7 +19,7 @@ from pathlib import Path
 
 from .. import features, run_names
 from ..analysis.runs import layout
-from ..execution import workflow
+from ..execution import protocol, workflow
 from ..execution.adapters import cg
 from ..execution.coordination.manifest import stage_log_path as resolve_stage_log
 from . import progress as stage_progress
@@ -366,8 +366,11 @@ def progress(job, stages, *, run_dir, console_log=None) -> dict:
     # And the *content* chooses: a recorded console log exists on every stage and states no legs, so trusting the first
     # file that opens is what left this bar empty on a run whose own `logs/4_CG_sim.log` said 93%.
     name = current.get('name') or ''
+    reader = getattr(protocol.adapter_for(protocol.run_type_of(job)), 'progress', None)
     for path in stage_log_candidates(job, current, stage_dir, run_dir=run_dir, console_log=console_log):
-        reading = stage_progress.progress_from_file(name, directory, path)
+        reading = reader(run_dir, name, directory, path) if reader is not None else {}
+        if not reading.get('legs'):
+            reading = stage_progress.progress_from_file(name, directory, path)
         if reading.get('legs'):
             # The view owns the clock: the progress reader sees the log, not when the stage began.
             reading['started_at'] = current.get('started_at')

@@ -124,3 +124,68 @@ def test_the_charge_is_read_from_the_atoms_rows():
     assert transfer_box.charge(topology) == pytest.approx(0.0)
     with pytest.raises(ValueError):
         transfer_box.charge('[ atoms ]\n 1 SP1 1 DDM B01 1\n')
+
+def test_a_box_too_small_for_the_anchored_molecule_is_refused():
+    # A two-bead molecule at the ends of a 2.6 nm span clears its own periodic image in a 6 nm box, but the
+    # anchored bead at the centroid cannot stop the far bead swinging near a wall.
+    stretched = """mapped solute
+    2
+    1TRC    B01    1   1.000   1.000   1.000
+    1TRC    B02    2   3.600   1.000   1.000
+    6.00000   6.00000   6.00000
+"""
+    with pytest.raises(ValueError, match='anchored'):
+        transfer_box.centered_solute(stretched, 6.0)
+
+
+def test_the_anchor_is_one_flat_bottom_bead_of_the_first_moleculetype():
+    topology = """[ moleculetype ]
+TRC 1
+[ atoms ]
+ 1 C1 1 TRC B01 1 0.0 72.0
+[ moleculetype ]
+SOL 1
+[ atoms ]
+ 1 W 1 SOL W 1 0.0
+"""
+    anchored = transfer_box.anchor_topology(topology, 1)
+    assert anchored.count('[ position_restraints ]') == 1
+    assert '1 2 1 0.5 1000' in anchored
+    # The restraint is inside TRC, before the second moleculetype, not attached to SOL.
+    assert anchored.index('[ position_restraints ]') < anchored.index('SOL 1')
+
+
+def test_virtual_atoms_are_read_from_every_virtual_site_section():
+    topology = """[ moleculetype ]
+TRC 1
+[ atoms ]
+ 1 C1 1 TRC B01 1 0.0 0.0
+ 2 C1 1 TRC B02 2 0.0 0.0
+ 3 C1 1 TRC B03 3 0.0 0.0
+ 4 TC4 1 TRC VS1 4 0.0 0.0
+ 5 TC4 1 TRC VS2 5 0.0 0.0
+ 6 TC4 1 TRC VS3 6 0.0 0.0
+[ virtual_sitesn ]
+ 4 1 1 2 3
+[ virtual_sites2 ]
+ 5 1 2 1 0.5
+[ virtual_sites3 ]
+ 6 1 2 3 1 0.5 0.25
+"""
+    assert transfer_box.virtual_atoms(topology) == {4, 5, 6}
+
+
+def test_the_anchor_skips_a_virtual_site_nearest_the_centroid():
+    """A sugar's TC4 site can sit at the centroid; a restraint on it is not a restraint on the molecule."""
+    gro = """solute
+    4
+    1TRC    B01    1   0.000   0.000   0.000
+    1TRC    B02    2   2.000   0.000   0.000
+    1TRC    B03    3   1.000   1.732   0.000
+    1TRC     VS    4   1.000   0.577   0.000
+    6.00000   6.00000   6.00000
+"""
+    without = transfer_box.centered_solute(gro, 10.0)
+    assert without[1]['anchor']['atom'] == 4
+    with_virtual = transfer_box.centered_solute(gro, 10.0, virtual_atoms={4})
+    assert with_virtual[1]['anchor']['atom'] in {1, 2, 3}

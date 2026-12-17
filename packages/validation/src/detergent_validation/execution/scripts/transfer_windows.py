@@ -1,9 +1,9 @@
 """Build one solvent's box and its windows for a transfer run, and nothing that samples.
 
 The stage calls this once per solvent, with the stage directory as its working directory, before any mdrun. It
-places the solvent around the solute, writes the topology and the window directories the driver then grompps, and
-copies the run's plan beside them (`windows.json`) so the analysis can order the dhdl files without reading a
-manifest.
+places the solvent around the solute, writes the topology and the window directories the driver then grompps, copies
+each window's prepared MDPs beside them, and copies the run's plan into the stage (`windows.json`) so the analysis
+can order the dhdl files without reading a manifest.
 
 Water is placed by Insane -- the repository's one water placer -- and octanol by `gmx insert-molecules`, because
 Insane places water only. Both read the solute from the plan; neither re-derives a number the plan states.
@@ -21,9 +21,9 @@ from dashboard import martini3
 from dashboard.execution import tools
 from dashboard.execution.scripts import insane_solvate
 
-from ..adapters import transfer_box, transfer_mdp
+from ..adapters import transfer_box
 
-VERSION = 'transfer-windows-v1'
+VERSION = 'transfer-windows-v2'
 
 
 def _gmx():
@@ -50,7 +50,8 @@ def solute_topology(directory, plan, solvent, solvent_count):
 
 def _solvate_water(directory):
     placed = insane_solvate.solvate(directory / 'solute.gro', directory / 'system.top',
-                                    directory / 'system.gro', executable=tools.tool_path('insane') or 'insane')
+                                    directory / 'system.gro', executable=tools.tool_path('insane') or 'insane',
+                                    center=True)
     return int((placed['molecules'] or {}).get(transfer_box.WATER, 0))
 
 
@@ -96,10 +97,11 @@ def build(directory, plan, solvent, inputs='../../inputs'):
     for index, window in enumerate(plan['lambdas']):
         window_dir = box / f'w{index:02d}'
         window_dir.mkdir(exist_ok=True)
-        transfer_mdp.write_window(window_dir, moleculetype=plan['molecule']['residue'],
-                                  lambdas=plan['lambdas'], window=window,
-                                  temperature=plan['temperature_k'], production_ps=plan['production_ps'],
-                                  equilibration_ps=plan['equilibration_ps'])
+        for leg in ('eq.mdp', 'prod.mdp'):
+            prepared = inputs / 'windows' / solvent / f'w{index:02d}' / leg
+            if not prepared.is_file():
+                raise SystemExit(f'{prepared} is missing: the run was prepared without this window MDP')
+            shutil.copy(prepared, window_dir / leg)
         # The window's topology is written for the window's own directory, not copied from the box: GROMACS resolves
         # `#include` from the working directory, so a copy one level down would name the Martini set one level short.
         # The solute's own include is one level up, where the box keeps it.

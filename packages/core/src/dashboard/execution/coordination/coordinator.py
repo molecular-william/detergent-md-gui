@@ -863,6 +863,7 @@ class Coordinator:
             # build is how a pdc job used to be refused.
             ready = question({'protein': protein, 'template': template, 'molecule_id': molecule_id or detergent,
                               'method': method, 'profile': profile, 'mapping_snapshot': mapping_snapshot,
+                              'parameterization': parameterization,
                               'settings': settings or {}, 'molecule_root': self.ROOT / 'molecules',
                               'solute_root': (settings or {}).get('solute_root')}, self.ROOT)
         else:
@@ -884,7 +885,7 @@ class Coordinator:
         # stage plan, which adapter writes the run -- is chosen by it, and a job that only carries a method is read
         # as a CG run by the adapter that answers about methods.
         job['run_type'] = run_type
-        if run_type == 'cg':
+        if run_type in ('cg', 'transfer'):
             job['parameterization'] = parameterization
         if protein is not None:
             job['protein'] = protein

@@ -46,13 +46,20 @@ def test_the_automatic_builder_writes_an_initial_model_and_the_panel_draws_it(da
         "() => document.querySelector('#parameterization-overlay')?.overlayStage?.compList?.length >= 2",
         timeout=60000)
 
-    # Read-only terms carry Fit boxes only for the non-constraint kinds; constraints read fixed.
+    # Every term kind carries a Fit box; constraints are fit by Fast-Forward (the default engine).
     expect(page.locator('#parameterization-initial-terms input.fit-checkbox').first).to_be_visible()
-    assert page.locator('#parameterization-initial-terms tr[data-kind="constraints"] input.fit-checkbox').count() == 0
-    expect(page.locator('#parameterization-initial-terms tr[data-kind="constraints"] .parameterization-badge.parameterization-lock').first).to_be_visible()
+    expect(page.locator('#parameterization-initial-terms tr[data-kind="constraints"] input.fit-checkbox').first).to_be_visible()
+    expect(page.locator('#parameterization-initial-terms tr[data-kind="constraints"] input.fit-checkbox').first).to_be_checked()
+    assert page.locator('#parameterization-initial-terms tr[data-kind="constraints"] .parameterization-badge.parameterization-lock').count() == 0
     expect(page.locator('#parameterization-fit-count')).not_to_have_text('—')
     expect(page.locator('#parameterization-fit-kinds')).to_contain_text('bonds')
-    expect(page.locator('#parameterization-fit-kinds')).to_contain_text('constraints stay fixed')
+    expect(page.locator('#parameterization-fit-kinds')).to_contain_text('of 6 constraints')
+    expect(page.locator('#parameterization-initial-terms tbody tr td:first-child').first).to_contain_text('(')
+    expect(page.locator('#parameterization-initial-terms tbody tr td:first-child').first).to_contain_text('S1A')
+    expect(page.locator('#parameterization-initial-terms tbody tr td:first-child').first).not_to_contain_text('B01')
+    expect(page.locator('#parameterization-beads tbody tr td:first-child').first).not_to_contain_text('B01')
+    published = page.locator('#parameterization-initial-terms .parameterization-badge.parameterization-pub').first
+    assert 'references/' in (published.get_attribute('title') or '')
 
     page.locator('#parameterization-initial-section details summary').click()
     page.locator('#parameterization-beads tbody tr[data-bead="B01"]').click()
@@ -74,7 +81,8 @@ def _terms():
                          'function': '1', 'parameters': ['0.360'], 'source': 'mapping'}],
         'bonds': [
             {'id': 'bonds:1', 'kind': 'bonds', 'beads': ['B02', 'B05'], 'function': '1',
-             'parameters': ['0.357', '11250'], 'source': 'published'},
+             'parameters': ['0.357', '11250'], 'source': 'published',
+             'references': [{'path': 'references/test.itp', 'line': 7}]},
             {'id': 'bonds:2', 'kind': 'bonds', 'beads': ['B09', 'B10'], 'function': '1',
              'parameters': ['0.500', '2800'], 'source': 'published'},
         ],
@@ -183,7 +191,13 @@ def install_model_stubs(page, payload=None, *, captured=None, fit_response=None)
         ]}))
     page.route(re.compile(r'/api/references'), lambda route: route.fulfill(
         json={'references': [{'id': 'OM-AA-test', 'label': 'OM AA'}]}))
+    def reference(route):
+        captured['reference'] = json.loads(route.request.post_data or '{}')
+        route.fulfill(status=201, json={'id': 'ref-job-1', 'status': 'completed',
+                                        'operation': 'reference-measurement'})
+
     page.route(re.compile(r'/api/bonded-parameterizations/jobs'), lambda route: route.fulfill(json={'jobs': []}))
+    page.route(re.compile(r'/api/bonded-parameterizations/reference$'), reference)
     page.route(re.compile(r'/api/bonded-parameterizations$'), fit)
     page.route(re.compile(r'/api/bonded-parameterizations/om-test-model$'), parameterization_action)
     return captured
@@ -197,9 +211,14 @@ def test_the_4_tables_filter_changed_terms_and_make_refined_current(dashboard, l
     page.wait_for_function(
         "() => document.querySelector('#parameterization-model')?.value === 'mapping_candidate_test.json'",
         timeout=30000)
+    expect(page.locator('#parameterization-model option[value="__auto__"]')).to_have_count(1)
+    expect(page.locator('#parameterization-model option[value="__auto__"]')).to_contain_text('New automatic mapping')
     page.wait_for_function(
         "() => document.querySelectorAll('#parameterization-term-tables tbody tr').length > 0", timeout=30000)
     expect(page.locator('#parameterization-term-tables .parameterization-term-box')).to_have_count(4)
+    expect(page.locator('#parameterization-term-tables tbody tr td:first-child').first).to_contain_text('(')
+    expect(page.locator('#parameterization-term-tables .parameterization-badge.parameterization-pub').first).to_have_attribute(
+        'title', re.compile(r'references/test\.itp:7'))
     expect(page.locator('#parameterization-variant-refined')).to_contain_text('Revision 2')
     expect(page.locator('#parameterization-variant-refined')).to_contain_text('refined from the initial variant')
 
@@ -231,21 +250,25 @@ def test_fit_ticks_drive_the_refine_selection_and_engine_change_keeps_it(dashboa
     page.wait_for_function(
         "() => document.querySelectorAll('#parameterization-initial-terms tbody tr[data-term-id]').length > 0",
         timeout=30000)
-    # 5 rows: 1 fixed constraint, 2 bonds, 1 angle and 1 dihedral -> 4 selectable, all ticked.
-    expect(page.locator('#parameterization-fit-count')).to_have_text('4 of 4')
+    # 5 rows: 1 constraint (Fast-Forward-fit), 2 bonds, 1 angle and 1 dihedral -> all 5 ticked.
+    expect(page.locator('#parameterization-fit-count')).to_have_text('5 of 5')
+    expect(page.locator('#parameterization-fit-kinds')).to_contain_text('1 of 1 constraint')
     expect(page.locator('#parameterization-fit-kinds')).to_contain_text('2 of 2 bonds')
     expect(page.locator('#parameterization-fit-kinds')).to_contain_text('1 of 1 angle')
     expect(page.locator('#parameterization-fit-kinds')).to_contain_text('1 of 1 dihedral')
 
     tail = page.locator('#parameterization-initial-terms tr[data-term-id="bonds:2"] input.fit-checkbox')
     tail.uncheck()
-    expect(page.locator('#parameterization-fit-count')).to_have_text('3 of 4')
+    expect(page.locator('#parameterization-fit-count')).to_have_text('4 of 5')
     expect(page.locator('#parameterization-fit-kinds')).to_contain_text('1 of 2 bonds')
 
-    # Changing the engine keeps the selection; BARTENDER is offered by the same shared module.
+    # Changing the engine keeps the flexible selection; BARTENDER leaves the constraint fixed.
     page.locator('#parameterization-engine').select_option('bartender')
     expect(page.locator('#parameterization-fit-count')).to_have_text('3 of 4')
     expect(tail).not_to_be_checked()
+    constraint = page.locator('#parameterization-initial-terms tr[data-term-id="constraints:1"] input.fit-checkbox')
+    expect(constraint).to_be_disabled()
+    expect(constraint).not_to_be_checked()
 
     page.locator('#parameterization-fit').click()
     page.wait_for_function(
@@ -278,8 +301,33 @@ def test_refine_explains_no_ticks_and_queues_nothing(dashboard, live_page):
         timeout=30000)
     for box in page.locator('#parameterization-initial-terms input.fit-checkbox').all():
         box.uncheck()
-    expect(page.locator('#parameterization-fit-count')).to_have_text('0 of 4')
+    expect(page.locator('#parameterization-fit-count')).to_have_text('0 of 5')
     page.locator('#parameterization-fit').click()
     expect(page.locator('#parameterization-fit-status')).to_contain_text('No terms are ticked')
+    assert 'fit' not in captured
+    assert errors == []
+
+
+def test_attach_aa_reference_queues_the_measurement_without_fitting(dashboard, live_page):
+    page, errors = live_page
+    payload = model_payload()
+    payload['record']['revisions'] = [payload['record']['revisions'][0]]
+    payload['record']['current'] = {'revision': 1, 'engine': 'initial'}
+    captured = install_model_stubs(page, payload)
+
+    open_panel(page, live_page.base_url)
+    page.wait_for_function(
+        "() => document.querySelectorAll('#parameterization-initial-terms tbody tr[data-term-id]').length > 0",
+        timeout=30000)
+    page.locator('#parameterization-attach-reference').click()
+    page.wait_for_function(
+        "() => document.querySelector('#parameterization-fit-status')?.textContent.includes('AA reference was measured')",
+        timeout=30000)
+    body = captured.get('reference')
+    assert body, captured
+    assert body['mapping']['file'] == 'mapping_candidate_test.json'
+    assert body['base_revision'] == 1
+    assert body['aa_reference'] == 'OM-AA-test'
+    assert 'selection' not in body and 'engine' not in body
     assert 'fit' not in captured
     assert errors == []

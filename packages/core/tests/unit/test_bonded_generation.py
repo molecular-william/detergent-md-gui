@@ -217,6 +217,40 @@ def test_generate_does_not_invent_dihedrals_without_reference(tmp_path):
     assert not any(term['kind'] == 'dihedrals' for term in result['interactions'])
 
 
+def test_a_sugar_inter_ring_linkage_gets_one_published_torsion():
+    """Maltose-like two-ring mapping: LAC and SUCR each publish one torsion, not one per 4-bead path.
+
+    Every inter-ring bead-type path matches a published key, and the SUCR pattern also fits an edge inside the
+    second ring. Only the best published match around the inter-ring bond survives; ring edges are skipped.
+    """
+    mapping = {
+        'name': 'maltose-like', 'schema_version': 3, 'martini_version': 3,
+        'beads': [
+            {'name': 'S1A', 'size': 'S', 'type': 'SP4r', 'atoms': [1]},
+            {'name': 'S1B', 'size': 'S', 'type': 'SP1r', 'atoms': [2]},
+            {'name': 'S1C', 'size': 'S', 'type': 'SP1r', 'atoms': [3]},
+            {'name': 'S2A', 'size': 'S', 'type': 'SN6', 'atoms': [4]},
+            {'name': 'S2B', 'size': 'S', 'type': 'SP4r', 'atoms': [5]},
+            {'name': 'S2C', 'size': 'S', 'type': 'SP1r', 'atoms': [6]},
+        ],
+        'rings': [{'beads': ['S1A', 'S1B', 'S1C']}, {'beads': ['S2A', 'S2B', 'S2C']}],
+        'connections': [['S1A', 'S1B'], ['S1A', 'S1C'], ['S1B', 'S1C'],
+                        ['S1B', 'S2A'],
+                        ['S2A', 'S2B'], ['S2A', 'S2C'], ['S2B', 'S2C']],
+    }
+    structure = {'atoms': [
+        {'id': index, 'name': f'C{index}', 'heavy': True,
+         'xyz': [0.47 * index, 0.1 * (index % 2), 0.0]} for index in range(1, 7)
+    ], 'bonds': []}
+
+    result = bonded_generation.generate(mapping, structure, REPO_ROOT)
+
+    dihedrals = [term for term in result['interactions'] if term['kind'] == 'dihedrals']
+    assert [term['beads'] for term in dihedrals] == [['S1A', 'S1B', 'S2A', 'S2C']]
+    assert dihedrals[0]['parameters'] == ['5', '10', '1']
+    assert dihedrals[0]['provenance']['matched_key'] == 'SP1r|SN6|SP1r|SP4r'
+
+
 def test_generate_records_ambiguous_reference_signatures(tmp_path):
     root = tmp_path / 'references'
     root.mkdir()
@@ -290,6 +324,35 @@ def test_a_ring_closure_does_not_yield_a_term_that_names_a_bead_twice(monkeypatc
                   if len(set(term['beads'])) != len(term['beads'])]
     assert not degenerate, f'GROMACS refuses these: {degenerate}'
     assert result['interactions'], 'the triangle should still produce bonds and angles'
+
+
+def test_a_constrained_ring_emits_no_angles_between_its_own_beads(tmp_path):
+    """Three constrained ring beads fix their own angles; only angles to outside beads remain."""
+    mapping = {
+        'name': 'ring', 'schema_version': 3, 'martini_version': 3,
+        'beads': [{'name': name, 'size': 'R', 'type': 'C1', 'atoms': [index]}
+                  for index, name in enumerate('ABCD', start=1)],
+        'rings': [{'beads': ['A', 'B', 'C'], 'scale': 1.0}],
+        'connections': [['A', 'B'], ['B', 'C'], ['A', 'C'], ['C', 'D']],
+    }
+    structure = {'atoms': [
+        {'id': 1, 'name': 'C1', 'heavy': True, 'xyz': [0.0, 0.0, 0.0]},
+        {'id': 2, 'name': 'C2', 'heavy': True, 'xyz': [0.35, 0.0, 0.0]},
+        {'id': 3, 'name': 'C3', 'heavy': True, 'xyz': [0.17, 0.3, 0.0]},
+        {'id': 4, 'name': 'C4', 'heavy': True, 'xyz': [0.17, 0.75, 0.0]},
+    ], 'bonds': [[1, 2], [2, 3], [1, 3], [3, 4]]}
+
+    generated = bonded_generation.generate(mapping, structure, tmp_path)
+    ring = {'A', 'B', 'C'}
+    angles = [set(term['beads']) for term in generated['interactions'] if term['kind'] == 'angles']
+    assert not any(beads <= ring for beads in angles)
+    assert {'A', 'C', 'D'} in angles and {'B', 'C', 'D'} in angles
+
+    topology = bonded_generation.topology_from_terms(mapping, structure, [])
+    assert '[ constraints ]' in topology and '[ angles ]' in topology
+    angle_section = topology.split('[ angles ]', 1)[1].split('[', 1)[0]
+    angle_rows = [line.split()[:3] for line in angle_section.splitlines() if line.strip()]
+    assert len(angle_rows) == 2 and all('4' in row for row in angle_rows)
 
 
 def test_a_term_the_caller_wrote_with_a_repeated_bead_is_refused():

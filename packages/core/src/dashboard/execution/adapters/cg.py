@@ -624,7 +624,7 @@ def _recorded_histograms(mapping_candidate=None, beads=None, recorded=None, revi
                               'assessment has nothing to score this run against.'), []
         return _inventory([], [], beads, 'This model records no AA reference histograms -- it predates them being '
                           'recorded -- so the CG assessment has nothing to score this run against. A re-fit (Fit this '
-                          'model) records them.'), []
+                          'model), or attaching an AA reference without fitting, records them.'), []
     listing, files = [], []
     for entry in recorded['files']:
         path = recorded['directory'] / entry['name']
@@ -642,7 +642,8 @@ def _recorded_histograms(mapping_candidate=None, beads=None, recorded=None, revi
                   'pairwise distance histograms the CG assessment scores ('
                   f'{_pair_count(beads)} expected, one `<resid>_<a>_<resid>_<b>_distances_distr.dat` per bead pair), '
                   'so it has nothing to score this run against: `ff_assess` skips a pair with no reference file and '
-                  'leaves its cell at 0.00, which reads identical. A re-fit (Fit this model) records them.')
+                  'leaves its cell at 0.00, which reads identical. A re-fit (Fit this model), or attaching an AA '
+                  'reference without fitting, records them.')
     return _inventory(listing, pairs, beads, reason), files
 
 
@@ -841,6 +842,13 @@ def prepare(run_dir: Path, profile=AA_CG_PROFILE, settings=None, mapping_candida
         }, indent=2, sort_keys=True) + '\n')
     cg = run_dir / '3_initial_CG'
     stage_parameterization(cg, data, names=names, molecule_root=molecule_root)
+    if chosen is not None:
+        # Stage 5's `-i` seed defines the interactions it scores (`$INITIAL_ITP`). For a consumed model that must be
+        # the model the run simulates, not the mapping's draft seed: the automatic initial parameterization can
+        # choose different rows from the draft (Maltose's dihedral is one), and the draft carries no comments for a
+        # model that was never fitted. The annotated copy leaves the model topology (and its stored terms) intact;
+        # it only labels each flexible row so the tool can group and match the revision's histograms.
+        (cg / names.initial_itp).write_text(parameterizations.annotated_topology(chosen['topology']))
     recorded, unscored = None, None
     inventory = None
     # Where stage 5's `-d` directory is. A run that fits leaves its histograms in stage 3, which the script defaults

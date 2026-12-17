@@ -15,12 +15,13 @@ Nothing here fits, reads an AA trajectory or queues a simulation; `parameterizat
 from __future__ import annotations
 
 import json
+import math
 from copy import deepcopy
 from pathlib import Path
 
 from dashboard import paths
 from dashboard.models import mappings
-from dashboard.models.bonded import generation, parameterization, parse_interactions
+from dashboard.models.bonded import canonical_term, generation, parameterization, parse_interactions
 from dashboard.models.mappings import context as mapping_context
 from dashboard.models.mappings import references as mapping_references
 from dashboard.models.mappings import store as mapping_store
@@ -429,13 +430,13 @@ def _initial_terms(exported, structure, interactions):
     return [_rounded_term(term) for term in kept]
 
 
-def initial_payload(mapping, root, *, context=None, structure=None, residue_name=None):
-    """The automatic initial revision payload for one saved mapping.
+#: The clearance the initial builder leaves around its starting frame, the same `gmx editconf -d` box padding a CG
+#: run uses when it boxes the solute.
+_FRAME_MARGIN_NM = 1.5
 
-    Loads the mapping's own molecule context (version snapshot checked; never the packaged DDM fallback), builds
-    the export-named copy, generates the topology and terms with the published defaults and mapped-geometry
-    fallback, and returns the payload `parameterization.save_initial` stores. It fits nothing and runs nothing.
-    """
+
+def _initial_build(mapping, root, *, context=None, structure=None, residue_name=None):
+    """The shared work of an initial revision: its residue name, export-named mapping, terms and topology."""
     root = Path(root)
     if context is None:
         context = _molecule_context(mapping, root)
@@ -448,11 +449,44 @@ def initial_payload(mapping, root, *, context=None, structure=None, residue_name
     topology = generation.topology_from_terms(
         exported, structure, terms, title='Automatic initial parameterization (builder v0.1)',
         residue_name=name, constraint_decimals=_LENGTH_DECIMALS)
+    return {'name': name, 'exported': exported, 'structure': structure, 'terms': terms, 'topology': topology}
+
+
+def _starting_frame(exported, structure, residue_name):
+    """The bead frame the initial revision stores: mapped bead centres in a cubic box that holds them.
+
+    The coordinates are the mapping's own bead centres (equal-weight heavy-atom COG, virtual sites from their
+    parents), centred in a box with a margin on every side. Nothing is fitted or simulated; a transfer run re-centres
+    the solute into its own box and a CG run boxes it again with `gmx editconf`.
+    """
+    centers = generation._centers(exported, structure)
+    missing = [bead.get('name') for bead in exported.get('beads') or [] if bead.get('name') not in centers]
+    if missing:
+        raise ValueError('The mapping has no coordinates for beads: ' + ', '.join(str(name) for name in missing))
+    positions = [centers[bead['name']] for bead in exported['beads']]
+    if not positions:
+        raise ValueError('The mapping has no beads to place in a starting frame')
+    centroid = [sum(position[axis] for position in positions) / len(positions) for axis in range(3)]
+    radius = max(math.dist(position, centroid) for position in positions)
+    edge = 2.0 * (radius + _FRAME_MARGIN_NM)
+    centered = [[position[axis] - centroid[axis] + edge / 2.0 for axis in range(3)] for position in positions]
+    return sugar_coords.gro_text(exported, centered, residue_name=residue_name, box_nm=edge)
+
+
+def initial_revision(mapping, root, *, context=None, structure=None, residue_name=None):
+    """The automatic initial revision and its starting frame, built once and ready for `save_initial`.
+
+    Loads the mapping's own molecule context (version snapshot checked; never the packaged DDM fallback), builds
+    the export-named copy, generates the topology and terms with the published defaults and mapped-geometry
+    fallback, and returns the payload plus the `mapped.gro` frame the revision records. It fits nothing and runs
+    nothing.
+    """
+    built = _initial_build(mapping, root, context=context, structure=structure, residue_name=residue_name)
     label = mapping.get('name') or mapping.get('file') or 'mapping'
     payload = {
         'engine': parameterization.INITIAL_SOURCE,
-        'topology': topology,
-        'engine_terms': terms,
+        'topology': built['topology'],
+        'engine_terms': built['terms'],
         'engine_default_source': 'published',
         'ensemble': {
             'frames': None,
@@ -468,9 +502,17 @@ def initial_payload(mapping, root, *, context=None, structure=None, residue_name
             f'Automatic initial parameterization (builder v{BUILDER_VERSION}) from the saved mapping {label}: '
             'published Martini 3 defaults where the bead types match and mapped geometry elsewhere; nothing was '
             'fitted and no AA trajectory was read.',
-            f'The topology names its beads by export name in the molecule\'s CG residue {name}.',
+            f'The topology names its beads by export name in the molecule\'s CG residue {built["name"]}.',
         ],
     }
+    frame = _starting_frame(built['exported'], built['structure'], built['name'])
+    return payload, {'mapped.gro': frame}
+
+
+def initial_payload(mapping, root, *, context=None, structure=None, residue_name=None):
+    """The automatic initial revision payload for one saved mapping, without its starting frame."""
+    payload, _coordinates = initial_revision(mapping, root, context=context, structure=structure,
+                                             residue_name=residue_name)
     return payload
 
 
@@ -589,19 +631,53 @@ def recipe_summary(mapping, structure=None):
             'tail_groups': tail_groups, 'tail_rule': rule, 'chains': len(chains)}
 
 
+def _term_references(revision):
+    """The published reference locations each engine term recorded, keyed by canonical term."""
+    found = {}
+    for term in (revision or {}).get('engine_terms') or []:
+        if not isinstance(term, dict):
+            continue
+        provenance = term.get('provenance') or {}
+        references = provenance.get('references') if isinstance(provenance, dict) else None
+        if not isinstance(references, list):
+            continue
+        located = [{'path': str(item['path']), 'line': item.get('line')}
+                   for item in references if isinstance(item, dict) and item.get('path')]
+        if located:
+            found[canonical_term(term.get('kind'), term.get('beads') or [])] = located
+    return found
+
+
 def term_rows(revision, mapping):
     """One row per term of a stored topology, with the store's own source label merged in by id."""
     rows = parse_interactions((revision or {}).get('topology') or '')
+    constraints = {frozenset(row['beads']): row for row in rows
+                   if row['kind'] == 'constraints' and len(row['beads']) == 2}
     sources = {row.get('id'): row.get('source')
                for row in parameterization.term_sources(revision or {}, mapping or {})}
-    return [{
-        'id': row['id'],
-        'kind': row['kind'],
-        'beads': list(row['beads']),
-        'function': row['function'],
-        'parameters': list(row['parameters']),
-        'source': sources.get(row['id']),
-    } for row in rows]
+    references = _term_references(revision)
+    result = []
+    for row in rows:
+        item = {
+            'id': row['id'],
+            'kind': row['kind'],
+            'beads': list(row['beads']),
+            'function': row['function'],
+            'parameters': list(row['parameters']),
+            'source': sources.get(row['id']),
+        }
+        if row['kind'] == 'bonds':
+            # Fast-Forward writes a bond above the constraints threshold in both topology branches; the CG runs
+            # use the constraint branch, so the panel must edit that row rather than the inactive spring.
+            constraint = constraints.get(frozenset(row['beads']))
+            if constraint is not None:
+                item['constraint'] = {'id': constraint['id'], 'kind': 'constraints',
+                                      'parameters': list(constraint['parameters'])}
+        located = references.get(canonical_term(row['kind'], row['beads']))
+        if located:
+            item['references'] = located
+        result.append(item)
+    return result
 
 
 #: Starting-value precision for the Manual Param. panel: lengths (constraints and bonds) at most 3 decimal places;

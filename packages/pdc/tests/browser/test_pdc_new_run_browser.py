@@ -91,6 +91,7 @@ def open_panel(page, base_url, *, advanced=True):
     browser.serve_files(page,
                         (re.compile(r'/api/pdc/conformations/runs'), {'runs': []}),
                         (re.compile(r'/api/pdc/conformations/libraries'), {'libraries': []}),
+                        (re.compile(r'/api/detergents'), browser.DETERGENTS),
                         (re.compile(r'/api/setting-presets'), {'presets': [], 'default': None}))
     opened = browser.open_pdc_new_run(page, base_url, open_advanced=advanced)
     # Mount fills the catalogue defaults, the seed and the device list after the detergent options the helper

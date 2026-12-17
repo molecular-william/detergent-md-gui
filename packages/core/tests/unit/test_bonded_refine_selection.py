@@ -28,7 +28,7 @@ MOL 1
 
 
 def test_selection_only_rewrites_only_the_comment_marked_dihedral(tmp_path):
-    np.savetxt(tmp_path / 'B01_B02_B03_B04_dihedrals.dat', [-110, -100, -90])
+    np.savetxt(tmp_path / 'fit_1_dihedrals.dat', [-110, -100, -90])
 
     result, report = bonded.refine(TOPOLOGY, CANDIDATE, tmp_path, 300, selection_only=True)
 
@@ -36,7 +36,7 @@ def test_selection_only_rewrites_only_the_comment_marked_dihedral(tmp_path):
     assert dihedrals[1].startswith('1 2 3 4 2 ') and '; fit_1' in dihedrals[1]
     assert dihedrals[2] == '2 3 4 5 9 0.2 -1.0 1', 'the unselected dihedral is untouched'
     assert [torsion['beads'] for torsion in report['torsions']] == [[1, 2, 3, 4]]
-    assert not (tmp_path / 'B01_B02_B03_B04_B05_dihedrals.dat').exists()
+    assert not (tmp_path / 'fit_1_B05_dihedrals.dat').exists()
 
 
 def test_selection_only_does_not_fail_when_no_dihedral_was_selected(tmp_path):

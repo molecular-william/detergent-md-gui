@@ -7,7 +7,7 @@ import hashlib
 import json
 
 import pytest
-from detergent_validation.execution.adapters import transfer, transfer_mdp
+from detergent_validation.execution.adapters import transfer, transfer_box, transfer_mdp
 
 TOPOLOGY = """[ moleculetype ]
 TRC 1
@@ -57,12 +57,22 @@ def test_a_prepared_run_holds_both_boxes_windows_and_the_plan(tmp_path):
     assert plan['solvents'] == ['water', 'octanol']
     assert plan['lambdas'] == list(transfer_mdp.LAMBDA_WINDOWS)
     assert plan['mdp_profiles'] == {'minimization': 'transfer-minimization-v1',
-                                    'equilibration': 'transfer-equilibration-v1',
-                                    'production': 'transfer-production-v1'}
-    assert (inputs / 'solute.itp').read_text() == TOPOLOGY
+                                    'equilibration': 'transfer-equilibration-v3',
+                                    'production': 'transfer-production-v3'}
+    anchored = (inputs / 'solute.itp').read_text()
+    assert anchored == transfer_box.anchor_topology(TOPOLOGY, plan['solute_anchor']['atom'])
+    assert plan['solute_itp_sha256'] == hashlib.sha256(anchored.encode()).hexdigest()
+    assert '[ position_restraints ]' in anchored
+    assert plan['solute_anchor']['atom'] == 1
+    assert plan['solute_anchor']['geometry'] == 'flat-bottom-sphere'
     assert (inputs / 'solute.gro').is_file()
     assert (inputs / 'octanol.gro').is_file()
     assert (inputs / 'min.mdp').is_file()
+    from dashboard.execution import workflow
+    stage_dir = run_dir / 'stages' / '01_simulate'
+    assert stage_dir.is_dir()
+    _, required_inputs, _ = transfer.PROTOCOL.stage_contract({'run_type': 'transfer'})
+    assert workflow.missing_files(stage_dir, required_inputs['Transfer windows']) == []
     for solvent in ('water', 'octanol'):
         for index in range(len(plan['lambdas'])):
             assert (inputs / f'windows/{solvent}/w{index:02d}/eq.mdp').is_file()
@@ -118,8 +128,82 @@ def test_the_octanol_count_travels_in_the_plan(tmp_path):
     {'transfer_production_ps': 0.0301},          # not a whole number of 20 fs steps
     {'transfer_box_nm': 2.0},                    # outside the advertised range
     {'mdrun_gpu': 1.5},                          # not a device index
+    {'nstlog': 1.5},                             # not a whole number of steps
+    {'mdrun_stepout': 0},                        # below the advertised floor
+    {'mdrun_nb': 'pme'},                         # not an advertised scheme
+    {'rlist': 1.0},                              # inside the Coulomb/van der Waals cut-offs
+    {'rcoulomb': 1.2},                           # no longer equal to rvdw
     {'not_a_transfer_setting': 1},               # not in the vocabulary
 ))
 def test_a_setting_the_run_cannot_use_is_refused(settings):
     with pytest.raises(ValueError):
         transfer.normalize_settings(settings)
+
+
+def _parsed_mdp(path):
+    values = {}
+    for raw in path.read_text().splitlines():
+        line = raw.split(';', 1)[0].strip()
+        if not line or '=' not in line:
+            continue
+        key, value = (part.strip() for part in line.split('=', 1))
+        values[key.lower().replace('_', '-')] = ' '.join(value.split())
+    return values
+
+
+def test_prepare_writes_the_chosen_mdp_intervals(tmp_path):
+    name = store(tmp_path)
+    run_dir = tmp_path / 'run'
+    metadata = {'run_type': 'transfer', 'parameterization': name,
+                'settings': {'transfer_box_nm': 6.0, 'transfer_production_ps': 10.0,
+                             'transfer_equilibration_ps': 10.0, 'nstlog': 900, 'nstenergy': 600,
+                             'nstlist': 40, 'nstcomm': 50}}
+    transfer.prepare(run_dir, metadata)
+
+    equilibration = _parsed_mdp(run_dir / 'inputs/windows/water/w00/eq.mdp')
+    production = _parsed_mdp(run_dir / 'inputs/windows/water/w07/prod.mdp')
+    assert equilibration['nstlog'] == '900' and equilibration['nstenergy'] == '600'
+    assert equilibration['nstlist'] == '40' and equilibration['nstcomm'] == '50'
+    # Equilibration is 1000 steps at 10 ps and production is 500 steps at the same duration; production's
+    # intervals cap at its own 500 while equilibration keeps the requested 900/600.
+    assert equilibration['nstlog'] == '900' and equilibration['nstenergy'] == '600'
+    assert production['nstlog'] == '500' and production['nstenergy'] == '500'
+    assert production['nstlist'] == '40' and production['nstcomm'] == '50'
+
+
+def test_the_stage_copies_the_prepared_window_mdps(tmp_path, monkeypatch):
+    name = store(tmp_path)
+    run_dir = tmp_path / 'run'
+    transfer.prepare(run_dir, {'run_type': 'transfer', 'parameterization': name,
+                              'settings': {'transfer_box_nm': 6.0, 'transfer_production_ps': 10.0,
+                                           'transfer_equilibration_ps': 10.0, 'nstlog': 900,
+                                           'nstenergy': 600, 'nstlist': 40, 'nstcomm': 50}})
+    from detergent_validation.execution.scripts import transfer_windows
+
+    monkeypatch.setattr(transfer_windows, '_include', lambda directory, include: include)
+    monkeypatch.setattr(transfer_windows, '_solvate_water', lambda directory: 2)
+    monkeypatch.setattr(transfer_windows, '_pack_octanol', lambda directory, plan: 2)
+    plan = json.loads((run_dir / 'inputs/plan.json').read_text())
+    stage = run_dir / 'stages/01_simulate'
+    for solvent in ('water', 'octanol'):
+        transfer_windows.build(stage, plan, solvent, inputs=run_dir / 'inputs')
+        for leg in ('eq.mdp', 'prod.mdp'):
+            prepared = run_dir / 'inputs' / 'windows' / solvent / 'w00' / leg
+            shipped = stage / solvent / 'w00' / leg
+            assert shipped.read_text() == prepared.read_text()
+            assert _parsed_mdp(shipped)['nstlog'] == ('900' if leg == 'eq.mdp' else '500')
+
+
+def test_the_water_builder_sets_the_insane_center_flag(tmp_path, monkeypatch):
+    from detergent_validation.execution.scripts import transfer_windows
+
+    calls = {}
+
+    def fake_solvate(*args, **kwargs):
+        calls.update(kwargs)
+        return {'molecules': {'W': 1}}
+
+    monkeypatch.setattr(transfer_windows.insane_solvate, 'solvate', fake_solvate)
+    monkeypatch.setattr(transfer_windows.tools, 'tool_path', lambda name: 'insane')
+    assert transfer_windows._solvate_water(tmp_path) == 1
+    assert calls['center'] is True

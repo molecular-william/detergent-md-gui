@@ -232,6 +232,10 @@ class Protocol:
     #: An unnamed run's label in this type's own vocabulary. `None` keeps the engine's generated label, so the
     #: shell states no feature's naming rule and a feature that has one declares it beside its other answers.
     label: Callable[..., str] | None = None
+    #: A run type whose stage has a progress structure the leg counter cannot express (the transfer stage's
+    #: solvent/window/lambda legs) answers with `progress(run_dir, stage_name, stage_dir, log_path)`; `None` keeps
+    #: the engine's own leg counter. The engine still owns the clock and adds `started_at`.
+    progress: Callable[..., dict] | None = None
 
 
 def blocked(*reasons: str) -> dict:

@@ -1,0 +1,95 @@
+*  ---- 
+* Built RTF for smiles_corr_2.mol2
+*    by user SwissParam     Thu 10 Dec 2026 04:28:35 CEST
+* ---- 
+*
+
+ATOMS
+MASS    -1 CR    12.011000
+MASS    -1 OR    15.999400
+MASS    -1 PO4   30.973800
+MASS    -1 O2CM  15.999400
+MASS    -1 NRP   14.006700
+MASS    -1 HCMM   1.007940
+MASS    -1 HOCO   1.007940
+
+BONDS
+CR   CR    306.432     1.5080 
+CR   OR    363.214     1.4180 
+OR   PO4   377.319     1.6300 
+PO4  O2CM  597.032     1.5100 
+CR   NRP   276.638     1.4800 
+CR   HCMM  342.991     1.0930 
+OR   HOCO  532.766     0.9810 
+
+ANGLES
+CR   CR   HCMM   45.770    110.5490 
+HCMM CR   HCMM   37.134    108.8360 
+CR   CR   CR     61.243    109.6080 
+CR   CR   OR     71.390    108.1330 
+OR   CR   HCMM   56.205    108.5770 
+CR   OR   PO4    78.802    115.5810 
+OR   PO4  O2CM  108.020    109.6880 
+OR   PO4  OR    127.307    99.3110 
+PO4  OR   HOCO   43.683    118.5330 
+CR   CR   NRP    84.848    106.4930 
+NRP  CR   HCMM   62.754    106.2240 
+CR   NRP  CR     62.034    112.2510 
+
+DIHEDRALS
+CR   CR   CR   CR       0.051  1     0.00 
+CR   CR   CR   CR       0.341  2   180.00 
+CR   CR   CR   CR       0.166  3     0.00 
+CR   CR   CR   HCMM     0.320  1     0.00 
+CR   CR   CR   HCMM    -0.315  2   180.00 
+CR   CR   CR   HCMM     0.132  3     0.00 
+CR   CR   CR   OR      -0.344  1     0.00 
+CR   CR   CR   OR       0.878  2   180.00 
+CR   CR   CR   OR       0.238  3     0.00 
+CR   CR   OR   PO4      0.100  3     0.00 
+CR   OR   PO4  O2CM     0.603  1     0.00 
+CR   OR   PO4  O2CM     0.457  2   180.00 
+CR   OR   PO4  O2CM     0.306  3     0.00 
+CR   OR   PO4  OR       0.389  3     0.00 
+OR   CR   CR   HCMM    -0.327  1     0.00 
+OR   CR   CR   HCMM     0.536  2   180.00 
+OR   CR   CR   HCMM     0.140  3     0.00 
+OR   PO4  OR   HOCO    -1.605  1     0.00 
+OR   PO4  OR   HOCO    -3.811  2   180.00 
+OR   PO4  OR   HOCO     0.532  3     0.00 
+PO4  OR   CR   HCMM     0.030  3     0.00 
+O2CM PO4  OR   HOCO    -2.946  1     0.00 
+O2CM PO4  OR   HOCO    -1.666  2   180.00 
+O2CM PO4  OR   HOCO     0.145  3     0.00 
+OR   CR   CR   NRP      0.150  3     0.00 
+CR   CR   NRP  CR       0.125  3     0.00 
+CR   NRP  CR   HCMM     0.123  3     0.00 
+NRP  CR   CR   HCMM     0.346  1     0.00 
+NRP  CR   CR   HCMM    -0.265  2   180.00 
+NRP  CR   CR   HCMM     0.139  3     0.00 
+HCMM CR   CR   HCMM     0.142  1     0.00 
+HCMM CR   CR   HCMM    -0.693  2   180.00 
+HCMM CR   CR   HCMM     0.157  3     0.00 
+
+IMPROPER
+CR   HCMM CR   HCMM     0.000  0     0.00 
+CR   CR   CR   HCMM     0.000  0     0.00 
+CR   OR   CR   HCMM     0.000  0     0.00 
+PO4  OR   OR   OR       0.000  0     0.00 
+PO4  OR   OR   O2CM     0.000  0     0.00 
+CR   CR   OR   HCMM     0.000  0     0.00 
+CR   NRP  CR   HCMM     0.000  0     0.00 
+NRP  CR   CR   CR       0.000  0     0.00 
+CR   HCMM NRP  HCMM     0.000  0     0.00 
+
+NONBONDED nbxmod  5 atom cdiel shift vatom vdistance vswitch - 
+cutnb 14.0 ctofnb 12.0 ctonnb 10.0 eps 1.0 e14fac 1.0 wmin 1.5 
+CR      0.000000  -0.056000     2.010000   0.000000  -0.010000     1.900000    
+OR      0.000000  -0.152100     1.770000    
+PO4     0.000000  -0.585000     2.150000    
+O2CM    0.000000  -0.120000     1.700000    
+NRP     0.000000  -0.200000     1.850000    
+HCMM    0.000000  -0.022000     1.320000    
+HOCO    0.000000  -0.046000     0.224500    
+
+

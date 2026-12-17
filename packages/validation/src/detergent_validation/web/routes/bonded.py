@@ -193,7 +193,8 @@ def parameterization_start():
         except (KeyError, ValueError) as exc:
             abort(400, f'Base revision {base_revision} is not available: {_message(exc)}')
         try:
-            fit_selection = bonded_selection.normalise_selection(base_item.get('topology'), selection)
+            fit_selection = bonded_selection.normalise_selection(
+                base_item.get('topology'), selection, allow_constraints=engine == 'fast-forward')
         except ValueError as exc:
             abort(400, _message(exc))
     timeout = payload.get('timeout')
@@ -224,6 +225,42 @@ def parameterization_start():
                                    overwrite=payload.get('overwrite') is True, **fit_fields)
     except parameterization.NameConflict as exc:
         return jsonify(error=str(exc), existing=exc.existing), 409
+    return jsonify(job), 201
+
+
+@blueprint.post('/api/bonded-parameterizations/reference')
+def parameterization_reference():
+    """Measure one chosen AA reference against an unfitted revision's unchanged terms.
+
+    The automatic builder records no AA reference, so a CG run of its terms cannot resolve the source its mapping
+    and assessment stages read. This route queues the measurement only -- mapped frames and the AA reference's
+    histograms are recorded beside a new revision whose topology is the base revision's, and no term is fitted.
+    """
+    payload = json_object()
+    mapping = payload.get('mapping')
+    if not isinstance(mapping, dict):
+        abort(400, 'A mapping snapshot is required')
+    base_revision = payload.get('base_revision')
+    if isinstance(base_revision, bool) or not isinstance(base_revision, int) or base_revision < 1:
+        abort(400, 'base_revision must be a positive integer revision number')
+    timeout = payload.get('timeout')
+    if timeout is not None and (isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0):
+        abort(400, 'timeout must be a positive number of seconds')
+    aa_reference = payload.get('aa_reference')
+    if not isinstance(aa_reference, str) or not aa_reference:
+        abort(400, 'Choose an AA reference to measure')
+    try:
+        reference = bonded_fitting.resolve_reference(aa_reference)
+    except ValueError as exc:
+        abort(400, str(exc))
+    except FileNotFoundError:
+        abort(404, f'No AA reference run {aa_reference} in this workspace')
+    try:
+        job = bonded_fitting.start_reference(
+            mapping, base_revision=base_revision, reference=reference,
+            molecule_root=_molecule_root(payload.get('molecule_root')), timeout=timeout)
+    except (KeyError, ValueError) as exc:
+        abort(400, _message(exc))
     return jsonify(job), 201
 
 

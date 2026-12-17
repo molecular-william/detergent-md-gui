@@ -22,7 +22,7 @@
 
 .transfer-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px}
 .transfer-two label{min-width:0}
-.transfer-two input{width:100%;min-width:0}
+.transfer-two input,.transfer-two select{width:100%;min-width:0}
 @media(max-width:640px){.transfer-two{grid-template-columns:minmax(0,1fr)}}
 
 /* The fixed method, as pills rather than controls: a control for a value nobody would change lies. */

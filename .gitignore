@@ -54,6 +54,14 @@ references/M3-Lipid-Parameters/ITPs/*
 !references/M3-Lipid-Parameters/ITPs/README.md
 !references/martini_v3.0.0_sugars_v2.itp
 !references/martini_v3.0.0_sugars_v2.source.json
+# The published small-molecule collection used as a transfer reference: topology, its source record and licence.
+!references/M3-Small-Molecules/
+references/M3-Small-Molecules/*
+!references/M3-Small-Molecules/LICENSE
+!references/M3-Small-Molecules/models/
+references/M3-Small-Molecules/models/*
+!references/M3-Small-Molecules/models/martini_v3.0.0_small_molecules_v1.itp
+!references/M3-Small-Molecules/models/martini_v3.0.0_small_molecules_v1.source.json
 
 # Worked-example simulation artifacts (ENAP): trajectories and topologies, no code reads them.
 resources/templates/parametrize_new_small_molecule/

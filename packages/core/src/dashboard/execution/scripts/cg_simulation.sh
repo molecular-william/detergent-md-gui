@@ -2,11 +2,11 @@
 set -euxo pipefail
 # A resumed stage names the checkpoint of this stage's own mdrun. The build, the solvation and the two equilibration
 # legs already happened in this directory, so only the production leg re-runs -- appending to the trajectory it was
-# writing rather than replacing it.
+# writing rather than replacing it. The post-processing after the `if` runs for both paths, because the assessment
+# and SASA stages require `prod/lig_CG.*` whether the production leg was fresh or resumed.
 if [ -n "${MDRUN_CONTINUE:-}" ]; then
   ${MDRUN_LAUNCHER:-}gmx mdrun -deffnm md -cpi "$MDRUN_CONTINUE" -append ${MDRUN_FLAGS:--ntomp 8} -v
-  exit 0
-fi
+else
 # The interpreter the application runs under, and the checkout it imports from; the water box below is a published
 # file read where it lives, so nothing has to be linked or copied into the stage.
 PYTHON="${PYTHON:-python}"
@@ -58,7 +58,10 @@ gmx grompp -f inputs/eq.mdp -p system.top -c min.gro -o eq.tpr -maxwarn 1
 ${MDRUN_LAUNCHER:-}gmx mdrun -deffnm eq ${MDRUN_FLAGS:--ntomp 8} -v
 gmx grompp -f inputs/md.mdp -p system.top -c eq.gro -t eq.cpt -o md.tpr -maxwarn 1
 ${MDRUN_LAUNCHER:-}gmx mdrun -deffnm md ${MDRUN_FLAGS:--ntomp 8} -v
-mkdir prod
+fi
+# Both paths produce the stage outputs the assessment and SASA stages require.
+mkdir -p prod
+rm -f prod/lig_CG.gro prod/lig_CG.tpr prod/lig_CG.xtc
 printf "$MOLECULE_TYPE\n$MOLECULE_TYPE\n" | gmx trjconv -f md.xtc -s md.tpr -pbc mol -center -o prod/lig_CG.xtc
 printf "$MOLECULE_TYPE\n" | gmx convert-tpr -s md.tpr -o prod/lig_CG.tpr
 printf 'System\n' | gmx trjconv -f prod/lig_CG.xtc -s prod/lig_CG.tpr -dump 0 -o prod/lig_CG.gro

@@ -94,16 +94,19 @@ def aa_workspace(tmp_path):
     return stage
 
 
-def test_a_resumed_cg_simulation_runs_only_its_production_leg(tmp_path):
+def test_a_resumed_cg_simulation_runs_its_production_leg_and_post_processing(tmp_path):
     checkpoint = tmp_path / 'md.cpt'
 
     done = run_script(SCRIPTS / 'cg_simulation.sh', tmp_path,
-                      environment={'MDRUN_CONTINUE': str(checkpoint)})
+                      environment={'MDRUN_CONTINUE': str(checkpoint), 'MOLECULE_TYPE': 'DDM'})
 
     assert done.returncode == 0, done.stderr
     assert f'+ gmx mdrun -deffnm md -cpi {checkpoint} -append -ntomp 8 -v' in done.stderr
     assert 'grompp' not in done.stderr and 'editconf' not in done.stderr and 'solvate' not in done.stderr
-    assert 'convert-tpr' not in done.stderr and 'trjconv' not in done.stderr
+    assert '+ mkdir -p prod' in done.stderr
+    assert '+ gmx trjconv -f md.xtc -s md.tpr -pbc mol -center -o prod/lig_CG.xtc' in done.stderr
+    assert '+ gmx convert-tpr -s md.tpr -o prod/lig_CG.tpr' in done.stderr
+    assert '+ gmx trjconv -f prod/lig_CG.xtc -s prod/lig_CG.tpr -dump 0 -o prod/lig_CG.gro' in done.stderr
 
 
 def test_a_cg_simulation_without_a_continue_checkpoint_runs_the_commands_it_always_did(tmp_path):
@@ -125,7 +128,7 @@ def test_a_cg_simulation_without_a_continue_checkpoint_runs_the_commands_it_alwa
     assert '-cpi' not in done.stderr and '-append' not in done.stderr
 
 
-def test_a_resumed_aa_reference_runs_only_its_production_leg(tmp_path):
+def test_a_resumed_aa_reference_runs_its_production_leg_and_post_processing(tmp_path):
     checkpoint = tmp_path / '3-run.cpt'
 
     done = run_script(SCRIPTS / 'aa_reference.sh', tmp_path,
@@ -134,6 +137,25 @@ def test_a_resumed_aa_reference_runs_only_its_production_leg(tmp_path):
     assert done.returncode == 0, done.stderr
     assert f'+ gmx mdrun -deffnm 3-run -cpi {checkpoint} -append -ntomp 8 -v' in done.stderr
     assert 'grompp' not in done.stderr and 'editconf' not in done.stderr and 'solvate' not in done.stderr
+    assert '+ mkdir -p prod' in done.stderr
+    assert '+ gmx trjconv -f 3-run.xtc -s 3-run.tpr -pbc mol -center -o prod/lig.xtc' in done.stderr
+    assert '+ gmx convert-tpr -s 3-run.tpr -o prod/lig.tpr' in done.stderr
+    assert '+ gmx trjconv -f prod/lig.xtc -s prod/lig.tpr -dump 0 -o prod/lig.gro' in done.stderr
+
+
+def test_a_resumed_sugar_cg_simulation_runs_its_production_leg_and_post_processing(tmp_path):
+    checkpoint = tmp_path / 'md.cpt'
+
+    done = run_script(_script('sugar_cg_simulation.sh'), tmp_path,
+                      environment={'MDRUN_CONTINUE': str(checkpoint)})
+
+    assert done.returncode == 0, done.stderr
+    assert f'+ gmx mdrun -deffnm md -cpi {checkpoint} -append -ntomp 8 -v' in done.stderr
+    assert 'grompp' not in done.stderr and 'editconf' not in done.stderr and 'solvate' not in done.stderr
+    assert '+ mkdir -p prod' in done.stderr
+    assert '+ gmx trjconv -f md.xtc -s md.tpr -pbc mol -center -o prod/lig_CG.xtc' in done.stderr
+    assert '+ gmx convert-tpr -s md.tpr -o prod/lig_CG.tpr' in done.stderr
+    assert '+ gmx trjconv -f prod/lig_CG.xtc -s prod/lig_CG.tpr -dump 0 -o prod/lig_CG.gro' in done.stderr
 
 
 def test_an_aa_reference_without_a_continue_checkpoint_runs_the_commands_it_always_did(tmp_path):

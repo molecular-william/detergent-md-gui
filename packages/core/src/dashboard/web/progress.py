@@ -26,10 +26,10 @@ TPR_PATH = re.compile(r'-o\s+(\S+\.tpr)')
 #: GROMACS' own step counter, one per line of the progress block.
 STEP = re.compile(r'\bstep\s+(\d+)\b')
 #: `nsteps` and `dt` as the mdp states them; the latter turns a step counter into simulated nanoseconds.
-NSTEPS = re.compile(r'^\s*nsteps\s*=\s*(\d+)\s*$', re.M | re.I)
-DT = re.compile(r'^\s*dt\s*=\s*([0-9.eE+-]+)\s*$', re.M | re.I)
+NSTEPS = re.compile(r'^\s*nsteps\s*=\s*(\d+)\s*(?:;.*)?$', re.M | re.I)
+DT = re.compile(r'^\s*dt\s*=\s*([0-9.eE+-]+)\s*(?:;.*)?$', re.M | re.I)
 #: Energy minimisation has no simulated time, so its `dt` must not be counted as nanoseconds.
-INTEGRATOR = re.compile(r'^\s*integrator\s*=\s*([A-Za-z]+)\s*$', re.M | re.I)
+INTEGRATOR = re.compile(r'^\s*integrator\s*=\s*([A-Za-z]+)\s*(?:;.*)?$', re.M | re.I)
 
 
 def _chunks(line):
@@ -98,6 +98,12 @@ def _mdp_parameters(path):
         _MDP_CACHE.clear()
     _MDP_CACHE[key] = cached
     return cached
+
+
+def mdp_length(path):
+    """`nsteps` from one mdp, or None when the file cannot be read or states none."""
+    parameters = _mdp_parameters(Path(path))
+    return parameters[0] if parameters is not None else None
 
 
 def _leg_parameters(grompp, stage_dir):

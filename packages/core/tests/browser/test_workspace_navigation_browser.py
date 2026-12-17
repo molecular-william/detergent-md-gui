@@ -18,7 +18,7 @@ NARROW = {'width': 820, 'height': 900}
 
 # The panels of each workspace, in its own order, by DOM id. The two navigations are different lists, which is the
 # point of the split: `runs` and `new` appear in both because they are different run lists and different forms.
-VALIDATION = ('runs', 'runview', 'new', 'manual-param', 'parameterization',
+VALIDATION = ('runs', 'runview', 'new', 'manual-param', 'parameterization', 'optimisation',
               'database', 'osmotic-pressure', 'water-octanol')
 SIMULATIONS = ('runs', 'runview', 'new', 'pdc', 'compare')
 
@@ -145,9 +145,9 @@ def test_every_panel_is_the_same_width_and_has_no_dead_space_beside_it(dashboard
           return {gap: gap, track: (width - gap * 11) / 12,
                   kids: [...box.children].map(el => el.getBoundingClientRect().width)}; }""", selector)
 
-    # The AA form's stage settings take eight of the twelve columns so four settings fit a row; the inputs half
-    # keeps four. `layout.css` scopes that only to the form with the stage editors.
-    cases = (('detergent-validation', 'new-run', '.new-run-layout', (4, 8)),
+    # The New run form's inputs take seven of the twelve columns and the settings/preview stack five; `layout.css`
+    # scopes that only to the form's twelve-column measure.
+    cases = (('detergent-validation', 'new-run', '.new-run-layout', (7, 5)),
              ('detergent-validation', 'osmotic-pressure', '.osmotic-layout', (6, 6)))
              # The Run view is not in this table any more: it has no 12-column layout of its own, it is two
              # monitors of equal width side by side. That claim is asserted where the panel's own layout is

@@ -1,7 +1,8 @@
 """Per-term Fit selection: normalisation, Fast-Forward comment marking and BARTENDER filtering.
 
-A refine may fit only the ticked bonds, angles and dihedrals of a starting revision. Constraints are fixed and are
-never selectable; virtual sites are not fitted terms. The selection is anchored in the base revision's parsed
+A refine may fit the ticked bonds, angles and dihedrals of a starting revision; Fast-Forward may also fit ticked
+constraints (BARTENDER keeps constraints fixed). Virtual sites are not fitted terms. The selection is anchored in the
+base revision's parsed
 topology, with the same order-insensitive canonical key the term table uses, so a caller cannot name a term the
 topology does not carry.
 
@@ -13,9 +14,9 @@ the base term by term.
 """
 from __future__ import annotations
 
-from . import FLEXIBLE_WIDTHS, canonical_term, parse_interactions
+from . import SECTION_WIDTHS, canonical_term, parse_interactions
 
-#: The only kinds a Fit selection may name. Constraints and virtual sites are deliberately absent.
+#: The kinds a Fit selection may name. Constraints are selectable only for Fast-Forward.
 SELECTABLE = ('bonds', 'angles', 'dihedrals')
 _TERM_SECTIONS = frozenset((*SELECTABLE, 'constraints'))
 
@@ -52,7 +53,7 @@ def atom_names(topology):
 
 def _row_key(section, body, names):
     """A flexible/constraint row's canonical key, or None when it is malformed or names an unknown atom."""
-    width = FLEXIBLE_WIDTHS.get(section)
+    width = SECTION_WIDTHS.get(section)
     if width is None:
         return None
     fields = body.split()
@@ -68,14 +69,16 @@ def _row_key(section, body, names):
     return canonical_term(section, beads)
 
 
-def normalise_selection(topology, selection):
+def normalise_selection(topology, selection, *, allow_constraints=False):
     """Validate a selection against a base topology and return its canonical terms.
 
-    The selection is a non-empty list of `{kind, beads}` naming bonds, angles or dihedrals that exist in the
-    topology. Constraints and virtual sites, unknown terms, duplicate keys, wrong bead counts and an empty list are
-    refused with a sentence. The answer is in topology row order with each term's own bead order, so the same
-    selection always stores and compares the same way.
+    The selection is a non-empty list of `{kind, beads}` naming bonds, angles and dihedrals that exist in the
+    topology; with `allow_constraints` (Fast-Forward) a ring constraint may be named too. Virtual sites, unknown
+    terms, duplicate keys, wrong bead counts and an empty list are refused with a sentence. The answer is in
+    topology row order with each term's own bead order, so the same selection always stores and compares the same way.
     """
+    selectable = (*SELECTABLE, 'constraints') if allow_constraints else SELECTABLE
+    kinds = 'bonds, angles, dihedrals and constraints' if allow_constraints else 'bonds, angles and dihedrals'
     if not isinstance(topology, str):
         topology = ''
     if selection is None:
@@ -86,7 +89,7 @@ def normalise_selection(topology, selection):
     available = {}
     for row in rows:
         kind = row.get('kind')
-        if kind not in SELECTABLE:
+        if kind not in selectable:
             continue
         beads = list(row.get('beads') or [])
         available.setdefault(canonical_term(kind, beads), {'kind': kind, 'beads': beads})
@@ -95,13 +98,13 @@ def normalise_selection(topology, selection):
         if not isinstance(item, dict) or set(item) != {'kind', 'beads'}:
             raise ValueError('Each Fit selection term needs kind and beads')
         kind, beads = item.get('kind'), item.get('beads')
-        if kind == 'constraints':
-            raise ValueError('Constraints are fixed and cannot be selected for fitting')
+        if kind == 'constraints' and not allow_constraints:
+            raise ValueError('Constraints can only be selected for a Fast-Forward fit')
         if isinstance(kind, str) and kind.startswith('virtual_sites'):
             raise ValueError('Virtual sites are not fitted terms and cannot be selected')
-        if kind not in SELECTABLE:
-            raise ValueError(f'Only bonds, angles and dihedrals can be selected for fitting; got {kind!r}')
-        width = FLEXIBLE_WIDTHS[kind]
+        if kind not in selectable:
+            raise ValueError(f'Only {kinds} can be selected for fitting; got {kind!r}')
+        width = SECTION_WIDTHS[kind]
         if (not isinstance(beads, (list, tuple)) or len(beads) != width
                 or any(not isinstance(name, str) for name in beads) or len(set(beads)) != width):
             raise ValueError(f'A {kind} Fit selection term names {width} distinct beads')
@@ -114,7 +117,7 @@ def normalise_selection(topology, selection):
     ordered, emitted = [], set()
     for row in rows:
         kind = row.get('kind')
-        if kind not in SELECTABLE:
+        if kind not in selectable:
             continue
         beads = list(row.get('beads') or [])
         key = canonical_term(kind, beads)
@@ -130,14 +133,16 @@ def _section_name(body):
     return tokens[0].lower() if tokens else ''
 
 
-def commented_topology(topology, selection):
+def commented_topology(topology, selection, *, allow_constraints=False):
     """The base topology prepared for Fast-Forward's comment-driven selection.
 
     Comments are stripped from every flexible/constraint row so an old comment cannot make a row fit by accident,
     and the selected terms' rows each carry one comment unique per selected term (`fit_1`, `fit_2`, ...). Rows the
     selection does not name keep their values untouched and carry no comment, which makes Fast-Forward retain them.
+    A selected constraint carries its comment too when `allow_constraints` says Fast-Forward will fit it.
     """
-    selection = normalise_selection(topology, selection)
+    selectable = (*SELECTABLE, 'constraints') if allow_constraints else SELECTABLE
+    selection = normalise_selection(topology, selection, allow_constraints=allow_constraints)
     names = _atom_names(topology)
     comments = {canonical_term(item['kind'], item['beads']): f'fit_{index}'
                 for index, item in enumerate(selection, 1)}
@@ -153,7 +158,7 @@ def commented_topology(topology, selection):
             continue
         if section in _TERM_SECTIONS:
             prefix = raw.split(';', 1)[0].rstrip()
-            if section in SELECTABLE:
+            if section in selectable:
                 key = _row_key(section, body, names)
                 if key in comments:
                     out.append(f'{prefix} ; {comments[key]}')

@@ -119,6 +119,19 @@ def started(monkeypatch):
     return calls
 
 
+@pytest.fixture
+def started_reference(monkeypatch):
+    """The reference-measurement job seam, recording what the route handed it."""
+    calls = []
+
+    def start_reference(mapping, **kwargs):
+        calls.append({'mapping': mapping, **kwargs})
+        return {'id': '0123456789abcdef', 'status': 'queued', 'operation': 'reference-measurement'}
+
+    monkeypatch.setattr(fitting, 'start_reference', start_reference)
+    return calls
+
+
 # --- GET /api/bonded-parameterizations/engines -------------------------------------------------------
 
 def test_the_engines_route_publishes_the_engines_a_fit_accepts(dashboard):
@@ -233,6 +246,40 @@ def test_a_body_without_a_mapping_is_a_bad_request(dashboard, started):
 
     assert response.status_code == 400
     assert 'mapping snapshot' in response.json['error']
+
+
+def test_measuring_a_reference_queues_the_unfitted_revision_and_resolves_the_aa_run(dashboard, started_reference):
+    run_id, digest = reference_run(dashboard.paths.workspace)
+    payload = {'mapping': saved_mapping(), 'base_revision': 1, 'aa_reference': run_id,
+               'molecule_root': 'molecules', 'timeout': 900}
+
+    response = dashboard.client.post('/api/bonded-parameterizations/reference', json=payload)
+
+    assert response.status_code == 201
+    assert response.json['status'] == 'queued'
+    assert response.json['operation'] == 'reference-measurement'
+    assert len(started_reference) == 1
+    call = started_reference[0]
+    assert call['base_revision'] == 1
+    assert call['timeout'] == 900
+    assert call['molecule_root'] == dashboard.coordinator.ROOT / 'molecules'
+    assert call['reference']['run_id'] == run_id
+    assert call['reference']['reference_sha256'] == digest
+    assert not call.get('aa_reference'), 'the route resolves the id it is given'
+
+
+def test_measuring_a_reference_requires_the_revision_and_the_aa_run(dashboard, started_reference):
+    response = dashboard.client.post('/api/bonded-parameterizations/reference',
+                                     json={'mapping': saved_mapping(), 'base_revision': 1})
+    assert response.status_code == 400
+    assert 'AA reference' in response.json['error']
+
+    run_id, _ = reference_run(dashboard.paths.workspace)
+    response = dashboard.client.post('/api/bonded-parameterizations/reference',
+                                     json={'mapping': saved_mapping(), 'base_revision': 0, 'aa_reference': run_id})
+    assert response.status_code == 400
+    assert 'base_revision' in response.json['error']
+    assert started_reference == []
 
 
 # --- GET /api/bonded-parameterizations ----------------------------------------------------------------

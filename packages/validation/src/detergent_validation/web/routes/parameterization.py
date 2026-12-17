@@ -65,6 +65,7 @@ def _current_summary(record):
 
 def _revision_summary(revision, mapping):
     engine = revision.get('engine')
+    gate = parameterization.edit_gate(revision)
     summary = {
         'revision': revision.get('revision'),
         'engine': engine,
@@ -73,6 +74,16 @@ def _revision_summary(revision, mapping):
         **_engine_flags(engine),
         'terms': builder.term_rows(revision, mapping),
         'aa_reference': revision.get('aa_reference'),
+        'reference_measurement': revision.get('reference_measurement'),
+        # The Optimisation panel starts its next fit with the tested revision's own fit options and
+        # needs to know whether this revision can start a verification run without re-reading the store.
+        'options': revision.get('options') or {},
+        'has_coordinates': bool(revision.get('coordinates')),
+        # The Optimisation panel saves hand edits through the same optimistic-save and edit-gate rules.
+        'revision_sha256': parameterization.revision_sha256(revision),
+        'parameters_editable': gate['editable'],
+        'save_in_place': gate['save_in_place'],
+        'save_in_place_reason': gate['reason'],
     }
     for key in ('base_revision', 'selection'):
         if key in revision:
@@ -291,12 +302,12 @@ def parameterization_initial():
             abort(400, 'The automatic mapping store returned no file')
     mapping, context = _saved_mapping(root, file, 400)
     try:
-        payload = builder.initial_payload(mapping, root, context=context,
-                                          structure=mapping_context.as_structure(context))
+        payload, coordinates = builder.initial_revision(mapping, root, context=context,
+                                                        structure=mapping_context.as_structure(context))
     except (OSError, ValueError, KeyError) as exc:
         abort(400, _message(exc))
     try:
-        parameterization.save_initial(mapping, payload)
+        parameterization.save_initial(mapping, payload, coordinates=coordinates)
     except parameterization.NameConflict as exc:
         return jsonify(error=str(exc), existing=exc.existing), 409
     except ValueError as exc:
@@ -430,10 +441,12 @@ def parameterization_manual():
         'notes': list(base.get('notes') or []) + [
             f'Manual parameterization saved as a new revision from {origin}; nothing was fitted.'],
     }
+    if base.get('reference_measurement'):
+        payload['reference_measurement'] = base['reference_measurement']
     if base_revision is not None:
         payload['base_revision'] = base_revision
     try:
-        item = parameterization.save_manual(mapping, payload)
+        item = parameterization.save_manual(mapping, payload, source=base)
     except parameterization.NameConflict as exc:
         return jsonify(error=str(exc), existing=exc.existing), 409
     except ValueError as exc:

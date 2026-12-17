@@ -51,6 +51,11 @@ from . import selection as fit_selection
 #: The steps a job passes through, in order, as the panel's progress box names them.
 STEPS = ('mapped frames', 'fit', 'checks', 'save')
 
+#: The steps of a reference measurement: the same mapper, then only the AA reference's histograms, then the save.
+#: It does not run the fit checks because it changes no term; it records the mapped frames and histograms beside
+#: the revision's unchanged terms so a CG run can be scored against the chosen AA run.
+MEASURE_STEPS = ('mapped frames', 'measure reference', 'save')
+
 STATUSES = ('queued', 'running', 'completed', 'failed', 'cancelled')
 
 #: A fit reads a trajectory and histograms it; it does not simulate. Minutes, not hours, and a job
@@ -261,9 +266,9 @@ def start(mapping, *, engine, aa_reference=None, options=None, reference=None, m
     choose.
 
     `base_revision` and `selection` travel together. With them the fit starts from the stored revision's topology
-    and fits only the selected bonds, angles and dihedrals; with neither it keeps the historical fresh-seed,
-    all-terms path. The base revision is resolved and its digest pinned here so execute can refuse a record
-    that moved after queueing.
+    and fits only the selected bonds, angles and dihedrals (Fast-Forward may also select constraints; BARTENDER
+    keeps them fixed); with neither it keeps the historical fresh-seed, all-terms path. The base revision is
+    resolved and its digest pinned here so execute can refuse a record that moved after queueing.
     """
     if engine not in parameterizations.ENGINES:
         raise ValueError(f'Unknown fitting engine: {engine!r}')
@@ -286,7 +291,8 @@ def start(mapping, *, engine, aa_reference=None, options=None, reference=None, m
         topology = base_item.get('topology')
         if not isinstance(topology, str):
             raise ValueError(f'Base revision {base_revision} carries no topology')
-        normalised_selection = fit_selection.normalise_selection(topology, selection)
+        normalised_selection = fit_selection.normalise_selection(
+            topology, selection, allow_constraints=engine == 'fast-forward')
     resolved = reference if reference is not None else (
         resolve_reference(aa_reference, runs_root=runs_root) if aa_reference else None)
     if resolved is None:
@@ -339,6 +345,91 @@ def start(mapping, *, engine, aa_reference=None, options=None, reference=None, m
     selected = paths.current()
     threading.Thread(target=_guarded, args=(job_id, loaded, resolved, mapping, runner, selected),
                      name=f'bonded-fit-{job_id}', daemon=True).start()
+    return job(job_id)
+
+
+def _measurement_base(mapping, base_revision):
+    """The stored revision whose terms a reference measurement keeps, checked before anything is queued.
+
+    A fitted revision is refused: attaching a different AA reference to its fitted terms would claim they were
+    fitted against that ensemble. A revision that already records an AA reference is refused too, unless it was
+    itself produced by a measurement (its terms were never fitted), so measuring the same unfitted terms against
+    another chosen AA run remains possible.
+    """
+    if isinstance(base_revision, bool) or not isinstance(base_revision, int) or base_revision < 1:
+        raise ValueError('base_revision must be a positive integer revision number')
+    try:
+        item = parameterizations.get(mapping, base_revision)
+    except (KeyError, ValueError) as exc:
+        raise ValueError(f'Base revision {base_revision} is not available: {exc}') from exc
+    if item.get('engine') in parameterizations.ENGINES:
+        raise ValueError('A fitted revision cannot take a new AA reference without refitting; '
+                         'measure a revision whose terms were never fitted')
+    if (item.get('aa_reference') or {}).get('run_id') and not item.get('reference_measurement'):
+        raise ValueError('This revision already records an AA reference; measure a revision that has none')
+    if not isinstance(item.get('topology'), str):
+        raise ValueError(f'Base revision {base_revision} carries no topology')
+    return item
+
+
+def start_reference(mapping, *, base_revision, aa_reference=None, reference=None, molecule_root=None,
+                    timeout=None, background=True, runner=None) -> dict:
+    """Queue the measurement of an AA reference against an unfitted revision's unchanged terms.
+
+    This is the missing half of the automatic builder: the builder writes terms without an AA trajectory, so a CG
+    run that consumes them has no reference to map or assess against. The measurement resolves the chosen AA run,
+    maps its frames, writes the reference histograms beside the revision through `parameterization.save_reference`,
+    and records the AA reference; no term is fitted and no MD is run.
+    """
+    base_item = _measurement_base(mapping, base_revision)
+    resolved = reference if reference is not None else (
+        resolve_reference(aa_reference) if aa_reference else None)
+    if resolved is None:
+        raise ValueError('Choose an AA reference to measure')
+    loaded = draft_model.load(mapping, molecule_root=molecule_root)
+    run_id = (resolved or {}).get('run_id')
+    job_id = uuid.uuid4().hex[:16]
+    record = {
+        'id': job_id,
+        'operation': 'reference-measurement',
+        'status': 'queued',
+        'mapping_name': mapping.get('name') or mapping.get('file') or 'mapping',
+        'parameterization_name': parameterizations.address(mapping),
+        'molecule_id': mapping.get('molecule_id'),
+        **parameterizations.identities(mapping),
+        'engine': base_item.get('engine'),
+        'options': base_item.get('options') or parameterizations.normalise_options(mapping),
+        'aa_reference': (resolved or {}).get('record', {}).get('aa_reference'),
+        'reference_run_id': run_id,
+        'reference_sha256': (resolved or {}).get('reference_sha256'),
+        'molecule_root': str(molecule_root) if molecule_root is not None else None,
+        'timeout': timeout or DEFAULT_TIMEOUT,
+        'steps': list(MEASURE_STEPS),
+        'step': None,
+        'completed_steps': [],
+        'progress': {'done': 0, 'total': len(MEASURE_STEPS), 'detail': 'queued'},
+        'work': str(work_dir(mapping, run_id)),
+        'log': str(log_path(job_id)),
+        'created_at': files.now_iso(),
+        'started_at': None,
+        'ended_at': None,
+        'error': None,
+        'revision': None,
+        'cancelled_at': None,
+        'scientifically_validated': False,
+        'base_revision': base_revision,
+        'base_revision_sha256': parameterizations.revision_sha256(base_item),
+    }
+    files.atomic_json(_job_path(job_id), record)
+    log_path(job_id).parent.mkdir(parents=True, exist_ok=True)
+    log_path(job_id).write_text('')
+    if not background:
+        return execute_reference(job_id, mapping=mapping, loaded=loaded, reference=resolved, runner=runner)
+    with _LOCK:
+        _ACTIVE[job_id] = {'cancelled': threading.Event(), 'process': None}
+    selected = paths.current()
+    threading.Thread(target=_guarded_reference, args=(job_id, loaded, resolved, mapping, runner, selected),
+                     name=f'bonded-reference-{job_id}', daemon=True).start()
     return job(job_id)
 
 
@@ -403,8 +494,9 @@ def _step(job_id, step, detail='') -> dict:
     _check_cancel(job_id)
     record = job(job_id)
     done = record.get('completed_steps') or []
+    total = len(record.get('steps') or STEPS)
     return _update(job_id, status='running', started_at=record.get('started_at') or files.now_iso(),
-                   step=step, progress={'done': len(done), 'total': len(STEPS), 'detail': detail or step},
+                   step=step, progress={'done': len(done), 'total': total, 'detail': detail or step},
                    log_tail=_tail(record.get('log')))
 
 
@@ -443,6 +535,20 @@ def _guarded(job_id, loaded, reference, mapping, runner, selected):
 
 
 # --- running one command, cancellably ---------------------------------------------------------------
+
+
+def _guarded_reference(job_id, loaded, reference, mapping, runner, selected):
+    """`_guarded` for a reference measurement, under the workspace the job was queued from."""
+    with paths.use(selected):
+        try:
+            execute_reference(job_id, mapping=mapping, loaded=loaded, reference=reference, runner=runner)
+        except Cancelled:
+            pass
+        except Exception as exc:                              # noqa: BLE001 - the job's own failure
+            _fail(job_id, f'{type(exc).__name__}: {exc}')
+        finally:
+            with _LOCK:
+                _ACTIVE.pop(job_id, None)
 
 
 def run_command(command, cwd, *, env=None, timeout=None, job_id=None, log=None):
@@ -593,6 +699,93 @@ def execute(job_id, *, mapping, loaded=None, reference=None, runner=None, timeou
                    log_tail=_tail(log))
 
 
+def execute_reference(job_id, *, mapping, loaded=None, reference=None, runner=None, timeout=None) -> dict:
+    """Run one queued reference measurement to a revision whose terms are unchanged.
+
+    The mapper builds the same `2_mapping/mapped.xtc` a fit builds for the pair. `ff_inter` then measures the AA
+    reference's histograms over the base revision's topology through the same fit script; the fitted topology it
+    writes is discarded, and only `*_distr.dat` plus the mapped frames are copied beside the new revision.
+    """
+    record = job(job_id)
+    _check_cancel(job_id)
+    runner = runner or run_command
+    timeout = timeout or record.get('timeout') or DEFAULT_TIMEOUT
+    loaded = loaded if loaded is not None else draft_model.load(mapping, molecule_root=record.get('molecule_root'))
+    reference = reference if reference is not None else _stored_reference(record)
+    base_item = _verified_base_revision(mapping, record)
+    if base_item.get('engine') in parameterizations.ENGINES:
+        raise ValueError('A fitted revision cannot take a new AA reference without refitting')
+    options = record.get('options') or parameterizations.normalise_options(mapping)
+    log = record.get('log')
+
+    def call(command, cwd, env=None, limit=None):
+        return runner(command, cwd, env=env, timeout=limit or timeout, job_id=job_id, log=log)
+
+    _frames(job_id, loaded, reference, 'fast-forward', record, call, base_item=base_item)
+    _check_cancel(job_id)
+    work = Path(record['work'])
+    stage = work / '3_initial_CG'
+    names = _names_for(loaded, record.get('molecule_root'))
+    # Fast-Forward groups interactions by trailing comments and, without any, measures only the pairwise family.
+    # The automatic initial topology has no comments, so annotate the staged copy; the revision keeps the base
+    # topology exactly as stored, and a CG run annotates the same topology the same way for its assessment.
+    seed = stage / names.initial_itp
+    seed.write_text(parameterizations.annotated_topology(seed.read_text()))
+    for stale in stage.glob('*_distr.dat'):
+        stale.unlink()
+    _step(job_id, 'measure reference',
+          'ff_inter measures the AA reference distributions; the base terms are kept')
+    produced = _fast_forward(loaded, names, record, options, call, timeout)
+    found = sorted(stage.glob('*_distr.dat'))
+    if not found:
+        raise RuntimeError('ff_inter did not write any AA reference histograms')
+    bonded = any(row.get('kind') in ('bonds', 'angles', 'dihedrals')
+                 for row in parameterizations.parse_interactions(base_item['topology']))
+    interaction = [path for path in found if not parameterizations.PAIR_DISTRIBUTION.match(path.name)]
+    if bonded and not interaction:
+        raise RuntimeError('ff_inter wrote pairwise distances but no bond, angle or dihedral histograms for a '
+                           'topology that declares bonded terms; the assessment would fail on nonfinite scores')
+    _finished(job_id, 'measure reference',
+              f'measured {len(found)} reference histogram(s) without changing the terms')
+    _check_cancel(job_id)
+    _step(job_id, 'save', 'storing the reference-measured revision')
+    run_id = (reference or {}).get('run_id')
+    aa_reference = (reference or {}).get('record', {}).get('aa_reference')
+    notes = list(base_item.get('notes') or [])
+    notes.append(f'AA reference {run_id} was measured for comparison against revision {base_item["revision"]}: '
+                 'the mapped frames and reference histograms are recorded and the terms are unchanged; '
+                 'no term was fitted.')
+    payload = {key: base_item.get(key) for key in (
+        'engine', 'engine_default_source', 'options', 'engine_terms', 'builder_version', 'edited_terms',
+        'temperature_source', 'engine_command', 'refinement', 'diagnostics', 'transcription') if base_item.get(key) is not None}
+    frames = _frames_built(work)
+    payload.update({
+        'topology': base_item['topology'],
+        'terms': parameterizations.term_counts({'topology': base_item['topology']}),
+        'checks': {},
+        'aa_reference': aa_reference,
+        'ensemble': {'frames': frames, 'trajectory': '2_mapping/mapped.xtc',
+                     'source': f'the mapped AA frames of {run_id}, built for comparison; the terms are unchanged'},
+        'base_revision': record.get('base_revision'),
+        'notes': notes,
+        'reference_measurement': {
+            'command': produced.get('extra', {}).get('engine_command'),
+            'run_id': run_id,
+            'edition': (aa_reference or {}).get('reference_edition'),
+            'frames': frames,
+            'histograms': len(found),
+        },
+    })
+    revision = parameterizations.save_reference(mapping, payload, work=record.get('work'))
+    _finished(job_id, 'save', f'revision {revision["revision"]}')
+    return _update(job_id, status='completed', ended_at=files.now_iso(), error=None,
+                   revision=revision['revision'],
+                   revision_sha256=parameterizations.revision_sha256(revision),
+                   progress={'done': len(MEASURE_STEPS), 'total': len(MEASURE_STEPS),
+                             'detail': f'revision {revision["revision"]}'},
+                   log_tail=_tail(log))
+
+
 def _stored_reference(record):
     """The reference a job started in another process recorded, as far as it can be re-resolved.
 
@@ -657,7 +850,8 @@ def _frames(job_id, loaded, reference, engine, record, call, base_item=None) -> 
             raise ValueError(f"Base revision {record.get('base_revision')} carries no topology")
         if engine == 'fast-forward' and record.get('selection'):
             # Fast-Forward fits comment-marked rows and retains un-commented ones; comment only the selection.
-            base_topology = fit_selection.commented_topology(base_topology, record['selection'])
+            base_topology = fit_selection.commented_topology(
+                base_topology, record['selection'], allow_constraints=True)
         (stage_dir / names.initial_itp).write_text(base_topology)
     directory = (reference or {}).get('directory')
     if directory is None:

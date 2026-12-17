@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CG mapping comparer</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="shell">
+  <header class="app-bar">
+    <span class="brand-mark" aria-hidden="true">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+        <path d="M5 7l7-3 7 5-3 8-8 1-4-6 1-5z" stroke="#d8e3f5" stroke-width="1.2" opacity=".55"/>
+        <path d="M5 7l7 4 7-2M12 11l-2 7" stroke="#d8e3f5" stroke-width="1.2" opacity=".7"/>
+        <circle cx="5" cy="7" r="2.2" fill="#8fb7ff"/><circle cx="12" cy="11" r="2.4" fill="#f3bc7a"/>
+        <circle cx="19" cy="9" r="2.2" fill="#8fd6c7"/><circle cx="12" cy="18" r="2" fill="#dba2d2"/>
+      </svg>
+    </span>
+    <div class="brand-text">
+      <h1>CG mapping comparer</h1>
+      <p>Compare coarse-grained mappings from local files · nothing is uploaded</p>
+    </div>
+    <div class="app-actions">
+      <span class="local-pill"><i aria-hidden="true"></i>Stays on this computer</span>
+      <button type="button" id="add-mapping">Add mapping files…</button>
+      <button type="button" class="primary" id="add-folder">Add folder…</button>
+      <input type="file" id="folder-input" webkitdirectory multiple hidden>
+      <input type="file" id="mapping-input" accept=".map" multiple hidden>
+    </div>
+  </header>
+
+  <div class="workspace" id="workspace">
+    <aside class="rail" aria-label="Loaded models">
+      <section class="card card-pad" aria-labelledby="models-heading">
+        <div class="rail-head">
+          <h3 id="models-heading">Models</h3>
+          <div class="rail-head-actions">
+            <span id="model-count">0 loaded</span>
+            <button type="button" id="clear-models" class="linkish" hidden>Clear all</button>
+          </div>
+        </div>
+        <div class="models" id="model-list"></div>
+        <div class="messages" id="import-messages" aria-live="polite"></div>
+        <div class="rail-actions">
+          <button type="button" id="add-folder-rail">+ Add folder</button>
+          <button type="button" id="add-mapping-rail">+ Add mapping files</button>
+          <p class="small-note">One folder is one model: <strong>exactly one <span class="mono">.itp</span> and one
+          coordinate file</strong> (<span class="mono">.gro</span> or <span class="mono">.pdb</span>). If a folder
+          holds extra topologies, the app skips it and says why. A mapping <span class="mono">.map</span> may sit in
+          the folder or be added separately; it supplies the head-group atoms used to pair beads.</p>
+        </div>
+      </section>
+    </aside>
+
+    <main style="min-width:0">
+      <section class="card" aria-labelledby="scene-heading">
+        <div class="viewer-head">
+          <div class="viewer-title">
+            <div class="eyebrow">3D overlay</div>
+            <h2 id="scene-heading">No models yet</h2>
+            <p id="scene-sub">Add a model folder to begin.</p>
+          </div>
+          <div class="toolbar" role="group" aria-label="Scene layers">
+            <span class="toolbar-label">Lines</span>
+            <label class="layer"><input type="checkbox" id="layer-bonds" checked>Bonds</label>
+            <label class="layer"><input type="checkbox" id="layer-constraints" checked>Constraints</label>
+            <label class="layer"><input type="checkbox" id="layer-angles">Angle arcs</label>
+            <label class="layer"><input type="checkbox" id="layer-dihedrals">Dihedral arcs</label>
+            <label class="layer"><input type="checkbox" id="layer-labels" checked>Labels</label>
+          </div>
+        </div>
+        <div class="scene-wrap">
+          <div class="scene" id="scene" role="img" aria-label="Comparable coarse-grained mappings in 3D, with beads and bonded terms."></div>
+          <div class="scene-empty" id="scene-empty">
+            <div class="empty-icon" aria-hidden="true">
+              <svg width="42" height="42" viewBox="0 0 42 42" fill="none">
+                <path d="M8 13l14-6 13 9-5 15-15 2-7-11V13z" stroke="#b9c5d6" stroke-width="1.5" fill="#f5f7fa"/>
+                <path d="M8 13l14 7 13-4M22 20l-4 13" stroke="#b9c5d6" stroke-width="1.5"/>
+                <circle cx="8" cy="13" r="3.4" fill="#8fb7ff"/><circle cx="22" cy="20" r="3.8" fill="#f3bc7a"/>
+                <circle cx="35" cy="16" r="3.4" fill="#8fd6c7"/><circle cx="18" cy="33" r="3.1" fill="#dba2d2"/>
+              </svg>
+            </div>
+            <h2>Compare mappings side by side</h2>
+            <p class="empty-copy">Add a folder for each model, then see their beads and bonded terms together. You can
+            align detergents that share a head group without changing their tails. Files stay on this computer.</p>
+            <div class="empty-actions">
+              <button type="button" class="primary" id="empty-add-folder">Add a folder…</button>
+              <button type="button" id="empty-demo-maltosides">Try maltosides</button>
+              <button type="button" id="empty-demo-foscholines">Try fos-cholines</button>
+            </div>
+            <p class="empty-foot">Maltosides: DDM, OM and UDM. Fos-cholines: FC12 and FC16, whose bead names differ
+            but whose head group shares O, P and N atoms.</p>
+          </div>
+          <span class="plot-hint" id="plot-hint">Current poses: <span id="pose-label">unmoved</span></span>
+        </div>
+        <div class="viewer-foot">
+          <div class="legend" id="scene-legend" aria-label="Colour and line key"></div>
+          <p class="align-summary" id="align-summary"></p>
+        </div>
+      </section>
+
+      <section class="card table-card" id="tables-card" aria-labelledby="terms-heading">
+        <div class="table-head">
+          <div>
+            <div class="eyebrow">Bonded terms</div>
+            <h3 id="terms-heading">Compare terms</h3>
+            <p>Rows are matched through paired beads, so a renamed bead can still be compared. A row is shown when at
+            least two of the models on screen have it; a dash means that model has no match.</p>
+          </div>
+        </div>
+        <div id="tables-host"></div>
+      </section>
+    </main>
+
+    <aside class="rail rail-align" aria-label="Alignment and comparison">
+      <section class="card card-pad" aria-labelledby="align-heading">
+        <div class="eyebrow">Alignment</div>
+        <h3 id="align-heading" style="margin-top:2px">Align on shared head-group atoms</h3>
+        <p class="hint" style="margin-top:5px">Head-group beads are paired through the AA atom names in their mapping
+        files. The fit then rotates and shifts those bead positions onto the reference. Tails are left out of the fit.
+        Head beads are the non-apolar beads (Martini type P, N or Q); C beads are treated as tails.</p>
+
+        <div class="form-row">
+          <label for="reference-select">Reference model</label>
+          <select id="reference-select"></select>
+        </div>
+
+        <div class="mapping-summary" id="mapping-summary"></div>
+        <button type="button" class="linkish" id="add-mapping-inline">Add mapping files…</button>
+
+        <div class="align-actions">
+          <button type="button" class="primary" id="align-button" disabled>Align</button>
+          <button type="button" id="reset-button" disabled>Reset positions</button>
+        </div>
+        <div class="status" id="align-status" role="status" aria-live="polite"></div>
+
+        <details class="detail-toggle" id="pairing-details">
+          <summary>Which beads pair across models</summary>
+          <div class="pairing-list" id="pairing-list"></div>
+        </details>
+        <details class="detail-toggle">
+          <summary>How the fit works</summary>
+          <p>Mapping files list which AA atoms belong to each CG bead. Beads that contain the same shared head-group
+          atom names (for example O1, O2, N or P) are treated as the same bead across models, even if their bead names
+          differ. The app finds the one rotation and shift that brings those head-group beads closest to the
+          reference's. Bond lengths and angles are not changed, and nothing is stretched. A tail bead that also shares
+          a carbon name with a head bead is never paired into the head fit.</p>
+        </details>
+      </section>
+
+      <section class="card" aria-labelledby="glance-heading">
+        <div class="table-head" style="padding-bottom:6px">
+          <div><div class="eyebrow">At a glance</div><h3 id="glance-heading">What each topology contains</h3></div>
+        </div>
+        <div class="table-wrap" id="glance-wrap">
+          <table class="at-a-glance" aria-label="Term counts for each shown model">
+            <thead id="glance-head"></thead>
+            <tbody id="glance-rows"></tbody>
+          </table>
+        </div>
+        <p class="hint" id="glance-note" style="padding:8px 15px 11px;border-top:1px solid var(--rule)">Counts come
+        from the loaded topologies. A different interaction set is allowed; it is a difference, not an error.</p>
+      </section>
+    </aside>
+  </div>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="vendor/plotly.min.js"></script>
+<script src="core.js"></script>
+<script src="demo.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

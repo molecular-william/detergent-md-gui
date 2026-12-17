@@ -120,6 +120,23 @@ def test_a_base_revision_fit_stages_the_base_topology_and_marks_only_the_selecti
     assert revision['selection'] == record['selection']
 
 
+def test_fast_forward_may_fit_a_selected_constraint():
+    saved = candidate()
+    store_base(saved)
+    recorder = Recorder()
+    choice = [{'kind': 'constraints', 'beads': ['S1A', 'S1B']}]
+
+    record = fitting.start(saved, engine='fast-forward', reference=REFERENCE, molecule_root=MOLECULES,
+                           background=False, runner=recorder, base_revision=1, selection=choice)
+
+    assert record['status'] == 'completed'
+    assert record['selection'] == choice
+    staged = recorder.staged[0]
+    line = next(line for line in staged.splitlines()
+                if line.split(';', 1)[0].strip() == '1 2 1 0.361013007037')
+    assert line.endswith('; fit_1')
+
+
 def test_a_fit_without_a_base_revision_keeps_the_fresh_seed_and_no_selection_flags():
     saved = candidate()
     recorder = Recorder()
@@ -153,8 +170,10 @@ def test_base_revision_and_selection_travel_together_and_refine_refuses_bad_term
         attempt(selection=selection)
     with pytest.raises(ValueError, match='at least one'):
         attempt(base_revision=1, selection=[])
-    with pytest.raises(ValueError, match='fixed and cannot be selected'):
-        attempt(base_revision=1, selection=[{'kind': 'constraints', 'beads': ['S1A', 'S1B']}])
+    with pytest.raises(ValueError, match='Fast-Forward fit'):
+        fitting.start(saved, engine='bartender', reference=REFERENCE, molecule_root=MOLECULES,
+                      background=False, runner=Recorder(), base_revision=1,
+                      selection=[{'kind': 'constraints', 'beads': ['S1A', 'S1B']}])
     with pytest.raises(ValueError, match='Virtual sites'):
         attempt(base_revision=1, selection=[{'kind': 'virtual_sitesn', 'beads': ['S1VS']}])
     with pytest.raises(ValueError, match='does not exist'):

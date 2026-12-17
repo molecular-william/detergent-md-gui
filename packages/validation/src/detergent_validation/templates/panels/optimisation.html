@@ -1,0 +1,99 @@
+{# Optimisation: one saved parameterization's rounds -- revisions, the CG verification runs that tested
+   them, and each flexible term's AA-vs-CG distribution comparison. The panel reads the optimisation route and
+   the existing model detail; it starts fits and verification runs only on a click. All ids are addressed by
+   js/optimisation.js. #}
+<section id="optimisation" class="panel optimisation-panel" role="tabpanel" aria-labelledby="tab-optimisation"{% if panel != 'optimisation' %} hidden{% endif %}>
+  <div class="section-heading">
+    <div>
+      <h2>Optimisation</h2>
+      <p>One saved parameterization at a time: its revisions, the CG runs that tested them, and how each
+      flexible term's CG distribution compares with the AA reference. Tick the terms that need another fit;
+      the next fit starts from the revision and AA reference that produced this round. You can also edit a
+      term's values by hand and save them as a new revision without running a fit engine.</p>
+    </div>
+    <div class="head-actions">
+      <label>Model <select id="optimisation-model" aria-label="Model"><option value="">Reading…</option></select></label>
+      <button type="button" class="secondary" id="optimisation-refresh">Refresh</button>
+    </div>
+  </div>
+  <p class="hint" id="optimisation-status" role="status"></p>
+
+  <section class="optimisation-steps" aria-label="How a round works">
+    <div class="optimisation-step"><span class="optimisation-step-kicker">1 · pick</span><b>Revision and verification run</b><span>A round is one revision plus a CG run that consumed it. Earlier runs stay in the list.</span></div>
+    <div class="optimisation-step"><span class="optimisation-step-kicker">2 · read</span><b>Two distributions, one term</b><span>Blue is the AA reference, dashed teal is CG. The centre, width and peak pattern point at different parameters.</span></div>
+    <div class="optimisation-step"><span class="optimisation-step-kicker">3 · refit</span><b>Fit ticked terms or edit by hand</b><span>Only ticked terms are fitted against the AA reference. A hand edit changes the chosen parameters and saves a new revision from the current one.</span></div>
+    <div class="optimisation-step"><span class="optimisation-step-kicker">4 · test</span><b>Queue a verification run</b><span>Any revision can start a run or be re-run: it copies a tested run's settings, or uses the defaults when none exists. No fit or simulation starts by itself.</span></div>
+  </section>
+
+  <div class="optimisation-layout">
+    <aside class="card optimisation-side" aria-label="Rounds">
+      <h3>Rounds</h3>
+      <p class="hint" id="optimisation-rounds-summary">Reading rounds…</p>
+      <div id="optimisation-rounds" class="optimisation-rounds"></div>
+    </aside>
+
+    <div class="optimisation-main">
+      <section class="card" aria-label="Selected round">
+        <div id="optimisation-round-summary"><p class="hint">Select a saved model to see its rounds.</p></div>
+      </section>
+
+      <section class="card" aria-label="Flexible terms">
+        <div class="optimisation-card-head">
+          <div>
+            <h3>Flexible terms</h3>
+            <p class="hint" id="optimisation-terms-summary">Choose a revision with a verification run to compare its terms.</p>
+          </div>
+          <span class="hint optimisation-card-note">Click a row to see its two distributions. Constraints are fixed and are not listed here.</span>
+        </div>
+        <div id="optimisation-terms"></div>
+        <div class="optimisation-metric-note">
+          <span><b>Overlap and Wasserstein</b> come from <code>mapping-consistency</code> (AA-mapped versus CG-simulated).
+          <b>Hellinger</b> is Fast-Forward's own distance from <code>ff-interactions</code>. They use different bins and
+          formulas, so their magnitudes are not interchangeable.</span>
+          <span>Centre and width are AA and CG summaries, not new parameters. No row is a pass or fail; the reading chips
+          describe the shape and the curves decide.</span>
+        </div>
+      </section>
+
+      <section class="card" id="optimisation-term-detail" aria-label="Selected term" hidden>
+        <div id="optimisation-term-body"></div>
+      </section>
+
+      <section class="card" aria-label="Next actions">
+        <div class="optimisation-actions-grid">
+          <div class="optimisation-action">
+            <h4>Start next fit</h4>
+            <p id="optimisation-fit-copy">Select a revision and tick the terms to fit.</p>
+            <div class="optimisation-action-row">
+              <label>Engine <select id="optimisation-engine" aria-label="Fit engine"></select></label>
+              <button type="button" class="primary" id="optimisation-start-fit" disabled>Start next fit</button>
+            </div>
+            <p class="hint" id="optimisation-fit-options"></p>
+            <p class="hint" id="optimisation-fit-status" role="status"></p>
+          </div>
+          <div class="optimisation-action">
+            <h4>Queue verification run</h4>
+            <p id="optimisation-queue-copy">Any revision with an AA reference can start or repeat a verification run. A revision that has been tested copies its latest run's settings; otherwise the nearest tested revision's run is copied, or the defaults are used when the model has no run yet.</p>
+            <div class="optimisation-action-row">
+              <button type="button" id="optimisation-queue-run" disabled>Queue verification run</button>
+            </div>
+            <p class="hint" id="optimisation-queue-status" role="status"></p>
+          </div>
+          <div class="optimisation-action">
+            <h4>Adjust values manually</h4>
+            <p id="optimisation-manual-copy">Change a value in the Parameters column, then save a new revision from this one. The edit needs no fit engine or AA reference.</p>
+            <div class="optimisation-action-row">
+              <button type="button" id="optimisation-save-manual" disabled>Save manual revision</button>
+            </div>
+            <p class="hint" id="optimisation-manual-status" role="status"></p>
+          </div>
+        </div>
+      </section>
+
+      <p class="optimisation-callout"><strong>What changes on its own.</strong> Nothing. The fit and the simulation are
+      started by you. For a completed verification run, the panel queues <code>mapping-consistency</code> once if it has no
+      record yet, so overlap and Wasserstein are present on the next visit; no other analysis or run is started
+      automatically.</p>
+    </div>
+  </div>
+</section>

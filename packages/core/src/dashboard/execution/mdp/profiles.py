@@ -683,17 +683,17 @@ _TRANSFER_SOURCE = ('detergent_validation/execution/adapters/transfer_mdp.py -- 
                     'from its solvent')
 _TRANSFER_COMMENTS = {
     'nsteps': "the run's own duration in steps, at this file's dt",
-    'dt': '5 fs equilibrating and 20 fs producing: the CG split every run here uses',
-    'nstcomm': 'remove the centre-of-mass motion every 100 steps',
+    'dt': '10 fs equilibrating and 20 fs producing: the transfer split',
+    'nstcomm': "the run's centre-of-mass removal cadence in steps, 100 by default",
     'comm-grps': 'remove it for the whole system',
     'comm-mode': 'linear: a uniform drift is removed, not a shape',
     'nstxout': 'no full-precision coordinates written',
     'nstvout': 'no velocities written',
     'nstfout': 'no forces written',
     'nstxtcout': 'no trajectory: the free-energy windows keep dhdl, edr and the final coordinates only',
-    'nstenergy': 'energy output interval in steps, capped at 1000',
-    'nstlog': 'log interval in steps, capped at 1000',
-    'nstlist': 'with the Verlet scheme nstlist is a performance knob, not an accuracy one',
+    'nstenergy': "energy output interval in steps: the run's choice, capped at its step count (1000 by default)",
+    'nstlog': "log interval in steps: the run's choice, capped at its step count (1000 by default)",
+    'nstlist': "the run's neighbour-list cadence in steps, 20 by default; a performance knob with the Verlet scheme",
     'pbc': 'periodic in all three directions',
     'verlet-buffer-tolerance': 'the automatic buffer is disabled, as in the CG templates',
     'rlist': 'neighbour-list cut-off (nm)',
@@ -704,9 +704,10 @@ _TRANSFER_COMMENTS = {
     'vdw-type': 'Lennard-Jones cut-off',
     'vdw-modifier': 'potential-shift-verlet keeps the potential continuous at the cut-off',
     'rvdw': 'van der Waals cut-off (nm)',
-    'tcoupl': 'temperature coupling',
+    'integrator': 'sd: stochastic dynamics, the thermostat the nearly decoupled state needs (GROMACS recommends it)',
+    'tcoupl': 'no: stochastic dynamics carries the thermostat; tau-t is its friction time',
     'tc-grps': 'one coupling group, the whole system',
-    'tau-t': 'coupling time (ps)',
+    'tau-t': 'stochastic-dynamics friction time (ps)',
     'ref-t': "the run's temperature (K)",
     'pcoupl': 'the leg barostat',
     'pcoupltype': 'isotropic: a solvent box is the same in every direction',
@@ -721,14 +722,16 @@ _TRANSFER_COMMENTS = {
     'gen-temp': "the run's temperature (K), the velocity draw's target",
     'gen-seed': '-1: GROMACS draws its own',
     'continuation': 'whether this leg continues the one before it',
+    'refcoord-scaling': 'all: the anchored solute reference position scales with the box, so the restraint does not '
+                        'distort the pressure coupling',
     'free-energy': 'the decoupling switch is on',
     'couple-moltype': 'the one moleculetype switched off: the solute; every other molecule is solvent',
     'couple-lambda0': 'at lambda 0 the solute is fully coupled, van der Waals and Coulomb',
     'couple-lambda1': 'at lambda 1 it is gone from the solvent',
-    'couple-intramol': 'yes: the intra-molecular non-bonded terms are switched off too, which the manual names '
-                       'for partitioning free energies of large molecules; with `no` GROMACS replaces every '
-                       'intra-molecular pair with an exclusion and reaction-field refuses excluded perturbed pairs '
-                       'beyond its cut-off',
+    'couple-intramol': 'yes: the intra-molecular non-bonded terms are switched off too. With reaction-field, `no` '
+                       'replaces every intra-molecular pair by an exclusion and the free-energy kernel refuses one '
+                       'beyond the Coulomb cut-off; the alchemical reference uses cutoff with a single bead, so its '
+                       '`no` does not carry over to our multi-bead molecule',
     'init-lambda-state': "this window's index into the run's lambda list",
     'fep-lambdas': "the run's lambda list: one state per window, the same list in every window's file",
     'calc-lambda-neighbors': '1: the energy difference to the neighbouring states, which is what BAR averages',
@@ -739,12 +742,14 @@ _TRANSFER_COMMENTS = {
     'nstdhdl': 'dhdl every 100 steps',
     'nstcalcenergy': 'energies every 100 steps, the same cadence as dhdl',
 }
-_TRANSFER_NOTES = ('the method: one solute molecule in a box of solvent, its intermolecular interactions switched off',
-                   'bar over these dhdl files gives the decoupling work, not the solvation free energy: negate first')
+_TRANSFER_NOTES = ('the method: one solute molecule in a box of solvent, its solute-solvent and internal non-bonded '
+                   'interactions switched off (couple-intramol=yes); the bonded terms stay on',
+                   'bar over these dhdl files gives the decoupling work, not the solvation free energy: negate first; '
+                   'the intramolecular reference cancels in the water-to-octanol difference')
 _TRANSFER_DYNAMICS = {
     'title': 'Martini, water-octanol transfer',
-    'integrator': 'md',
-    'dt': 0.005,
+    'integrator': 'sd',
+    'dt': 0.01,
     'nsteps': None,
     'nstcomm': 100,
     'comm-grps': 'System',
@@ -767,7 +772,7 @@ _TRANSFER_DYNAMICS = {
     'vdw-type': 'cutoff',
     'vdw-modifier': 'potential-shift-verlet',
     'rvdw': 1.1,
-    'tcoupl': 'v-rescale',
+    'tcoupl': 'no',
     'tc-grps': 'System',
     'tau-t': 1.0,
     'ref-t': None,
@@ -784,6 +789,7 @@ _TRANSFER_DYNAMICS = {
     'gen-temp': None,
     'gen-seed': -1,
     'continuation': 'no',
+    'refcoord-scaling': 'all',
     'free-energy': 'yes',
     'couple-moltype': None,
     'couple-lambda0': 'vdw-q',
@@ -812,21 +818,24 @@ TRANSFER_PROFILES = (
                       'emtol': 'stop when the maximum force falls below this (kJ/mol/nm)',
                       'emstep': 'initial steepest-descent step (nm)'},
             source=_TRANSFER_SOURCE, version='transfer-minimization-v1',
-            notes=('the minimization is the fully coupled state (lambda 0); the free-energy block is not in it',)),
+            notes=('the minimization is the fully coupled state (lambda 0); the free-energy block is not in it',),
+            variable=('nstlist', 'rlist', 'rcoulomb', 'rvdw')),
     Profile(settings=dict(_TRANSFER_DYNAMICS, pcoupl='berendsen', **{'tau-p': 4.0, 'gen-vel': 'yes',
                                                                      'continuation': 'no'}),
             comments={**_TRANSFER_COMMENTS, 'pcoupl': 'berendsen equilibrating: it relaxes the packed box faster',
                       'tau-p': '4 ps: the CG equilibration time constant',
                       'gen-vel': 'the window draws its own velocities at its own temperature',
                       'continuation': 'no: the window starts from the shared minimized box'},
-            source=_TRANSFER_SOURCE, version='transfer-equilibration-v1', notes=_TRANSFER_NOTES),
+            source=_TRANSFER_SOURCE, version='transfer-equilibration-v3', notes=_TRANSFER_NOTES,
+            variable=('nstlist', 'nstcomm', 'rlist', 'rcoulomb', 'rvdw')),
     Profile(settings=dict(_TRANSFER_DYNAMICS, dt=0.02, pcoupl='parrinello-rahman',
                           **{'tau-p': 12.0, 'gen-vel': 'no', 'continuation': 'yes'}),
             comments={**_TRANSFER_COMMENTS, 'pcoupl': 'parrinello-rahman producing: the CG production barostat',
                       'tau-p': '12 ps: production, the CG half\'s time constant',
                       'gen-vel': 'production continues the window\'s equilibrated velocities',
                       'continuation': 'yes: this leg continues the window\'s equilibration'},
-            source=_TRANSFER_SOURCE, version='transfer-production-v1', notes=_TRANSFER_NOTES),
+            source=_TRANSFER_SOURCE, version='transfer-production-v3', notes=_TRANSFER_NOTES,
+            variable=('nstlist', 'nstcomm', 'rlist', 'rcoulomb', 'rvdw')),
 )
 
 #: Every reviewed MDP this project writes, keyed by the name a run records.

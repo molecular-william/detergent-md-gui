@@ -208,3 +208,19 @@ def test_merge_edited_terms_keeps_the_earlier_history_and_records_the_new_after(
     assert {row['id'] for row in merged} == {'bonds:1', 'bonds:2'}
     assert next(row for row in merged if row['id'] == 'bonds:1')['after'] == [0.32, 6000]
     assert next(row for row in merged if row['id'] == 'bonds:2')['before'] == [0.33, 5000]
+
+
+def test_a_manual_clone_keeps_its_source_coordinates_and_histograms():
+    """An edited initial revision still carries the stored frame and reference histograms a run reads."""
+    coordinates = {'directory': 'records/manual-model.revisions/1', 'files': [
+        {'name': 'mapped.gro', 'sha256': 'aa' * 32}]}
+    distributions = {'directory': 'records/manual-model.revisions/1', 'files': [
+        {'name': 'B02_B05_bonds_distr.dat', 'sha256': 'bb' * 32}]}
+    first = parameterization.save_manual(
+        mapping(), payload(coordinates=coordinates, distributions=distributions))
+
+    second = parameterization.save_manual(mapping(), payload(), source=first)
+
+    assert second['revision'] == 2
+    assert second['coordinates'] == coordinates
+    assert second['distributions'] == distributions

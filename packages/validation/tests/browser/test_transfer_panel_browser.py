@@ -1,0 +1,156 @@
+"""The Water-octanol panel's Molecule class: own revisions, the published reference classes and their refusals.
+
+The panel is answered from a fixture catalogue so the test controls the classes, entries and their charged flags.
+One test posts a reference launch and checks the body: the class and entry are sent together, and no revision is.
+"""
+import json
+import re
+
+from playwright.sync_api import expect
+
+from tests.harness import browser
+
+LAMBDAS = [0.0, 0.005, 0.01, 0.02, 0.04, 0.08, 0.16, 0.24, 0.32, 0.40, 0.50,
+           0.60, 0.68, 0.76, 0.84, 0.92, 0.96, 0.98, 1.0]
+
+
+def catalogue():
+    return {
+        'models': [{
+            'record': 'Own-model', 'molecule': 'Maltose', 'beads': 8, 'charge': 0.0, 'revision': 2,
+            'revisions': [{'revision': 1, 'created_at': None, 'current': False},
+                          {'revision': 2, 'created_at': None, 'current': True}],
+            'box_nm': 6.0, 'octanol_molecules': 823, 'nearest_image_nm': 2.5, 'aa_reference': {},
+        }],
+        'unavailable': [],
+        'classes': [
+            {'id': 'own', 'label': 'Own Parameterizations', 'reference': False},
+            {'id': 'sugars', 'label': 'M3 Sugars', 'reference': True, 'available': True, 'reason': None,
+             'sources': [], 'entries': [
+                 {'id': 'SUCR', 'moleculetype': 'SUCR', 'beads': 8, 'charge': 0.0, 'eligible': True, 'reason': None},
+                 {'id': 'GLA', 'moleculetype': 'GLA', 'beads': 5, 'charge': -1.0, 'eligible': False,
+                  'reason': 'GLA carries a nonzero bead charge; the transfer protocol decouples an uncharged model only'},
+             ]},
+            {'id': 'lipids', 'label': 'M3 Lipids', 'reference': True, 'available': True, 'reason': None,
+             'sources': [], 'entries': [
+                 {'id': 'DOPC', 'moleculetype': 'DOPC', 'beads': 12, 'charge': 0.0, 'eligible': False,
+                  'reason': 'DOPC carries a nonzero bead charge; the transfer protocol decouples an uncharged model '
+                            'only'},
+             ]},
+            {'id': 'small-molecules', 'label': 'M3 Small Molecules', 'reference': True, 'available': True,
+             'reason': None, 'sources': [], 'entries': [
+                 {'id': 'BENZ', 'moleculetype': 'BENZ', 'beads': 3, 'charge': 0.0, 'eligible': True, 'reason': None},
+             ]},
+        ],
+        'defaults': {'transfer_temperature_k': 300, 'transfer_production_ps': 20000.0,
+                     'transfer_equilibration_ps': 500.0, 'transfer_box_nm': 6.0},
+        'lambdas': LAMBDAS,
+        'solvents': ['water', 'octanol'],
+    }
+
+
+def serve_panel(page, captures):
+    page.route(re.compile(r'/api/transfer/catalogue'), lambda route: route.fulfill(json=catalogue()))
+    page.route(re.compile(r'/api/jobs\?'), lambda route: route.fulfill(
+        json={'jobs': [], 'total': 0, 'page': 1, 'limit': 20}))
+
+    def launch(route):
+        captures['body'] = json.loads(route.request.post_data or '{}')
+        route.fulfill(status=201, json={'run_id': 'run123', 'label': 'SUCR water-octanol transfer',
+                                        'molecule': 'SUCR', 'revision': None, 'molecule_class': 'sugars',
+                                        'windows': 38})
+
+    page.route(re.compile(r'/api/transfer/runs$'), launch)
+
+
+def open_panel(page, base_url):
+    def ready(page):
+        expect(page.locator('#water-octanol:not([hidden])')).to_be_visible()
+        page.wait_for_function(
+            "() => document.querySelectorAll('.transfer-class option').length > 1"
+            " && document.querySelectorAll('.transfer-model option').length > 0", timeout=30000)
+
+    return browser.open_panel(page, base_url, '/detergent-validation/water-octanol', ready=ready)
+
+
+def test_switching_to_a_reference_class_lists_its_entries_and_disables_revisions(dashboard, live_page):
+    page, errors = live_page
+    captures = {}
+    serve_panel(page, captures)
+    open_panel(page, live_page.base_url)
+
+    class_select = page.locator('select[name="transfer_molecule_class"]')
+    model_select = page.locator('select[name="transfer_parameterization"]')
+    revision = page.locator('select[name="transfer_revision"]')
+    expect(class_select.locator('option')).to_have_text(
+        ['Own Parameterizations', 'M3 Sugars', 'M3 Lipids', 'M3 Small Molecules'])
+    expect(class_select).to_have_value('own')
+    expect(model_select.locator('option').first).to_contain_text('Own-model · Maltose · 8 beads')
+    expect(revision).to_be_enabled()
+    expect(revision.locator('option')).to_have_count(2)
+    expect(revision).to_have_value('2')
+
+    class_select.select_option('sugars')
+    expect(model_select.locator('option')).to_have_count(2)
+    expect(model_select.locator('option').nth(0)).to_contain_text('SUCR · 8 beads')
+    expect(model_select).to_have_value('SUCR')
+    expect(revision).to_be_disabled()
+    expect(revision.locator('option')).to_have_text(['Published reference (no revisions)'])
+    expect(page.locator('.transfer-fact-molecule')).to_have_text('SUCR')
+    expect(page.locator('.transfer-fact-frame')).to_have_text('built from the reference topology')
+    expect(page.locator('.transfer-summary-model')).to_contain_text('SUCR · M3 Sugars')
+    expect(page.locator('.transfer-start')).to_be_enabled()
+
+    # A charged entry is visible but disabled, and choosing its class shows the reason instead of a launch.
+    class_select.select_option('lipids')
+    expect(model_select.locator('option').first).to_contain_text('DOPC · 12 beads · charged')
+    expect(model_select.locator('option').first).to_have_js_property('disabled', True)
+    expect(page.locator('.transfer-start')).to_be_disabled()
+    expect(page.locator('.transfer-refusal')).to_be_visible()
+    expect(page.locator('.transfer-refusal')).to_contain_text('nonzero bead charge')
+
+    class_select.select_option('small-molecules')
+    expect(model_select.locator('option').first).to_contain_text('BENZ · 3 beads')
+    expect(model_select).to_have_value('BENZ')
+    expect(page.locator('.transfer-start')).to_be_enabled()
+    assert not errors
+
+
+def test_launching_a_reference_posts_the_class_and_entry_without_a_revision(dashboard, live_page):
+    page, errors = live_page
+    captures = {}
+    serve_panel(page, captures)
+    open_panel(page, live_page.base_url)
+
+    page.locator('select[name="transfer_molecule_class"]').select_option('sugars')
+    page.locator('.transfer-start').click()
+    for _ in range(100):
+        if 'body' in captures:
+            break
+        page.wait_for_timeout(50)
+    body = captures['body']
+    assert body['molecule_class'] == 'sugars'
+    assert body['parameterization'] == 'SUCR'
+    assert 'revision' not in body
+    assert body['transfer_temperature_k'] == 300
+    assert body['transfer_lambdas'] == LAMBDAS
+    expect(page.locator('.transfer-refusal')).to_be_hidden()
+    assert not errors
+
+
+def test_switching_back_to_own_restores_the_saved_revision_list(dashboard, live_page):
+    page, errors = live_page
+    captures = {}
+    serve_panel(page, captures)
+    open_panel(page, live_page.base_url)
+
+    class_select = page.locator('select[name="transfer_molecule_class"]')
+    revision = page.locator('select[name="transfer_revision"]')
+    class_select.select_option('sugars')
+    expect(revision).to_be_disabled()
+    class_select.select_option('own')
+    expect(revision).to_be_enabled()
+    expect(revision.locator('option')).to_have_count(2)
+    expect(revision).to_have_value('2')
+    expect(page.locator('select[name="transfer_parameterization"]')).to_have_value('Own-model')
+    assert not errors

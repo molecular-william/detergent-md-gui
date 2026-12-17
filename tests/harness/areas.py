@@ -39,7 +39,10 @@ AREAS = {
         'unit/test_cg_assessment_validation.py',
         'unit/test_cg_models.py',
         'integration/test_bonded_api.py', 'integration/test_parameterization_*',
+        'integration/test_optimisation_*',
+        'unit/test_optimisation_*',
         'browser/test_parameterization_*', 'browser/test_database_*',
+        'browser/test_optimisation_*',
     ),
     'carbohydrate': (
         'unit/test_sugar_*', 'unit/test_carbohydrate*', 'unit/test_sucrose_*', 'unit/test_fragment_grouping.py',
@@ -75,7 +78,8 @@ AREAS = {
         # Named files, not a wildcard: `test_transfer_free_energy.py` is an analysis test and a broader
         # `test_transfer_*` would put one module in two areas.
         'unit/test_transfer_mdp.py', 'unit/test_transfer_box.py', 'unit/test_transfer_prepare.py',
-        'unit/test_transfer_analysis.py', 'integration/test_transfer_api.py',
+        'unit/test_transfer_analysis.py', 'unit/test_transfer_progress.py', 'integration/test_transfer_api.py',
+        'unit/test_transfer_references.py', 'browser/test_transfer_panel_browser.py',
     ),
     'molecules': (
         'unit/test_detergent_*', 'unit/test_composition_*', 'unit/test_properties_*', 'unit/test_identity.py',
@@ -130,6 +134,7 @@ AREAS = {
         'unit/test_migrate_run_layout.py', 'unit/test_migrate_run_types.py', 'unit/test_migrate_named_analyses.py',
         'unit/test_migrate_named_records.py', 'unit/test_migrate_mapping_identities.py',
         'unit/test_migrate_molecule_versions.py', 'unit/test_migrate_reference_pins.py',
+        'unit/test_migrate_reference_identities.py',
         'unit/test_rename_runs.py', 'unit/test_mdp_writer.py', 'unit/test_nonbonded_settings.py',
         'unit/test_martini3.py',
         'unit/test_module_layout.py', 'unit/test_module_visibility.py', 'unit/test_test_areas.py',

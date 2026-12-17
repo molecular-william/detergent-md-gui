@@ -303,7 +303,7 @@ def test_the_manual_panel_edits_beads_and_saves_the_mapping(dashboard, live_page
     assert page.locator('#manual-start-source option[value="initial"]').evaluate('el => el.disabled') is True
     expect(page.locator('#manual-start-source option[value="initial"]')).to_contain_text('no initial revision')
     wait_for_terms(page)
-    expect(page.locator('#manual-fit-count')).to_have_text('4 of 4')
+    expect(page.locator('#manual-fit-count')).to_have_text('5 of 5')
     expect(page.locator('#manual-validation-summary')).to_contain_text('14/14 heavy atoms')
 
     # Add a bead and edit the first bead's atom list; the checks re-run and saving sends the edited mapping.
@@ -422,8 +422,8 @@ def test_manual_refine_uses_the_latest_manual_variant_and_ticked_terms(dashboard
     expect(page.locator('#manual-variant-starting')).to_contain_text('manual (starting)')
     expect(page.locator('#manual-variant-refined')).to_contain_text('Revision 3')
     expect(page.locator('#manual-variant-refined')).to_contain_text('refined from the manual variant')
-    expect(page.locator('#manual-fit-count')).to_have_text('4 of 4')
-    expect(page.locator('#manual-fit-kinds')).to_contain_text('1 constraint stay fixed')
+    expect(page.locator('#manual-fit-count')).to_have_text('5 of 5')
+    expect(page.locator('#manual-fit-kinds')).to_contain_text('1 of 1 constraint')
     expect(page.locator('#manual-compare-tables .parameterization-term-box')).to_have_count(4)
     expect(page.locator('#manual-record')).to_contain_text('Base revision')
     expect(page.locator('#manual-record')).to_contain_text('Fit selection')
@@ -436,7 +436,7 @@ def test_manual_refine_uses_the_latest_manual_variant_and_ticked_terms(dashboard
     boxes = page.locator('#manual-term-tables input.fit-checkbox')
     for box in boxes.all():
         box.uncheck()
-    expect(page.locator('#manual-fit-count')).to_have_text('0 of 4')
+    expect(page.locator('#manual-fit-count')).to_have_text('0 of 5')
     page.locator('#manual-refine').click()
     expect(page.locator('#manual-refine-status')).to_contain_text('No terms are ticked')
     assert 'fit' not in captured

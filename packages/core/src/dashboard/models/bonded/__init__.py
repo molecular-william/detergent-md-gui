@@ -404,7 +404,11 @@ def refine(topology, data, directory, temperature, *, selection_only=False):
         arity = FLEXIBLE_WIDTHS.get(section)
         if raw and not raw.startswith(('[','#')) and arity:
             fields=raw.split(); ids=tuple(map(int,fields[:arity])); key=(section,min(ids,ids[::-1]))
+            comment = line.split(';',1)[1].strip() if ';' in line else ''
             suffix = ' ;' + line.split(';',1)[1] if ';' in line else ''
+            # Fast-Forward names each `.dat` file after the row's comment when it has one (the selection writer's
+            # `fit_N`, or an initial topology's `B01_B02...`), and after the bead names only without one.
+            label = comment or '_'.join(f'B{i:02d}' for i in ids)
             if key in overrides: encountered.add(key)
             marked = bool(line.split(';',1)[1].strip()) if ';' in line else False
             if selection_only and not marked:
@@ -420,7 +424,6 @@ def refine(topology, data, directory, temperature, *, selection_only=False):
                 # the published disaccharides' form; later fits may refine its phase and stiffness.
                 if (block, key) in rewritten: continue
                 rewritten.add((block, key))
-                label = '_'.join(f'B{i:02d}' for i in ids)
                 samples = np.loadtxt(Path(directory)/f'{label}_dihedrals.dat')
                 phase, k = periodic_harmonic(samples, temperature)
                 k *= options.get('torsion_scale',1)
@@ -433,7 +436,6 @@ def refine(topology, data, directory, temperature, *, selection_only=False):
                 # first line becomes the single harmonic term and these lines are dropped, not rewritten again.
                 if (block, key) in rewritten: continue
                 rewritten.add((block, key))
-                label = '_'.join(f'B{i:02d}' for i in ids)
                 samples = np.loadtxt(Path(directory)/f'{label}_dihedrals.dat')
                 phase,k = circular_harmonic(samples,temperature)
                 k *= options.get('torsion_scale',1)

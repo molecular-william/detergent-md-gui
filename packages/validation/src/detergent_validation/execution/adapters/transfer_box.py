@@ -35,6 +35,14 @@ AVOGADRO = 6.02214076e23
 PACKING_RADIUS_NM = 0.33
 #: The nearest a molecule may come to its own periodic image: the transfer run's largest cut-off.
 CUTOFF_NM = 1.35
+#: The solute anchor: a flat-bottom sphere position restraint on the bead nearest the centroid. A decoupled
+#: molecule diffuses freely; this keeps it away from the box wall so the free-energy kernel never sees its excluded
+#: pairs across a periodic image. The restraint is the same in both solvents and at every lambda, so it cancels
+#: from the water-to-octanol difference. The sphere allows this much drift before the harmonic force acts.
+ANCHOR_RADIUS_NM = 0.5
+ANCHOR_FORCE_KJ_MOL_NM2 = 1000.0
+#: The distance the molecule must keep from the box wall at its largest possible excursion.
+ANCHOR_MARGIN_NM = 0.5
 
 
 def moleculetype(text, name):
@@ -67,6 +75,22 @@ def first_moleculetype(text):
         if section == 'moleculetype' and rows:
             return rows[0][1].split()[0]
     raise ValueError('the topology declares no [ moleculetype ]')
+
+
+def virtual_atoms(text):
+    """The 1-based atom indices a topology builds as virtual sites, from its `virtual_sites*` sections.
+
+    A virtual site is not an independent particle: GROMACS recomputes its position from its parents, and a position
+    restraint on one is not a restraint on the molecule. The transfer anchor therefore skips these indices.
+    """
+    found = set()
+    for section in ('virtual_sitesn', 'virtual_sites2', 'virtual_sites3', 'virtual_sites4'):
+        for _number, row in itp.rows(text, section):
+            try:
+                found.add(int(row[0]))
+            except (IndexError, ValueError):
+                continue
+    return found
 
 
 def _solvent_rows(block, section):
@@ -121,12 +145,14 @@ def gro(entries, box_edge_nm, title='Water-octanol transfer'):
     return '\n'.join(lines) + '\n'
 
 
-def centered_solute(text, box_edge_nm=BOX_EDGE_NM, *, cutoff_nm=CUTOFF_NM):
+def centered_solute(text, box_edge_nm=BOX_EDGE_NM, *, cutoff_nm=CUTOFF_NM, virtual_atoms=()):
     """The mapped solute's frame, translated to the centre of a cubic box of the given edge.
 
     The distance from the molecule's furthest atom to its own periodic image must stay above the run's cut-off, so a
     box that is too small is refused here -- with the two numbers that decided it -- rather than simulated with the
-    solute interacting with itself.
+    solute interacting with itself. The atom nearest the centroid is the anchor; the box must also leave room for
+    that anchored molecule to rotate and drift inside its flat-bottom sphere without touching a wall. Atoms named in
+    `virtual_atoms` (1-based) are not anchors: their positions are reconstructed from their parents.
     """
     atoms = [(atom['residue'], atom['name'], atom['position'])
              for atom in structures.read_gro_text(text, finite_box=True)]
@@ -143,19 +169,71 @@ def centered_solute(text, box_edge_nm=BOX_EDGE_NM, *, cutoff_nm=CUTOFF_NM):
         raise ValueError(f'a {edge:g} nm box leaves {nearest_image:.2f} nm between this molecule and its own '
                          f'periodic image, less than the {cutoff_nm:g} nm cut-off; use a box edge above '
                          f'{2 * (radius + cutoff_nm):.2f} nm')
+    constructed = {int(index) for index in virtual_atoms}
+    choices = [index for index in range(len(atoms)) if index + 1 not in constructed] or list(range(len(atoms)))
+    anchor_index = min(choices, key=lambda index: radii[index])
+    anchor_offset = radii[anchor_index]
+    # The anchored bead can sit anchor_offset from the centroid, drift ANCHOR_RADIUS, and the far side of the
+    # molecule can be another (radius + anchor_offset) away: radius + 2*anchor_offset + ANCHOR_RADIUS from centre.
+    anchor_reach = radius + 2.0 * anchor_offset + ANCHOR_RADIUS_NM
+    if edge / 2.0 - anchor_reach < ANCHOR_MARGIN_NM:
+        raise ValueError(f'a {edge:g} nm box leaves only {edge / 2.0 - anchor_reach:.2f} nm beyond the anchored '
+                         f'molecule at its furthest excursion, less than the {ANCHOR_MARGIN_NM:g} nm margin; use a '
+                         f'box edge above {2 * (anchor_reach + ANCHOR_MARGIN_NM):.2f} nm')
     moved = [(residue, atom, (coordinate[0] - centroid[0] + edge / 2.0,
                               coordinate[1] - centroid[1] + edge / 2.0,
                               coordinate[2] - centroid[2] + edge / 2.0))
              for residue, atom, coordinate in atoms]
     return gro(moved, edge, title='Water-octanol transfer: solute'), {
         'atoms': len(atoms), 'box_nm': [edge, edge, edge],
-        'radius_nm': radius, 'nearest_image_nm': nearest_image}
+        'radius_nm': radius, 'nearest_image_nm': nearest_image,
+        'anchor': {'atom': anchor_index + 1, 'offset_nm': anchor_offset,
+                   'geometry': 'flat-bottom-sphere', 'radius_nm': ANCHOR_RADIUS_NM,
+                   'force_constant_kj_mol_nm2': ANCHOR_FORCE_KJ_MOL_NM2, 'reach_nm': anchor_reach}}
+
+
+def _section_name(line):
+    """The lower-case section name of a topology line, or None outside a `[ section ]` heading."""
+    head = line.split(';', 1)[0].strip()
+    if head.startswith('[') and head.endswith(']'):
+        return head[1:-1].strip().lower()
+    return None
+
+
+def anchor_topology(text, atom_index, *, radius_nm=ANCHOR_RADIUS_NM,
+                    force_constant_kj_mol_nm2=ANCHOR_FORCE_KJ_MOL_NM2):
+    """The solute topology with a flat-bottom position restraint on one bead of its first moleculetype.
+
+    GROMACS reads the restraint's reference positions from the `-r` coordinate file, so the stage passes the box's
+    own centred frame there. The section is inserted before the next moleculetype, not merely appended, so a
+    topology carrying more than one moleculetype keeps the restraint on the solute.
+    """
+    atom = int(atom_index)
+    if atom < 1:
+        raise ValueError('the anchored solute bead must be a 1-based atom index')
+    lines = text.splitlines()
+    start = next((index for index, line in enumerate(lines) if _section_name(line) == 'moleculetype'), None)
+    if start is None:
+        raise ValueError('the solute topology declares no [ moleculetype ] to anchor')
+    insert = len(lines)
+    for index in range(start + 1, len(lines)):
+        if _section_name(lines[index]) == 'moleculetype':
+            insert = index
+            break
+    block = ['', '[ position_restraints ]',
+             f'; flat-bottom sphere anchor on solute bead {atom}: within {radius_nm:g} nm of its starting position',
+             f'{atom} 2 1 {radius_nm:g} {force_constant_kj_mol_nm2:g}']
+    return '\n'.join(lines[:insert] + block + lines[insert:]) + '\n'
 
 
 def charges(topology_text):
-    """Every `[ atoms ]` row's charge, in file order; a row without one is refused rather than read as zero."""
+    """Every `[ atoms ]` row's charge, in file order; a row without one is refused rather than read as zero.
+
+    Preprocessor branches are evaluated with no defines, the way GROMACS reads a topology that sets none, so a
+    conditional block sitting between `[ atoms ]` and the next section is not mistaken for an atom row.
+    """
     found = []
-    for _, fields in itp.rows(topology_text, 'atoms'):
+    for _, fields in itp.rows(topology_text, 'atoms', defines=()):
         if len(fields) < 7:
             raise ValueError('an [ atoms ] row does not carry a charge column')
         found.append(float(fields[6]))

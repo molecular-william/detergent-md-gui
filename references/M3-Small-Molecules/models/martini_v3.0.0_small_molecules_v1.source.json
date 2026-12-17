@@ -1,0 +1,8 @@
+{
+  "url": "https://raw.githubusercontent.com/ricalessandri/Martini3-small-molecules/9a630c18934be270b4f77189722650f4397e4ef2/models/martini_v3.0.0_small_molecules_v1.itp",
+  "commit": "9a630c18934be270b4f77189722650f4397e4ef2",
+  "sha256": "fe446dcbc3643b110739cdc455cea5660547465f97bf688f7bd3ce42b80b6f42",
+  "paper_doi": "10.1002/adts.202100391",
+  "martini_version": 3,
+  "license": "Apache-2.0"
+}

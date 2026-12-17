@@ -107,17 +107,27 @@ def serve_files(page, *pairs):
         serve_json(page, pattern, payload)
 
 
+#: The detergent list the pdc New run panel receives in browser tests: the worked reference and one other, in a
+#: fixed order. The real list comes from the checkout's `molecules/` and moves when a folder is added; the panel's
+#: wiring tests must not depend on which molecule happens to sort first on the developer's machine.
+DETERGENTS = {'detergents': [
+    {'id': 'DDM', 'name': 'DDM', 'registry_name': 'n-Dodecyl-β-D-maltoside (DDM)'},
+    {'id': 'NG', 'name': 'NG', 'registry_name': 'n-Nonyl-β-D-glucopyranoside (NG)'},
+]}
+
+
 def serve_pdc_new_run(page, *, catalogue=None, models=None):
-    """Answer the three reads the protein-detergent *New run* panel makes before it can be used.
+    """Answer the reads the protein-detergent *New run* panel makes before it can be used.
 
     `catalogue` is the panel's own lists (detergents, proteins, defaults), and `models` is its mapping picker.
-    The defaults are an empty catalogue, no models and a ready start.
+    The defaults are an empty catalogue, no models, the fixture detergent list and a ready start.
     """
     serve_files(
         page,
         (re.compile(r'/api/pdc/catalog'),
          {'templates': [], 'proteins': [], 'defaults': {}} if catalogue is None else catalogue),
         (re.compile(r'/api/pdc/models\?'), {'molecule': 'DDM', 'models': []} if models is None else models),
+        (re.compile(r'/api/detergents'), DETERGENTS),
         (re.compile(r'/api/readiness\?'),
          {'ready': True, 'checks': [], 'blockers': []}),
     )

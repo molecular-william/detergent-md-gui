@@ -35,17 +35,25 @@ def box(structure: Path) -> list[str]:
     return values
 
 
-def command(structure, output, topology: Path, *, executable=None, salt_molar=None, charge='0') -> list[str]:
+def command(structure, output, topology: Path, *, executable=None, salt_molar=None, charge='0',
+            center=False) -> list[str]:
     """The Insane invocation: the solute, the same box, and the stage's chosen ions.
 
     A stage adds water only (`salt_molar=None`, `charge='0'`) and leaves the salt to `genion`; the new-run preview
     asks for the whole solvated cell, so it passes its salt concentration and `charge='auto'`.
+
+    Insane recentres the solute in the box: without `-center` it adds the input z centroid to the box's half height,
+    so an input already centred at z = L/2 lands at z = L (the periodic boundary). `center=True` adds `-center`,
+    which makes Insane ignore that z centroid and put the solute's centre at L/2; a solute already centred in the
+    box must use it.
     """
     resolved = executable or tools.tool_path('insane') or 'insane'
     command = [str(resolved), '-f', str(structure), '-o', str(output), '-p', str(topology),
                '-box', ','.join(box(Path(structure))), '-pbc', 'keep', '-sol', WATER, '-charge', str(charge)]
     if salt_molar is not None:
         command += ['-salt', str(salt_molar)]
+    if center:
+        command.append('-center')
     return command
 
 
@@ -83,11 +91,12 @@ def update_topology(topology: Path, counts: dict) -> None:
     Path(topology).write_text('\n'.join(lines[:start + 1] + kept + rows) + '\n')
 
 
-def place(structure, output, *, executable=None, salt_molar=None, charge='0', log=None) -> dict:
+def place(structure, output, *, executable=None, salt_molar=None, charge='0', center=False, log=None) -> dict:
     """Run Insane over a solute and return its command and the solvent counts it wrote."""
     output = Path(output)
     top = output.with_name(output.stem + '.insane.top')
-    invoked = command(Path(structure), output, top, executable=executable, salt_molar=salt_molar, charge=charge)
+    invoked = command(Path(structure), output, top, executable=executable, salt_molar=salt_molar, charge=charge,
+                      center=center)
     if log:
         with open(log, 'w') as stream:
             subprocess.run(invoked, stdout=stream, stderr=subprocess.STDOUT, check=True)
@@ -98,10 +107,10 @@ def place(structure, output, *, executable=None, salt_molar=None, charge='0', lo
     return {'commands': [invoked], 'molecules': counts}
 
 
-def solvate(structure, topology, output, *, executable=None, log=None) -> dict:
+def solvate(structure, topology, output, *, executable=None, center=False, log=None) -> dict:
     """Run Insane and update the stage's topology; return the command and the solvent counts."""
     structure, topology, output = Path(structure), Path(topology), Path(output)
-    placed = place(structure, output, executable=executable, log=log)
+    placed = place(structure, output, executable=executable, center=center, log=log)
     update_topology(topology, placed['molecules'])
     return placed
 

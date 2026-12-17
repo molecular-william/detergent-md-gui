@@ -25,7 +25,7 @@ const KIND_ORDER = KINDS.map(([kind]) => kind);
 const KIND_LABELS = Object.fromEntries(KINDS);
 const KIND_SINGULAR = {constraints: 'constraint', bonds: 'bond', angles: 'angle', dihedrals: 'dihedral'};
 const KIND_PLURAL = {constraints: 'constraints', bonds: 'bonds', angles: 'angles', dihedrals: 'dihedrals'};
-const SELECTABLE_KINDS = new Set(['bonds', 'angles', 'dihedrals']);
+const SELECTABLE_KINDS = new Set(['constraints', 'bonds', 'angles', 'dihedrals']);
 const SOURCE_LABELS = {
   mapping: 'template',
   published: 'published',
@@ -52,8 +52,15 @@ const sourceLabel = source => SOURCE_LABELS[source] || source || '—';
 const sourceClass = source => SOURCE_CLASSES[source] || '';
 const pad = value => String(value).padStart(2, '0');
 
-function badge(source) {
-  return `<span class="parameterization-badge ${sourceClass(source)}">${esc(sourceLabel(source))}</span>`;
+function referenceTitle(references) {
+  const located = (references || []).filter(item => item && item.path);
+  if (!located.length) return '';
+  return 'Source:\n' + located.map(item => `${item.path}${item.line != null ? ':' + item.line : ''}`).join('\n');
+}
+
+function badge(source, references) {
+  const title = referenceTitle(references);
+  return `<span class="parameterization-badge ${sourceClass(source)}"${title ? ` title="${esc(title)}"` : ''}>${esc(sourceLabel(source))}</span>`;
 }
 
 function formatParameters(kind, parameters) {
@@ -109,6 +116,31 @@ function exportNames(mapping) {
     names.set(`B${pad(index + 1)}`, bead.name);
   });
   return names;
+}
+
+function beadInfoMap(mapping) {
+  const infos = new Map();
+  (mapping?.beads || []).forEach((bead, index) => {
+    infos.set(`B${pad(index + 1)}`, {name: bead.name || '', type: bead.type || 'Unspecified'});
+  });
+  return infos;
+}
+
+function beadDisplay(name, infos) {
+  const info = infos?.get(name);
+  return info?.name || name;
+}
+
+function beadsText(beads, infos) {
+  return (beads || []).map(name => beadDisplay(name, infos)).join('–');
+}
+
+function beadsHtml(beads, infos) {
+  return esc((beads || []).map(name => {
+    const info = infos?.get(name);
+    const label = info?.name || name;
+    return info?.type ? `${label} (${info.type})` : label;
+  }).join('–'));
 }
 
 function revisionNumber(value) {
@@ -237,31 +269,32 @@ function termChanged(term) {
   return parameters.some((value, index) => !sameNumber(value, term.original?.[index] ?? value));
 }
 
-function checkboxHtml(term, fitChoices) {
+function checkboxHtml(term, fitChoices, beadsInfo) {
   if (!SELECTABLE_KINDS.has(term.kind)) {
     return '<span class="parameterization-badge parameterization-lock">fixed</span>';
   }
   const key = termKey(term.kind, term.beads);
   const checked = fitChoices && fitChoices.has(key) ? fitChoices.get(key) : true;
   return `<input type="checkbox" class="fit-checkbox" data-kind="${esc(term.kind)}"${checked ? ' checked' : ''} `
-    + `aria-label="Fit ${esc(KIND_SINGULAR[term.kind])} ${esc((term.beads || []).join('–'))}">`;
+    + `aria-label="Fit ${esc(KIND_SINGULAR[term.kind])} ${esc(beadsText(term.beads, beadsInfo))}">`;
 }
 
 /** Four term-kind boxes. `editable` renders one input per parameter and highlights edits against the row's seed. */
-function renderTermBoxes(terms, {editable = false, fitChoices = null} = {}) {
+function renderTermBoxes(terms, {editable = false, fitChoices = null, beadsInfo = null} = {}) {
   const boxes = [];
   for (const [kind, label] of KINDS) {
     const rows = terms.filter(term => term.kind === kind);
     const body = rows.map(term => {
       const key = termKey(term.kind, term.beads);
-      const beadsText = esc((term.beads || []).join('–'));
+      const beadsLabel = beadsHtml(term.beads, beadsInfo);
       const source = editable ? (termChanged(term) ? 'manual' : (term.source || '')) : (term.source || '');
+      const sourceHover = editable && termChanged(term) ? '' : referenceTitle(term.references);
       let valueCell;
       if (editable) {
         const labels = parameterLabels(term);
         const inputs = (term.parameters || []).map((value, index) => {
           const changed = !sameNumber(value, term.original?.[index] ?? value);
-          const aria = `${(term.beads || []).join('–')} ${(labels[index] || `parameter ${index + 1}`).toLowerCase()}`;
+          const aria = `${beadsText(term.beads, beadsInfo)} ${(labels[index] || `parameter ${index + 1}`).toLowerCase()}`;
           return `<input type="text" class="parameterization-edit-input${changed ? ' parameterization-manual-value' : ''}" `
             + `data-param-index="${index}" value="${esc(value)}" aria-label="${esc(aria)}" inputmode="decimal">`;
         }).join(' ');
@@ -271,13 +304,13 @@ function renderTermBoxes(terms, {editable = false, fitChoices = null} = {}) {
       }
       return `<tr data-term-id="${esc(term.id)}" data-kind="${esc(term.kind)}" data-beads="${esc((term.beads || []).join(' '))}" `
         + `data-term-key="${esc(key)}" data-changed="0">
-        <td class="parameterization-num">${beadsText}</td>
+        <td class="parameterization-num">${beadsLabel}</td>
         ${valueCell}
-        <td class="parameterization-source-cell"><span class="parameterization-badge ${sourceClass(source)}" data-source-badge>${esc(sourceLabel(source))}</span></td>
-        <td class="parameterization-fit-cell">${checkboxHtml(term, fitChoices)}</td></tr>`;
+        <td class="parameterization-source-cell"><span class="parameterization-badge ${sourceClass(source)}" data-source-badge${sourceHover ? ` title="${esc(sourceHover)}"` : ''}>${esc(sourceLabel(source))}</span></td>
+        <td class="parameterization-fit-cell">${checkboxHtml(term, fitChoices, beadsInfo)}</td></tr>`;
     }).join('');
     const hint = kind === 'constraints'
-      ? '<p class="parameterization-box-hint">Constraints are fixed distances — they are never fitted, but their values can be edited here.</p>'
+      ? '<p class="parameterization-box-hint">Constraints are rigid distances: Fast-Forward can fit a ticked one, BARTENDER leaves them fixed; their values can be edited here.</p>'
       : kind === 'bonds'
         ? '<p class="parameterization-box-hint">Bonds are harmonic springs: a length (nm) and a force constant k.</p>'
         : kind === 'angles'
@@ -307,52 +340,81 @@ function setupRefine({startingKind, elements, getModel, reloadModel, refreshMode
   const adoptStatus = text => setText(elements.adoptStatus, text || '');
   const startingLabel = () => startingKind === 'manual' ? 'manual' : 'initial';
 
+  function constraintsFittable() {
+    return elements.engine?.value === 'fast-forward';
+  }
+
+  function syncConstraintBoxes() {
+    if (!elements.termTables) return;
+    const allowed = constraintsFittable();
+    for (const box of elements.termTables.querySelectorAll('input.fit-checkbox[data-kind="constraints"]')) {
+      if (!allowed) {
+        if (!box.disabled) box.dataset.remembered = box.checked ? '1' : '0';
+        box.checked = false;
+      } else if (box.disabled && box.dataset.remembered != null) {
+        box.checked = box.dataset.remembered === '1';
+      }
+      box.disabled = !allowed;
+      box.title = allowed ? '' : 'Constraints can only be fit with Fast-Forward';
+    }
+    updateSummary();
+  }
+
   function updateSummary() {
     if (!elements.termTables) return;
-    const counts = {bonds: {checked: 0, total: 0}, angles: {checked: 0, total: 0}, dihedrals: {checked: 0, total: 0}};
+    const allowed = constraintsFittable();
+    const counts = {constraints: {checked: 0, total: 0}, bonds: {checked: 0, total: 0},
+                    angles: {checked: 0, total: 0}, dihedrals: {checked: 0, total: 0}};
     let constraints = 0, checkedTotal = 0, total = 0;
     for (const row of elements.termTables.querySelectorAll('tbody tr[data-term-id]')) {
       const kind = row.dataset.kind;
-      if (kind === 'constraints') { constraints += 1; continue; }
       if (!SELECTABLE_KINDS.has(kind)) continue;
+      if (kind === 'constraints') {
+        constraints += 1;
+        if (!allowed) continue;
+      }
       counts[kind].total += 1;
       total += 1;
       const box = row.querySelector('input.fit-checkbox');
       if (box && box.checked) { counts[kind].checked += 1; checkedTotal += 1; }
     }
     setText(elements.fitCount, `${checkedTotal} of ${total}`);
-    const parts = ['bonds', 'angles', 'dihedrals'].map(kind => {
+    const parts = ['constraints', 'bonds', 'angles', 'dihedrals'].filter(kind => kind !== 'constraints' || allowed).map(kind => {
       const {checked, total: kindTotal} = counts[kind];
       const noun = kindTotal === 1 ? KIND_SINGULAR[kind] : KIND_PLURAL[kind];
       return `${checked} of ${kindTotal} ${noun}`;
     });
-    setText(elements.fitKinds, `${parts.join(' · ')} · ${constraints} constraint${constraints === 1 ? '' : 's'} stay fixed`);
+    const fixed = allowed ? '' : ` · ${constraints} constraint${constraints === 1 ? ' needs' : 's need'} Fast-Forward`;
+    setText(elements.fitKinds, `${parts.join(' · ')}${fixed}`);
   }
 
   function collectSelection() {
     const selection = [];
     if (!elements.termTables) return selection;
+    const allowed = constraintsFittable();
     for (const row of elements.termTables.querySelectorAll('tbody tr[data-term-id]')) {
       const kind = row.dataset.kind;
       if (!SELECTABLE_KINDS.has(kind)) continue;
+      if (kind === 'constraints' && !allowed) continue;
       const box = row.querySelector('input.fit-checkbox');
-      if (!box || !box.checked) continue;
+      if (!box || !box.checked || box.disabled) continue;
       const beads = String(row.dataset.beads || '').split(/\s+/).filter(Boolean);
       if (beads.length) selection.push({kind, beads});
     }
     return selection;
   }
 
-  function selectionText(selection) {
+  function selectionText(selection, mapping = null) {
     if (!Array.isArray(selection) || !selection.length) return '—';
-    const counts = {bonds: 0, angles: 0, dihedrals: 0};
+    const infos = beadInfoMap(mapping);
+    const counts = {constraints: 0, bonds: 0, angles: 0, dihedrals: 0};
     for (const item of selection) {
       if (item && item.kind in counts) counts[item.kind] += 1;
     }
     const parts = Object.entries(counts).filter(([, count]) => count > 0)
       .map(([kind, count]) => `${count} ${count === 1 ? KIND_SINGULAR[kind] : KIND_PLURAL[kind]}`);
     const beads = selection.slice(0, 6)
-      .map(item => `${KIND_SINGULAR[item.kind] || item.kind} ${(item.beads || []).join('–')}`)
+      .map(item => `${KIND_SINGULAR[item.kind] || item.kind} ${beadsText(item.beads, infos)}`)
       .join(', ');
     return `${selection.length} term${selection.length === 1 ? '' : 's'} · ${parts.join(' + ')}`
       + (beads ? ` <span class="hint">(${esc(beads)}${selection.length > 6 ? '…' : ''})</span>` : '');
@@ -421,6 +483,7 @@ function setupRefine({startingKind, elements, getModel, reloadModel, refreshMode
     }
     const s = starting(), r = refined(), hasRefined = !!r;
     const aLabel = startingLabel();
+    const beadsInfo = beadInfoMap(m.mapping);
     let total = 0, changed = 0;
     const boxes = [];
     for (const [kind, label] of KINDS) {
@@ -443,11 +506,11 @@ function setupRefine({startingKind, elements, getModel, reloadModel, refreshMode
         total += 1;
         const provenance = row.a || row.b;
         return `<tr data-beads="${esc((row.beads || []).join(' '))}" data-changed="${isChanged ? '1' : '0'}">
-          <td class="parameterization-num">${esc((row.beads || []).join('–'))}</td>
+          <td class="parameterization-num">${beadsHtml(row.beads, beadsInfo)}</td>
           <td class="parameterization-num">${row.a ? esc(formatParameters(kind, row.a.parameters)) : '—'}</td>
           <td class="parameterization-num">${row.b ? esc(formatParameters(kind, row.b.parameters)) : '—'}</td>
           <td class="parameterization-num parameterization-delta">${esc(deltaText(kind, row.a, row.b, hasRefined))}</td>
-          <td class="parameterization-source-cell">${badge(provenance?.source)}</td></tr>`;
+          <td class="parameterization-source-cell">${badge(provenance?.source, provenance?.references)}</td></tr>`;
       }).join('');
       const meta = `${ordered.length} row${ordered.length === 1 ? '' : 's'}`
         + `${hasRefined ? (kindChanged ? ` · ${kindChanged} changed` : ' · unchanged') : ''}`;
@@ -496,7 +559,7 @@ function setupRefine({startingKind, elements, getModel, reloadModel, refreshMode
         ? `<span class="parameterization-code">${esc(aaReference)}${edition ? ` · edition ${esc(edition)}` : ''}</span>`
         : '—'],
       ['Base revision', r && r.base_revision != null ? `revision ${esc(r.base_revision)}` : '—'],
-      ['Fit selection', r ? selectionText(r.selection) : '—'],
+      ['Fit selection', r ? selectionText(r.selection, mapping) : '—'],
       ['Starting source', startingKind === 'manual'
         ? (s ? `manual${editedCount ? ` · ${editedCount} edited term${editedCount === 1 ? '' : 's'}` : ' · values from the seed'}` : 'none yet')
         : (s ? 'automatic initial parameterization' : 'none yet')],
@@ -523,7 +586,8 @@ function setupRefine({startingKind, elements, getModel, reloadModel, refreshMode
     host.dataset.status = job.status || '';
     const detail = job.progress && job.progress.detail ? ` · ${job.progress.detail}` : '';
     const error = job.error ? ` · ${job.error}` : '';
-    host.textContent = `Fit job ${job.id || ''} · ${job.status || 'queued'}${detail}${error}`;
+    const label = job.operation === 'reference-measurement' ? 'Reference measurement' : 'Fit job';
+    host.textContent = `${label} ${job.id || ''} · ${job.status || 'queued'}${detail}${error}`;
   }
 
   function stopWatching() {
@@ -541,16 +605,20 @@ function setupRefine({startingKind, elements, getModel, reloadModel, refreshMode
   function setBusy(busy) {
     state.busy = busy;
     if (elements.fitButton) elements.fitButton.disabled = busy;
+    if (elements.attachReference) elements.attachReference.disabled = busy;
   }
 
   async function onJobEnd(job) {
     setBusy(false);
+    const measured = job.operation === 'reference-measurement';
     if (job.status === 'completed') {
-      fitStatus('The fit completed and wrote a refined revision.');
+      fitStatus(measured
+        ? 'The AA reference was measured into a new revision; the terms are unchanged.'
+        : 'The fit completed and wrote a refined revision.');
       try { await refreshModels?.(); } catch { /* the reload below reports a read failure */ }
       await reloadModel?.();
     } else {
-      fitStatus(`The fit ${job.status}: ${job.error || 'see the job log'}`);
+      fitStatus(`${measured ? 'The reference measurement' : 'The fit'} ${job.status}: ${job.error || 'see the job log'}`);
     }
   }
 
@@ -626,6 +694,7 @@ function setupRefine({startingKind, elements, getModel, reloadModel, refreshMode
     elements.engine.replaceChildren(...state.engines.map(item => new Option(item.label || item.value, item.value)));
     if (!state.engines.length) elements.engine.append(new Option('No fit engine available', ''));
     else if (previous && [...elements.engine.options].some(option => option.value === previous)) elements.engine.value = previous;
+    syncConstraintBoxes();
   }
 
   async function refine() {
@@ -644,7 +713,13 @@ function setupRefine({startingKind, elements, getModel, reloadModel, refreshMode
     }
     const selection = collectSelection();
     if (!selection.length) {
-      fitStatus('No terms are ticked to fit: tick at least one bond, angle or dihedral in step 1.');
+      fitStatus(engine === 'fast-forward'
+        ? 'No terms are ticked to fit: tick at least one constraint, bond, angle or dihedral in step 1.'
+        : 'No terms are ticked to fit: tick at least one bond, angle or dihedral in step 1.');
+      return;
+    }
+    if (engine !== 'fast-forward' && selection.some(item => item.kind === 'constraints')) {
+      fitStatus('Constraints can only be fit with Fast-Forward: untick them or choose Fast-Forward.');
       return;
     }
     const body = {
@@ -675,6 +750,43 @@ function setupRefine({startingKind, elements, getModel, reloadModel, refreshMode
     } catch (error) {
       setBusy(false);
       fitStatus(`The fit was not queued: ${error.message}`);
+    }
+  }
+
+  async function attachReference() {
+    if (state.busy || !model()) { fitStatus('Select a saved model first.'); return; }
+    const reference = elements.reference?.value;
+    if (!reference) { fitStatus('Choose an AA reference to measure.'); return; }
+    const s = starting();
+    if (!s) {
+      fitStatus(startingKind === 'manual'
+        ? 'No manual variant yet: save a manual variant in step 1 before measuring a reference.'
+        : 'No initial variant yet: generate the initial parameterization before measuring a reference.');
+      return;
+    }
+    if (s.aa_reference?.run_id && !s.reference_measurement) {
+      fitStatus('This revision already records an AA reference from a fit; measure an unfitted revision instead.');
+      return;
+    }
+    setBusy(true);
+    fitStatus(`Measuring AA reference ${reference} without changing the terms…`);
+    try {
+      let job;
+      try {
+        job = await api('/api/bonded-parameterizations/reference', {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({mapping: model().mapping, base_revision: s.revision, aa_reference: reference}),
+          timeoutMs: 120000,
+        });
+      } catch (error) {
+        throw error;
+      }
+      fitStatus('');
+      renderJob(job);
+      watchJob(job);
+    } catch (error) {
+      setBusy(false);
+      fitStatus(`The AA reference was not measured: ${error.message}`);
     }
   }
 
@@ -718,11 +830,13 @@ function setupRefine({startingKind, elements, getModel, reloadModel, refreshMode
 
   function wire() {
     elements.fitButton?.addEventListener('click', refine);
+    elements.attachReference?.addEventListener('click', attachReference);
+    elements.engine?.addEventListener('change', syncConstraintBoxes);
     elements.currentStarting?.addEventListener('click', () => makeCurrent('starting'));
     elements.currentRefined?.addEventListener('click', () => makeCurrent('refined'));
     elements.selectAll?.addEventListener('click', () => {
       if (!elements.termTables) return;
-      for (const box of elements.termTables.querySelectorAll('input.fit-checkbox')) box.checked = true;
+      for (const box of elements.termTables.querySelectorAll('input.fit-checkbox')) box.checked = !box.disabled;
       updateSummary();
       onSelectionChange?.();
     });
@@ -743,6 +857,7 @@ function setupRefine({startingKind, elements, getModel, reloadModel, refreshMode
     state.job = null;
     setBusy(false);
     if (elements.fitButton) elements.fitButton.disabled = true;
+    if (elements.attachReference) elements.attachReference.disabled = true;
     fitStatus('');
     adoptStatus('');
     renderJob(null);
@@ -750,7 +865,7 @@ function setupRefine({startingKind, elements, getModel, reloadModel, refreshMode
     renderAll();
   }
 
-  return {wire, refreshReferences, refreshEngines, renderAll, updateSummary, adoptLiveJob, reset};
+  return {wire, refreshReferences, refreshEngines, renderAll, updateSummary, syncConstraintBoxes, adoptLiveJob, reset};
 }
 
 // --- Auto Param. -------------------------------------------------------------------------------------------
@@ -907,7 +1022,7 @@ export function createAutoParameterization() {
       meta.textContent = 'No initial revision';
     } else {
       terms.sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));
-      host.innerHTML = renderTermBoxes(terms, {editable: false, fitChoices});
+      host.innerHTML = renderTermBoxes(terms, {editable: false, fitChoices, beadsInfo: beadInfoMap(mapping)});
       meta.textContent = `${terms.length} terms · rev ${initial.revision} · ${sourceSummary(terms)}`;
     }
     const names = exportNames(mapping);
@@ -918,9 +1033,10 @@ export function createAutoParameterization() {
         const atoms = bead.virtual_site
           ? `virtual site · ${(bead.virtual_site.parents || []).map(name => names.get(name) || name).join(' ')}`
           : (bead.atoms || []).join(' ');
-        return `<tr data-bead="${esc(exportName)}"><td class="parameterization-num">${esc(exportName)} <span class="hint">${esc(bead.name)}</span></td>
+        return `<tr data-bead="${esc(exportName)}"><td class="parameterization-num">${esc(bead.name || exportName)}</td>
           <td>${esc(bead.type || '—')}</td><td class="parameterization-num">${esc(atoms)}</td></tr>`;
       }).join('')}</tbody></table>`;
+    refineController?.syncConstraintBoxes?.();
     refineController?.updateSummary();
   }
 
@@ -965,8 +1081,7 @@ export function createAutoParameterization() {
     if (!select) return;
     const molecule = moleculeSelect()?.value || '';
     const saved = models.filter(model => !molecule || model.molecule_id === molecule);
-    const options = [];
-    if (!saved.length) options.push(new Option('New automatic mapping · builder v0.1', AUTO));
+    const options = [new Option('New automatic mapping · builder v0.1', AUTO)];
     for (const model of saved) {
       const current = model.current ? ` · rev ${model.current.revision} · ${model.current.engine_label || model.current.engine}` : ' · no parameterization';
       options.push(new Option(`${model.name}${current}`, model.file));
@@ -1047,6 +1162,7 @@ export function createAutoParameterization() {
         reference: document.getElementById('parameterization-reference'),
         engine: document.getElementById('parameterization-engine'),
         fitButton: document.getElementById('parameterization-fit'),
+        attachReference: document.getElementById('parameterization-attach-reference'),
         fitStatus: document.getElementById('parameterization-fit-status'),
         job: document.getElementById('parameterization-job'),
         fitSummary: document.getElementById('parameterization-fit-summary'),
@@ -1242,6 +1358,7 @@ export function createManualParameterization() {
         parameters,
         original: [...parameters],
         source: term.source || null,
+        references: term.references || [],
       });
     }
     return rows;
@@ -1286,7 +1403,8 @@ export function createManualParameterization() {
       refineController?.updateSummary();
       return;
     }
-    host.innerHTML = renderTermBoxes(termRows, {editable: true, fitChoices});
+    host.innerHTML = renderTermBoxes(termRows, {editable: true, fitChoices, beadsInfo: beadInfoMap(editor?.candidate || selectedModel?.mapping)});
+    refineController?.syncConstraintBoxes?.();
     refineController?.updateSummary();
   }
 
@@ -1306,7 +1424,7 @@ export function createManualParameterization() {
       const error = parameterError(term, index, input.value);
       input.classList.toggle('parameterization-invalid', !!error);
       input.setAttribute('aria-invalid', error ? 'true' : 'false');
-      if (error && !firstError) firstError = `${(term.beads || []).join('–')}: ${error}`;
+      if (error && !firstError) firstError = `${beadsText(term.beads, beadInfoMap(editor?.candidate || selectedModel?.mapping))}: ${error}`;
     }
     return firstError;
   }

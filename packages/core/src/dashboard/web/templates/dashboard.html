@@ -144,8 +144,8 @@
     <p id="adopt-runs-summary"></p>
     <button class="secondary" id="adopt-runs" type="button">Register copied runs…</button>
   </div>
-  <div class="run-table-scroll" tabindex="0" aria-label="Run table; scroll horizontally on smaller screens">
-    <table id="jobs" class="run-table"><caption class="sr-only">Simulation runs and their resources</caption><colgroup><col class="col-identity"><col class="col-status"><col class="col-molecule"><col class="col-method"><col class="col-created"><col class="col-duration"><col class="col-actions"></colgroup><thead><tr><th scope="col">Run</th><th scope="col">Status</th><th scope="col">Molecule</th><th scope="col">Method</th><th scope="col">Started</th><th scope="col">Duration</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead><tbody id="empty-jobs"><tr><td colspan="7">Loading runs…</td></tr></tbody></table>
+  <div class="run-table-scroll" aria-label="Runs list">
+    <table id="jobs" class="run-table"><caption class="sr-only">Simulation runs and their resources</caption><colgroup><col class="col-identity"><col class="col-status"><col class="col-molecule"><col class="col-method"><col class="col-created"><col class="col-duration"><col class="col-actions"></colgroup><thead><tr><th scope="col">Run</th><th scope="col">Status</th><th scope="col">Molecule</th><th scope="col">Method</th><th scope="col">Created</th><th scope="col">Duration</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead><tbody id="empty-jobs"><tr><td colspan="7">Loading runs…</td></tr></tbody></table>
   </div>
   {# The LINCS warning frame. One dialog for the whole table: the card fills its title, frame buttons and caption,
      and the viewer is created only while it is open. The tables in the row remain the text alternative to the 3D
@@ -202,8 +202,9 @@
             aria-controls="run-view-monitors">Hide second monitor</button>
     <span id="run-view-note" class="hint" role="status">Reading the run list…</span>
   </div>
-  {# The selected run's own actions. The ledger keeps Open, Continue, a queued run's Cancel and Delete; the Run view
-     additionally offers Clone, Rename, Cancel, Retry, Resume, Restart and Delete for the run in the first monitor. #}
+  {# The selected run's own actions. The ledger keeps Open, Continue, Cancel (for a queued or running run the server
+     allows) and Delete; the Run view additionally offers Clone, Rename, Cancel, Retry, Resume, Restart and Delete for
+     the run in the first monitor. #}
   <div id="run-view-actions" class="run-view-actions" hidden></div>
   <div id="run-view-monitors" class="run-view-monitors"></div>
 </section>
@@ -605,7 +606,7 @@
       <td class="run-summary" data-label="Run"><div class="run-identity"><h3 class="job-title"></h3><span class="job-meta hint"></span></div><ol class="workflow-timeline" aria-label="Workflow stage checkpoints"></ol><span class="job-progress" role="progressbar" aria-label="Stage progress" aria-valuemin="0" aria-valuemax="100" hidden><span class="job-progress-fill"></span></span><span class="job-progress-text hint"></span></td>
       <td class="run-status" data-label="Status"><span class="badge job-status"></span><span class="badge execution-note" hidden></span><span class="job-stage"></span><span class="job-eta hint"></span></td>
       <td class="job-molecule" data-label="Molecule"></td><td class="job-method" data-label="Method"></td><td class="job-created" data-label="Created"></td><td class="job-elapsed" data-label="Duration"></td>
-      <td class="run-actions" data-label="Actions"><div class="toolbar"><a class="button secondary job-view-run" href="#">Open</a><button type="button" class="secondary job-continue" disabled>Continue</button><button type="button" class="secondary job-cancel" title="Cancel this queued run before it starts." hidden>Cancel</button><button type="button" class="secondary danger job-delete" hidden>Delete</button></div></td>
+      <td class="run-actions" data-label="Actions"><div class="toolbar"><a class="button secondary job-view-run" href="#">Open</a><button type="button" class="secondary job-continue" disabled>Continue</button><button type="button" class="secondary job-cancel" title="Cancel this run." hidden>Cancel</button><button type="button" class="secondary danger job-delete" hidden>Delete</button></div></td>
     </tr>
     <tr class="run-detail-row"><td colspan="7">
       <p class="job-error notice" hidden></p>

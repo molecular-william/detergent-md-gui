@@ -442,6 +442,22 @@ def _validate_term(term, physical):
     return kind, list(beads), function, values
 
 
+def _constrained_rings(mapping):
+    """Each ring's bead names as a set: its pairwise constraints fix every angle inside it."""
+    rings = []
+    for ring in mapping.get('rings') or []:
+        if isinstance(ring, dict):
+            beads = set(ring.get('beads') or [])
+            if len(beads) >= 3:
+                rings.append(beads)
+    return rings
+
+
+def _inside_one_ring(names, rings):
+    """True when all named beads belong to one ring, so their angle follows from its constraints."""
+    return any(set(names) <= ring for ring in rings)
+
+
 def topology_from_terms(mapping: dict, structure: dict, terms: list[dict], *, title='Bonded draft',
                         residue_name='MOL', constraint_decimals=None) -> str:
     """Build a complete, mapping-bound topology from editable ordinary terms.
@@ -465,6 +481,7 @@ def topology_from_terms(mapping: dict, structure: dict, terms: list[dict], *, ti
     centers = _centers(mapping, structure)
     edges = _physical_edges(mapping, structure)
     existing_angles = {tuple(names) for kind, names, _, _ in checked if kind == 'angles'}
+    rings = _constrained_rings(mapping)
     adjacency = {name: set() for name in physical}
     for first, second in edges:
         adjacency[first].add(second)
@@ -472,6 +489,8 @@ def topology_from_terms(mapping: dict, structure: dict, terms: list[dict], *, ti
     for middle, neighbors in adjacency.items():
         for first, last in itertools.combinations(sorted(neighbors), 2):
             names = [first, middle, last]
+            if _inside_one_ring(names, rings):
+                continue
             if tuple(names) in existing_angles or tuple(reversed(names)) in existing_angles:
                 continue
             if first not in centers or middle not in centers or last not in centers:
@@ -553,6 +572,22 @@ def _record_versions(record) -> set:
     return {_reference_version(reference.get('path') or '') for reference in record.get('references') or []}
 
 
+def _reference_rank(record, molecule):
+    """The fields that order two published references for one bead-type signature."""
+    paths = [reference['path'].lower() for reference in record.get('references', [])]
+    molecule_name = str(molecule or '').lower().replace('_', '-')
+    molecule_match = bool(molecule_name and any(molecule_name in path for path in paths))
+    path = min(paths) if paths else ''
+    return (int(molecule_match), int(record.get('source_rank', 0)),
+            int(record.get('count', 0)), path)
+
+
+def _reference_preference(record, molecule):
+    """Sort key for `_reference_rank`: lower is better, matching `_select_reference`'s ordering."""
+    rank = _reference_rank(record, molecule)
+    return (-rank[0], -rank[1], -rank[2], rank[3])
+
+
 def _select_reference(index, kind, types, molecule='', martini_version=None, context=None):
     """The best reference for one term, and whatever else could have described it.
 
@@ -584,21 +619,9 @@ def _select_reference(index, kind, types, molecule='', martini_version=None, con
                       if martini_version in _record_versions(record) or None in _record_versions(record)]
         if not candidates:
             return key, None, []
-    molecule_name = str(molecule or '').lower().replace('_', '-')
-
-    def rank(record):
-        paths = [reference['path'].lower() for reference in record.get('references', [])]
-        molecule_match = bool(molecule_name and any(molecule_name in path for path in paths))
-        path = min(paths) if paths else ''
-        return (int(molecule_match), int(record.get('source_rank', 0)),
-                int(record.get('count', 0)), path)
-
-    ordered = sorted(
-        candidates,
-        key=lambda record: (-rank(record)[0], -rank(record)[1], -rank(record)[2], rank(record)[3]),
-    )
+    ordered = sorted(candidates, key=lambda record: _reference_preference(record, molecule))
     selected = ordered[0]
-    fitted = [record for record in ordered if rank(record)[0]]
+    fitted = [record for record in ordered if _reference_rank(record, molecule)[0]]
     fitted_values = {(record['function'], tuple(record['parameters'])) for record in fitted}
     if named and (not fitted or len(fitted_values) > 1):
         # A fit is keyed by bead type, so it cannot say *which* of two bonds with the same signature it fitted -- for
@@ -610,9 +633,9 @@ def _select_reference(index, kind, types, molecule='', martini_version=None, con
                      if (record['function'], tuple(record['parameters'])) !=
                      (chosen['function'], tuple(chosen['parameters']))]
         return key, chosen, competing
-    selected_rank = rank(selected)[:3]
+    selected_rank = _reference_rank(selected, molecule)[:3]
     competing = [record for record in ordered
-                 if rank(record)[:3] == selected_rank
+                 if _reference_rank(record, molecule)[:3] == selected_rank
                  and (record['function'], tuple(record['parameters'])) !=
                  (selected['function'], tuple(selected['parameters']))]
     return key, selected, competing
@@ -709,6 +732,7 @@ def generate(mapping: dict, structure: dict, project_root: Path, *, residue_name
         terms.append({'kind': 'bonds', 'beads': [first, second], 'function': function,
                       'parameters': parameters, 'provenance': provenance})
         term_keys.add(canonical_term('bonds', [first, second]))
+    rings = _constrained_rings(mapping)
     adjacency = {name: set() for name in physical}
     for first, second in edges:
         adjacency[first].add(second)
@@ -718,6 +742,8 @@ def generate(mapping: dict, structure: dict, project_root: Path, *, residue_name
             if first not in centers or middle not in centers or last not in centers:
                 continue
             names = [first, middle, last]
+            if _inside_one_ring(names, rings):
+                continue
             key, selected, competing = _select_reference(
                 index, 'angles', [physical[name].get('type') or '' for name in names], molecule,
                 martini_version, context='def')
@@ -745,9 +771,17 @@ def generate(mapping: dict, structure: dict, project_root: Path, *, residue_name
                           'parameters': parameters, 'provenance': provenance})
             term_keys.add(term_key)
 
+    ring_of = {name: index for index, ring in enumerate(rings) for name in ring}
     for second, third in sorted((first, second) for first, second in edges):
+        second_ring, third_ring = ring_of.get(second), ring_of.get(third)
+        if second_ring is not None and second_ring == third_ring:
+            # Both beads belong to one constrained ring: its geometry is fixed, and a type match here is a ring
+            # torsion, not a linkage torsion.
+            continue
+        inter_ring = second_ring is not None and third_ring is not None and second_ring != third_ring
         left = sorted(adjacency.get(second, set()) - {third})
         right = sorted(adjacency.get(third, set()) - {second})
+        chosen = None
         for first in left:
             for fourth in right:
                 if fourth == first:
@@ -766,6 +800,13 @@ def generate(mapping: dict, structure: dict, project_root: Path, *, residue_name
                 term_key = canonical_term('dihedrals', names)
                 if term_key in term_keys:
                     continue
+                if inter_ring:
+                    # Published LAC and SUCR each carry one torsion per inter-ring linkage, so emit the best
+                    # published match for this edge rather than every bead-type path across it.
+                    preference = _reference_preference(selected, molecule)
+                    if chosen is None or preference < chosen[0]:
+                        chosen = (preference, key, selected, competing, names)
+                    continue
                 if competing:
                     diagnostics.append(f'Ambiguous reference dihedral {key}; selected deterministic consensus for {first}-{second}-{third}-{fourth}.')
                 terms.append({
@@ -777,6 +818,19 @@ def generate(mapping: dict, structure: dict, project_root: Path, *, residue_name
                     ),
                 })
                 term_keys.add(term_key)
+        if chosen is not None:
+            _preference, key, selected, competing, names = chosen
+            if competing:
+                diagnostics.append(f'Ambiguous reference dihedral {key}; selected deterministic consensus for {names[0]}-{names[1]}-{names[2]}-{names[3]}.')
+            terms.append({
+                'kind': 'dihedrals', 'beads': names, 'function': str(selected['function']),
+                'parameters': [_format(value) for value in selected['parameters']],
+                'provenance': _term_provenance(
+                    key, selected, competing,
+                    context=_term_context(physical, names),
+                ),
+            })
+            term_keys.add(canonical_term('dihedrals', names))
     topology = topology_from_terms(mapping, structure, terms, title='Automatic bonded draft',
                                    residue_name=residue_name)
     provenance = {

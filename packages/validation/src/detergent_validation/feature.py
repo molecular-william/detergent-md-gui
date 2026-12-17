@@ -8,8 +8,10 @@ from . import evidence as evidence_tables
 from . import kinds as kind_rows
 from .execution.adapters import osmotic as osmotic_adapter
 from .execution.adapters import transfer as transfer_adapter
+from .execution.adapters import transfer_references
 from .web.routes import analyses as analyses_routes
 from .web.routes import bonded, osmotic, targets, transfer
+from .web.routes import optimisation as optimisation_routes
 from .web.routes import parameterization as parameterization_routes
 
 PACKAGE = Path(__file__).resolve().parent
@@ -25,6 +27,7 @@ def _prepare_transfer(job, root):
 def _readiness_transfer(data, root):
     """A transfer run is asked about its own model and frame, not about a molecule folder."""
     return transfer_adapter.readiness({'parameterization': data.get('parameterization'),
+                                       'molecule_class': data.get('molecule_class'),
                                        'revision': data.get('revision'),
                                        'settings': data.get('settings') or {}, 'project_root': str(root)})
 
@@ -32,12 +35,19 @@ def _readiness_transfer(data, root):
 def _admission_transfer(data):
     """The payload contract of a transfer run, refused before a job record exists."""
     block = data.get('parameterization')
-    name = block.get('record') if isinstance(block, dict) else block
+    if isinstance(block, dict):
+        if block.get('molecule_class') in transfer_references.REFERENCE_CLASSES:
+            name = block.get('reference')
+        else:
+            name = block.get('record') or block.get('name')
+    else:
+        name = block
     if not str(name or '').strip():
-        raise ValueError('A transfer run requires parameterization: the saved model it consumes')
+        raise ValueError('A transfer run requires parameterization: the saved model or published reference it '
+                         'consumes')
     if data.get('reference_run_id') not in (None, ''):
-        raise ValueError('A transfer run takes its solute from a saved parameterization, not from a shared AA '
-                         'reference')
+        raise ValueError('A transfer run takes its solute from a saved parameterization or published reference, '
+                         'not from a shared AA reference')
 
 
 def _prepare(job, root):
@@ -102,7 +112,7 @@ def _mapping_payload(c, jid, body):
 FEATURE = features.Feature(
     name='validation',
     blueprints=(bonded.blueprint, osmotic.blueprint, transfer.blueprint, targets.blueprint,
-                analyses_routes.blueprint, parameterization_routes.blueprint),
+                analyses_routes.blueprint, parameterization_routes.blueprint, optimisation_routes.blueprint),
     protocols={'osmotic': lambda: osmotic_adapter.PROTOCOL,
                'transfer': lambda: transfer_adapter.PROTOCOL},
     # What the Runs filter panel calls this feature's run types.
@@ -115,17 +125,17 @@ FEATURE = features.Feature(
         'slug': 'detergent-validation',
         'label': 'Detergent validation',
         'blurb': "Build and check a detergent's coarse-grained model",
-        'tabs': ('runs', 'run-view', 'new-run', 'manual-param', 'parameterization', 'database',
+        'tabs': ('runs', 'run-view', 'new-run', 'manual-param', 'parameterization', 'optimisation', 'database',
                  'osmotic-pressure', 'water-octanol'),
         'run_types': ('aa_only', 'cg', 'osmotic', 'transfer'),
         'panel_labels': {'new-run': 'New run'},
     }),
     panels=(('manual-param', ('Manual Param.', '\u270e')), ('parameterization', ('Auto Param.', '\u2697')),
-            ('database', ('Database', '\u25a4')),
+            ('optimisation', ('Optimisation', '\u21bb')), ('database', ('Database', '\u25a4')),
             ('osmotic-pressure', ('Osmotic series', '\u25b3')),
             ('water-octanol', ('Water-octanol transfer', '\u2248'))),
     tab_ids=(('manual-param', 'manual-param'), ('parameterization', 'parameterization'),
-             ('database', 'database'),
+             ('optimisation', 'optimisation'), ('database', 'database'),
              ('osmotic-pressure', 'osmotic-pressure'), ('water-octanol', 'water-octanol')),
     code_prefixes=(('dashboard/execution/scripts/', 'detergent_validation', 'execution/scripts/'),
                    ('dashboard/execution/adapters/', 'detergent_validation', 'execution/adapters/')),
@@ -137,10 +147,12 @@ FEATURE = features.Feature(
     # module and sheet (the Mapping Validation tab is retired; its per-run sections live in Run view).
     templates=PACKAGE / 'templates',
     static=PACKAGE / 'static',
-    styles=('osmotic.css', 'transfer.css', 'run-view-mapping.css', 'parameterization.css', 'database.css'),
+    styles=('osmotic.css', 'transfer.css', 'run-view-mapping.css', 'parameterization.css',
+            'optimisation.css', 'database.css'),
     extension_modules=('js/run-view-mapping.js', 'js/run-view-mapping-map.js'),
     panel_modules={'manual-param': ('js/parameterization.js', 'createManualParameterization'),
                    'parameterization': ('js/parameterization.js', 'createAutoParameterization'),
+                   'optimisation': ('js/optimisation.js', 'createOptimisation'),
                    'database': ('js/database.js', 'createDatabase'),
                    'osmotic-pressure': ('js/osmotic.js', 'createOsmoticSeries'),
                    'water-octanol': ('js/transfer.js', 'createWaterOctanol')},

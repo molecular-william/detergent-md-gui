@@ -30,7 +30,7 @@ from pathlib import Path
 
 from ... import files, paths, run_names
 from .. import mappings
-from . import PARAMETER_RANGES, canonical_term, parse_interactions, rewrite_interactions, validate_term
+from . import FLEXIBLE_WIDTHS, PARAMETER_RANGES, canonical_term, parse_interactions, rewrite_interactions, validate_term
 
 #: The engines a parameterization can be produced by (D3). Each names the ensemble it saw on its
 #: result, and each has one label published for the panel; the labels live here rather than in the
@@ -288,6 +288,33 @@ def _record_coordinates(name, revision, work):
         listing.append({'name': path.name, 'sha256': digest.hexdigest(), 'bytes': destination.stat().st_size})
     return {'directory': str(target.relative_to(storage_root())), 'files': listing,
             'source': 'the mapped AA frames this fit built (stage 2 of a run)'}
+
+
+def _record_initial_coordinates(name, revision, files):
+    """Write an initial builder's starting frame beside its revision, hashed, and name it.
+
+    Unlike a fit, an initial revision has no work directory: it reads the molecule's mapped coordinates and writes
+    its one starting frame directly. Only the regular coordinate files may be stored here, never a path.
+    """
+    if not isinstance(files, dict) or not files:
+        raise ValueError('Initial coordinates must be a map of coordinate file name to content')
+    unknown = set(files) - set(COORDINATE_FILES)
+    if unknown:
+        raise ValueError(f'Initial coordinates may only store {", ".join(COORDINATE_FILES)}')
+    target = revisions_root(name) / str(revision)
+    target.mkdir(parents=True, exist_ok=True)
+    listing = []
+    for filename in COORDINATE_FILES:
+        if filename not in files:
+            continue
+        content = files[filename]
+        data = content.encode('utf-8') if isinstance(content, str) else bytes(content)
+        destination = target / filename
+        destination.write_bytes(data)
+        listing.append({'name': filename, 'sha256': hashlib.sha256(data).hexdigest(),
+                        'bytes': destination.stat().st_size})
+    return {'directory': str(target.relative_to(storage_root())), 'files': listing,
+            'source': 'the mapped molecule coordinates the automatic initial builder read'}
 
 
 def coordinates(mapping, revision=None) -> dict | None:
@@ -744,12 +771,13 @@ def _next_revision_number(record):
     return max(_revision_numbers(record) or [0]) + 1
 
 
-def _append_revision(record, mapping, checked, *, work=None, source=None) -> dict:
+def _append_revision(record, mapping, checked, *, work=None, source=None, coordinates=None) -> dict:
     """Append one revision and make it current, in one atomic write under the mapping's name.
 
     The one writer for a fit (``save``) and for both term saves: it stamps the identities and the computed
     ``sources``, numbers the revision, and attaches the coordinate/distribution records either
-    from ``source`` (a clone of an earlier revision shares them) or from the fit's ``work`` directory.
+    from ``source`` (a clone of an earlier revision shares them), from the fit's ``work`` directory, or from the
+    initial builder's own starting frame (``coordinates``).
     The file it writes is `records/<slug>.json`. The number is the next never-used one, not `revision + 1`:
     a deleted revision or a `make_current` that points at an earlier one must not recycle a number.
     """
@@ -773,6 +801,8 @@ def _append_revision(record, mapping, checked, *, work=None, source=None) -> dic
         stored_coordinates = _record_coordinates(name, revision, work)
         if stored_coordinates:
             item['coordinates'] = stored_coordinates
+    if coordinates is not None:
+        item['coordinates'] = _record_initial_coordinates(name, revision, coordinates)
     record['revisions'].append(item)
     record['revision'] = revision
     record['revision_high_water'] = revision
@@ -782,13 +812,15 @@ def _append_revision(record, mapping, checked, *, work=None, source=None) -> dic
     return item
 
 
-def save_initial(mapping, payload, *, overwrite=False) -> dict:
+def save_initial(mapping, payload, *, coordinates=None, overwrite=False) -> dict:
     """Append an automatic initial parameterization revision and make it current.
 
     The initial builder writes terms without fitting anything: it maps the saved model, resolves the published
     Martini 3 defaults where the bead types match and uses mapped geometry where no published term exists. The
     revision is therefore not a fit, so this door accepts only `INITIAL_SOURCE`; a fit still goes through `save`.
-    `overwrite` answers a name another model holds the same way `save` does.
+    `coordinates` is the builder's starting frame, a map of coordinate file name to its content, stored beside the
+    revision and hashed into it like a fit's. `overwrite` answers a name another model holds the same way `save`
+    does.
     """
     if not isinstance(payload, dict) or payload.get('engine') != INITIAL_SOURCE:
         raise ValueError('save_initial accepts only the automatic initial parameterization engine')
@@ -799,16 +831,18 @@ def save_initial(mapping, payload, *, overwrite=False) -> dict:
     checked = validate(payload)
     if checked['engine'] != INITIAL_SOURCE:
         raise ValueError('save_initial accepts only the automatic initial parameterization engine')
-    return _append_revision(record, mapping, checked)
+    return _append_revision(record, mapping, checked, coordinates=coordinates)
 
 
-def save_manual(mapping, payload, *, overwrite=False) -> dict:
+def save_manual(mapping, payload, *, overwrite=False, source=None) -> dict:
     """Append a manual parameterization revision and make it current.
 
     The Manual Param. panel saves edited starting values as a new variant, never over an existing revision, so this
     door is append-only like `save_initial` and accepts only `MANUAL_SOURCE`. The payload keeps the base variant's
     `engine_terms` provenance and `engine_default_source`; its changed rows are recorded in `edited_terms` and read as
-    `manual` by `term_sources`. `overwrite` answers a name another model holds the same way `save` does.
+    `manual` by `term_sources`. `overwrite` answers a name another model holds the same way `save` does. `source` is
+    the stored revision this variant was cloned from, so its stored coordinates and reference histograms travel with
+    the edited terms instead of being lost.
     """
     if not isinstance(payload, dict) or payload.get('engine') != MANUAL_SOURCE:
         raise ValueError('save_manual accepts only the manual parameterization source')
@@ -819,7 +853,32 @@ def save_manual(mapping, payload, *, overwrite=False) -> dict:
     checked = validate(payload)
     if checked['engine'] != MANUAL_SOURCE:
         raise ValueError('save_manual accepts only the manual parameterization source')
-    return _append_revision(record, mapping, checked)
+    return _append_revision(record, mapping, checked, source=source)
+
+
+def save_reference(mapping, payload, *, work=None) -> dict:
+    """Append a revision that measures an AA reference against terms that were never fitted.
+
+    The automatic initial builder (and a manual draft seeded from it) has terms but no AA reference. This door
+    keeps those terms exactly as they are and attaches the mapped frames, AA reference record and reference
+    histograms a CG run's assessment needs. It refuses a fitted engine: changing the reference under fitted terms
+    would claim a fit against a different ensemble. `work` is the measurement job's directory, where the mapper's
+    `2_mapping/` and the engine's `3_initial_CG/*_distr.dat` are copied from and hashed beside the revision.
+    """
+    if not isinstance(payload, dict):
+        raise ValueError('A parameterization revision must be an object')
+    existing = conflict(mapping)
+    if existing:
+        raise NameConflict(existing)
+    record = document(mapping)
+    checked = validate(payload)
+    if checked['engine'] in ENGINES:
+        raise ValueError('A measured reference keeps the existing terms; it is not a fit')
+    if not (checked.get('aa_reference') or {}).get('run_id'):
+        raise ValueError('A reference-measured revision must record its AA reference')
+    if not checked.get('reference_measurement'):
+        raise ValueError('A reference-measured revision must record how the reference was measured')
+    return _append_revision(record, mapping, checked, work=work)
 
 
 def save(mapping, payload, *, expected_revision=None, work=None, overwrite=False) -> dict:
@@ -993,8 +1052,10 @@ def save_terms(mapping, *, mode, edits, revision=None, expected_revision=None, e
                  if validated else item['topology'])
     payload = {key: item.get(key) for key in ('engine', 'engine_default_source', 'ensemble', 'aa_reference',
                                               'options', 'temperature_source', 'engine_terms', 'engine_command',
-                                              'refinement', 'diagnostics', 'transcription') if key in item}
+                                              'refinement', 'diagnostics', 'transcription',
+                                              'reference_measurement') if key in item}
     payload.update(topology=rewritten, terms=term_counts({'topology': rewritten}), checks={},
+                   base_revision=revision,
                    edited_terms=_merge_edits(item.get('edited_terms'), validated),
                    notes=list(item.get('notes') or []) + [f'cloned from revision {revision}; '
                                                           'its checks were not re-run'])
@@ -1130,6 +1191,50 @@ def _ring_pairs(mapping):
             if all(name in exported for name in pair):
                 pairs.add(frozenset(exported[name] for name in pair))
     return pairs
+
+
+def annotated_topology(topology) -> str:
+    """Return the topology with every uncommented bond, angle and dihedral labelled by its bead names.
+
+    Fast-Forward groups interactions by the comment at the end of each row: a topology without them measures no
+    bonded distributions (`ff_inter` finds no interaction to fit) and scores an empty interaction report
+    (`ff_assess` finds no group). The automatic initial builder writes parameter rows without comments, so a
+    measurement or an assessment of those terms needs this annotation. Rows that already carry a comment are left
+    exactly as written; constraints, virtual sites and every other section are untouched. The label is the bead
+    names from `[ atoms ]` joined with underscores, the convention the mapped draft topology already uses.
+    """
+    if not isinstance(topology, str):
+        raise ValueError('A topology must be text')
+    names = {}
+    section = None
+    lines = []
+    for raw in topology.splitlines():
+        body = raw.split(';', 1)[0].strip()
+        if body.startswith('[') and ']' in body:
+            section = body[1:body.index(']')].strip().lower()
+            lines.append(raw)
+            continue
+        if section == 'atoms' and body:
+            fields = body.split()
+            if len(fields) >= 5:
+                try:
+                    names[int(fields[0])] = fields[4]
+                except ValueError:
+                    pass
+            lines.append(raw)
+            continue
+        arity = FLEXIBLE_WIDTHS.get(section)
+        if arity and body and not body.startswith(('#', '[')) and ';' not in raw:
+            fields = body.split()
+            if len(fields) >= arity + 1:
+                try:
+                    beads = [names.get(int(value)) for value in fields[:arity]]
+                except ValueError:
+                    beads = []
+                if all(beads):
+                    raw = f'{raw.rstrip()} ; ' + '_'.join(beads)
+        lines.append(raw)
+    return '\n'.join(lines) + ('\n' if topology.endswith('\n') else '')
 
 
 def term_sources(revision, mapping) -> list:
@@ -1289,20 +1394,25 @@ def describe(revision) -> str:
         return (f"transcribed from the published Martini 3 reference {transcription.get('entry') or 'unknown'}"
                 f"{inherited}, revision {revision['revision']}, hash {revision_sha256(revision)[:12]},"
                 f" torsion model {options.get('torsion_model')}")
+    measured = revision.get('reference_measurement') or {}
+    measured_sentence = (f"; AA reference {reference.get('run_id')} was measured for comparison and its"
+                         f" histograms recorded, with these terms unchanged"
+                         if measured and reference.get('run_id') else '')
     if engine == INITIAL_SOURCE:
         builder = revision.get('builder_version')
         label = f' (builder v{builder})' if builder else ''
+        read = (measured_sentence if measured
+                else '; nothing was fitted and no AA reference was read')
         return (f"an automatic initial parameterization{label} from the mapping's beads and the published Martini 3"
-                f" defaults, with mapped geometry where no published term exists; nothing was fitted and no AA"
-                f" reference was read, revision {revision['revision']},"
+                f" defaults, with mapped geometry where no published term exists{read}, revision {revision['revision']},"
                 f" hash {revision_sha256(revision)[:12]}, torsion model {options.get('torsion_model')}")
     if engine == MANUAL_SOURCE:
         base = revision.get('base_revision')
         origin = f' from revision {base}' if base is not None else ''
         edited = len(revision.get('edited_terms') or [])
         return (f"a manual parameterization{origin} saved as a new revision with {edited} edited term(s); nothing"
-                f" was fitted, revision {revision['revision']}, hash {revision_sha256(revision)[:12]},"
-                f" torsion model {options.get('torsion_model')}")
+                f" was fitted{measured_sentence}, revision {revision['revision']},"
+                f" hash {revision_sha256(revision)[:12]}, torsion model {options.get('torsion_model')}")
     return (f"fitted with {ENGINE_LABELS.get(engine, engine)}"
             f" against {reference.get('run_id') or 'no AA reference'}, revision {revision['revision']},"
             f" hash {revision_sha256(revision)[:12]}, torsion model {options.get('torsion_model')}")

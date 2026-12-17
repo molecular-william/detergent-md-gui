@@ -24,6 +24,21 @@ function throughput(value) {
   return `${value.toFixed(1)} ns/day`;
 }
 
+// What the running stage is doing: its leg, and for a transfer stage the solvent, lambda window and lambda it is on.
+function progressContext(progress) {
+  if (!progress || !progress.leg) return '';
+  const parts = [];
+  if (progress.solvent) {
+    parts.push(progress.solvent);
+    if (progress.window !== null && progress.window !== undefined)
+      parts.push(`window ${progress.window}/${progress.windows}`);
+    if (progress.lambda !== null && progress.lambda !== undefined)
+      parts.push(`λ ${progress.lambda}`);
+  }
+  parts.push(`${progress.leg}${progress.steps ? ` ${progress.step ?? 0}/${progress.steps}` : ''}`);
+  return parts.join(' · ');
+}
+
 //: How often the run list is re-read, and how long a hidden tab waits before looking again. `window.__runsPollMs` is
 //: the browser tier's seam, the same pattern the Run view's pollers use; production is ten seconds, the cadence a
 //: running leg's live ns/day is refreshed at.
@@ -269,7 +284,10 @@ export function createRuns({ onDeleted } = {}) {
     const stageIndex = Math.max(0, names.indexOf(current));
     const stage = document.createElement('p'); stage.className = 'now-stage';
     const stageLabel = document.createElement('strong');
-    stageLabel.textContent = names.length ? `Stage ${stageIndex + 1} of ${names.length}: ${current || names[0]}` : 'Waiting for the first stage';
+    const context = progressContext(job.progress);
+    stageLabel.textContent = names.length
+      ? `Stage ${stageIndex + 1} of ${names.length}: ${current || names[0]}${context ? ` · ${context}` : ''}`
+      : 'Waiting for the first stage';
     stage.append(stageLabel);
 
     const readout = document.createElement('div'); readout.className = 'now-readout';
@@ -387,13 +405,13 @@ export function createRuns({ onDeleted } = {}) {
             continueButton.disabled = !continueTarget(card.job || current);
           }
         };
-        // A queued run is the only run cancelled from the row: it has not started, so there is either no worker to
-        // signal (a held queue entry) or one that has not reached a stage. Running cancellation stays in the Run view.
-        // The server's `can_cancel` is the authority, and the row draws the button only while the status is queued.
+        // The row's Cancel covers both live states the server still lets a reader stop: a queued run (including a held
+        // GPU queue entry) and a running one. The server's `can_cancel` is the authority; a running cancel marks the
+        // run cancelling and signals its worker, which stops the stage's own process groups.
         const cancelButton = $('.job-cancel', card);
         if (cancelButton) cancelButton.onclick = async () => {
           const current = card.job || job;
-          if (current.status !== 'queued' || !current.can_cancel) return;
+          if (!current.can_cancel || !['queued', 'running'].includes(current.status)) return;
           cancelButton.disabled = true;
           try {
             const answer = await post(`/control/${encodeURIComponent(current.id)}/cancel`, {});
@@ -452,8 +470,8 @@ export function createRuns({ onDeleted } = {}) {
       setText($('.job-error', card), job.error || '');
       // Continue, Cancel and Delete are the row's stateful controls: the server decides all three from the run's
       // record, and a polled update flips them as the run changes. Continue is shown disabled when there is nothing to
-      // continue; Cancel is shown only on a queued run (a running run's cancel belongs beside the run in the Run
-      // view); Delete stays hidden when the run cannot be deleted, because a destructive action is not advertised.
+      // continue; Cancel follows the server's `can_cancel` for a queued or running run; Delete stays hidden when the
+      // run cannot be deleted, because a destructive action is not advertised.
       const continueButton = $('.job-continue', card);
       if (continueButton) {
         const target = continueTarget(job);
@@ -461,7 +479,7 @@ export function createRuns({ onDeleted } = {}) {
         continueButton.title = continueTitle(job, target);
       }
       const cancelButton = $('.job-cancel', card);
-      if (cancelButton) cancelButton.hidden = !(job.status === 'queued' && job.can_cancel);
+      if (cancelButton) cancelButton.hidden = !job.can_cancel;
       const deleteButton = $('.job-delete', card);
       if (deleteButton) deleteButton.hidden = !job.can_delete;
       // A polled update reaches an open Stage settings row too: the keyed fetch below is a no-op unless the run moved.
@@ -482,7 +500,7 @@ export function createRuns({ onDeleted } = {}) {
         const segmented = renderProgressSegments(progressBar, job);
         if (!segmented) resetProgressBar(progressBar);
         const percent = progress.percent;
-        const where = `${progress.stage} · ${progress.leg}${progress.steps ? ` ${progress.step ?? 0}/${progress.steps}` : ''}`;
+        const where = `${progress.stage} · ${progressContext(progress)}`;
         // The stage bar is still the stage's own fraction; the plan suffix is what makes the queued run's settings
         // visible while it runs. A skipped stage is not counted as active.
         const active = (job.workflow_stages || []).filter(name => !job.workflow_skips?.[name]).length;
