@@ -120,3 +120,11 @@ def test_a_thread_mpi_report_is_classified_as_thread_mpi():
     report = 'GROMACS version: 2026.3\nMPI library:         thread_mpi\n'
     assert aa.gromacs_flavour(report=report) == 'thread-mpi'
     assert aa.mdrun_launch({}, 'thread-mpi') == ('', '-ntmpi 1 -ntomp 8')
+
+
+def test_an_mpi_report_mentioning_thread_mpi_is_still_mpi():
+    """Only the value on the `MPI library` line decides; a mention of thread-MPI elsewhere must not flip it."""
+    report = ('GROMACS version: 2026.3\nMPI library:         MPI\n'
+              'Thread MPI support:  OFF\n')
+    assert aa.gromacs_flavour(report=report) == 'mpi'
+    assert aa.mdrun_launch({}, 'mpi') == ('', '-ntomp 8')

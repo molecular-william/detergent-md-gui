@@ -46,11 +46,27 @@ def test_aa_preparation_has_only_aa_stages_and_consistent_temperature(tmp_path,m
     minimization=(tmp_path/'stages/03_minimization/run.sh').read_text()
     assert '-gpu_id 0 -nb gpu -pin on' in minimization
     assert '-pme gpu' not in minimization and '-pmefft gpu' not in minimization
+    assert '-ntmpi' not in minimization
     for stage in ('04_nvt', '05_npt', '06_production'):
         script=(tmp_path/'stages'/stage/'run.sh').read_text()
         assert '-gpu_id 0 -nb gpu -pin on' in script
         assert '-pme gpu' in script and '-pmefft gpu' in script
+        assert '-ntmpi' not in script
     assert workflow.resumable_stages(tmp_path)==[aa.STAGES[0][0]]
+
+
+def test_thread_mpi_run_scripts_always_state_ntmpi(tmp_path,monkeypatch):
+    """A thread-MPI build writes `-ntmpi 1` into every AA dynamics script, even with the default rank count."""
+    from dashboard.execution.adapters import aa
+    molecule_root=PROJECT_ROOT/'molecules'
+    selected=aa_molecules.selection(molecule_root,'DDM',run_type='aa_only')
+    monkeypatch.setattr(devices,'detect',lambda *arguments,**keywords:[{'index':0,'name':'GPU'}])
+    monkeypatch.setattr(aa,'tool_metadata',lambda:{'gmx':{'path':'gmx','version_output':'test'}})
+    monkeypatch.setattr(aa,'gromacs_flavour',lambda *arguments,**keywords:'thread-mpi')
+    aa.prepare_run(tmp_path,molecule_root,selected,{'box_nm':4.0})
+    for stage in ('03_minimization','04_nvt','05_npt','06_production'):
+        script=(tmp_path/'stages'/stage/'run.sh').read_text()
+        assert '-ntmpi 1 ' in script, stage
 
 
 def test_a_run_prepared_without_a_gpu_has_no_gpu_flags(tmp_path,monkeypatch):

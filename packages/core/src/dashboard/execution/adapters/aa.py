@@ -80,11 +80,13 @@ def gromacs_flavour(binary=None, *, report=None):
         text = result.stdout + result.stderr
     else:
         text = str(report)
-    # A thread-MPI build reports its library as `thread_mpi`; an MPI build reports `MPI`. Check the specific
-    # thread-MPI spellings before the broader library line, or an MPI build that mentions thread-MPI as off
-    # would be read as thread-MPI.
-    if 'thread_mpi' in text or 'thread MPI' in text: flavour = 'thread-mpi'
-    elif 'MPI library' in text: flavour = 'mpi'
+    # A thread-MPI build reports its library as `thread_mpi`; an MPI build reports `MPI`. Read the value on the
+    # `MPI library` line rather than any mention of thread-MPI elsewhere in the report.
+    library = next((line.split(':', 1)[1].strip() for line in text.splitlines()
+                    if line.strip().startswith('MPI library:')), '')
+    if library == 'thread_mpi': flavour = 'thread-mpi'
+    elif library: flavour = 'mpi'
+    elif 'thread MPI' in text: flavour = 'thread-mpi'
     else: flavour = 'unknown'
     if key is not None:
         _flavour_cache[key] = flavour
@@ -796,13 +798,9 @@ mv neutral.gro system.gro
         prev=Path(STAGES[i-1][1]).parent.as_posix(); coord='system.gro' if i==2 else 'run.gro'
         checkpoint=f' -t ../{prev}/run.cpt' if i>=4 else ''
         launcher, mdrun_flags = mdrun_command_flags(settings, kind, flavour)
-        # No -ntmpi here. This host's GROMACS is an MPI build only -- /usr/local/gromacs/2026.3/bin/gmx is
-        # a symlink to gmx_mpi -- and -ntmpi is a thread-MPI option, so mdrun aborts with "Setting the
-        # number of thread-MPI ranks is only supported with thread-MPI and GROMACS was compiled without
-        # thread-MPI". That killed every run on this machine before the first minimization step, which is
-        # why runs/ was empty. The CPU budget is mdrun_ranks x mdrun_ntomp instead, checked against the
-        # machine by mdrun_launch; a capability-aware probe that offers -ntmpi on a thread-MPI build is the
-        # remaining piece.
+        # `mdrun_command_flags` decides the rank flag from the probed build: thread-MPI builds state `-ntmpi
+        # <ranks>` always (default 1), while this host's MPI-only gmx_mpi gets none and uses `-ntomp` alone or
+        # `mpirun -np` for multiple ranks. Passing -ntmpi to gmx_mpi aborts mdrun before the first step.
         # A continue re-enters one stage with MDRUN_CONTINUE naming that stage's final checkpoint (`run.cpt`); the
         # leg then skips `grompp` and appends to the trajectory it already wrote. Without that variable the script
         # takes the same branch it always did, so an ordinary run's commands do not move.
