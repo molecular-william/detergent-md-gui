@@ -281,7 +281,7 @@ One **Nonbonded and constraints** section is shared by every dynamics leg: it ex
 (`execution.nonbonded.overrides`), so an untouched run writes the reviewed MDP byte for byte, and
 `nonbonded.check` refuses at queue time with a 409 the combinations GROMACS itself rejects.
 
-The CPU levers are `mdrun_ntomp` (OpenMP threads per rank) and `mdrun_ranks` (MPI ranks). On this host the ranks are separate processes under `mpirun`; a thread-MPI build would take them inside one process with `-ntmpi`, which is why the adapter asks the binary for its configuration instead of assuming, and records the answer as `resource_usage.gromacs_flavour` in the stage manifest. The product of ranks and threads is checked against the machine's cores before a stage is prepared.
+The CPU levers are `mdrun_ntomp` (OpenMP threads per rank) and `mdrun_ranks` (MPI ranks). On this host the ranks are separate processes under `mpirun`; a thread-MPI build would take them inside one process with `-ntmpi`, which is why the adapter asks the binary for its configuration instead of assuming, and records the answer as `resource_usage.gromacs_flavour` in the stage manifest. The product of ranks and threads is checked against the machine's cores before a stage is prepared, and concurrent runs are given disjoint core blocks through `-pinoffset` (see *Runs*: the coordinator's CPU allocation).
 
 Each AA dynamics stage — NVT, NPT and production — is a minimisable editor in the form: the summary keeps the
 stage's current facts (`100 ps · 2 fs · 50 000 steps · nstlist 20`) and the body holds that stage's **duration (ps)**,
@@ -378,7 +378,18 @@ Run admission is per GPU: `Coordinator.admit_device` reads the device the run's 
 refuses a start only while that device already holds `max_concurrent_runs` active runs, answering "This GPU is busy.
 Either wait for the run to stop or choose a free GPU." A run on another device starts alongside; a host that reports
 no devices answers as device 0, so its runs stay one at a time. `max_concurrent_runs` is therefore a ceiling per
-device, not across the host. The launch buttons state the choice: an ordinary start records `gpu_sharing='queue'`,
+device, not across the host. **A run also takes a disjoint CPU block:** `execution/cpu.py` maps a run's
+`mdrun_ranks * mdrun_ntomp` threads to `threads * threads_per_core` GROMACS logical cores (core-major numbering, one
+thread per physical core), `Coordinator` reserves the lowest free contiguous block when the worker starts, refuses
+another start with `CapacityFull` when no block fits, releases it when the worker ends, and passes the offset as
+`-pinoffset` through `workflow.run` and `aa.mdrun_command_flags`; the stage records it as
+`resource_usage.cpu_pinoffset`. A run that takes the whole host (threads above the physical core count) prevents
+another run from starting until it ends. The header's **resource meter** (`#resource-meter`, `static/js/resources.js`)
+polls `GET /api/resources` at boot and every 10 s while visible: it shows distinct devices with an active run over the
+host's device count, and physical CPU cores reserved by active runs over the host's physical core count, with the
+active run count and logical-CPU (hyperthread) total in the tooltip. The answer comes from the coordinator's own
+`WORKERS`/`CPU_ALLOCATIONS` and `devices.detect()`, so it agrees with admission rather than measuring OS load; a host
+with no GPU reports `0/0`. On widths at or below 700 px the meter is hidden to keep the header usable. The launch buttons state the choice: an ordinary start records `gpu_sharing='queue'`,
 and **Start & share** records `'share'`, which buys one slot beyond the ceiling; `queue` is never refused for capacity.
 **A resumed run always queues and never shares**: `Coordinator._queue_in_place` forces `gpu_sharing='queue'`, and when
 its device is full the prepared run is held (queued, `gpu_queue`, no worker) until `start_queued` finds a slot.

@@ -413,7 +413,7 @@ def prepare_continue_in_place(run_dir, analyses=None):
     return metadata
 
 
-def run(run_dir: Path, log: Path, execute=None, on_stage=None, stop_after=None):
+def run(run_dir: Path, log: Path, execute=None, on_stage=None, stop_after=None, pinoffset=None):
     root = stage_root(run_dir)
     initial=json.loads((run_dir/'manifest.json').read_text()) if (run_dir/'manifest.json').exists() else {}
     plan,required_inputs,required_outputs=stage_definitions(initial)
@@ -511,16 +511,17 @@ def run(run_dir: Path, log: Path, execute=None, on_stage=None, stop_after=None):
             gromacs_flavour = aa_adapter.gromacs_flavour()
             pme = _uses_pme(initial, name)
             mdrun_launcher, mdrun_flags = aa_adapter.mdrun_command_flags(
-                stage_settings, 'equilibration', gromacs_flavour, pme=pme)
-            _, mdrun_flags_auto = aa_adapter.mdrun_command_flags(stage_settings, 'em', gromacs_flavour, pme=pme)
+                stage_settings, 'equilibration', gromacs_flavour, pme=pme, pinoffset=pinoffset)
+            _, mdrun_flags_auto = aa_adapter.mdrun_command_flags(
+                stage_settings, 'em', gromacs_flavour, pme=pme, pinoffset=pinoffset)
             _, mdrun_flags_dynamics = aa_adapter.mdrun_command_flags(
-                stage_settings, 'production', gromacs_flavour, pme=pme)
+                stage_settings, 'production', gromacs_flavour, pme=pme, pinoffset=pinoffset)
             # The device this run uses, resolved once: every stage records the same index, and each stage measures
             # what is on it when the stage starts.
             gpu_index = int(stage_settings.get('mdrun_gpu') or 0)
 
             def finish_stage(record):
-                record['resource_usage'] = {'wall_seconds': __import__('time').monotonic()-tick, 'openmp_threads': int(stage_settings.get('mdrun_ntomp') or 8), 'mpi_ranks': int(stage_settings.get('mdrun_ranks') or 1), 'gromacs_flavour': gromacs_flavour,
+                record['resource_usage'] = {'wall_seconds': __import__('time').monotonic()-tick, 'openmp_threads': int(stage_settings.get('mdrun_ntomp') or 8), 'mpi_ranks': int(stage_settings.get('mdrun_ranks') or 1), 'gromacs_flavour': gromacs_flavour, 'cpu_pinoffset': pinoffset,
                                         # A host that reports no device records no device, not index 0 with an empty name.
                                         'gpu': devices.usage(gpu_index) if devices.present() else None,
                                         'output_bytes': sum(p.stat().st_size for p in files.safe_files(stage_dir))}

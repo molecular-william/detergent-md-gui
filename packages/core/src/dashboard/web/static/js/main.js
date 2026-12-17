@@ -4,6 +4,7 @@ import { createRuns } from './runs.js';
 import { createNewRun } from './new-run.js';
 import { createRunView } from './run-view.js';
 import { initModules } from './modules.js';
+import { initResourceMeter } from './resources.js';
 import { initTheme } from './theme.js';
 import { setPanelBusy } from './panel-busy.js';
 
@@ -31,6 +32,7 @@ function prefetchCatalogues() {
 export async function boot(specs = {}, extensions = []) {
   initTheme();
   initModules();
+  initResourceMeter();
   const panels = panelIds();
   //: Feature *panel* modules are imported when their tab first opens, not at boot: a Runs reader does not wait for
   //: a panel it never draws. The map is the one place a feature panel is created, so the promise-backed hooks below

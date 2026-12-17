@@ -203,6 +203,17 @@ def run_devices_api():
                     'active': {str(index): run_ids for index, run_ids in c.busy_devices().items()}})
 
 
+@blueprint.get('/api/resources')
+def resources_api():
+    """The header meter's live answer: GPUs in use and CPU cores reserved for active runs.
+
+    Display values, not an OS load probe: the GPU count is devices with at least one active run, and the CPU count
+    is the physical cores the coordinator's active allocations reserve. Polling it every ten seconds is cheap;
+    `devices.detect()` is cached for 30 seconds.
+    """
+    return jsonify(coordinator().resource_usage())
+
+
 @blueprint.get('/api/jobs')
 def jobs_api():
     """One shape for every request form: an object that names the page it answered.

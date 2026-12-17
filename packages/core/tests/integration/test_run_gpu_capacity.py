@@ -214,3 +214,40 @@ def test_a_held_queue_run_can_be_cancelled_and_is_never_started(dashboard, monke
     owner.start_queued()
     assert owner.lookup('bbbbbbbbbbbb')['status'] == 'cancelled'
     assert 'bbbbbbbbbbbb' not in owner.WORKERS
+
+
+def test_two_runs_on_different_gpus_get_disjoint_cpu_blocks(dashboard, monkeypatch):
+    """The second run's mdrun is offset past the first run's cores instead of pinning to the same ones."""
+    from dashboard.execution import cpu
+    monkeypatch.setattr(cpu, 'logical_cores', lambda: 32)
+    monkeypatch.setattr(cpu, 'threads_per_core', lambda: 2)
+    owner = dashboard.coordinator
+    monkeypatch.setattr(owner, 'run_job', lambda *args, **kwargs: None)
+
+    first = record(owner, 'aaaaaaaaaaaa', 0)
+    second = record(owner, 'bbbbbbbbbbbb', 1)
+    owner.admit_jobs([first], first)
+    owner.admit_jobs([second], second)
+
+    assert owner.CPU_ALLOCATIONS['aaaaaaaaaaaa'] == {'offset': 0, 'span': 16, 'threads': 8}
+    assert owner.CPU_ALLOCATIONS['bbbbbbbbbbbb'] == {'offset': 16, 'span': 16, 'threads': 8}
+
+
+def test_a_run_is_refused_when_no_disjoint_cpu_block_is_free(dashboard, monkeypatch):
+    """A free GPU is not enough when the host's cores are already allocated to active runs."""
+    from dashboard.execution import cpu
+    monkeypatch.setattr(cpu, 'logical_cores', lambda: 16)
+    monkeypatch.setattr(cpu, 'threads_per_core', lambda: 2)
+    owner = dashboard.coordinator
+    monkeypatch.setattr(owner, 'run_job', lambda *args, **kwargs: None)
+
+    first = record(owner, 'aaaaaaaaaaaa', 0)
+    owner.admit_jobs([first], first)
+
+    second = record(owner, 'bbbbbbbbbbbb', 1)
+    with pytest.raises(errors.CapacityFull) as refused:
+        owner.admit_jobs([second], second)
+
+    assert 'CPU cores' in str(refused.value)
+    assert set(owner.WORKERS) == {'aaaaaaaaaaaa'}
+    assert owner.database().get('bbbbbbbbbbbb') is None

@@ -18,7 +18,7 @@ from ...models import mappings
 from ...models.mappings import context as mapping_context
 from ...models.molecules import aa as aa_molecules
 from ...web import views
-from .. import devices, protocol, run_inputs, workflow
+from .. import cpu, devices, protocol, run_inputs, workflow
 from .. import rename as run_rename
 from ..adapters import aa, cg
 from . import admission, resources, temporary
@@ -122,6 +122,9 @@ class Coordinator:
         self.RUNS = selected_paths.runs
         self.UPLOADS = selected_paths.uploads
         self.WORKERS = {}
+        #: `{run id: {'offset', 'span', 'threads'}}` for the active workers; the offset is the `-pinoffset` their
+        #: mdrun receives, so two runs on different GPUs never pin to the same cores.
+        self.CPU_ALLOCATIONS = {}
         self.ANALYSIS_WORKERS = {}
         #: Runs whose automated analyses have been announced but not queued yet (the completion thread waits for
         #: the run's worker to let go). A rename must not take the id out from under that thread.
@@ -214,6 +217,8 @@ class Coordinator:
                 lease = self.lease(path / '.worker.lock')
             except ValueError as exc:
                 raise RunBusy(str(exc))
+            reserved = False
+            held = False
             try:
                 try:
                     prepared = prepare(path, job.get('analyses', []))
@@ -224,6 +229,13 @@ class Coordinator:
                 # The preparation is done; only then is the device claim taken, so a held run has a real manifest
                 # and a checkpoint to start from when a slot opens.
                 held = self._hold_for_gpu(resume_job)
+                if not held:
+                    try:
+                        self._cpu_allocation(resume_job)
+                        reserved = True
+                    except CapacityFull:
+                        workflow.recover_resume_journal(path, job)
+                        raise
                 try:
                     updated = self.database().update(jid, status='queued', stage='queued', started_at=None, ended_at=None,
                                               error=None, command=None, resume_count=prepared['resume_count'],
@@ -248,6 +260,10 @@ class Coordinator:
                     prepared['settings'] = {**recorded_settings, 'gpu_sharing': 'queue'}
                     files.atomic_json(path / 'manifest.json', prepared)
                 worker = self.Worker()
+            except Exception:
+                if reserved:
+                    self._release_cpu(jid)
+                raise
             finally:
                 lease.close()
             if held:
@@ -257,6 +273,7 @@ class Coordinator:
             try:
                 self._start_run(jid, worker)
             except Exception as exc:
+                self._release_cpu(jid)
                 self.database().update(jid, status='failed', stage='queued', error=str(exc), ended_at=self.now())
                 self.start_queued()
                 raise
@@ -347,6 +364,35 @@ class Coordinator:
         busy = self.busy_devices().get(self.device_of(job), [])
         return len(busy) < self.limits()['max_concurrent_runs']
 
+    def _cpu_allocation(self, job):
+        """Reserve a disjoint block of logical CPU cores for a run that is starting.
+
+        GROMACS' `-pin on` starts from core 0 in every process, so the offset is what keeps two runs on different
+        GPUs from pinning to the same cores. The block is held until the worker finishes (or the start fails) and
+        recorded in `CPU_ALLOCATIONS`; a later start asks for the lowest free contiguous span. Callers hold
+        `JOBS_LOCK`.
+        """
+        jid = job['id']
+        existing = self.CPU_ALLOCATIONS.get(jid)
+        if existing is not None:
+            return existing
+        logical = cpu.logical_cores()
+        per_core = cpu.threads_per_core()
+        threads = cpu.threads_of(job.get('settings') or {})
+        wanted = cpu.span(threads, logical, per_core)
+        offset = cpu.first_fit(self.CPU_ALLOCATIONS.values(), wanted, logical)
+        if offset is None:
+            used = sum(item['span'] for item in self.CPU_ALLOCATIONS.values())
+            raise CapacityFull(
+                f'Not enough free CPU cores for {threads} threads: {used} of {logical} logical cores are '
+                'already allocated. Wait for a run to stop or lower mdrun_ntomp or mdrun_ranks.')
+        allocation = {'offset': offset, 'span': wanted, 'threads': threads}
+        self.CPU_ALLOCATIONS[jid] = allocation
+        return allocation
+
+    def _release_cpu(self, jid):
+        self.CPU_ALLOCATIONS.pop(jid, None)
+
     def busy_devices(self):
         """Which device each active run holds: this coordinator's workers, and another process's live leases.
 
@@ -360,6 +406,29 @@ class Coordinator:
             if self.may_hold_lease(job) and self.externally_busy(job):
                 busy.setdefault(self.device_of(job), []).append(job['id'])
         return busy
+
+    def resource_usage(self):
+        """The header meter's live tally: active devices and CPU cores reserved for active runs.
+
+        The CPU figure is physical cores reserved by `CPU_ALLOCATIONS`, not an OS load average; `logical_used` is
+        the underlying GROMACS logical-core span for the tooltip. A host with no device reports `gpus.total = 0`
+        and no device is counted as used, even when a run names the fallback index 0.
+        """
+        with self.JOBS_LOCK:
+            busy = self.busy_devices()
+            allocations = list(self.CPU_ALLOCATIONS.values())
+            runs = sum(len(ids) for ids in busy.values())
+        logical = max(1, cpu.logical_cores())
+        per_core = max(1, cpu.threads_per_core())
+        physical = max(1, logical // per_core)
+        total_gpus = len(devices.detect() if devices.present() else [])
+        used_gpus = len([index for index in busy if 0 <= index < total_gpus]) if total_gpus else 0
+        used_logical = min(logical, sum(item['span'] for item in allocations))
+        used_cores = min(physical, sum(min(item['threads'], physical) for item in allocations))
+        return {'gpus': {'used': used_gpus, 'total': total_gpus},
+                'cpu': {'used': used_cores, 'total': physical,
+                        'logical_used': used_logical, 'logical_total': logical},
+                'runs': runs}
 
     def admit_device(self, job, *, honor_queue=True):
         """Refuse a run only while its own GPU is at `max_concurrent_runs`; a different GPU starts alongside.
@@ -437,7 +506,15 @@ class Coordinator:
             for job in sorted(held, key=lambda row: row.get('created') or ''):
                 if not self._device_has_room(job):
                     continue
-                self._start_run(job['id'])
+                try:
+                    self._cpu_allocation(job)
+                except CapacityFull:
+                    continue
+                try:
+                    self._start_run(job['id'])
+                except Exception:
+                    self._release_cpu(job['id'])
+                    raise
                 try:
                     self.database().update(job['id'], gpu_queue=None)
                 except KeyError:
@@ -611,6 +688,7 @@ class Coordinator:
                 if worker.lease_file: worker.lease_file.close()
                 with self.JOBS_LOCK:
                     self.WORKERS.pop(jid, None)
+                    self._release_cpu(jid)
                     # If this was the last worker, a queued rename may apply now. A held `queue` row still counts
                     # as work, so such a rename waits until the whole workspace is idle.
                     self.apply_pending_renames()
@@ -634,6 +712,8 @@ class Coordinator:
                 if job.get('layout_version') == 2: (work/'logs').mkdir(exist_ok=True)
                 worker.run_dir = work
                 worker.lease_file = self.lease(work/'.worker.lock')
+                with self.JOBS_LOCK:
+                    cpu_pinoffset = self._cpu_allocation(job)['offset']
                 if not in_place:
                     files.atomic_json(work/'manifest.json', {'id': jid, 'status': 'running', 'stages': [], **{k:job[k] for k in ('run_type','workflow_version','protocol_version','stage_plan','reference_run_id','shared_reference','molecule_id','molecule_snapshot','composition_id','composition_snapshot_sha256') if k in job}})
                 if job.get('molecule_snapshot') and not in_place:
@@ -707,7 +787,8 @@ class Coordinator:
                     if worker.cancel.is_set():
                         raise workflow.Cancelled('Cancelled by user')
                     self.database().update(jid, stage=name, command=' '.join(entry['command']))
-                workflow.run(work, log, execute=worker.execute, on_stage=stage_changed)
+                workflow.run(work, log, execute=worker.execute, on_stage=stage_changed,
+                             pinoffset=cpu_pinoffset)
                 # An AA-to-CG run used to be able to stop itself here after the fit ("fit only") and record the
                 # topology it produced as a reusable bonded state. Fitting is the run type's own now (D1): the
                 # run's fit is its stage 3 record -- `3_initial_CG/{final_itp}`, `*_ff_inter.itp` and
@@ -1106,12 +1187,23 @@ class Coordinator:
             resources.admit(self.storage_report(),
                             len(self.WORKERS) + len(self.ANALYSIS_WORKERS) + len(records) - 1, required)
             held = self._hold_for_gpu(first)
+            if not held:
+                self._cpu_allocation(first)
             if siblings:
                 for row in records[1:]:
                     row['gpu_queue'] = {'device': self.device_of(row), 'requested_at': self.now()}
-            self.database().insert_many(records)
+            try:
+                self.database().insert_many(records)
+            except Exception:
+                if not held:
+                    self._release_cpu(first['id'])
+                raise
             if not held:
-                self._start_run(first['id'])
+                try:
+                    self._start_run(first['id'])
+                except Exception:
+                    self._release_cpu(first['id'])
+                    raise
         return first
 
 

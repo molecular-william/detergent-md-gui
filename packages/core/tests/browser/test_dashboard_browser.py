@@ -47,3 +47,20 @@ def test_clone_and_resume_controls(dashboard, live_page):
     page.get_by_role('tab', name='Run view', exact=True).click()
     expect(page.locator('#run-view-actions .resume-stage')).to_have_value('AA reference')
     assert errors == []
+
+
+def test_header_meter_shows_gpus_and_cpu_cores_in_use(dashboard, live_page):
+    """The header reports the coordinator's live allocation, not a local guess."""
+    page, errors = live_page
+    page.route('**/api/resources', lambda route: route.fulfill(json={
+        'gpus': {'used': 1, 'total': 4},
+        'cpu': {'used': 8, 'total': 36, 'logical_used': 16, 'logical_total': 72},
+        'runs': 1,
+    }))
+    page.goto(live_page.base_url)
+    expect(page.locator('#resource-gpus')).to_have_text('GPU 1/4')
+    expect(page.locator('#resource-cpu')).to_have_text('CPU 8/36 cores')
+    expect(page.locator('#resource-meter')).to_have_attribute('data-state', 'busy')
+    expect(page.locator('#resource-meter')).to_have_attribute(
+        'title', '1 active run · 1 of 4 GPUs in use · 8 of 36 CPU cores reserved · 16 of 72 logical CPUs')
+    assert errors == []

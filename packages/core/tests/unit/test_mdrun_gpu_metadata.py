@@ -150,3 +150,23 @@ def test_the_run_view_names_the_device_from_the_manifest():
         {'resource_usage': {'gpu': {'index': 0, 'name': 'NVIDIA GeForce RTX 4090', 'uuid': 'GPU-aaaa'}}}]}) \
         == 'NVIDIA GeForce RTX 4090'
     assert views.gpu_name({'settings': {'mdrun_gpu': 'not an index'}, 'stages': []}) is None
+
+
+def test_a_stage_records_and_emits_the_allocated_cpu_offset(tmp_path, monkeypatch):
+    """A run given a CPU block carries its offset into every bracket and into the stage's resource record."""
+    stubbed_host(monkeypatch)
+    prepared_run(tmp_path, monkeypatch, {'mdrun_gpu': 1})
+    (tmp_path / 'logs').mkdir()
+
+    def execute(command, **kwargs):
+        directory = kwargs['cwd']
+        (directory / 'system.gro').write_text('completed solvation output')
+        (directory / 'system.top').write_text('[ system ]\n')
+        return subprocess.CompletedProcess(command, 0)
+
+    workflow.run(tmp_path, tmp_path / 'logs/console.log', execute=execute,
+                 stop_after=aa.STAGES[0][0], pinoffset=16)
+    stage = json.loads((tmp_path / 'manifest.json').read_text())['stages'][0]
+    assert stage['resource_usage']['cpu_pinoffset'] == 16
+    for bracket in ('MDRUN_FLAGS', 'MDRUN_FLAGS_PME', 'MDRUN_FLAGS_AUTO'):
+        assert '-pinoffset 16' in stage['environment'][bracket], bracket

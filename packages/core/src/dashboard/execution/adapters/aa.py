@@ -188,8 +188,12 @@ def _without_flag(tokens, flag):
     return kept
 
 
-def mdrun_command_flags(settings, stage, flavour=None, *, pme=True):
+def mdrun_command_flags(settings, stage, flavour=None, *, pme=True, pinoffset=None):
     """The launcher and the whole flag set for one mdrun command.
+
+    `pinoffset` is the run's allocated starting logical core in GROMACS' core-major numbering (`coordination`
+    assigns it so concurrent runs do not pin to the same cores). Zero is GROMACS' own default, so it is omitted
+    and a lone run's command is unchanged; a positive offset adds `-pinoffset` beside `-pin on`.
 
     One place decides the budget and the schemes, so a generated command and a stage script cannot disagree.
     A minimisation keeps PME on the CPU and every other stage may put it on the GPU, which is the bracket the AA
@@ -234,6 +238,11 @@ def mdrun_command_flags(settings, stage, flavour=None, *, pme=True):
     # The checkpoint cadence is a run setting with no default: a run that names none emits nothing, so GROMACS'
     # own 15 minutes stands and the command is the one every earlier run produced, byte for byte.
     flags = f'{thread_flags} {" ".join(tokens)}'.strip()
+    if pinoffset:
+        offset = int(pinoffset)
+        if offset < 0:
+            raise ValueError('cpu pin offset must not be negative')
+        flags += f' -pinoffset {offset}'
     update = str(settings.get('mdrun_update') or 'auto')
     if update not in CHOICE_SPECS['mdrun_update'][1]:
         raise ValueError(f'mdrun_update must be one of {", ".join(CHOICE_SPECS["mdrun_update"][1])}')
