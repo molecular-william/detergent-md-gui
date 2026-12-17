@@ -1239,7 +1239,14 @@ instead -- four segments in plan order whose widths are the stages' step counts 
 supplies its own reader through `Protocol.progress`; the transfer adapter does, naming the current `solvent`, the
 1-based `window`/`windows`, `lambda`, its `leg` among the plan's `2 * (1 + 2 * N)` minimisation/equilibration/production
 units, and counting completed units from the stage's own files so a resumed stage stays right. The Runs row's progress
-text and the Running now stage line render those fields (`water · window 8/19 · λ 0.16 · eq 2500/25000`).
+text and the Running now stage line render those fields (`water · window 8/19 · λ 0.16 · eq 2500/25000`). A reader may
+instead return independent `parts`: the osmotic series does, one part per concentration from that condition's own
+`min/eq/md.log` and completion files (`osmotic_progress.reading`), because the driver's stage log interleaves the
+conditions it runs at once. Each part carries `label`, `state`, `gpu` (only while running), `percent`, `leg`, `text`
+and `title`; `percent` is weighted by equilibration + production simulated time, not by equal thirds, and the part
+text names the current leg. The Runs row and the Running now hero draw parts in place of the stage rail, single bar
+and run-level GROMACS ETA; the condition's `condition.json` records `running`, `gpu` and `started_at` when the driver
+starts it, and the terminal record keeps them.
 
 `coordinator.automatic_analyses` is the one resolver the queueing path asks: `kinds.default_for(run_type)`.
 The engine's own list is empty (the snapshot analysis is retired); `frame-series` is on demand only; a `cg` revision

@@ -352,7 +352,9 @@ def progress(job, stages, *, run_dir, console_log=None) -> dict:
     """How far the running stage has got: its legs and the step within the current one.
 
     `eta` answers "when will this leg finish"; this answers "how much of the stage is done", which is the question a
-    three-leg script (`cg_simulation.sh`: min, eq, md) leaves unanswered for two thirds of its life.
+    three-leg script (`cg_simulation.sh`: min, eq, md) leaves unanswered for two thirds of its life. A reader a run
+    type supplies through `Protocol.progress` owns the whole record: one that answers with independent `parts` (the
+    osmotic series' concentrations) is returned as it is rather than replaced by the leg counter.
     """
     current, stage_dir = running_stage(job, stages)
     if current is None:
@@ -369,9 +371,9 @@ def progress(job, stages, *, run_dir, console_log=None) -> dict:
     reader = getattr(protocol.adapter_for(protocol.run_type_of(job)), 'progress', None)
     for path in stage_log_candidates(job, current, stage_dir, run_dir=run_dir, console_log=console_log):
         reading = reader(run_dir, name, directory, path) if reader is not None else {}
-        if not reading.get('legs'):
+        if not reading:
             reading = stage_progress.progress_from_file(name, directory, path)
-        if reading.get('legs'):
+        if reading:
             # The view owns the clock: the progress reader sees the log, not when the stage began.
             reading['started_at'] = current.get('started_at')
             return reading

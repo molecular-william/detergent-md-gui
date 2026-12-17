@@ -8,6 +8,7 @@ app, and so a request cannot be aborted from inside it.
 import json
 from datetime import datetime, timedelta, timezone
 
+from dashboard.execution import protocol
 from dashboard.web import views
 
 RUN_ID = 'a' * 12
@@ -176,6 +177,35 @@ def test_a_resumed_attempt_does_not_read_the_previous_attempts_console_log(tmp_p
     current.write_text('starting mdrun\nwill finish CURRENT ATTEMPT\n')
     view = views.run_view(record, run_dir=tmp_path, manifest=manifest, console_log=logs / 'console.log')
     assert view['gromacs_eta'] == 'CURRENT ATTEMPT'
+
+
+def test_a_run_types_own_parts_are_not_replaced_by_the_generic_leg_counter(tmp_path, monkeypatch):
+    """The osmotic series returns one part per concentration; the engine must not overwrite them with a leg count
+    from the shared stage log, which is exactly the reading the series reader exists to avoid."""
+    log = tmp_path / 'logs' / '01_solvation.log'
+    log.parent.mkdir(parents=True)
+    log.write_text('+ gmx mdrun -deffnm min\nstep 1\n')
+    parts = {'stage': 'Osmotic series', 'parts_label': 'Conditions',
+             'parts': [{'label': '0.5 molal', 'state': 'running', 'percent': None, 'text': 'minimisation'}],
+             'summary': '1 running'}
+    real = protocol.adapter_for
+
+    class PartsAdapter:
+        def __init__(self, adapter):
+            self._adapter = adapter
+
+        def __getattr__(self, name):
+            return getattr(self._adapter, name)
+
+        progress = staticmethod(lambda run_dir, name, directory, path: dict(parts))
+
+    monkeypatch.setattr(protocol, 'adapter_for', lambda run_type: PartsAdapter(real(run_type)))
+    record = job(status='running', stage_plan=['AA solvation'])
+    stages = [{'name': 'AA solvation', 'status': 'running', 'log': str(log)}]
+    view = views.run_view(record, run_dir=tmp_path, manifest={'stages': stages, 'stage_plan': ['AA solvation']})
+    assert view['progress']['parts'] == parts['parts']
+    assert view['progress']['summary'] == '1 running'
+    assert 'legs' not in view['progress']
 
 
 def test_analyses_are_summarised_and_a_running_one_reports_its_phase(tmp_path):

@@ -87,7 +87,8 @@ analyses derived from them.
   build anyway is widened and records `box_notes`, and a blank axis is the derived box (`Feature.admission`,
   `pdc_box._cell`, `pdc_build.build`).
 - A run's progress counts mdrun legs from the stage log and its ETA is GROMACS' own text; `percent` is `null` until a
-  leg prints.
+  leg prints. An osmotic series returns `progress.parts` (one bar per condition, read from that condition's own files
+  by `osmotic_progress.reading`), because its conditions run at once and the stage log interleaves.
 - Simulation admission is per GPU: `Coordinator.admit_device` compares every device the run names (its
   `mdrun_gpus` pool, or `mdrun_gpu` alone), and `max_concurrent_runs` is a per-device ceiling, so runs on different
   GPUs start together and a multi-GPU series claims each selected device.

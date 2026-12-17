@@ -152,6 +152,41 @@ PY
     . ./gpu_flags.sh
 fi
 
+# The condition is active from here until the driver writes its terminal record below. The Runs list reads this
+# record to show which conditions are running, on which GPU, since the driver's own stage log interleaves every
+# active condition's output and cannot attribute a progress line to one concentration. Writing it before the build
+# also covers the slow polyply placement, so a condition the reader sees as running is not only one already in
+# mdrun; the terminal record merges the GPU and start time back in.
+"$PYTHON" - "$PWD" "${OSMOTIC_GPU:-}" "$MDRUN_FLAGS_ACTIVE" <<'PY'
+import datetime
+import json
+import re
+import sys
+from pathlib import Path
+
+directory, gpu, flags = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+condition = json.loads((directory / 'osmotic_condition.json').read_text())
+if not gpu:
+    found = re.search(r'-gpu_id\s+(\d+)', flags)
+    gpu = found.group(1) if found else ''
+attempts_path = directory / 'attempts.json'
+try:
+    attempts = len(json.loads(attempts_path.read_text()).get('attempts') or [])
+except (OSError, ValueError):
+    attempts = 0
+(directory / 'condition.json').write_text(json.dumps({
+    'directory': directory.name,
+    'molality': condition.get('molality_requested'),
+    'molality_achieved': condition.get('molality_achieved'),
+    'solute_molecules': condition.get('solute_molecules'),
+    'dividing_area_nm2': condition.get('dividing_area_nm2'),
+    'status': 'running',
+    'gpu': gpu or None,
+    'started_at': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    'attempts': attempts,
+}, indent=2, sort_keys=True) + '\n')
+PY
+
 # 1. The initial configuration, with polyply in its two steps. **Kept on a re-entry, not rebuilt**, because a failed
 #    condition resumes from its checkpoint against the tpr made from these coordinates; a second random polyply
 #    conformation would be a different starting system under the same checkpoint. The helper writes `placement.json`
@@ -432,6 +467,10 @@ directory, status = Path(sys.argv[1]), sys.argv[2]
 condition = json.loads((directory / 'osmotic_condition.json').read_text())
 attempts = directory / 'attempts.json'
 records = json.loads(attempts.read_text())['attempts'] if attempts.is_file() else []
+try:
+    previous = json.loads((directory / 'condition.json').read_text())
+except (OSError, ValueError):
+    previous = {}
 (directory / 'condition.json').write_text(json.dumps({
     'directory': directory.name,
     'molality': condition['molality_requested'],
@@ -439,6 +478,8 @@ records = json.loads(attempts.read_text())['attempts'] if attempts.is_file() els
     'solute_molecules': condition['solute_molecules'],
     'dividing_area_nm2': condition['dividing_area_nm2'],
     'status': status,
+    'gpu': previous.get('gpu'),
+    'started_at': previous.get('started_at'),
     'attempts': len(records),
     'ended_at': datetime.datetime.now(datetime.timezone.utc).isoformat(),
 }, indent=2, sort_keys=True) + '\n')

@@ -64,6 +64,27 @@
 .job-progress[data-indeterminate="true"] .job-progress-fill { width:100%; background:linear-gradient(90deg,#cfe3d8 0%,#36a269 50%,#cfe3d8 100%); background-size:200% 100%; animation:job-progress-sweep 1.4s linear infinite; }
 @keyframes job-progress-sweep { from { background-position:0 0; } to { background-position:-200% 0; } }
 .job-progress-text { font-size:10px; display:block; }
+/* Independent progress parts (an osmotic series' conditions): one small bar per part, in a compact grid. The row
+   hides its single stage rail and bar while parts are present; the Running now strip reuses the same markup. */
+.job-parts { margin:2px 0 4px; }
+.job-parts[hidden] { display:none; }
+.job-parts-summary { margin:0 0 3px; font-size:11px; color:var(--muted); }
+.job-parts-list { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:3px 18px; margin:0; padding:0; list-style:none; }
+.job-part { display:flex; align-items:center; gap:6px; min-width:0; font-size:11px; line-height:1.4; color:var(--muted); }
+.job-part-label { flex:0 0 auto; color:var(--ink); font-weight:600; white-space:nowrap; }
+.job-part-gpu { flex:0 0 auto; font-size:9.5px; font-weight:650; letter-spacing:.02em; color:var(--live);
+  border:1px solid var(--rule-strong); border-radius:999px; padding:1px 6px; white-space:nowrap; }
+.job-part-bar { flex:1 1 70px; min-width:46px; height:5px; border-radius:3px; background:var(--rule); overflow:hidden; }
+.job-part-fill { display:block; height:100%; width:0; background:var(--live); transition:width .4s ease; }
+.job-part[data-state="complete"] .job-part-fill { background:var(--done); }
+.job-part[data-state="failed"] .job-part-fill { background:var(--stop); }
+.job-part[data-state="complete"] .job-part-text { color:var(--done); }
+.job-part[data-state="failed"] .job-part-text { color:var(--stop); }
+.job-part-bar[data-indeterminate="true"] .job-part-fill { width:100%!important;
+  background:linear-gradient(90deg,var(--rule) 0%,var(--live) 50%,var(--rule) 100%); background-size:200% 100%;
+  animation:job-progress-sweep 1.4s linear infinite; }
+.job-part-text { flex:0 0 auto; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.now-parts { margin-top:16px; }
 /* The stage bar: one contiguous segment per work stage, already sized by the server (step-weighted for an AA run,
    equal for the types with no comparable step count). A stage's own fraction fills only its segment; earlier stages
    are full and later ones muted. A current stage with no percent sweeps, and a stage the run will not run is

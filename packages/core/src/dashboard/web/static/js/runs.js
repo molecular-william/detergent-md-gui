@@ -39,6 +39,63 @@ function progressContext(progress) {
   return parts.join(' · ');
 }
 
+// A run type may report independent parts (an osmotic series' conditions) instead of one leg sequence. The engine
+// draws one small bar per part and names each state from the part's own words; it does not know the run type.
+function progressParts(progress) {
+  return progress && Array.isArray(progress.parts) && progress.parts.length ? progress : null;
+}
+
+function renderProgressParts(host, progress) {
+  host.replaceChildren();
+  if (progress.summary) {
+    const summary = document.createElement('p');
+    summary.className = 'job-parts-summary';
+    summary.textContent = progress.summary;
+    host.append(summary);
+  }
+  const list = document.createElement('ol');
+  list.className = 'job-parts-list';
+  list.setAttribute('aria-label', progress.parts_label || 'Progress parts');
+  for (const part of progress.parts) {
+    const state = ['complete', 'running', 'queued', 'failed'].includes(part.state) ? part.state : 'queued';
+    const item = document.createElement('li');
+    item.className = 'job-part'; item.dataset.state = state;
+    const label = document.createElement('span');
+    label.className = 'job-part-label'; label.textContent = part.label || '';
+    item.append(label);
+    if (part.gpu) {
+      const gpu = document.createElement('span');
+      gpu.className = 'job-part-gpu'; gpu.textContent = `GPU ${part.gpu}`;
+      item.append(gpu);
+    }
+    const bar = document.createElement('span');
+    bar.className = 'job-part-bar';
+    bar.setAttribute('role', 'progressbar');
+    bar.setAttribute('aria-label', `${part.label || 'Part'} progress`);
+    bar.setAttribute('aria-valuemin', '0'); bar.setAttribute('aria-valuemax', '100');
+    const fill = document.createElement('span');
+    fill.className = 'job-part-fill';
+    const value = Number(part.percent);
+    if (state === 'running' && (part.percent === null || part.percent === undefined || !Number.isFinite(value))) {
+      bar.dataset.indeterminate = 'true';
+      fill.style.width = '100%';
+      bar.setAttribute('aria-valuetext', `${part.leg || 'running'} · running`);
+    } else {
+      const percent = Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 0;
+      bar.setAttribute('aria-valuenow', String(percent));
+      bar.setAttribute('aria-valuetext', `${part.text || state} · ${percent}%`);
+      fill.style.width = `${percent}%`;
+    }
+    bar.append(fill); item.append(bar);
+    const text = document.createElement('span');
+    text.className = 'job-part-text'; text.textContent = part.text || state;
+    item.append(text);
+    if (part.title) item.title = part.title;
+    list.append(item);
+  }
+  host.append(list);
+}
+
 //: How often the run list is re-read, and how long a hidden tab waits before looking again. `window.__runsPollMs` is
 //: the browser tier's seam, the same pattern the Run view's pollers use; production is ten seconds, the cadence a
 //: running leg's live ns/day is refreshed at.
@@ -252,6 +309,7 @@ export function createRuns({ onDeleted } = {}) {
       host.hidden = true; host.replaceChildren(); return;
     }
     const job = running[0];
+    const parts = progressParts(job.progress);
     const names = job.workflow_stages?.length ? job.workflow_stages : (job.stages || []).map(stage => stage.name);
     const records = new Map((job.stages || []).map(stage => [stage.name, stage]));
     const current = job.stage || job.progress?.stage || '';
@@ -294,9 +352,14 @@ export function createRuns({ onDeleted } = {}) {
     const timing = document.createElement('div');
     const clock = document.createElement('p'); clock.className = 'clock'; clock.textContent = duration(job.elapsed_seconds);
     const eta = document.createElement('p'); eta.className = 'eta';
-    eta.textContent = job.gromacs_eta ? `GROMACS: ${job.gromacs_eta}`
-      : job.gromacs_remaining_seconds !== undefined ? `GROMACS: ${duration(job.gromacs_remaining_seconds)} remaining`
-      : 'Waiting for a GROMACS estimate';
+    if (parts) {
+      // The stage log interleaves the conditions, so a run-level GROMACS estimate belongs to no one condition.
+      eta.hidden = true;
+    } else {
+      eta.textContent = job.gromacs_eta ? `GROMACS: ${job.gromacs_eta}`
+        : job.gromacs_remaining_seconds !== undefined ? `GROMACS: ${duration(job.gromacs_remaining_seconds)} remaining`
+        : 'Waiting for a GROMACS estimate';
+    }
     timing.append(clock, eta);
     const workspace = document.body.dataset.workspace || location.pathname.split('/').filter(Boolean)[0] || 'detergent-validation';
     const open = document.createElement('a'); open.className = 'button secondary'; open.href = `/${workspace}/run-view?run=${encodeURIComponent(job.id)}`; open.textContent = 'Open run';
@@ -305,24 +368,31 @@ export function createRuns({ onDeleted } = {}) {
     identity.append(name, meta, stage);
     body.append(identity, readout);
 
-    const rail = document.createElement('ol'); rail.className = 'hero-rail'; rail.style.setProperty('--stages', String(Math.max(names.length, 1)));
-    rail.setAttribute('aria-label', `Protocol: ${summary || 'no stages recorded'}`);
-    const percent = Number(job.progress?.percent);
-    names.forEach((stageName, index) => {
-      const state = states[index];
-      const item = document.createElement('li');
-      item.className = state === 'running' ? 'running current' : state;
-      const seg = document.createElement('span'); seg.className = `seg ${state}`;
-      if (state === 'running' && Number.isFinite(percent)) {
-        const fill = document.createElement('span'); fill.className = 'fill'; fill.style.width = `${Math.max(2, Math.min(100, percent))}%`; seg.append(fill);
-      }
-      const label = document.createElement('span'); label.className = 'lab'; label.textContent = stageName;
-      const status = document.createElement('span'); status.className = 'sr-only'; status.textContent = state;
-      item.append(seg, label, status);
-      rail.append(item);
-    });
-
-    section.append(head, body, rail);
+    section.append(head, body);
+    if (parts) {
+      const strip = document.createElement('div');
+      strip.className = 'job-parts now-parts';
+      renderProgressParts(strip, parts);
+      section.append(strip);
+    } else {
+      const rail = document.createElement('ol'); rail.className = 'hero-rail'; rail.style.setProperty('--stages', String(Math.max(names.length, 1)));
+      rail.setAttribute('aria-label', `Protocol: ${summary || 'no stages recorded'}`);
+      const percent = Number(job.progress?.percent);
+      names.forEach((stageName, index) => {
+        const state = states[index];
+        const item = document.createElement('li');
+        item.className = state === 'running' ? 'running current' : state;
+        const seg = document.createElement('span'); seg.className = `seg ${state}`;
+        if (state === 'running' && Number.isFinite(percent)) {
+          const fill = document.createElement('span'); fill.className = 'fill'; fill.style.width = `${Math.max(2, Math.min(100, percent))}%`; seg.append(fill);
+        }
+        const label = document.createElement('span'); label.className = 'lab'; label.textContent = stageName;
+        const status = document.createElement('span'); status.className = 'sr-only'; status.textContent = state;
+        item.append(seg, label, status);
+        rail.append(item);
+      });
+      section.append(rail);
+    }
     host.replaceChildren(section); host.hidden = false;
   }
 
@@ -493,38 +563,54 @@ export function createRuns({ onDeleted } = {}) {
       // (min, eq, md) has two thirds of its life before the ETA says anything, and a tool stage never says anything --
       // so the bar counts what the stage's own log states: legs done, and the step within the current one.
       const progress = job.progress || null;
+      const parts = progressParts(progress);
       const progressBar = $('.job-progress', card), progressText = $('.job-progress-text', card);
-      if (progress && progress.legs) {
-        progressBar.hidden = false;
-        // AA runs draw four stage segments from the list payload; every other type keeps the single stage bar.
-        const segmented = renderProgressSegments(progressBar, job);
-        if (!segmented) resetProgressBar(progressBar);
-        const percent = progress.percent;
-        const where = `${progress.stage} · ${progressContext(progress)}`;
-        // The stage bar is still the stage's own fraction; the plan suffix is what makes the queued run's settings
-        // visible while it runs. A skipped stage is not counted as active.
-        const active = (job.workflow_stages || []).filter(name => !job.workflow_skips?.[name]).length;
-        const plan = job.workflow_skips && active ? ` · ${active} active stages` : '';
-        if (segmented) {
-          // The segments own the bar, its aria value and the current stage's fill; the text line still names the leg.
-          progressBar.removeAttribute('data-indeterminate');
-          setText(progressText, `${where} · leg ${progress.leg_index} of ${progress.legs}${plan}`);
-        } else if (percent == null) {
-          progressBar.removeAttribute('aria-valuenow');
-          progressBar.dataset.indeterminate = 'true';
-          $('.job-progress-fill', progressBar).style.width = '100%';
-          progressBar.setAttribute('aria-valuetext', `${where} · running`);
-          setText(progressText, `${where} · leg ${progress.leg_index} of ${progress.legs}${plan}`);
-        } else {
-          progressBar.removeAttribute('data-indeterminate');
-          progressBar.setAttribute('aria-valuenow', String(percent));
-          progressBar.setAttribute('aria-valuetext', `${where} · ${percent}%`);
-          $('.job-progress-fill', progressBar).style.width = `${percent}%`;
-          setText(progressText, `${where} · leg ${progress.leg_index} of ${progress.legs} · ${percent}%${plan}`);
-        }
-      } else {
+      const partsHost = $('.job-parts', card), timeline = $('.workflow-timeline', card);
+      const etaText = $('.job-eta', card);
+      if (parts) {
+        // A run with independent parts draws them in place of the one-stage timeline and the single bar; the stage
+        // log that fed those belongs to every part at once, so the run-level GROMACS estimate is not shown either.
         resetProgressBar(progressBar);
         progressBar.hidden = true; setText(progressText, '');
+        if (timeline) timeline.hidden = true;
+        if (etaText) etaText.hidden = true;
+        partsHost.hidden = false; renderProgressParts(partsHost, parts);
+      } else {
+        if (partsHost) { partsHost.hidden = true; partsHost.replaceChildren(); }
+        if (timeline) timeline.hidden = false;
+        if (etaText) etaText.hidden = false;
+        if (progress && progress.legs) {
+          progressBar.hidden = false;
+          // AA runs draw four stage segments from the list payload; every other type keeps the single stage bar.
+          const segmented = renderProgressSegments(progressBar, job);
+          if (!segmented) resetProgressBar(progressBar);
+          const percent = progress.percent;
+          const where = `${progress.stage} · ${progressContext(progress)}`;
+          // The stage bar is still the stage's own fraction; the plan suffix is what makes the queued run's settings
+          // visible while it runs. A skipped stage is not counted as active.
+          const active = (job.workflow_stages || []).filter(name => !job.workflow_skips?.[name]).length;
+          const plan = job.workflow_skips && active ? ` · ${active} active stages` : '';
+          if (segmented) {
+            // The segments own the bar, its aria value and the current stage's fill; the text line still names the leg.
+            progressBar.removeAttribute('data-indeterminate');
+            setText(progressText, `${where} · leg ${progress.leg_index} of ${progress.legs}${plan}`);
+          } else if (percent == null) {
+            progressBar.removeAttribute('aria-valuenow');
+            progressBar.dataset.indeterminate = 'true';
+            $('.job-progress-fill', progressBar).style.width = '100%';
+            progressBar.setAttribute('aria-valuetext', `${where} · running`);
+            setText(progressText, `${where} · leg ${progress.leg_index} of ${progress.legs}${plan}`);
+          } else {
+            progressBar.removeAttribute('data-indeterminate');
+            progressBar.setAttribute('aria-valuenow', String(percent));
+            progressBar.setAttribute('aria-valuetext', `${where} · ${percent}%`);
+            $('.job-progress-fill', progressBar).style.width = `${percent}%`;
+            setText(progressText, `${where} · leg ${progress.leg_index} of ${progress.legs} · ${percent}%${plan}`);
+          }
+        } else {
+          resetProgressBar(progressBar);
+          progressBar.hidden = true; setText(progressText, '');
+        }
       }
       const stageKey = JSON.stringify([job.stages || [],job.status,job.stage,job.workflow_stages,job.workflow_skips]);
       if (card.dataset.stages !== stageKey) {

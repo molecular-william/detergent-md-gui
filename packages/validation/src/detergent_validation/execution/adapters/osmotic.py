@@ -26,7 +26,7 @@ from dashboard.execution import devices, protocol, run_inputs, tools
 from dashboard.execution.environment import ROOT, recorded_environment
 from dashboard.execution.settings import coerce_integers, normalize
 from dashboard.execution.stages import Stage, stage_tables
-from detergent_validation.execution.adapters import osmotic_box, osmotic_mdp
+from detergent_validation.execution.adapters import osmotic_box, osmotic_mdp, osmotic_progress
 
 #: The repository file the one stage runs. Recorded in the manifest's `stage_scripts` by name and version (`run_scripts`); the stage's
 #: directory stays its working directory, and the driver reaches its own condition directories from there.
@@ -857,4 +857,5 @@ PROTOCOL = protocol.Protocol(
     readiness=readiness,
     prepare=prepare,
     choice_specs=lambda: devices.published_choices(CHOICE_SPECS),
+    progress=osmotic_progress.reading,
 )
