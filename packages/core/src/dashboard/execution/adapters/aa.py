@@ -57,14 +57,16 @@ def gromacs_flavour(binary=None, *, report=None):
 
     GROMACS prints its own configuration, so this asks the binary rather than assuming from the host: an MPI
     build takes ranks as separate processes under mpirun, a thread-MPI build takes them inside one process with
-    -ntmpi -- and passing -ntmpi to an MPI build aborts mdrun before the first step. The probe is cached by the
-    resolved binary path and mtime, so a run's stages do not each spawn it.
+    -ntmpi -- and passing -ntmpi to an MPI build aborts mdrun before the first step. The probe asks the same
+    declared binary the stage subprocesses will run (config/tools.json through `tools.tool_path`), not whichever
+    `gmx` happens to be on the dashboard process's own PATH. The probe is cached by the resolved binary path and
+    mtime, so a run's stages do not each spawn it.
     """
-    import shutil
-
     key = None
     if report is None:
-        resolved = binary or shutil.which('gmx') or '/usr/local/gromacs/2026.3/bin/gmx'
+        resolved = binary or tools.tool_path('gmx')
+        if not resolved:
+            return 'unknown'
         try:
             info = Path(resolved).stat()
             key = (str(Path(resolved).resolve()), info.st_mtime_ns, info.st_size)

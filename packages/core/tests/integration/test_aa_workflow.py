@@ -70,15 +70,24 @@ def test_thread_mpi_run_scripts_always_state_ntmpi(tmp_path,monkeypatch):
         assert '-ntmpi 1 ' in script, stage
 
 
-def test_a_fake_thread_mpi_gmx_on_path_generates_ntmpi_scripts(tmp_path,monkeypatch):
-    """Simulate a non-MPI GROMACS binary: its own `--version` report drives the real probe end to end."""
+def test_the_configured_thread_mpi_gmx_is_probed_not_an_mpi_build_on_path(tmp_path,monkeypatch):
+    """The probe follows config/tools.json, as the stages do, instead of an MPI build earlier on PATH."""
+    from dashboard.execution import tools
     from dashboard.execution.adapters import aa
-    fake_dir=tmp_path/'bin'; fake_dir.mkdir()
-    fake=fake_dir/'gmx'
+    thread_dir=tmp_path/'thread'; thread_dir.mkdir()
+    fake=thread_dir/'gmx'
     fake.write_text('#!/bin/sh\n'
                     'printf "GROMACS version: 2026.3\\nMPI library:         thread_mpi\\n"\n')
     fake.chmod(0o755)
-    monkeypatch.setenv('PATH', str(fake_dir)+os.pathsep+os.environ['PATH'])
+    mpi_dir=tmp_path/'mpi'; mpi_dir.mkdir()
+    decoy=mpi_dir/'gmx'
+    decoy.write_text('#!/bin/sh\n'
+                     'printf "GROMACS version: 2026.3\\nMPI library:         MPI\\n"\n')
+    decoy.chmod(0o755)
+    config_path=tmp_path/'tools.json'
+    config_path.write_text(json.dumps({'gromacs': str(fake)}))
+    monkeypatch.setattr(tools, 'config_file', lambda config=None: config_path)
+    monkeypatch.setenv('PATH', str(mpi_dir)+os.pathsep+os.environ['PATH'])
     molecule_root=PROJECT_ROOT/'molecules'
     selected=aa_molecules.selection(molecule_root,'DDM',run_type='aa_only')
     monkeypatch.setattr(devices,'detect',lambda *arguments,**keywords:[{'index':0,'name':'GPU'}])
