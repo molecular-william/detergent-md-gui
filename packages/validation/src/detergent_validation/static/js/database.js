@@ -404,7 +404,7 @@ export function createDatabase() {
     const topologyFile = topologyInput?.files?.[0] || null;
     const coordinatesFile = coordinatesInput?.files?.[0] || null;
     if (!name) { setText(status, 'Enter a name for the CG model.'); nameInput?.focus(); return; }
-    if (!topologyFile) { setText(status, 'Choose the topology .itp file.'); return; }
+    if (!topologyFile) { setText(status, 'Choose the topology .itp or .top file.'); return; }
     if (!coordinatesFile) { setText(status, 'Choose the coordinates .gro file.'); return; }
     const target = state.importMolecule;
     state.importing = true;

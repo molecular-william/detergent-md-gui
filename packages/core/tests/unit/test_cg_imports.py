@@ -111,6 +111,32 @@ def test_the_published_force_field_include_is_removed_and_recorded(molecule_root
     assert record['force_field_include_removed'] is True
 
 
+def test_a_top_file_is_reduced_to_its_one_moleculetype(molecule_root, passed):
+    top = ('#include "martini_v3.0.0.itp"\n#include "martini_v3.0.0_solvents_v1.itp"\n' + ITP
+           + '\n[ system ]\nOG in water\n[ molecules ]\nOG 1\n')
+    record = _create(molecule_root, topology_name='model.top', topology_text=top)
+
+    stored = (cg_imports.folder(record['id']) / 'solute.itp').read_text()
+    assert 'martini_v3.0.0' not in stored
+    assert '[ system ]' not in stored and '[ molecules ]' not in stored
+    assert record['sources']['topology']['name'] == 'model.top'
+    assert record['removed_includes'] == ['martini_v3.0.0.itp', 'martini_v3.0.0_solvents_v1.itp']
+    assert record['removed_sections'] == ['system', 'molecules']
+    assert record['force_field_include_removed'] is True
+    assert cg_imports.model(record['id'])['molecule_type'] == 'OG'
+
+
+def test_a_top_with_another_include_or_an_inline_force_field_is_refused(molecule_root, passed):
+    with pytest.raises(ValueError, match='self-contained'):
+        _create(molecule_root, topology_name='model.top', topology_text='#include "molecule.itp"\n' + ITP)
+    with pytest.raises(ValueError, match='force-field sections'):
+        _create(molecule_root, topology_name='model.top',
+                topology_text=ITP + '\n[ defaults ]\n1 2\n[ atomtypes ]\nX 0 0 A 0 0\n')
+    with pytest.raises(ValueError, match=r'\.itp or \.top'):
+        _create(molecule_root, topology_name='molecule.pdb')
+    assert cg_imports.records() == []
+
+
 def test_a_submitted_name_or_oversized_text_is_refused(molecule_root, passed):
     with pytest.raises(ValueError, match='plain file name'):
         _create(molecule_root, topology_name='../molecule.itp')

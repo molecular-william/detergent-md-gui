@@ -74,7 +74,7 @@ def import_cg():
     try:
         molecule_id = aa_molecules.validate_id(payload.get('molecule_id'))
         topology_name, topology_text, _topology_bytes = _import_file(
-            payload.get('topology'), field='topology', suffixes=('.itp',))
+            payload.get('topology'), field='topology', suffixes=('.itp', '.top'))
         coordinates_name, coordinates_text, _coordinates_bytes = _import_file(
             payload.get('coordinates'), field='coordinates', suffixes=('.gro',))
     except ValueError as exc:

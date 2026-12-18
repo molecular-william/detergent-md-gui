@@ -8,9 +8,10 @@
       <p>Every saved mapping, its parameterization, every revision and every imported CG model, grouped by molecule. A
       mapping is the plan for turning atoms into coarse-grained beads. A parameterization is the set of bond, angle and
       dihedral values built from that mapping, kept as a numbered list of revisions. The <b>current</b> revision is the
-      one future runs use. Import our own coarse-grained <code>.itp</code> + <code>.gro</code> files for a molecule
-      here, and delete a mapping, a parameterization, one revision or an imported CG model. An imported CG model is a
-      named coarse-grained model attached to the molecule; it does not replace the molecule's all-atom files.</p>
+      one future runs use. Import our own coarse-grained topology (<code>.itp</code> or <code>.top</code>) and
+      <code>.gro</code> coordinates for a molecule here, and delete a mapping, a parameterization, one revision or an
+      imported CG model. An imported CG model is a named coarse-grained model attached to the molecule; it does not
+      replace the molecule's all-atom files.</p>
     </div>
     <div class="head-actions">
       <span class="badge" id="database-counts">Reading…</span>
@@ -33,8 +34,9 @@
       is the current revision, the highest remaining revision becomes current. If it is the last revision, the whole
       parameterization is removed too. Revision numbers are never reused. The saved mapping stays.</dd>
       <dt>Delete CG model</dt>
-      <dd>Removes one imported <code>.itp</code> + <code>.gro</code> model and its recorded checks. Runs that already
-      consumed it keep their own staged copy. The molecule and its AA files stay.</dd>
+      <dd>Removes one imported CG topology (<code>.itp</code> or <code>.top</code>) with its <code>.gro</code> and
+      recorded checks. Runs that already consumed it keep their own staged copy. The molecule and its AA files
+      stay.</dd>
     </dl>
   </section>
 
@@ -49,14 +51,16 @@
       <h3 id="import-cg-title">Import CG files</h3>
       <p class="hint">One coarse-grained molecule. The topology is one moleculetype
       (<code>[ moleculetype ]</code>); the bead types and force-field parameters come from the published Martini 3 set
-      the app reads from <code>references/</code>.</p>
+      the app reads from <code>references/</code>. A <code>.top</code> may include the published Martini 3 files and
+      carry <code>[ system ]</code> and <code>[ molecules ]</code> sections; those are removed at import. Any other
+      include, or an inline force field such as <code>[ atomtypes ]</code>, is refused.</p>
       <label for="import-cg-name">Name</label>
       <input id="import-cg-name" type="text" maxlength="160" autocomplete="off" required>
       <p class="hint">Shown in New run and in the list below. Must be unique for this molecule.</p>
       <label for="import-cg-source">Source / notes (optional)</label>
       <input id="import-cg-source" type="text" maxlength="500" autocomplete="off">
-      <label for="import-cg-topology">Topology (.itp)</label>
-      <input id="import-cg-topology" type="file" accept=".itp" required>
+      <label for="import-cg-topology">Topology (.itp or .top)</label>
+      <input id="import-cg-topology" type="file" accept=".itp,.top" required>
       <label for="import-cg-coordinates">Coordinates (.gro)</label>
       <input id="import-cg-coordinates" type="file" accept=".gro" required>
       <p class="hint">Exactly the beads the topology lists, in the same order.</p>

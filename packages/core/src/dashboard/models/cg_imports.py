@@ -38,6 +38,12 @@ MAX_SOURCE = 500
 MAX_BYTES = 8 * 1024 * 1024
 #: The published force field an ITP may include; any other include is refused because an import carries one file.
 FORCE_FIELD_INCLUDE = 'martini_v3.0.0.itp'
+#: The published Martini files a submitted topology may include; a run's own system topology adds them.
+PUBLISHED_INCLUDES = frozenset(martini3.REQUIRED)
+#: Sections that belong to a force field or a whole system, never to the single molecule this store keeps.
+WRAPPER_SECTIONS = frozenset({'system', 'molecules'})
+FORCE_FIELD_SECTIONS = frozenset({'defaults', 'atomtypes', 'bondtypes', 'constrainttypes', 'angletypes',
+                                  'dihedraltypes', 'cmaptypes'})
 WATER_BOX = 'resources/templates/small_mols_fast_forward/4_CG_sim/inputs/water.gro'
 CHECK_MDP = 'resources/templates/small_mols_fast_forward/4_CG_sim/inputs/minimization.mdp'
 #: The canonical names the folder uses; `discover` reads the one ITP/GRO pair, and osmotic reads the three solute files.
@@ -83,12 +89,14 @@ def _text(value, field, limit):
     return value
 
 
-def _submitted_name(name, field, suffix):
+def _submitted_name(name, field, suffixes):
+    if isinstance(suffixes, str):
+        suffixes = (suffixes,)
     if (not isinstance(name, str) or not _FILE_NAME.fullmatch(name) or '..' in name
             or Path(name).name != name):
         raise ValueError(f'{field}.name must be a plain file name, not a path')
-    if Path(name).suffix.lower() != suffix:
-        raise ValueError(f'{field}.name must end in {suffix}')
+    if Path(name).suffix.lower() not in suffixes:
+        raise ValueError(f'{field}.name must end in ' + ' or '.join(suffixes))
     return name
 
 
@@ -105,22 +113,52 @@ def _sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def _strip_force_field_include(text):
-    """The topology without an include of the published Martini 3 force field; flag whether one was removed.
+def _normalize_topology(text):
+    """Reduce a submitted .itp or .top to the one molecule type the store reads.
 
-    One file is submitted, so a local include could not be carried and any include other than the published force
-    field is left to the catalogue reader to refuse. The stored topology never carries the force field: each run's
-    own system topology includes it once.
+    A `.top` is often a full system topology: it includes the published Martini 3 force-field, solvent and ion files
+    and wraps the molecule in `[ system ]` and `[ molecules ]`. Those published includes and those two wrapper
+    sections are removed here, because every run's own system topology adds them. Any other include is refused --
+    one file is submitted, so it could not be carried and following it would silently depend on files the import
+    never saw. They are left out of the store; force-field sections (`[ defaults ]`, `[ atomtypes ]`, bonded type
+    tables) are refused rather than guessed at, because the published set is the force field a run reads.
     """
-    kept, removed = [], False
+    kept, removed_includes = [], []
     for raw in text.splitlines(keepends=True):
         body = raw.split(';', 1)[0].strip()
         match = re.fullmatch(r'#include\s+"([^"\\]+)"\s*', body)
-        if match and Path(match.group(1)).name == FORCE_FIELD_INCLUDE:
-            removed = True
-            continue
+        if match:
+            name = Path(match.group(1)).name
+            if name in PUBLISHED_INCLUDES:
+                removed_includes.append(name)
+                continue
+            raise ValueError(f'the topology includes {match.group(1)!r}; an imported model must be one self-contained '
+                             'topology (only the published Martini 3 force-field, solvent and ion files may be '
+                             'included)')
         kept.append(raw)
-    return ''.join(kept), removed
+    result, removed_sections, force_field = [], [], []
+    section = None
+    for raw in kept:
+        body = raw.split(';', 1)[0].strip()
+        header = re.fullmatch(r'\[\s*([^\]]+?)\s*\]', body)
+        if header:
+            section = header.group(1).strip().lower()
+            if section in WRAPPER_SECTIONS:
+                removed_sections.append(section)
+                continue
+            if section in FORCE_FIELD_SECTIONS:
+                force_field.append(section)
+                continue
+            result.append(raw)
+            continue
+        if section in WRAPPER_SECTIONS or section in FORCE_FIELD_SECTIONS:
+            continue
+        result.append(raw)
+    if force_field:
+        names = ', '.join(f'[{name}]' for name in dict.fromkeys(force_field))
+        raise ValueError(f'the topology defines force-field sections ({names}); an imported model is one molecule '
+                         'type using the published Martini 3 set, not a force field')
+    return ''.join(result), removed_includes, list(dict.fromkeys(removed_sections))
 
 
 def _boxed_gro(text):
@@ -319,14 +357,14 @@ def create(*, molecule_id, name, source=None, topology_name, topology_text, coor
     id_folder = molecule_root / molecule_id
     if molecule_root.is_symlink() or id_folder.is_symlink() or not id_folder.is_dir():
         raise ValueError(f'{molecule_id} is not a molecule in the catalogue')
-    topology_name = _submitted_name(topology_name, 'topology', '.itp')
+    topology_name = _submitted_name(topology_name, 'topology', ('.itp', '.top'))
     coordinates_name = _submitted_name(coordinates_name, 'coordinates', '.gro')
     topology_bytes = _submitted_text(topology_text, topology_name, 'topology')
     coordinates_bytes = _submitted_text(coordinates_text, coordinates_name, 'coordinates')
     for other in records(molecule_id):
         if str(other.get('name') or '').casefold() == name.casefold():
             raise DuplicateName(f'{molecule_id} already has an imported CG model named {other.get("name")}')
-    stored_topology, removed = _strip_force_field_include(topology_text)
+    stored_topology, removed_includes, removed_sections = _normalize_topology(topology_text)
     try:
         water = (project_root / WATER_BOX).read_bytes()
     except OSError as exc:
@@ -371,7 +409,9 @@ def create(*, molecule_id, name, source=None, topology_name, topology_text, coor
             },
             'files': {key: {'name': value, 'sha256': _sha256((staging / value).read_bytes())}
                       for key, value in stored.items()},
-            'force_field_include_removed': removed,
+            'force_field_include_removed': bool(removed_includes),
+            'removed_includes': removed_includes,
+            'removed_sections': removed_sections,
             'model': {'molecule_type': model_data['molecule_type'], 'residue': model_data['residue'],
                       'beads': len(model_data['beads']), 'net_charge': model_data['charge']},
             'checks': {'file': {'status': 'passed'}, 'preprocess': preprocess},

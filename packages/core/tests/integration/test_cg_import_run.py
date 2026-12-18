@@ -68,6 +68,21 @@ def test_the_import_route_stores_lists_and_deletes_a_model(dashboard, preprocess
     assert dashboard.client.get(f'/api/cg-imports/{identifier}').status_code == 404
 
 
+def test_the_import_route_accepts_a_top_topology_and_reduces_it_to_the_molecule(dashboard, preprocess_ok):
+    top = '#include "martini_v3.0.0.itp"\n' + ITP + '\n[ system ]\nOG in water\n[ molecules ]\nOG 1\n'
+    response = dashboard.client.post('/api/cg-imports', json=body(
+        'top model', topology={'name': 'model.top', 'text': top}))
+    assert response.status_code == 201, response.get_json()
+    record = response.get_json()['record']
+    assert record['sources']['topology']['name'] == 'model.top'
+    assert record['removed_sections'] == ['system', 'molecules']
+    assert record['force_field_include_removed'] is True
+    stored = (cg_imports.folder(record['id']) / 'solute.itp').read_text()
+    assert '[ system ]' not in stored and '[ molecules ]' not in stored
+    assert 'martini_v3.0.0' not in stored
+    assert record['model'] == {'molecule_type': 'OG', 'residue': 'OG', 'beads': 3, 'net_charge': 0.0}
+
+
 def test_the_import_route_refuses_bad_files_a_missing_molecule_and_a_duplicate_name(dashboard, preprocess_ok):
     imported(dashboard)
     duplicate = dashboard.client.post('/api/cg-imports', json=body('og model'))

@@ -208,7 +208,7 @@ def install_database(page, data, *, import_checks=None, import_refusal=None):
             topology = body.get('topology') or {}
             coordinates = body.get('coordinates') or {}
             if (group is None or not body.get('name')
-                    or not str(topology.get('name', '')).endswith('.itp')
+                    or not str(topology.get('name', '')).endswith(('.itp', '.top'))
                     or not str(coordinates.get('name', '')).endswith('.gro')):
                 route.fulfill(status=400, json={'error': 'Invalid CG import payload'})
                 return
@@ -519,6 +519,31 @@ def test_a_failed_preprocessing_check_is_reported_and_shown_with_its_reason(dash
     expect(row).to_be_visible()
     expect(row).to_contain_text('preprocessing failed')
     expect(row.locator('.reason')).to_have_text(detail)
+    assert errors == []
+
+
+def test_importing_a_top_topology_posts_its_own_name(dashboard, live_page):
+    page, errors = live_page
+    data = database_payload()
+    captured = install_database(page, data)
+    open_database(page, live_page.base_url)
+
+    page.locator('button[data-import-cg="OM"]').click()
+    expect(page.locator('#import-cg-dialog')).to_be_visible()
+    top = '#include "martini_v3.0.0.itp"\n' + TOPOLOGY_TEXT + '\n[ system ]\nOM\n[ molecules ]\nOM 1\n'
+    fill_import_dialog(page, name='OM top model', topology_name='om.top', topology_text=top,
+                       coordinates_text=COORDINATES_TEXT)
+    with page.expect_response(
+            lambda response: response.request.method == 'POST'
+            and urllib.parse.urlsplit(response.url).path == '/api/cg-imports') as answer:
+        page.locator('#import-cg-confirm').click()
+
+    assert answer.value.status == 201
+    expect(page.locator('#database-status')).to_contain_text(
+        'CG model imported: OM top model (preprocessing passed).')
+    method, path, body = captured['requests'][-1]
+    assert (method, path) == ('POST', '/api/cg-imports')
+    assert body['topology'] == {'name': 'om.top', 'text': top}
     assert errors == []
 
 
