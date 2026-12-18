@@ -1,14 +1,11 @@
-/* Auto Param. and Manual Param.: one shared look, scoped to the two panels' own root class. Their tokens are the
-   shell's (bench.css); the layout is self-contained so neither panel leaks into the rest of the workspace. */
+/* Auto Param.: scoped to the panel's own root class. The tokens are the
+   shell's (bench.css); the layout is self-contained so the panel does not leak into the rest of the workspace. */
 
 .parameterization-panel .parameterization-config-bar {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto;
   gap: 12px;
   align-items: end;
-}
-.parameterization-panel .parameterization-config-bar-manual {
-  grid-template-columns: minmax(0, .85fr) minmax(0, 1.1fr) minmax(0, 1fr) auto auto;
 }
 .parameterization-panel .parameterization-config-bar label { margin: 0; }
 .parameterization-panel .parameterization-config-bar label > select,
@@ -78,21 +75,6 @@
 .parameterization-panel .parameterization-beads-table tbody tr { cursor: pointer; }
 .parameterization-panel .parameterization-beads-table tbody tr.parameterization-bead-hit td,
 .parameterization-panel .parameterization-beads-table tbody tr.parameterization-selected td { background: var(--bench); }
-.parameterization-panel .parameterization-beads-table input,
-.parameterization-panel .parameterization-beads-table select {
-  width: 100%; min-width: 0; box-sizing: border-box; font-size: 11.5px; padding: 2px 4px;
-  border: 1px solid var(--rule); border-radius: 2px; background: var(--bench); color: var(--ink);
-}
-.parameterization-panel .parameterization-beads-table input.parameterization-name-input { min-width: 64px; }
-.parameterization-panel .parameterization-beads-table input.parameterization-atoms-input { min-width: 118px; }
-.parameterization-panel .parameterization-beads-table input:disabled,
-.parameterization-panel .parameterization-beads-table select:disabled {
-  color: var(--muted); background: transparent; border-style: dashed;
-}
-.parameterization-panel .parameterization-remove-bead {
-  padding: 0 5px; min-height: 22px; line-height: 1; font-size: 14px; color: var(--muted);
-}
-
 .parameterization-panel .parameterization-plot { height: 460px; min-height: 360px; border: 1px solid var(--rule); border-radius: 3px; background: #fff; }
 .parameterization-panel .parameterization-details { margin-top: 12px; }
 
@@ -142,34 +124,6 @@
 .parameterization-panel .parameterization-term-box .parameterization-terms-scroll { max-height: 220px; }
 .parameterization-panel .parameterization-box-hint { font-size: 10.5px; line-height: 1.45; color: var(--muted); margin: 5px 0 0; }
 
-.parameterization-panel .parameterization-value-inputs { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-.parameterization-panel .parameterization-edit-input {
-  width: 68px; min-width: 0; font-size: 11.5px; padding: 2px 4px; border: 1px solid var(--rule);
-  border-radius: 2px; background: var(--bench); color: var(--ink); line-height: 1.35; text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-.parameterization-panel .parameterization-edit-input:focus { outline: 2px solid var(--focus, #2b6cb0); outline-offset: 0; }
-.parameterization-panel .parameterization-edit-input.parameterization-manual-value {
-  border-color: var(--live); background: var(--sheet, #f7f8f3); box-shadow: inset 2px 0 0 var(--live);
-}
-.parameterization-panel .parameterization-edit-input.parameterization-invalid {
-  border-color: var(--stop); box-shadow: inset 2px 0 0 var(--stop);
-}
-.parameterization-panel .parameterization-starting-plate { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--rule); }
-.parameterization-panel .parameterization-start-source { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin: 0 0 8px; }
-.parameterization-panel .parameterization-start-source label { margin: 0; min-width: 280px; }
-.parameterization-panel .parameterization-start-source label > select { width: 100%; }
-.parameterization-panel .parameterization-start-source .hint { margin: 0; max-width: 54ch; }
-.parameterization-panel .parameterization-issues { margin: 4px 0 0; padding-left: 18px; font-size: 12px; line-height: 1.5; color: var(--muted); }
-.parameterization-panel .parameterization-libnote {
-  border: 1px solid var(--rule); border-left: 3px solid var(--live); border-radius: 3px; background: var(--bench);
-  padding: 9px 12px; margin-top: 10px; font-size: 11.5px; line-height: 1.55; color: var(--muted);
-}
-.parameterization-panel .parameterization-libnote b { color: var(--ink); }
-.parameterization-panel .parameterization-kv { display: grid; grid-template-columns: 72px 1fr; gap: 2px 10px; margin: 4px 0 0; font-size: 11.5px; }
-.parameterization-panel .parameterization-kv dt { color: var(--ink); font-weight: 600; }
-.parameterization-panel .parameterization-kv dd { margin: 0; }
-
 .parameterization-panel .parameterization-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .parameterization-panel .parameterization-record { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 5px 12px; margin: 8px 0 0; font-size: 12.5px; }
 .parameterization-panel .parameterization-record dt { color: var(--muted); }
@@ -190,9 +144,6 @@
 .parameterization-panel .parameterization-empty { color: var(--muted); font-size: 12.5px; padding: 8px 0; }
 .parameterization-panel .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-@media (max-width: 1100px) {
-  .parameterization-panel .parameterization-config-bar-manual { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
 @media (max-width: 1000px) {
   .parameterization-panel .parameterization-stats,
   .parameterization-panel .parameterization-config-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }

@@ -272,7 +272,7 @@
        it has no revision yet, and the molecule's published Martini 3 reference when the route answers one. The select
        carries no `name`: the payload's `parameterization` is built from it by `new-run.js`, never submitted raw. #}
     <label>Parameterization<select id="run-parameterization" aria-describedby="parameterization-help"><option value="">Select a molecule first</option></select></label>
-    <p id="parameterization-help" class="hint">A CG run consumes one parameterization of the selected molecule. A saved mapping's revision is built and refined in Auto Param. or Manual Param.; a published Martini 3 reference is read-only, and a saved composition's derived model is read-only. A run consumes the current revision.</p>
+    <p id="parameterization-help" class="hint">A CG run consumes one parameterization of the selected molecule. A saved mapping's revision is built and refined in Auto Param. and edited in Optimisation; a published Martini 3 reference is read-only, and a saved composition's derived model is read-only. A run consumes the current revision.</p>
     {# The revision kind's second choice. A revision that predates the stored frame cannot start from it, and the option
        says so rather than letting readiness refuse the default silently. #}
     <label id="starting-coordinates-field">Starting coordinates<select id="starting-coordinates" aria-describedby="starting-coordinates-note"><option value="stored">Stored with this parameterization · default</option><option value="remap">Re-map the AA reference</option></select></label>

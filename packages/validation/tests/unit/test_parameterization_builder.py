@@ -249,7 +249,7 @@ def test_initial_bond_lengths_and_angles_are_rounded_to_their_precision(dashboar
     assert not any(term['kind'] == 'dihedrals' for term in payload['engine_terms'])
 
 
-def test_the_initial_source_is_read_only_and_never_a_fit_engine(dashboard):
+def test_the_initial_source_is_edited_only_as_a_new_revision_and_is_never_a_fit_engine(dashboard):
     candidate = parameterization_mapping()
     payload = parameterization_revision(engine='initial', builder_version='0.1', aa_reference=None,
                                         checks={}, ensemble={'frames': None})
@@ -257,8 +257,8 @@ def test_the_initial_source_is_read_only_and_never_a_fit_engine(dashboard):
 
     assert stored['engine'] == parameterization.INITIAL_SOURCE
     assert parameterization.edit_gate(stored) == {
-        'editable': False, 'save_in_place': False,
-        'reason': 'an automatic initial parameterization is read-only'}
+        'editable': True, 'save_in_place': False,
+        'reason': 'an automatic initial parameterization is saved as a new revision'}
     assert 'automatic initial parameterization' in parameterization.describe(stored)
     assert parameterization.ENGINE_LABELS[parameterization.INITIAL_SOURCE] == \
         'Automatic initial parameterization (builder v0.1)'
@@ -278,18 +278,6 @@ def test_the_initial_source_is_read_only_and_never_a_fit_engine(dashboard):
     # A fit write door still refuses the initial source.
     with pytest.raises(ValueError, match='fitted'):
         parameterization.save(parameterization_mapping(name='other'), payload)
-
-
-def test_manual_rounding_caps_lengths_and_angles_but_keeps_forces_and_multiplicity():
-    assert builder.round_seed_parameters('constraints', '1', ['0.360959']) == ['0.361']
-    assert builder.round_seed_parameters('bonds', '1', ['0.512345', '1234.5678']) == ['0.512', '1234.5678']
-    assert builder.round_seed_parameters('angles', '1', ['147.234', '25.555']) == ['147.2', '25.555']
-    assert builder.round_seed_parameters('dihedrals', '1', ['-102.345', '36.636', '2']) == ['-102.3', '36.636', '2']
-    assert builder.round_seed_parameters('dihedrals', '9', ['10.04', '1.234', '3']) == ['10', '1.234', '3']
-    assert builder.round_edit_parameters('constraints', '1', [0.123456]) == [0.123]
-    assert builder.round_edit_parameters('bonds', '1', [0.512345, 1234.5678]) == [0.512, 1234.5678]
-    assert builder.round_edit_parameters('angles', '10', [141.66, 26.8]) == [141.7, 26.8]
-    assert builder.round_edit_parameters('dihedrals', '2', [-102.345, 36.636]) == [-102.3, 36.636]
 
 
 def test_initial_revision_returns_and_stores_a_starting_frame(dashboard):

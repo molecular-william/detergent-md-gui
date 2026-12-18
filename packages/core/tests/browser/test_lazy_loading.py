@@ -48,15 +48,15 @@ def test_lazy_tabs_reuse_catalogues_and_preserve_form_edits(dashboard, live_page
     assert [u for u in urls if u.startswith('/api/mappings?view=summary&molecule_id=DDM')] == \
         ['/api/mappings?view=summary&molecule_id=DDM']
     page.locator('[name=label]').fill('Unsaved local edit')
-    # Manual Param. is a feature panel module loaded when its tab opens; its form reuses the catalogues already read.
-    page.locator('#tab-manual-param').click()
-    expect(page.locator('#manual-param:not([hidden])')).to_be_visible()
-    page.wait_for_function("() => document.querySelectorAll('#manual-molecule option').length > 0", timeout=30000)
-    expect(page.locator('#mapping-bead-rows')).to_have_count(0)
+    # Auto Param. is a feature panel module loaded when its tab opens; its form reuses the catalogues already read.
+    page.locator('#tab-parameterization').click()
+    expect(page.locator('#parameterization:not([hidden])')).to_be_visible()
+    page.wait_for_function("() => document.querySelectorAll('#parameterization-molecule option').length > 0",
+                           timeout=30000)
     # Returning to New run keeps what was typed, and every click switched in place.
     page.locator('#tab-new').click()
     expect(page.locator('[name=label]')).to_have_value('Unsaved local edit')
-    assert page.evaluate('tabEvents') == ['new', 'manual-param', 'new']
+    assert page.evaluate('tabEvents') == ['new', 'parameterization', 'new']
     catalogues = [u for u in urls if u == '/api/mappings?view=summary&molecule_id=DDM']
     # The molecule-scoped catalogue the form asked for is not asked again when the panels change.
     assert catalogues == ['/api/mappings?view=summary&molecule_id=DDM'], catalogues
@@ -67,7 +67,7 @@ def test_lazy_tabs_reuse_catalogues_and_preserve_form_edits(dashboard, live_page
 def test_catalogue_prefetch_is_what_each_panel_reuses(dashboard, live_page):
     """The idle warm-up is the one eager read, and the panels that need those lists reuse it.
 
-    Asserts the cache identity -- one request per catalogue key across New run and Manual Param. -- rather than a
+    Asserts the cache identity -- one request per catalogue key across New run and Auto Param. -- rather than a
     wall-clock threshold, so a slower machine does not fail it and a removed prefetch does.
     """
     context = mapping_context.build_context(dashboard.paths.project_root / 'molecules', 'DDM')
@@ -83,8 +83,8 @@ def test_catalogue_prefetch_is_what_each_panel_reuses(dashboard, live_page):
     page.locator('#tab-new').click()
     page.wait_for_function("() => document.querySelectorAll('#new select[name=molecule_id] option').length > 1",
                            timeout=30000)
-    page.locator('#tab-manual-param').click()
-    page.wait_for_function("() => document.querySelectorAll('#manual-molecule option').length > 0",
+    page.locator('#tab-parameterization').click()
+    page.wait_for_function("() => document.querySelectorAll('#parameterization-molecule option').length > 0",
                            timeout=30000)
     assert asked.count('/api/molecules?') == 1, asked
     assert asked.count('/api/cg-models?view=summary') == 1, asked

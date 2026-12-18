@@ -1,15 +1,15 @@
 {# Optimisation: one saved parameterization's rounds -- revisions, the CG verification runs that tested
-   them, and each flexible term's AA-vs-CG distribution comparison. The panel reads the optimisation route and
-   the existing model detail; it starts fits and verification runs only on a click. All ids are addressed by
+   them, and each term's AA-vs-CG distribution comparison. The panel reads the optimisation route and the
+   existing model detail; it starts fits and verification runs only on a click. All ids are addressed by
    js/optimisation.js. #}
 <section id="optimisation" class="panel optimisation-panel" role="tabpanel" aria-labelledby="tab-optimisation"{% if panel != 'optimisation' %} hidden{% endif %}>
   <div class="section-heading">
     <div>
       <h2>Optimisation</h2>
       <p>One saved parameterization at a time: its revisions, the CG runs that tested them, and how each
-      flexible term's CG distribution compares with the AA reference. Tick the terms that need another fit;
-      the next fit starts from the revision and AA reference that produced this round. You can also edit a
-      term's values by hand and save them as a new revision without running a fit engine.</p>
+      term's CG distribution compares with the AA reference. Tick the terms that need another fit; the next fit
+      starts from the revision and AA reference that produced this round. You can also edit a term's values,
+      including a constraint's length, by hand and save them as a new revision without running a fit engine.</p>
     </div>
     <div class="head-actions">
       <label>Model <select id="optimisation-model" aria-label="Model"><option value="">Reading…</option></select></label>
@@ -65,13 +65,13 @@
         <p class="hint" id="optimisation-molecule-plot-status" role="status">Select a model to draw its parameterization.</p>
       </section>
 
-      <section class="card" aria-label="Flexible terms">
+      <section class="card" aria-label="Constraints and flexible terms">
         <div class="optimisation-card-head">
           <div>
-            <h3>Flexible terms</h3>
+            <h3>Constraints and flexible terms</h3>
             <p class="hint" id="optimisation-terms-summary">Choose a revision with a verification run to compare its terms.</p>
           </div>
-          <span class="hint optimisation-card-note">Click a row to see its two distributions. Constraints are fixed and are not listed here.</span>
+          <span class="hint optimisation-card-note">Click a row to see its two distributions. Constraint lengths are editable; the sampled analyses do not measure them.</span>
         </div>
         <div id="optimisation-terms"></div>
         <div class="optimisation-metric-note">
@@ -148,7 +148,7 @@
             <h4>Adjust values manually</h4>
             <p id="optimisation-manual-copy">Change a value in the Parameters column, then save a new revision from this one. The edit needs no fit engine or AA reference.</p>
             <div class="optimisation-action-row">
-              <button type="button" id="optimisation-save-manual" disabled>Save manual revision</button>
+              <button type="button" id="optimisation-save-manual" disabled>Save new revision</button>
             </div>
             <p class="hint" id="optimisation-manual-status" role="status"></p>
           </div>

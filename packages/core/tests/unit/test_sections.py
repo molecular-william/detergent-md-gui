@@ -31,14 +31,14 @@ def test_every_section_starts_on_a_panel_it_owns():
 
 def test_the_panels_that_are_about_one_molecule_stay_out_of_the_simulations_section():
     """The heart of the split: a detergent's own model work is not a protein-detergent system's business."""
-    assert set(SECTIONS['validation']['tabs']) >= {'runs', 'run-view', 'new-run', 'manual-param',
-                                                   'parameterization', 'optimisation', 'database',
-                                                   'osmotic-pressure', 'water-octanol'}
+    assert set(SECTIONS['validation']['tabs']) >= {'runs', 'run-view', 'new-run', 'parameterization',
+                                                   'optimisation', 'database', 'osmotic-pressure',
+                                                   'water-octanol'}
     assert set(SECTIONS['validation']['tabs']) == {
-        'runs', 'run-view', 'new-run', 'manual-param', 'parameterization', 'optimisation', 'database',
+        'runs', 'run-view', 'new-run', 'parameterization', 'optimisation', 'database',
         'osmotic-pressure', 'water-octanol'}
     assert set(SECTIONS['simulations']['tabs']) >= {'runs', 'new-run', 'complexes'}
-    for panel in ('manual-param', 'parameterization', 'optimisation', 'database', 'osmotic-pressure'):
+    for panel in ('parameterization', 'optimisation', 'database', 'osmotic-pressure'):
         assert panel not in SECTIONS['simulations']['tabs']
     # These panels were retired; no workspace offers them any more.
     for panel in ('bead-assignment', 'bond-interactions', 'combinations', 'mapping-validation'):

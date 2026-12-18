@@ -8,7 +8,7 @@ import { initResourceMeter } from './resources.js';
 import { initTheme } from './theme.js';
 import { setPanelBusy } from './panel-busy.js';
 
-//: The lists New run, Auto Param. and Manual Param. read, warmed once the shell is idle. They are catalogues -- changed
+//: The lists New run and Auto Param. read, warmed once the shell is idle. They are catalogues -- changed
 //: only by an action that invalidates them -- so a later panel mount is a cache hit instead of a round trip.
 //: `/api/jobs`, the queue, running progress and generated figures are deliberately absent: those are live and are
 //: never prefetched. The saved form's molecule is the key the New run and reference lists would ask for.

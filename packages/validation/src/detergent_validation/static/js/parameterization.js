@@ -1,23 +1,17 @@
-// Auto Param. and Manual Param.: one saved mapping and one parameterization record, two doors to it.
+// Auto Param.: one saved mapping and one parameterization record.
 //
-// Auto Param. keeps the automatic builder's read-only initial revision and adds the shared refine module's Fit
-// selection. Manual Param. edits the bead mapping through the existing mapping store routes (/api/mappings/context,
-// /api/mappings/validate, /api/mappings/drafts, /api/mappings/<file>), edits starting constraint, bond, angle and
-// dihedral values seeded from the mapping or a copy of the current Auto initial variant, saves a manual revision
-// (POST /api/parameterization/manual), and shares the same refine module (POST /api/bonded-parameterizations with
-// base_revision + selection), variants, comparison tables, adopt controls and record.
-//
-// Imported by main.js through two factories in this one module: createAutoParameterization and
-// createManualParameterization. Everything else here is private to the pair.
+// Auto Param. keeps the automatic builder's initial revision and adds the shared refine module's Fit selection.
+// Hand edits, including constraint lengths, are made in the Optimisation panel through
+// POST /api/bonded-parameterizations/<name>/terms; this module shares the refine module
+// (POST /api/bonded-parameterizations with base_revision + selection), variants, comparison tables, adopt controls
+// and record.
 import { api, cachedApi, fillMoleculeOptions, liveVisible, setText, shortTime, whenLive, invalidateResource }
   from '/static/js/shared.js';
 import { mountBondedPlot } from '/static/js/bonded-plot.js';
 import { mountOverlay3d } from '/static/js/mapping-ngl.js';
-import { createEditor, addBead, removeBead, renameBead } from '/static/js/mapping-state.js';
 import { beadGeometry, exportNames, pad } from './bead-geometry.js';
 
 const AUTO = '__auto__';
-const NEW_MAPPING = '__new__';
 const DEFAULT_CONSTRAINTS = 10000;
 const DEFAULT_TEMPERATURE = 300;
 const POLL_MS = 3000;
@@ -142,77 +136,14 @@ function revisionNumber(value) {
   return Number(value);
 }
 
-function findVariants(record, startingKind = 'initial') {
+function findVariants(record) {
   const revisions = (record?.revisions || []).slice().sort((a, b) => a.revision - b.revision);
   const isInitial = item => item.is_initial === true || item.engine === 'initial';
-  const isManual = item => item.is_manual === true || item.engine === 'manual';
   const isFit = item => item.is_fit === true || item.engine === 'fast-forward' || item.engine === 'bartender';
   const initial = [...revisions].reverse().find(isInitial) || null;
-  const manual = [...revisions].reverse().find(isManual) || null;
   const refined = [...revisions].reverse().find(isFit) || null;
   const current = revisionNumber(record?.current);
-  const starting = startingKind === 'manual' ? manual : initial;
-  return {initial, manual, starting, refined, current, revisions};
-}
-
-function parameterLabels(term) {
-  const count = (term.parameters || []).length;
-  if (term.kind === 'constraints') return ['Length (nm)'];
-  if (term.kind === 'bonds') return ['Length (nm)', 'Force k'];
-  if (term.kind === 'angles') return ['Angle (°)', 'Force k'];
-  if (term.kind === 'dihedrals') return count >= 3 ? ['Phase (°)', 'Force k', 'Multiplicity'] : ['Phase (°)', 'Force k'];
-  return Array.from({length: count}, (_, index) => `Parameter ${index + 1}`);
-}
-
-function maxDecimals(term, index) {
-  if (index !== 0) return null;
-  return term.kind === 'constraints' || term.kind === 'bonds' ? 3 : 1;
-}
-
-function integerParameter(term, index) {
-  return term.kind === 'dihedrals' && index === 2;
-}
-
-function decimalCount(text) {
-  const raw = String(text ?? '').trim();
-  if (!raw || !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(raw)) return null;
-  if (/[eE]/.test(raw)) {
-    const value = Number(raw);
-    if (!Number.isFinite(value)) return null;
-    const normalized = String(value);
-    if (/[eE]/.test(normalized)) {
-      const [mantissa, exponent] = normalized.toLowerCase().split('e');
-      const fraction = (mantissa.split('.')[1] || '').length;
-      return Math.max(0, fraction - Number(exponent));
-    }
-    return (normalized.split('.')[1] || '').length;
-  }
-  const dot = raw.indexOf('.');
-  return dot < 0 ? 0 : raw.slice(dot + 1).length;
-}
-
-function parameterError(term, index, value) {
-  const text = String(value ?? '').trim();
-  if (!text) return 'The value is required.';
-  const numeric = Number(text);
-  if (!Number.isFinite(numeric)) return 'Enter a finite number.';
-  const cap = maxDecimals(term, index);
-  if (cap !== null) {
-    const places = decimalCount(text);
-    if (places === null || places > cap) {
-      return cap === 3 ? 'Lengths have at most 3 decimal places.' : 'Angles and dihedral phases have at most 1 decimal place.';
-    }
-  }
-  if (integerParameter(term, index)) {
-    if (!Number.isInteger(numeric)) return 'The dihedral multiplicity must be a whole number.';
-    if (numeric < 1 || numeric > 6) return 'The dihedral multiplicity must be between 1 and 6.';
-  }
-  return null;
-}
-
-function termChanged(term) {
-  const parameters = term.parameters || [];
-  return parameters.some((value, index) => !sameNumber(value, term.original?.[index] ?? value));
+  return {initial, refined, current, revisions};
 }
 
 function checkboxHtml(term, fitChoices, beadsInfo) {
@@ -225,29 +156,17 @@ function checkboxHtml(term, fitChoices, beadsInfo) {
     + `aria-label="Fit ${esc(KIND_SINGULAR[term.kind])} ${esc(beadsText(term.beads, beadsInfo))}">`;
 }
 
-/** Four term-kind boxes. `editable` renders one input per parameter and highlights edits against the row's seed. */
-function renderTermBoxes(terms, {editable = false, fitChoices = null, beadsInfo = null} = {}) {
+/** Four term-kind boxes with the Fit selection. */
+function renderTermBoxes(terms, {fitChoices = null, beadsInfo = null} = {}) {
   const boxes = [];
   for (const [kind, label] of KINDS) {
     const rows = terms.filter(term => term.kind === kind);
     const body = rows.map(term => {
       const key = termKey(term.kind, term.beads);
       const beadsLabel = beadsHtml(term.beads, beadsInfo);
-      const source = editable ? (termChanged(term) ? 'manual' : (term.source || '')) : (term.source || '');
-      const sourceHover = editable && termChanged(term) ? '' : referenceTitle(term.references);
-      let valueCell;
-      if (editable) {
-        const labels = parameterLabels(term);
-        const inputs = (term.parameters || []).map((value, index) => {
-          const changed = !sameNumber(value, term.original?.[index] ?? value);
-          const aria = `${beadsText(term.beads, beadsInfo)} ${(labels[index] || `parameter ${index + 1}`).toLowerCase()}`;
-          return `<input type="text" class="parameterization-edit-input${changed ? ' parameterization-manual-value' : ''}" `
-            + `data-param-index="${index}" value="${esc(value)}" aria-label="${esc(aria)}" inputmode="decimal">`;
-        }).join(' ');
-        valueCell = `<td class="parameterization-value-cell"><span class="parameterization-value-inputs">${inputs}</span></td>`;
-      } else {
-        valueCell = `<td class="parameterization-num">${esc(formatParameters(term.kind, term.parameters))}</td>`;
-      }
+      const source = term.source || '';
+      const sourceHover = referenceTitle(term.references);
+      const valueCell = `<td class="parameterization-num">${esc(formatParameters(term.kind, term.parameters))}</td>`;
       return `<tr data-term-id="${esc(term.id)}" data-kind="${esc(term.kind)}" data-beads="${esc((term.beads || []).join(' '))}" `
         + `data-term-key="${esc(key)}" data-changed="0">
         <td class="parameterization-num">${beadsLabel}</td>
@@ -256,7 +175,7 @@ function renderTermBoxes(terms, {editable = false, fitChoices = null, beadsInfo 
         <td class="parameterization-fit-cell">${checkboxHtml(term, fitChoices, beadsInfo)}</td></tr>`;
     }).join('');
     const hint = kind === 'constraints'
-      ? '<p class="parameterization-box-hint">Constraints are rigid distances: Fast-Forward can fit a ticked one, BARTENDER leaves them fixed; their values can be edited here.</p>'
+      ? '<p class="parameterization-box-hint">Constraints are rigid distances: Fast-Forward can fit a ticked one, BARTENDER leaves them fixed; edit their lengths in Optimisation.</p>'
       : kind === 'bonds'
         ? '<p class="parameterization-box-hint">Bonds are harmonic springs: a length (nm) and a force constant k.</p>'
         : kind === 'angles'
@@ -265,26 +184,26 @@ function renderTermBoxes(terms, {editable = false, fitChoices = null, beadsInfo 
     boxes.push(`<div class="parameterization-term-box" data-kind-box="${kind}">
       <h4>${esc(label)} <span class="hint">${rows.length} row${rows.length === 1 ? '' : 's'}</span></h4>
       <div class="parameterization-terms-scroll"><table class="parameterization-term-table">
-        <thead><tr><th>Beads</th><th>${editable ? 'Parameters' : 'Value'}</th><th>Source</th><th class="parameterization-fit-cell">Fit</th></tr></thead>
+        <thead><tr><th>Beads</th><th>Value</th><th>Source</th><th class="parameterization-fit-cell">Fit</th></tr></thead>
         <tbody>${body || `<tr><td colspan="4" class="hint">No ${esc(KIND_PLURAL[kind])} of this kind.</td></tr>`}</tbody>
-      </table></div>${editable ? hint : ''}</div>`);
+      </table></div>${hint}</div>`);
   }
   return boxes.join('');
 }
 
 /** The shared refine module: AA ref, engine, Fit selection, job polling, variants, 4 comparison tables and adopt. */
-function setupRefine({startingKind, elements, getModel, reloadModel, refreshModels, onSelectionChange}) {
+function setupRefine({elements, getModel, reloadModel, refreshModels, onSelectionChange}) {
   const state = {engines: [], busy: false, timer: null, job: null, comparison: {total: 0, changed: 0, filter: 'all'}};
   const model = () => getModel();
   const starting = () => {
     const current = model();
-    return current?.variants ? current.variants[startingKind] : null;
+    return current?.variants ? current.variants.initial : null;
   };
   const refined = () => model()?.variants?.refined || null;
   const currentNumber = () => model()?.variants?.current ?? null;
   const fitStatus = text => setText(elements.fitStatus, text || '');
   const adoptStatus = text => setText(elements.adoptStatus, text || '');
-  const startingLabel = () => startingKind === 'manual' ? 'manual' : 'initial';
+  const startingLabel = () => 'initial';
 
   function constraintsFittable() {
     return elements.engine?.value === 'fast-forward';
@@ -370,7 +289,7 @@ function setupRefine({startingKind, elements, getModel, reloadModel, refreshMode
     if (!elements.variantStarting || !elements.variantRefined) return;
     const m = model(), s = starting(), r = refined(), current = currentNumber();
     if (!m) {
-      elements.variantStarting.innerHTML = `<span class="parameterization-variant-tag">A · ${startingKind} (starting)</span><strong>No model selected.</strong>`;
+      elements.variantStarting.innerHTML = `<span class="parameterization-variant-tag">A · initial (starting)</span><strong>No model selected.</strong>`;
       elements.variantRefined.innerHTML = `<span class="parameterization-variant-tag">B · refined</span><strong>No model selected.</strong>`;
       elements.variantStarting.classList.remove('parameterization-current');
       elements.variantRefined.classList.remove('parameterization-current');
@@ -378,16 +297,12 @@ function setupRefine({startingKind, elements, getModel, reloadModel, refreshMode
     }
     elements.variantStarting.classList.toggle('parameterization-current', !!s && s.revision === current);
     elements.variantRefined.classList.toggle('parameterization-current', !!r && r.revision === current);
-    const startTag = startingKind === 'manual'
-      ? 'A · manual (starting)'
-      : `A · initial (builder v${m.builder_version || '0.1'})`;
-    const startHint = startingKind === 'manual'
-      ? 'the starting point — saved by hand; never overwritten by a fit'
-      : 'the starting point — read-only; never overwritten by a fit';
+    const startTag = `A · initial (builder v${m.builder_version || '0.1'})`;
+    const startHint = 'the starting point — never overwritten by a fit';
     elements.variantStarting.innerHTML = `<span class="parameterization-variant-tag">${esc(startTag)}</span>
-      <strong>${s ? `Revision ${esc(s.revision)} · ${esc(s.engine_label || s.engine)}` : (startingKind === 'manual' ? 'No manual revision yet.' : 'No initial revision yet.')}</strong>
+      <strong>${s ? `Revision ${esc(s.revision)} · ${esc(s.engine_label || s.engine)}` : 'No initial revision yet.'}</strong>
       <span class="hint">${s ? `${esc(shortTime(s.created_at))}${s.revision === current ? ' · current' : ''} · ${esc(startHint)}`
-        : (startingKind === 'manual' ? 'Save a manual variant to create it.' : 'Generate the initial parameterization to create it.')}</span>`;
+        : 'Generate the initial parameterization to create it.'}</span>`;
     const refinedHint = r
       ? `${esc(shortTime(r.created_at))}${r.revision === current ? ' · current' : ''} · refined from the ${esc(startingLabel())} variant`
         + `${r.base_revision != null ? ` (revision ${esc(r.base_revision)})` : ''}`
@@ -484,11 +399,10 @@ function setupRefine({startingKind, elements, getModel, reloadModel, refreshMode
     }
     const mapping = m.mapping || {};
     const record = m.record || {};
-    const {starting: s, refined: r, current, revisions} = m.variants || {};
+    const {initial: s, refined: r, current, revisions} = m.variants || {};
     const aaReference = r?.aa_reference?.run_id
       || revisions?.map(item => item.aa_reference?.run_id).find(Boolean) || null;
     const edition = r?.aa_reference?.edition;
-    const editedCount = s ? (s.terms || []).filter(term => term.source === 'manual').length : 0;
     const rows = [
       ['Molecule', esc(mapping.molecule_id || '—')],
       ['Mapping', `${esc(mapping.name || mapping.file || '—')} <span class="hint">(${esc(mapping.file || '—')})</span>`],
@@ -497,18 +411,14 @@ function setupRefine({startingKind, elements, getModel, reloadModel, refreshMode
         ? revisions.map(item => `rev ${esc(item.revision)} · ${esc(item.engine_label || item.engine)}${item.revision === current ? ' · current' : ''}`).join('<br>')
         : '—'],
       ['Current', current != null ? `revision ${esc(current)}` : '—'],
-      ['Starting variant', startingKind === 'manual'
-        ? (s ? `revision ${esc(s.revision)} · manual parameterization${editedCount ? ` · ${editedCount} edited term${editedCount === 1 ? '' : 's'}` : ''}` : 'none yet')
-        : (s ? `revision ${esc(s.revision)} · builder v${esc(m.builder_version || '0.1')}` : 'none yet')],
+      ['Starting variant', s ? `revision ${esc(s.revision)} · builder v${esc(m.builder_version || '0.1')}` : 'none yet'],
       ['Refined', r ? `revision ${esc(r.revision)} · ${esc(r.engine_label || r.engine)}` : 'none yet'],
       ['AA reference', aaReference
         ? `<span class="parameterization-code">${esc(aaReference)}${edition ? ` · edition ${esc(edition)}` : ''}</span>`
         : '—'],
       ['Base revision', r && r.base_revision != null ? `revision ${esc(r.base_revision)}` : '—'],
       ['Fit selection', r ? selectionText(r.selection, mapping) : '—'],
-      ['Starting source', startingKind === 'manual'
-        ? (s ? `manual${editedCount ? ` · ${editedCount} edited term${editedCount === 1 ? '' : 's'}` : ' · values from the seed'}` : 'none yet')
-        : (s ? 'automatic initial parameterization' : 'none yet')],
+      ['Starting source', s ? 'automatic initial parameterization' : 'none yet'],
       ['Builder', `automatic detergent <span class="parameterization-code">v${esc(m.builder_version || '0.1')}</span>`],
       ['Mapping hash', `<span class="parameterization-code">${esc((mapping.mapping_hash || '').slice(0, 12) || '—')}${mapping.mapping_hash ? '…' : ''}</span>`],
     ];
@@ -652,9 +562,7 @@ function setupRefine({startingKind, elements, getModel, reloadModel, refreshMode
     if (!reference) { fitStatus('Choose an AA reference: this engine fits to its ensemble.'); return; }
     const s = starting();
     if (!s) {
-      fitStatus(startingKind === 'manual'
-        ? 'No manual variant yet: save a manual variant in step 1 before refining.'
-        : 'No initial variant yet: generate the initial parameterization before refining.');
+      fitStatus('No initial variant yet: generate the initial parameterization before refining.');
       return;
     }
     const selection = collectSelection();
@@ -705,9 +613,7 @@ function setupRefine({startingKind, elements, getModel, reloadModel, refreshMode
     if (!reference) { fitStatus('Choose an AA reference to measure.'); return; }
     const s = starting();
     if (!s) {
-      fitStatus(startingKind === 'manual'
-        ? 'No manual variant yet: save a manual variant in step 1 before measuring a reference.'
-        : 'No initial variant yet: generate the initial parameterization before measuring a reference.');
+      fitStatus('No initial variant yet: generate the initial parameterization before measuring a reference.');
       return;
     }
     if (s.aa_reference?.run_id && !s.reference_measurement) {
@@ -968,7 +874,7 @@ export function createAutoParameterization() {
       meta.textContent = 'No initial revision';
     } else {
       terms.sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));
-      host.innerHTML = renderTermBoxes(terms, {editable: false, fitChoices, beadsInfo: beadInfoMap(mapping)});
+      host.innerHTML = renderTermBoxes(terms, {fitChoices, beadsInfo: beadInfoMap(mapping)});
       meta.textContent = `${terms.length} terms · rev ${initial.revision} · ${sourceSummary(terms)}`;
     }
     const names = exportNames(mapping);
@@ -1054,7 +960,7 @@ export function createAutoParameterization() {
     }
     if (token !== loadToken) return;
     selected = model;
-    selected.variants = findVariants(model.record || {}, 'initial');
+    selected.variants = findVariants(model.record || {});
     if (file !== lastFitFile) { fitChoices.clear(); lastFitFile = file; }
     status('');
     try {
@@ -1103,7 +1009,6 @@ export function createAutoParameterization() {
 
   function initRefine() {
     refineController = setupRefine({
-      startingKind: 'initial',
       elements: {
         reference: document.getElementById('parameterization-reference'),
         engine: document.getElementById('parameterization-engine'),
@@ -1212,915 +1117,6 @@ export function createAutoParameterization() {
       modelSelect().value = chosen;
     }
     await loadModel(chosen);
-  }
-
-  return {mount};
-}
-
-// --- Manual Param. -----------------------------------------------------------------------------------------
-
-export function createManualParameterization() {
-  let wired = false;
-  let refineController = null;
-  let models = [];
-  let selectedModel = null;
-  let selectedFile = null;
-  let context = null;
-  let beadTypes = [];
-  let editor = null;
-  let editorOverlay = null;
-  let overlayMolecule = null;
-  let plot = null;
-  let plotTimer = null;
-  let mappingToken = 0;
-  let seedToken = 0;
-  let validationToken = 0;
-  let derivedToken = 0;
-  let validationResult = null;
-  let mappingDirty = false;
-  let mappingMessage = '';
-  let termRows = [];
-  let manualBase = {source: 'mapping', revision: null};
-  let lastFitFile = null;
-  const fitChoices = new Map();
-
-  const moleculeSelect = () => document.getElementById('manual-molecule');
-  const mappingSelect = () => document.getElementById('manual-mapping');
-  const seedSelect = () => document.getElementById('manual-start-source');
-  const saveStatus = () => document.getElementById('manual-save-status');
-  const seedStatus = () => document.getElementById('manual-seed-status');
-  const termsStatus = () => document.getElementById('manual-terms-status');
-  const setMappingMessage = message => { mappingMessage = message || ''; renderMappingStatus(); };
-  const setSeedStatus = message => setText(seedStatus(), message || '');
-  const setTermsStatus = message => setText(termsStatus(), message || '');
-
-  function renderMappingStatus() {
-    const host = document.getElementById('manual-mapping-status');
-    if (!host) return;
-    let text = mappingMessage;
-    if (!text) {
-      if (!editor) text = 'Choose a molecule and mapping to begin.';
-      else if (mappingDirty) text = 'Unsaved mapping edits — save the mapping separately; starting values follow the saved mapping.';
-      else if (!selectedFile) text = 'New local mapping draft — save it to load starting values.';
-      else text = `Editing saved mapping ${selectedFile}.`;
-    }
-    setText(host, text);
-  }
-
-  function renderStateBadge() {
-    const state = document.getElementById('manual-state');
-    if (!state) return;
-    const molecule = moleculeSelect()?.value || '';
-    if (!editor) {
-      state.dataset.status = 'blocked';
-      setText(state, molecule ? `${molecule} · no mapping loaded` : 'Reading saved mappings…');
-      return;
-    }
-    if (mappingDirty) {
-      state.dataset.status = 'blocked';
-      setText(state, `${molecule} · unsaved mapping edits`);
-      return;
-    }
-    const manual = selectedModel?.variants?.manual;
-    if (manual) {
-      state.dataset.status = 'completed';
-      setText(state, `Manual Param. · manual rev ${manual.revision}`);
-    } else {
-      state.dataset.status = 'blocked';
-      setText(state, `${molecule} · mapping only · no manual revision`);
-    }
-  }
-
-  function rowsFromTerms(terms) {
-    const rows = [];
-    for (const term of terms || []) {
-      if (!KIND_ORDER.includes(term.kind)) continue;
-      const parameters = (term.parameters || []).map(String);
-      rows.push({
-        id: term.id,
-        kind: term.kind,
-        beads: (term.beads || []).map(String),
-        function: term.function,
-        parameters,
-        original: [...parameters],
-        source: term.source || null,
-        references: term.references || [],
-      });
-    }
-    return rows;
-  }
-
-  function adoptTermsFromRevision(revision) {
-    termRows = revision && Array.isArray(revision.terms) ? rowsFromTerms(revision.terms) : [];
-  }
-
-  function syncFitChoices() {
-    const host = document.getElementById('manual-term-tables');
-    if (!host) return;
-    for (const row of host.querySelectorAll('tbody tr[data-term-id]')) {
-      const box = row.querySelector('input.fit-checkbox');
-      if (box) fitChoices.set(row.dataset.termKey, box.checked);
-    }
-  }
-
-  function updateTermRowUI(row, term) {
-    if (!row || !term) return;
-    const changed = termChanged(term);
-    const source = changed ? 'manual' : (term.source || '');
-    const badgeEl = row.querySelector('[data-source-badge]');
-    if (badgeEl) {
-      badgeEl.className = `parameterization-badge ${sourceClass(source)}`;
-      badgeEl.textContent = sourceLabel(source);
-    }
-    for (const input of row.querySelectorAll('input.parameterization-edit-input')) {
-      const index = Number(input.dataset.paramIndex);
-      const differs = !sameNumber(input.value, term.original?.[index] ?? input.value);
-      input.classList.toggle('parameterization-manual-value', differs);
-    }
-  }
-
-  function renderTermTables() {
-    const host = document.getElementById('manual-term-tables');
-    if (!host) return;
-    if (!termRows.length) {
-      host.innerHTML = `<p class="parameterization-empty">${selectedFile
-        ? 'Load starting values from the mapping seed or the current Auto initial variant.'
-        : 'Save the mapping to load starting values.'}</p>`;
-      refineController?.updateSummary();
-      return;
-    }
-    host.innerHTML = renderTermBoxes(termRows, {editable: true, fitChoices, beadsInfo: beadInfoMap(editor?.candidate || selectedModel?.mapping)});
-    refineController?.syncConstraintBoxes?.();
-    refineController?.updateSummary();
-  }
-
-  function renderRefreshTerms() {
-    renderTermTables();
-    renderManualPlot();
-  }
-
-  function termForRow(row) {
-    return row ? termRows.find(term => term.id === row.dataset.termId) || null : null;
-  }
-
-  function validateTermRow(row, term) {
-    let firstError = null;
-    for (const input of row.querySelectorAll('input.parameterization-edit-input')) {
-      const index = Number(input.dataset.paramIndex);
-      const error = parameterError(term, index, input.value);
-      input.classList.toggle('parameterization-invalid', !!error);
-      input.setAttribute('aria-invalid', error ? 'true' : 'false');
-      if (error && !firstError) firstError = `${beadsText(term.beads, beadInfoMap(editor?.candidate || selectedModel?.mapping))}: ${error}`;
-    }
-    return firstError;
-  }
-
-  function validateAllTerms() {
-    const host = document.getElementById('manual-term-tables');
-    if (!host) return null;
-    let firstError = null;
-    for (const row of host.querySelectorAll('tbody tr[data-term-id]')) {
-      const term = termForRow(row);
-      if (!term) continue;
-      const error = validateTermRow(row, term);
-      if (error && !firstError) firstError = error;
-    }
-    return firstError;
-  }
-
-  async function onTermInput(event) {
-    const input = event.target.closest('input.parameterization-edit-input');
-    if (!input) return;
-    const row = input.closest('tr[data-term-id]');
-    const term = termForRow(row);
-    if (!term) return;
-    const index = Number(input.dataset.paramIndex);
-    if (!Number.isInteger(index) || index < 0 || index >= term.parameters.length) return;
-    term.parameters[index] = input.value;
-    updateTermRowUI(row, term);
-    const error = validateAllTerms();
-    setTermsStatus(error || '');
-  }
-
-  function renderBeadRows() {
-    const tbody = document.getElementById('manual-beads');
-    if (!tbody) return;
-    tbody.replaceChildren();
-    if (!editor) return;
-    for (const [index, bead] of (editor.candidate.beads || []).entries()) {
-      const row = document.createElement('tr');
-      row.dataset.bead = bead.name;
-      const chosen = editor.selectedBead === bead.name;
-      row.classList.toggle('parameterization-selected', chosen);
-      row.setAttribute('aria-selected', String(chosen));
-      row.addEventListener('click', event => {
-        if (event.target.closest('input, select, button, label')) return;
-        selectManualBead(bead.name);
-      });
-      const fields = ['name', 'size', 'type', 'atoms'];
-      for (const field of fields) {
-        const cell = document.createElement('td');
-        const input = field === 'size' || field === 'type' ? document.createElement('select') : document.createElement('input');
-        input.dataset.beadField = field;
-        input.setAttribute('aria-label', `Bead ${index + 1} ${field}`);
-        if (field === 'size') {
-          for (const size of ['R', 'S', 'T']) input.append(new Option(size, size));
-          input.value = bead.size || 'S';
-        }
-        if (field === 'type') {
-          input.append(new Option('Choose type', ''));
-          for (const item of beadTypes || []) input.append(new Option(item.type, item.type));
-          if (bead.type && ![...input.options].some(option => option.value === bead.type)) {
-            input.append(new Option(`${bead.type} · unsupported`, bead.type));
-          }
-          input.value = bead.type || '';
-          input.className = 'parameterization-type-select';
-        }
-        if (field === 'atoms') {
-          input.value = bead.virtual_site ? (bead.virtual_site.parents || []).join(' ') : (bead.atoms || []).join(' ');
-          input.className = 'parameterization-atoms-input';
-        }
-        if (field === 'name') {
-          input.value = bead.name || '';
-          input.className = 'parameterization-name-input';
-        }
-        if (bead.virtual_site && ['size', 'type'].includes(field)) input.disabled = true;
-        input.addEventListener(field === 'size' || field === 'type' ? 'change' : 'input',
-          () => updateBeadField(index, field, input.value));
-        cell.append(input);
-        row.append(cell);
-      }
-      const actionCell = document.createElement('td');
-      const removeButton = document.createElement('button');
-      removeButton.type = 'button';
-      removeButton.className = 'secondary parameterization-remove-bead';
-      removeButton.textContent = '×';
-      removeButton.setAttribute('aria-label', `Remove bead ${bead.name}`);
-      removeButton.onclick = event => {
-        event.stopPropagation();
-        try {
-          removeBead(editor, bead.name);
-          mappingDirty = true;
-          mappingMessage = '';
-          renderBeadRows();
-          renderMappingStatus();
-          renderStateBadge();
-          validateEditor();
-          updateOverlay();
-          schedulePlot();
-        } catch (error) {
-          setMappingMessage(error.message);
-        }
-      };
-      actionCell.append(removeButton);
-      row.append(actionCell);
-      tbody.append(row);
-    }
-    updateBeadButtons();
-  }
-
-  function renderNameInput() {
-    const input = document.getElementById('manual-name');
-    if (input && editor) input.value = editor.candidate.name || '';
-  }
-
-  function updateBeadButtons() {
-    const remove = document.getElementById('manual-delete-bead');
-    if (remove) remove.disabled = !editor?.selectedBead;
-    const saveNew = document.getElementById('manual-save-new');
-    if (saveNew) saveNew.disabled = !validationResult?.can_save || !!validationResult?.duplicate_file;
-    const saveInplace = document.getElementById('manual-save-inplace');
-    if (saveInplace) saveInplace.disabled = !editor?.candidate?.file || !validationResult?.can_save;
-  }
-
-  function selectManualBead(name) {
-    if (!editor) return;
-    editor.selectedBead = editor.selectedBead === name ? null : name;
-    renderBeadRows();
-    if (editorOverlay) {
-      const bead = (editor.candidate.beads || []).find(item => item.name === editor.selectedBead);
-      const raw = bead ? (bead.virtual_site ? bead.virtual_site.parents : bead.atoms) : [];
-      const atoms = (raw || []).map(Number).filter(id => Number.isInteger(id) && id > 0);
-      editorOverlay.highlight?.(atoms);
-    }
-  }
-
-  function updateBeadField(index, field, value) {
-    const bead = editor?.candidate?.beads?.[index];
-    if (!bead) return;
-    if (field === 'name') {
-      try { renameBead(editor, bead.name, value); }
-      catch (error) { setMappingMessage(error.message); return; }
-    } else if (field === 'atoms') {
-      if (bead.virtual_site) bead.virtual_site.parents = String(value).trim().split(/[\s,]+/).filter(Boolean);
-      else bead.atoms = String(value).trim() ? String(value).trim().split(/[\s,]+/).map(Number) : [];
-    } else {
-      bead[field] = value;
-    }
-    editor.dirty = true;
-    mappingDirty = true;
-    mappingMessage = '';
-    renderMappingStatus();
-    renderStateBadge();
-    validateEditor();
-    updateOverlay();
-    schedulePlot();
-  }
-
-  function updateOverlay() {
-    if (!editorOverlay || !editor) return;
-    try { Promise.resolve(editorOverlay.update(editor.candidate)).catch(() => {}); } catch { /* a failed redraw is reported on the host */ }
-  }
-
-  function schedulePlot() {
-    if (plotTimer) clearTimeout(plotTimer);
-    plotTimer = setTimeout(() => { plotTimer = null; renderManualPlot(); }, 140);
-  }
-
-  async function ensureManualOverlay() {
-    const host = document.getElementById('manual-overlay');
-    if (!host || !context || !editor) return;
-    if (!editorOverlay || overlayMolecule !== context.molecule_id) {
-      if (editorOverlay) { try { editorOverlay.destroy(); } catch { /* already gone */ } }
-      editorOverlay = null;
-      overlayMolecule = context.molecule_id;
-      host.replaceChildren();
-      try {
-        editorOverlay = await mountOverlay3d(host, context);
-        if (editorOverlay.setLabels) editorOverlay.setLabels(false);
-      } catch (error) {
-        editorOverlay = null;
-        setText(host, `The mapped shape could not be drawn: ${error.message}`);
-        return;
-      }
-    }
-    if (!editorOverlay || !editor) return;
-    try { await editorOverlay.update(editor.candidate); } catch { /* update reports its own error */ }
-  }
-
-  function ensureManualPlot() {
-    if (plot) return;
-    const host = document.getElementById('manual-plot');
-    if (!host) return;
-    plot = mountBondedPlot(host, {
-      uirevision: 'manual-param-panel',
-      onPlotError: text => setText(document.getElementById('manual-plot-status'), text),
-    });
-  }
-
-  function renderManualPlot() {
-    ensureManualPlot();
-    const host = document.getElementById('manual-plot');
-    const statusHost = document.getElementById('manual-plot-status');
-    if (!plot || !host) return;
-    if (!context || !editor) {
-      host.hidden = true;
-      if (statusHost) setText(statusHost, 'Select a mapping to draw its bonds and angles.');
-      return;
-    }
-    if (!termRows.length) {
-      host.hidden = true;
-      if (statusHost) setText(statusHost, 'Load starting values to draw bonds and angles.');
-      return;
-    }
-    host.hidden = false;
-    const geometry = beadGeometry(editor.candidate, context);
-    const aliases = exportNames(editor.candidate);
-    const terms = termRows.map(term => ({id: term.id, kind: term.kind, beads: term.beads,
-      function: term.function, parameters: term.parameters}));
-    plot.render({beads: geometry.beads, edges: geometry.edges, terms, selectedBeads: [], selectedTermId: '',
-                 beadAliases: aliases});
-    plot.resize();
-    if (statusHost) setText(statusHost, `Starting values · ${termRows.length} terms on the mapped beads.`);
-  }
-
-  async function validateEditor() {
-    if (!editor) return;
-    const token = ++validationToken;
-    const candidate = editor.candidate;
-    try {
-      const result = await api('/api/mappings/validate', {
-        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(candidate),
-      });
-      if (token !== validationToken) return;
-      renderValidation(result);
-    } catch (error) {
-      if (token !== validationToken) return;
-      validationResult = null;
-      updateBeadButtons();
-      setMappingMessage(`The mapping checks could not run: ${error.message}`);
-    }
-  }
-
-  function renderValidation(result) {
-    validationResult = result;
-    const summary = document.getElementById('manual-validation-summary');
-    const issues = document.getElementById('manual-validation-issues');
-    if (!summary || !issues) return;
-    if (!result) {
-      setText(summary, 'Choose a mapping to run its checks.');
-      issues.replaceChildren();
-      updateBeadButtons();
-      return;
-    }
-    setText(summary, `${result.covered}/${result.heavy_atoms} heavy atoms · ${result.bead_count} beads · `
-      + `nominal ${result.represented_atoms} atoms · difference ${result.mismatch > 0 ? '+' : ''}${result.mismatch}`);
-    issues.replaceChildren();
-    for (const item of result.issues || []) {
-      const li = document.createElement('li');
-      li.textContent = item.message;
-      issues.append(li);
-    }
-    if (!(result.issues || []).length) {
-      const li = document.createElement('li');
-      li.textContent = 'Structural checks passed. Bead chemistry and physical behaviour still need review.';
-      issues.append(li);
-    }
-    const ownFile = editor?.candidate?.file || selectedFile || '';
-    if (result.duplicate_file && result.duplicate_file !== ownFile) {
-      setMappingMessage(`This mapping already exists as ${result.duplicate_file}. Change the assignments before saving a new mapping.`);
-    }
-    updateBeadButtons();
-  }
-
-  async function refreshSavedModels() {
-    try {
-      const answer = await api('/api/parameterization/models');
-      models = answer.models || [];
-    } catch (error) {
-      models = [];
-      setMappingMessage(`The saved mappings could not be read: ${error.message}`);
-    }
-  }
-
-  function renderMappingOptions(preferred = null) {
-    const select = mappingSelect();
-    if (!select) return;
-    const molecule = moleculeSelect()?.value || '';
-    const saved = models.filter(model => !molecule || model.molecule_id === molecule);
-    const previous = preferred ?? select.value;
-    const options = saved.map(model => {
-      const current = model.current
-        ? ` · rev ${model.current.revision} · ${model.current.engine_label || model.current.engine}`
-        : ' · no parameterization';
-      return new Option(`${model.name}${current}`, model.file);
-    });
-    options.push(new Option('New local mapping draft', NEW_MAPPING));
-    select.replaceChildren(...options);
-    const has = value => [...select.options].some(option => option.value === value);
-    if (has(previous)) select.value = previous;
-    else if (saved.length) select.value = saved[0].file;
-    else select.value = NEW_MAPPING;
-  }
-
-  function fillSeedOptions(model) {
-    const select = seedSelect();
-    if (!select) return;
-    const previous = select.value;
-    select.replaceChildren();
-    select.append(new Option('Mapping seed · published defaults + mapped geometry', 'mapping'));
-    const initial = model?.variants?.initial;
-    const initialOption = new Option(initial
-      ? `Copy current Auto initial variant (rev ${initial.revision})`
-      : 'Copy current Auto initial variant (no initial revision yet)', 'initial');
-    initialOption.disabled = !initial;
-    select.append(initialOption);
-    const has = value => [...select.options].some(option => option.value === value && !option.disabled);
-    if (has(previous)) select.value = previous;
-    else select.value = 'mapping';
-  }
-
-  async function loadSeed(source, {automatic = false} = {}) {
-    if (!selectedFile) {
-      if (!automatic) setSeedStatus('Save the mapping first: starting values are tied to the saved mapping.');
-      return false;
-    }
-    const token = ++seedToken;
-    setSeedStatus('Loading starting values…');
-    try {
-      const answer = await api('/api/parameterization/seed/' + encodeURIComponent(selectedFile)
-        + '?source=' + encodeURIComponent(source), {timeoutMs: 120000});
-      if (token !== seedToken) return false;
-      termRows = rowsFromTerms(answer.terms || []);
-      manualBase = {source: answer.source || source, revision: answer.revision ?? null};
-      fitChoices.clear();
-      setTermsStatus('');
-      setText(saveStatus(), '');
-      renderRefreshTerms();
-      setSeedStatus(source === 'initial'
-        ? `Copied Auto initial revision ${answer.revision ?? ''}.`
-        : 'Loaded starting values from the mapping seed.');
-      return true;
-    } catch (error) {
-      if (token !== seedToken) return false;
-      setSeedStatus(`Starting values could not be loaded: ${error.message}`);
-      return false;
-    }
-  }
-
-  async function reloadSelectedModel() {
-    if (!selectedFile) { renderDerived(); return; }
-    const token = ++derivedToken;
-    try {
-      const model = await api('/api/parameterization/model/' + encodeURIComponent(selectedFile));
-      if (token !== derivedToken) return;
-      selectedModel = model;
-      selectedModel.variants = findVariants(selectedModel.record || {}, 'manual');
-      renderDerived();
-    } catch (error) {
-      if (token !== derivedToken) return;
-      setSeedStatus(`The model could not be read: ${error.message}`);
-    }
-  }
-
-  function renderDerived() {
-    if (selectedModel) selectedModel.variants = findVariants(selectedModel.record || {}, 'manual');
-    renderStateBadge();
-    if (selectedModel) fillSeedOptions(selectedModel);
-    refineController?.renderAll();
-  }
-
-  function syncMappingTokens() {
-    // A mapping switch supersedes loader and seed answers from the previous mapping.
-    mappingToken += 1;
-    seedToken += 1;
-    derivedToken += 1;
-    validationToken += 1;
-  }
-
-  async function loadMappingSelection(file) {
-    const token = ++mappingToken;
-    seedToken += 1;
-    derivedToken += 1;
-    const moleculeId = moleculeSelect()?.value || '';
-    selectedFile = file && file !== NEW_MAPPING ? file : null;
-    mappingDirty = false;
-    mappingMessage = '';
-    validationResult = null;
-    setMappingMessage('Loading mapping…');
-    let contextAnswer;
-    try {
-      contextAnswer = await api('/api/mappings/context?molecule_id=' + encodeURIComponent(moleculeId));
-    } catch (error) {
-      if (token !== mappingToken) return;
-      context = null; beadTypes = []; editor = null; selectedModel = null; termRows = [];
-      renderBeadRows(); renderValidation(null); renderMappingStatus(); renderStateBadge();
-      renderRefreshTerms(); refineController?.reset();
-      setMappingMessage(`The mapping context could not be read: ${error.message}`);
-      return;
-    }
-    if (token !== mappingToken) return;
-    context = contextAnswer?.context || contextAnswer?.molecule || null;
-    beadTypes = contextAnswer?.bead_types || [];
-    if (!context) {
-      editor = null; selectedModel = null; termRows = [];
-      renderBeadRows(); renderMappingStatus(); renderStateBadge(); renderRefreshTerms();
-      setMappingMessage('The server returned no molecule context for this mapping.');
-      return;
-    }
-    let model = null;
-    if (selectedFile) {
-      try {
-        model = await api('/api/parameterization/model/' + encodeURIComponent(selectedFile));
-      } catch (error) {
-        if (token !== mappingToken) return;
-        editor = null; selectedModel = null; termRows = [];
-        renderBeadRows(); renderMappingStatus(); renderStateBadge(); renderRefreshTerms();
-        refineController?.reset();
-        setMappingMessage(`The saved model could not be read: ${error.message}`);
-        return;
-      }
-      if (token !== mappingToken) return;
-    }
-    selectedModel = model || null;
-    if (selectedModel) selectedModel.variants = findVariants(selectedModel.record || {}, 'manual');
-    editor = createEditor(context, model ? model.mapping : null);
-    if (selectedFile && !editor.candidate.file) editor.candidate.file = selectedFile;
-    if (selectedFile !== lastFitFile) { fitChoices.clear(); lastFitFile = selectedFile; }
-    renderNameInput();
-    renderBeadRows();
-    renderValidation(null);
-    renderMappingStatus();
-    renderStateBadge();
-    ensureManualOverlay();
-    validateEditor();
-    if (selectedModel) {
-      fillSeedOptions(selectedModel);
-      if (selectedModel.variants.manual) {
-        adoptTermsFromRevision(selectedModel.variants.manual);
-        manualBase = {source: 'mapping', revision: null};
-        if (seedSelect()) seedSelect().value = 'mapping';
-        setSeedStatus(`Showing manual revision ${selectedModel.variants.manual.revision} as the starting values.`);
-        renderRefreshTerms();
-      } else {
-        manualBase = {source: 'mapping', revision: null};
-        if (seedSelect()) seedSelect().value = 'mapping';
-        termRows = [];
-        renderRefreshTerms();
-        await loadSeed('mapping', {automatic: true});
-        if (token !== mappingToken) return;
-      }
-      renderDerived();
-      await Promise.all([refineController.refreshReferences(), refineController.refreshEngines()]);
-      if (token !== mappingToken) return;
-      await refineController.adoptLiveJob();
-    } else {
-      fillSeedOptions(null);
-      if (seedSelect()) seedSelect().value = 'mapping';
-      setSeedStatus('Save the mapping to load starting values.');
-      renderRefreshTerms();
-      refineController?.reset();
-      await refineController?.refreshEngines();
-    }
-    setText(saveStatus(), '');
-    setTermsStatus('');
-    mappingMessage = '';
-    renderMappingStatus();
-    renderStateBadge();
-  }
-
-  async function saveMapping(inPlace) {
-    if (!editor) return;
-    if (!validationResult?.can_save) {
-      setMappingMessage('The mapping has checks to fix before it can be saved.');
-      return;
-    }
-    const payload = inPlace ? {...editor.candidate, in_place: true} : {...editor.candidate};
-    setMappingMessage(inPlace ? 'Saving the mapping in place…' : 'Saving a new mapping…');
-    const newButton = document.getElementById('manual-save-new');
-    const inPlaceButton = document.getElementById('manual-save-inplace');
-    if (newButton) newButton.disabled = true;
-    if (inPlaceButton) inPlaceButton.disabled = true;
-    try {
-      const saved = await api('/api/mappings/drafts', {
-        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload), timeoutMs: 120000,
-      });
-      invalidateResource('/api/mappings');
-      await refreshSavedModels();
-      const file = saved.file || payload.file || selectedFile;
-      const savedMapping = {...editor.candidate, ...saved, file};
-      selectedFile = file || null;
-      const notice = inPlace
-        ? `Saved mapping ${savedMapping.name || file} in place.`
-        : `Saved ${savedMapping.name || file} as a new mapping.`;
-      renderMappingOptions(file || null);
-      const select = mappingSelect();
-      if (select && file && ![...select.options].some(option => option.value === file)) {
-        select.append(new Option(savedMapping.name || file, file));
-      }
-      if (select && file) select.value = file;
-      editor = createEditor(context, savedMapping);
-      mappingDirty = false;
-      mappingMessage = notice;
-      renderNameInput();
-      renderBeadRows();
-      renderMappingStatus();
-      renderStateBadge();
-      validationResult = null;
-      validateEditor();
-      selectedModel = null;
-      if (file) {
-        try {
-          const model = await api('/api/parameterization/model/' + encodeURIComponent(file));
-          selectedModel = model;
-          selectedModel.variants = findVariants(selectedModel.record || {}, 'manual');
-        } catch { selectedModel = null; }
-      }
-      fillSeedOptions(selectedModel);
-      if (selectedModel) {
-        if (selectedModel.variants.manual) {
-          adoptTermsFromRevision(selectedModel.variants.manual);
-          manualBase = {source: 'mapping', revision: null};
-          if (seedSelect()) seedSelect().value = 'mapping';
-          setSeedStatus(`Showing manual revision ${selectedModel.variants.manual.revision} as the starting values.`);
-          renderRefreshTerms();
-        } else {
-          manualBase = {source: 'mapping', revision: null};
-          if (seedSelect()) seedSelect().value = 'mapping';
-          termRows = [];
-          renderRefreshTerms();
-          await loadSeed('mapping', {automatic: true});
-        }
-        renderDerived();
-        await Promise.all([refineController.refreshReferences(), refineController.refreshEngines()]);
-        await refineController.adoptLiveJob();
-      } else {
-        termRows = [];
-        renderRefreshTerms();
-        setSeedStatus('Save the mapping to load starting values.');
-        refineController?.reset();
-      }
-      mappingMessage = notice;
-      renderMappingStatus();
-      renderStateBadge();
-    } catch (error) {
-      if (error.status === 409 && error.existing) {
-        setMappingMessage(`A mapping already holds this assignment as ${error.existing}.`);
-      } else {
-        setMappingMessage(`The mapping was not saved: ${error.message}`);
-      }
-    } finally {
-      updateBeadButtons();
-    }
-  }
-
-  async function saveManualVariant() {
-    if (!selectedFile) {
-      setText(saveStatus(), 'Save the mapping first: the manual variant is stored against the saved mapping.');
-      return;
-    }
-    if (!termRows.length) {
-      setText(saveStatus(), 'Load starting values before saving a manual variant.');
-      return;
-    }
-    const error = validateAllTerms();
-    if (error) {
-      setTermsStatus(error);
-      setText(saveStatus(), `The manual variant was not saved: ${error}`);
-      return;
-    }
-    setTermsStatus('');
-    const body = {
-      mapping_file: selectedFile,
-      source: manualBase.source || 'mapping',
-      edits: termRows.map(term => ({id: term.id, parameters: term.parameters.map(value => Number(value))})),
-    };
-    if (body.source === 'initial' && manualBase.revision != null) body.revision = manualBase.revision;
-    const button = document.getElementById('manual-save-variant');
-    if (button) button.disabled = true;
-    setText(saveStatus(), 'Saving a manual revision…');
-    try {
-      const answer = await api('/api/parameterization/manual', {
-        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body), timeoutMs: 120000,
-      });
-      if (answer.model) {
-        selectedModel = answer.model;
-        selectedModel.variants = findVariants(selectedModel.record || {}, 'manual');
-      }
-      try {
-        const list = await api('/api/parameterization/models');
-        models = list.models || models;
-        renderMappingOptions(selectedFile);
-      } catch { /* the model itself was saved; the list refresh is an extra */ }
-      if (selectedModel) {
-        const target = answer.revision ?? selectedModel.variants?.manual?.revision;
-        const savedRevision = (selectedModel.variants?.revisions || [])
-          .find(item => item.revision === target) || selectedModel.variants?.manual;
-        if (savedRevision && Array.isArray(savedRevision.terms)) {
-          adoptTermsFromRevision(savedRevision);
-          renderRefreshTerms();
-        }
-        renderDerived();
-      }
-      const revision = answer.revision ?? selectedModel?.variants?.manual?.revision ?? '';
-      setText(saveStatus(), `Saved manual revision ${revision}; it is now current.`);
-    } catch (error) {
-      if (error.status === 409 && error.existing) {
-        setText(saveStatus(), `A parameterization is already stored under the name "${error.existing}" for a different model. Rename the mapping or choose another model.`);
-      } else {
-        setText(saveStatus(), `The manual variant was not saved: ${error.message}`);
-      }
-    } finally {
-      if (button) button.disabled = false;
-    }
-  }
-
-  function addManualBead() {
-    if (!editor) { setMappingMessage('Select a molecule to begin.'); return; }
-    try {
-      addBead(editor);
-      mappingDirty = true;
-      mappingMessage = '';
-      renderBeadRows();
-      renderMappingStatus();
-      renderStateBadge();
-      validateEditor();
-      updateOverlay();
-      schedulePlot();
-    } catch (error) {
-      setMappingMessage(error.message);
-    }
-  }
-
-  function deleteSelectedBead() {
-    if (!editor) return;
-    const name = editor.selectedBead;
-    if (!name) { setMappingMessage('Select a bead row first.'); return; }
-    try {
-      removeBead(editor, name);
-      mappingDirty = true;
-      mappingMessage = '';
-      renderBeadRows();
-      renderMappingStatus();
-      renderStateBadge();
-      validateEditor();
-      updateOverlay();
-      schedulePlot();
-    } catch (error) {
-      setMappingMessage(error.message);
-    }
-  }
-
-  function initRefine() {
-    refineController = setupRefine({
-      startingKind: 'manual',
-      elements: {
-        reference: document.getElementById('manual-ref-aa'),
-        engine: document.getElementById('manual-ref-engine'),
-        fitButton: document.getElementById('manual-refine'),
-        fitStatus: document.getElementById('manual-refine-status'),
-        job: document.getElementById('manual-job'),
-        fitSummary: document.getElementById('manual-fit-summary'),
-        fitCount: document.getElementById('manual-fit-count'),
-        fitKinds: document.getElementById('manual-fit-kinds'),
-        selectAll: document.getElementById('manual-select-all'),
-        variantStarting: document.getElementById('manual-variant-starting'),
-        variantRefined: document.getElementById('manual-variant-refined'),
-        filters: document.getElementById('manual-filters'),
-        termMeta: document.getElementById('manual-term-meta'),
-        compareHost: document.getElementById('manual-compare-tables'),
-        termTables: document.getElementById('manual-term-tables'),
-        currentStarting: document.getElementById('manual-current-starting'),
-        currentRefined: document.getElementById('manual-current-refined'),
-        adoptStatus: document.getElementById('manual-adopt-status'),
-        record: document.getElementById('manual-record'),
-      },
-      getModel: () => selectedModel,
-      refreshModels: async () => { await refreshSavedModels(); renderMappingOptions(selectedFile); },
-      reloadModel: reloadSelectedModel,
-      onSelectionChange: syncFitChoices,
-    });
-  }
-
-  function wire() {
-    if (wired) return;
-    wired = true;
-    refineController.wire();
-    moleculeSelect()?.addEventListener('change', async () => {
-      syncMappingTokens();
-      await refreshSavedModels();
-      renderMappingOptions();
-      await loadMappingSelection(mappingSelect()?.value);
-    });
-    mappingSelect()?.addEventListener('change', () => loadMappingSelection(mappingSelect()?.value));
-    document.getElementById('manual-name')?.addEventListener('input', event => {
-      if (!editor) return;
-      editor.candidate.name = event.target.value;
-      editor.dirty = true;
-      mappingDirty = true;
-      mappingMessage = '';
-      renderMappingStatus();
-      renderStateBadge();
-    });
-    document.getElementById('manual-save-new')?.addEventListener('click', () => saveMapping(false));
-    document.getElementById('manual-save-inplace')?.addEventListener('click', () => saveMapping(true));
-    document.getElementById('manual-add-bead')?.addEventListener('click', addManualBead);
-    document.getElementById('manual-delete-bead')?.addEventListener('click', deleteSelectedBead);
-    document.getElementById('manual-load-seed')?.addEventListener('click', () => {
-      const source = seedSelect()?.value || 'mapping';
-      if (source === 'initial' && !selectedModel?.variants?.initial) {
-        setSeedStatus('No initial revision exists yet to copy.');
-        return;
-      }
-      if (!selectedFile) { setSeedStatus('Save the mapping first: starting values are tied to the saved mapping.'); return; }
-      loadSeed(source);
-    });
-    document.getElementById('manual-recalculate')?.addEventListener('click', () => {
-      if (seedSelect()) seedSelect().value = 'mapping';
-      if (!selectedFile) { setSeedStatus('Save the mapping first: starting values are tied to the saved mapping.'); return; }
-      loadSeed('mapping');
-    });
-    document.getElementById('manual-save-variant')?.addEventListener('click', saveManualVariant);
-    document.getElementById('manual-term-tables')?.addEventListener('input', onTermInput);
-  }
-
-  async function mount() {
-    const root = document.getElementById('manual-param');
-    if (!root) return;
-    if (!wired) { initRefine(); wire(); }
-    ensureManualPlot();
-    try {
-      await fillMoleculeOptions(moleculeSelect(), {preferred: 'OM'});
-    } catch { /* the select keeps its empty state; the panel says why */ }
-    try {
-      const answer = await api('/api/parameterization/models');
-      models = answer.models || [];
-    } catch (error) {
-      models = [];
-      setMappingMessage(`The saved mappings could not be read: ${error.message}`);
-    }
-    const moleculeIds = [...(moleculeSelect()?.options || [])].map(option => option.value);
-    const preferred = (moleculeIds.includes('OM') ? 'OM' : null)
-      || models.find(model => moleculeIds.includes(model.molecule_id))?.molecule_id
-      || moleculeIds[0] || '';
-    if (preferred && moleculeSelect().value !== preferred) moleculeSelect().value = preferred;
-    renderMappingOptions();
-    let chosen = mappingSelect()?.value;
-    if (chosen === NEW_MAPPING && models.some(model => model.molecule_id === moleculeSelect().value)) {
-      chosen = models.find(model => model.molecule_id === moleculeSelect().value).file;
-      if (mappingSelect()) mappingSelect().value = chosen;
-    }
-    await loadMappingSelection(chosen);
   }
 
   return {mount};

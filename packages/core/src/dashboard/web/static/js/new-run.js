@@ -588,7 +588,7 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
   //
   // A CG run consumes one parameterization of the selected molecule -- a saved mapping's revision, or its published
   // Martini 3 reference. The options are grouped by mapping and carry each revision's engine and date, so one select
-  // answers "which model, which revision". The route shapes are Auto Param. and Manual Param.'s own, so the panels
+  // answers "which model, which revision". The route shapes are Auto Param. and Optimisation's own, so the panels
   // name the same models from the same answers.
   const parameterizationSelect = $('#run-parameterization');
   const startingSelect = $('#starting-coordinates');

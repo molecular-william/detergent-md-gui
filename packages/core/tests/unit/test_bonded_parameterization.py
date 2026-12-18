@@ -285,6 +285,8 @@ def _sha(revision):
     ('fast-forward', False, True, False, 'fitted by fast-forward; Save as new to edit it'),
     ('bartender', False, True, False, 'fitted by bartender; Save as new to edit it'),
     ('fast-forward', True, True, True, ''),
+    ('initial', False, True, False, 'an automatic initial parameterization is saved as a new revision'),
+    ('manual', False, True, False, 'a manual parameterization is saved as a new revision'),
     ('martini-reference', False, False, False, 'a Martini 3 reference transcription is read-only'),
     ('martini-reference', True, False, False, 'a Martini 3 reference transcription is read-only'),
 ])
@@ -518,6 +520,33 @@ def test_saving_terms_as_new_from_an_earlier_revision_makes_the_clone_current():
     assert record['revision'] == 3 and record['current']['revision'] == 3
     assert record['current']['engine'] == 'fast-forward', 'the clone keeps the shown revision\'s engine'
     assert [item['revision'] for item in record['revisions']] == [1, 2, 3]
+
+
+def test_an_old_manual_revision_is_still_readable_and_hand_editable_as_a_new_revision():
+    """The Manual Param. panel is gone, but records it wrote remain readable and editable through the one path."""
+    candidate = mapping()
+    parameterization.save(candidate, revision())
+    path = parameterization.records_root() / f'{parameterization.address(candidate)}.json'
+    record = json.loads(path.read_text())
+    manual = {'engine': 'manual', 'engine_default_source': 'fast-forward',
+              'base_revision': 1, 'edited_terms': [{
+                  'id': 'bonds:1', 'kind': 'bonds', 'beads': ['B02', 'B05'], 'function': '1',
+                  'before': [0.32, 5000], 'after': [0.33, 6200], 'at': '2026-12-15T00:00:00+00:00'}]}
+    for entry in record['revisions'] + [record['current']]:
+        entry.update(manual)
+    path.write_text(json.dumps(record))
+    stored = parameterization.get(candidate, 1)
+
+    assert 'a manual parameterization' in parameterization.describe(stored)
+    assert '1 edited term' in parameterization.describe(stored)
+    assert parameterization.edit_gate(stored) == {
+        'editable': True, 'save_in_place': False,
+        'reason': 'a manual parameterization is saved as a new revision'}
+    clone = parameterization.save_terms(
+        candidate, mode='new', revision=1, expected_revision=1, expected_sha256=_sha(stored),
+        edits=[{'id': 'bonds:1', 'parameters': [0.33, 6200]}])['current']
+    assert clone['revision'] == 2 and clone['engine'] == 'manual'
+    assert {row['id']: row['source'] for row in clone['sources']}['bonds:1'] == 'manual'
 
 
 def test_a_stored_transcription_is_validated_and_described_but_a_fit_no_longer_creates_one():

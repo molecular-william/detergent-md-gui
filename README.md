@@ -7,10 +7,10 @@ step, and keeping every input, tool version and command that produced a result.
 
 Two workspaces, one for the model and one for the protein:
 
-* **Detergent validation** (`/detergent-validation`) — build a mapping's parameterization by hand or automatically,
-  refine it, inspect every revision, simulate it, read the results. Panels: Runs, Run view, New run (Single Molecule
-  Simulations), Manual Param., Auto Param., Database, Osmotic Series, Water-octanol transfer. Run types: `aa_only`,
-  `cg`, `osmotic`, `transfer`.
+* **Detergent validation** (`/detergent-validation`) — build a mapping's parameterization automatically, refine or
+  hand-edit it, inspect every revision, simulate it, read the results. Panels: Runs, Run view, New run (Single
+  Molecule Simulations), Auto Param., Optimisation, Database, Osmotic Series, Water-octanol transfer. Run types:
+  `aa_only`, `cg`, `osmotic`, `transfer`.
 * **Protein-detergent simulations** (`/protein-detergent`) — set up a protein with its detergent, run the complex, read
   it. Panels: Runs, Run view, New run (Protein-Detergent Simulations), Complexes. Run type: `pdc`.
 
@@ -59,7 +59,7 @@ missing tool is reported by readiness rather than replacing itself with somethin
 | --- | --- | --- | --- |
 | GROMACS 2026.x | every simulation | <https://www.gromacs.org> (or your distribution, Spack, or conda) | any path with a working `gmx`; declare it |
 | Fast-Forward (`ff_map`, `ff_inter`, `ff_assess`) | the AA→CG parameterization | <https://github.com/Martini-Force-Field-Initiative/fast_forward> | `tools/fast_forward` |
-| BARTENDER + xtb | the Auto Param. and Manual Param. fit | the CGMartini tutorial archive (URL in the command below) | `tools/bartender/m3_bartender` |
+| BARTENDER + xtb | the Auto Param. and Optimisation fit | the CGMartini tutorial archive (URL in the command below) | `tools/bartender/m3_bartender` |
 | CG2AT2 | the `pdc` back-mapping stage | <https://github.com/owenvickery/cg2at> | `tools/cg2at` |
 | Insane 1.2.0 (pip) | solvent placement for every CG and pdc run | PyPI; installed by step 1 as a `detergent-core` dependency | `.venv/bin/insane`; declare it as `"insane": "insane"` |
 | Martini 3 force field | every CG run | shipped in this repository (upstream: <https://github.com/Martini-Force-Field-Initiative/M3-Lipid-Parameters>, Apache-2.0) | `references/M3-Lipid-Parameters` |
@@ -189,7 +189,7 @@ above say what each needs. Nothing is downloaded or installed by a run.
 
 ## The model a run consumes
 
-1. **A saved mapping** — a bead assignment over the molecule's heavy atoms, saved from Manual Param. One content
+1. **A saved mapping** — a bead assignment over the molecule's heavy atoms, built by Auto Param. or the mapping store. One content
    identity is one saved mapping: a second save of the same assignment is refused (409) and the editor names the mapping
    that already holds it. A rename is an in-place save and keeps its identity.
 2. **Its parameterization** — revisions of bonds, angles and dihedrals fitted to an AA reference by Fast-Forward
@@ -320,7 +320,7 @@ paths and commits only when both are clean.
 ## Where the project stands
 
 **Implemented and maintained.** The AA and CG adapters, the `pdc` pipeline with CG2AT2 back-mapping, the osmotic series,
-Auto Param., Manual Param., Database, and the two-monitor Run view (paired in simulation time, not by frame index). The `memembed → martinize → cg2at` chain earlier notes described is gone: `archive/MemProtMD/` is
+Auto Param., Optimisation, Database, and the two-monitor Run view (paired in simulation time, not by frame index). The `memembed → martinize → cg2at` chain earlier notes described is gone: `archive/MemProtMD/` is
 not in this checkout, and `pdc` is what that goal became. Insane remains as the solvent placer, not as that chain.
 
 **Cancelled, not to be rebuilt.** The iterative mapping refinement panel (2026-10-15: the human review gate cost more than

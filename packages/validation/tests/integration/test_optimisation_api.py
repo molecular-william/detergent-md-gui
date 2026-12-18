@@ -160,8 +160,10 @@ def test_the_optimisation_route_reads_one_round_and_its_published_terms(dashboar
     assert run['analysis_states'] == {
         'mapping-consistency': 'published', 'ff-interactions': 'published', 'dihedral-fit': 'published'}
     assert run['summary']['mean_overlap'] == round((0.62 + 0.71 + 0.88 + 0.58) / 4, 4)
-    assert len(run['terms']) == 4
-    bond, angle, quiet_angle, dihedral = run['terms']
+    assert len(run['terms']) == 5
+    constraint, bond, angle, quiet_angle, dihedral = run['terms']
+    assert constraint['kind'] == 'constraints' and constraint['parameters'] == ['0.30']
+    assert constraint['mapping_consistency_note'] is None and constraint['ff_interactions_note'] is None
     assert [hint['text'] for hint in bond['hints']] == ['centre shifted', 'wider']
     assert [hint['text'] for hint in angle['hints']] == ['centre shifted']
     assert quiet_angle['hints'] == []
@@ -206,10 +208,10 @@ def test_a_run_without_published_records_states_the_missing_side_and_keeps_the_t
     assert run['analysis_states'] == {
         'mapping-consistency': 'running', 'ff-interactions': 'failed', 'dihedral-fit': 'absent'}
     assert run['summary'] == {'mean_overlap': None, 'mean_hellinger': None}
-    assert len(run['terms']) == 4
+    assert len(run['terms']) == 5
     assert all(term['hints'] == [] for term in run['terms'])
-    assert 'no mapping-consistency' in run['terms'][0]['mapping_consistency_note']
-    assert 'no ff-interactions' in run['terms'][0]['ff_interactions_note']
+    assert 'no mapping-consistency' in run['terms'][1]['mapping_consistency_note']
+    assert 'no ff-interactions' in run['terms'][1]['ff_interactions_note']
 
 
 def test_an_unknown_parameterization_is_404_and_the_model_detail_carries_fit_options_and_coordinates(dashboard):
@@ -226,9 +228,30 @@ def test_an_unknown_parameterization_is_404_and_the_model_detail_carries_fit_opt
     assert isinstance(revision['has_coordinates'], bool)
     stored = parameterization.one(saved['parameterization_name'])['current']
     assert revision['revision_sha256'] == parameterization.revision_sha256(stored)
-    assert revision['parameters_editable'] is False
-    assert revision['save_in_place_reason'] == 'an automatic initial parameterization is read-only'
+    assert revision['parameters_editable'] is True
+    assert revision['save_in_place_reason'] == 'an automatic initial parameterization is saved as a new revision'
     assert revision['terms'][0]['id'], 'the panel edits terms by their stored ids'
+
+
+def test_an_initial_revisions_constraint_can_be_saved_as_a_new_revision(dashboard):
+    saved = save_mapping(dashboard, 'Maltose')
+    file = saved['file']
+    initial = dashboard.client.post('/api/parameterization/initial', json={'mapping_file': file})
+    assert initial.status_code == 201, initial.get_data(as_text=True)
+    revision = initial.json['model']['record']['revisions'][0]
+    constraint = next(term for term in revision['terms'] if term['kind'] == 'constraints')
+
+    response = dashboard.client.post(
+        f"/api/bonded-parameterizations/{saved['parameterization_name']}/terms",
+        json={'mode': 'new', 'revision': 1, 'expected_revision': 1,
+              'expected_sha256': revision['revision_sha256'],
+              'terms': [{'id': constraint['id'], 'parameters': [0.35]}]})
+
+    assert response.status_code == 200, response.get_data(as_text=True)
+    stored = response.json['current']
+    assert stored['revision'] == 2 and stored['engine'] == 'initial'
+    assert {row['id']: row['after'] for row in stored['edited_terms']}[constraint['id']] == [0.35]
+    assert {row['id']: row['source'] for row in stored['sources']}[constraint['id']] == 'manual'
 
 def test_a_cg_verification_preset_round_trips_through_the_preset_store(dashboard):
     client = dashboard.client

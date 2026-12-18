@@ -1,5 +1,5 @@
 // Optimisation: one saved parameterization's rounds -- revisions, the CG verification runs that tested
-// them, and each flexible term's AA-vs-CG distribution comparison. The panel reads the new
+// them, and each term's AA-vs-CG distribution comparison. The panel reads the new
 // /api/parameterization/optimisation route plus the existing model detail; it starts a fit and a
 // verification run only on a click. A completed verification run without mapping-consistency gets that
 // CPU analysis queued once, so the comparison is available on the next read.
@@ -8,9 +8,9 @@ import { ensurePlotly } from '/static/js/plotly-loader.js';
 import { mountBondedPlot } from '/static/js/bonded-plot.js';
 import { beadGeometry, exportNames } from './bead-geometry.js';
 
-const KINDS = new Set(['bonds', 'angles', 'dihedrals']);
+const KINDS = new Set(['constraints', 'bonds', 'angles', 'dihedrals']);
 const PLOT_KINDS = new Set(['constraints', 'bonds', 'angles', 'dihedrals']);
-const KIND_LABEL = {bonds: 'Bond', angles: 'Angle', dihedrals: 'Dihedral'};
+const KIND_LABEL = {constraints: 'Constraint', bonds: 'Bond', angles: 'Angle', dihedrals: 'Dihedral'};
 const POLL_FIT_MS = 3000;
 const REFRESH_MS = 5000;
 
@@ -37,6 +37,7 @@ const metric = (value, unit, digits) => {
 const formatParameters = term => {
   const values = term.parameters || [];
   const number = index => (values[index] === undefined ? null : values[index]);
+  if (term.kind === 'constraints') return `${number(0)} nm`;
   if (String(term.function) === '1') {
     if (term.kind === 'bonds' && number(1) !== null) return `${number(0)} nm · K ${number(1)}`;
     if (term.kind === 'angles' && number(1) !== null) return `${number(0)}° · K ${number(1)}`;
@@ -54,7 +55,7 @@ function blankTerm(term, note) {
     function: String(term.function ?? ''),
     parameters: [...(term.parameters || [])],
     constraint: term.constraint || null,
-    unit: term.kind === 'bonds' ? 'nm' : 'degrees',
+    unit: term.kind === 'bonds' || term.kind === 'constraints' ? 'nm' : 'degrees',
     centre_aa: null, centre_cg: null, centre_difference: null, width_ratio: null,
     overlap: null, wasserstein: null, hellinger: null, ff_score: null,
     circular: term.kind === 'dihedrals',
@@ -102,12 +103,11 @@ export function createOptimisation() {
     if (run) return run.terms || [];
     return fallbackTerms(state.selectedRevision);
   };
-  const effectiveTarget = term => (term.constraint?.id || term.id || null);
-  const effectiveParameters = term => (term.constraint
-    ? (term.constraint.parameters || [])
-    : (term.parameters || []));
+  const effectiveTarget = term => term.id || null;
+  const effectiveParameters = term => term.parameters || [];
+  const shadowedBond = term => term.kind === 'bonds' && Boolean(term.constraint);
   const manualEditable = (term, detail) => Boolean(effectiveTarget(term) && detail
-    && (detail.is_initial || detail.parameters_editable));
+    && detail.parameters_editable && !shadowedBond(term));
   const selectedTerms = () => currentTerms()
     .filter(term => state.selectedTerms.has(termKey(term)))
     .map(term => ({kind: term.kind, beads: [...term.beads]}));
@@ -430,7 +430,6 @@ export function createOptimisation() {
     const links = [
       run ? `<a class="button secondary" href="/${encodeURIComponent(base)}/run-view?run=${encodeURIComponent(run.id)}">Open run view</a>` : '',
       `<a class="button secondary" href="/${encodeURIComponent(base)}/parameterization">Open Auto Param.</a>`,
-      `<a class="button secondary" href="/${encodeURIComponent(base)}/manual-param">Open Manual Param.</a>`,
     ].filter(Boolean).join('');
     host.innerHTML = `<div class="optimisation-round-header">
         <div class="optimisation-round-title"><h3>Revision ${cell(revision.revision)}</h3>${revisionBadges(revision)}</div>
@@ -571,7 +570,7 @@ export function createOptimisation() {
     if (!editable) {
       const text = cell(formatParameters(term));
       return term.constraint
-        ? `${text}<span class="optimisation-param-note">simulated as a rigid constraint</span>`
+        ? `${text}<span class="optimisation-param-note">simulated as a rigid constraint; edit its constraint row</span>`
         : text;
     }
     const original = effectiveParameters(term).map(value => String(value));
@@ -583,7 +582,7 @@ export function createOptimisation() {
       data-param-index="${index}" data-term-key="${cell(termKey(term))}" value="${cell(value)}"
       aria-label="${cell(`${beadLine(term.beads || [], types)} ${label} parameter ${index + 1}`)}"
       aria-invalid="${edit?.invalid ? 'true' : 'false'}">`).join('');
-    const note = term.constraint ? '<span class="optimisation-param-note">simulated as a rigid constraint</span>' : '';
+    const note = '';
     return `<span class="optimisation-param-inputs">${inputs}</span>${note}`;
   }
 
@@ -592,7 +591,7 @@ export function createOptimisation() {
     if (!host) return;
     const terms = currentTerms();
     if (!terms.length) {
-      host.innerHTML = `<p class="hint">${currentRun() ? 'This revision has no flexible bond, angle or dihedral terms to compare.' : 'No flexible terms are stored in this revision.'}</p>`;
+      host.innerHTML = `<p class="hint">${currentRun() ? 'This revision has no constraint, bond, angle or dihedral terms to compare.' : 'No constraint, bond, angle or dihedral terms are stored in this revision.'}</p>`;
       updateTermsSummary();
       return;
     }
@@ -608,9 +607,10 @@ export function createOptimisation() {
       const kinds = typeLine(beads, types);
       const sub = [KIND_LABEL[term.kind] || term.kind, kinds].filter(Boolean).join(' · ');
       const checked = state.selectedTerms.has(key) ? ' checked' : '';
+      const fitDisabled = term.kind === 'constraints' && state.engine !== 'fast-forward';
       return `<tr class="optimisation-term-row${selected ? ' is-selected' : ''}" data-term-key="${cell(key)}" tabindex="0">
-        <td class="optimisation-fit-cell"><input type="checkbox" class="optimisation-fit" data-fit-term="${cell(key)}"${checked}
-          aria-label="Fit ${cell(beadLine(beads, types) || key)}"></td>
+        <td class="optimisation-fit-cell"><input type="checkbox" class="optimisation-fit" data-fit-term="${cell(key)}"${checked}${fitDisabled ? ' disabled' : ''}
+          aria-label="Fit ${cell(beadLine(beads, types) || key)}"${fitDisabled ? ' title="Constraints can only be fit with Fast-Forward"' : ''}></td>
         <td class="optimisation-term-cell"><b>${cell(beads.join(' – '))}</b><span>${cell(sub)}</span></td>
         <td class="optimisation-params-cell">${parameterCellHtml(term, detail, types)}</td>
         <td class="optimisation-num">${cell(centre(term.centre_aa, term.unit))}</td>
@@ -623,7 +623,7 @@ export function createOptimisation() {
         <td>${chipHtml(term.hints)}</td>
       </tr>`;
     }).join('');
-    host.innerHTML = `<div class="table-scroll"><table class="optimisation-terms-table" aria-label="Flexible terms and their distributions">
+    host.innerHTML = `<div class="table-scroll"><table class="optimisation-terms-table" aria-label="Constraints, flexible terms and their distributions">
       <thead><tr><th><span class="sr-only">Fit</span></th><th>Term</th><th class="optimisation-params-cell">Parameters</th><th>AA centre</th><th>CG centre</th>
       <th>Δ centre</th><th>Width CG / AA</th><th>Overlap</th><th>Wasserstein</th><th>Hellinger</th><th>Reading</th></tr></thead>
       <tbody>${rows}</tbody></table></div>`;
@@ -636,7 +636,7 @@ export function createOptimisation() {
     if (!dihedrals.length) return '';
     const lines = dihedrals.map(item => `n = ${cell(item.multiplicity)} · K = ${fixed(item.force_constant_kj_mol, 1)} kJ/mol · φ = ${fixed(item.phase_deg, 1)}°`).join('<br>');
     return `<div class="optimisation-candidate"><b>Dihedral-fit candidate · same AA frames · read-only</b>
-      ${lines}<br><span class="hint">Shown for comparison; adopting it is a Manual Param. edit, not an automatic change.</span></div>`;
+      ${lines}<br><span class="hint">Shown for comparison; adopting it is a hand edit in this panel, not an automatic change.</span></div>`;
   }
 
   function renderTermDetail() {
@@ -653,18 +653,22 @@ export function createOptimisation() {
     const types = beadTypes();
     const notes = [...new Set([term.mapping_consistency_note, term.ff_interactions_note].filter(Boolean))];
     const hasChart = term.reference && term.simulated;
-    const reading = term.hints?.length
-      ? `The recorded numbers read: ${term.hints.map(hint => hint.text).join(', ')}.`
-      : 'No centre, width or peak chip is set from the recorded numbers.';
+    const reading = term.kind === 'constraints'
+      ? 'A constraint is a rigid distance; the sampled comparisons do not measure it.'
+      : (term.hints?.length
+        ? `The recorded numbers read: ${term.hints.map(hint => hint.text).join(', ')}.`
+        : 'No centre, width or peak chip is set from the recorded numbers.');
     const constraintNote = term.constraint
       ? `<p class="hint"><b>Simulated as a constraint.</b> CG runs use ${cell(beadLine(term.beads, types))}
          as a rigid constraint (${cell((term.constraint.parameters || []).join(' '))} nm), not the fitted spring
-         (${cell(formatParameters(term))}); the Parameters input edits that constraint length.</p>`
+         (${cell(formatParameters(term))}); edit the constraint row to change the length the simulation uses.</p>`
       : '';
     const chart = hasChart
       ? `<div id="optimisation-term-chart" class="optimisation-chart" role="img" aria-label="AA and CG distributions for ${cell(beadLine(term.beads, types))}"></div>
          <div class="optimisation-chart-legend"><span><i class="aa"></i>AA reference</span><span><i class="cg"></i>CG simulated</span></div>`
-      : `<p class="optimisation-chart-empty">${cell(notes[0] || 'No Fast-Forward distributions have been published for this term.')}</p>`;
+      : `<p class="optimisation-chart-empty">${cell(notes[0] || (term.kind === 'constraints'
+          ? 'Constraints are rigid distances; the distribution analyses do not sample them.'
+          : 'No Fast-Forward distributions have been published for this term.'))}</p>`;
     host.innerHTML = `<div class="optimisation-detail-grid">
       <div>
         <h4>Selected term · ${cell(KIND_LABEL[term.kind] || term.kind)} ${cell(beadLine(term.beads, types))}</h4>
@@ -944,8 +948,7 @@ export function createOptimisation() {
     if (!revision) return {enabled: false, reason: 'Select a revision first.', edits: [], count: 0};
     const detail = modelRevision(revision.revision);
     if (!detail) return {enabled: false, reason: 'This revision could not be read.', edits: [], count: 0};
-    const editable = detail.is_initial || detail.parameters_editable;
-    if (!editable) {
+    if (!detail.parameters_editable) {
       return {enabled: false, reason: detail.save_in_place_reason || 'This revision is read-only.',
               edits: [], count: 0, revision, detail};
     }
@@ -956,15 +959,14 @@ export function createOptimisation() {
               edits: [], count, revision, detail};
     }
     if (!count) {
-      return {enabled: false, reason: 'Change a value in the Parameters column to save a manual revision.',
+      return {enabled: false, reason: 'Change a value in the Parameters column to save a new revision.',
               edits: [], count, revision, detail};
     }
-    const mode = detail.is_initial ? 'manual' : 'terms';
-    if (mode === 'terms' && !detail.revision_sha256) {
+    if (!detail.revision_sha256) {
       return {enabled: false, reason: 'This revision does not publish its digest; refresh the panel.',
               edits: [], count, revision, detail};
     }
-    return {enabled: true, reason: '', mode, revision, detail, count,
+    return {enabled: true, reason: '', revision, detail, count,
             edits: edits.map(({id, parameters}) => ({id, parameters}))};
   }
 
@@ -1021,22 +1023,18 @@ export function createOptimisation() {
 
     let manualText;
     if (!revision) manualText = 'Select a revision and edit a parameter value.';
-    else if (!(detail?.is_initial || detail?.parameters_editable)) {
+    else if (!detail?.parameters_editable) {
       manualText = detail?.save_in_place_reason || 'This revision is read-only; its values cannot be edited.';
     } else if (!manual.enabled) manualText = manual.reason;
-    else if (manual.mode === 'manual') {
-      manualText = `Saves ${manual.count} changed term${manual.count === 1 ? '' : 's'} from revision ${revision.revision}
-        as a new manual revision; it keeps this revision's AA reference, stored coordinates and distributions.
-        The edit starts no fit and no simulation.`;
-    } else {
+    else {
       manualText = `Saves ${manual.count} changed term${manual.count === 1 ? '' : 's'} from revision ${revision.revision}
         as a new revision; revision ${revision.revision} stays unchanged. No fit engine is needed for the edit.`;
     }
     if (manualCopy) setText(manualCopy, manualText);
     if (manualButton) {
       manualButton.textContent = manual.count
-        ? `Save manual revision (${manual.count} term${manual.count === 1 ? '' : 's'})`
-        : 'Save manual revision';
+        ? `Save new revision (${manual.count} term${manual.count === 1 ? '' : 's'})`
+        : 'Save new revision';
       manualButton.disabled = !manual.enabled || state.loading || state.savingManual;
     }
     if (manualStatus) setText(manualStatus, state.manualMessage || '');
@@ -1148,6 +1146,11 @@ export function createOptimisation() {
       updateActions();
       return;
     }
+    if (state.engine !== 'fast-forward' && selection.some(item => item.kind === 'constraints')) {
+      stateText('Constraints can only be fit with Fast-Forward: untick them or choose Fast-Forward.');
+      updateActions();
+      return;
+    }
     state.busyFit = true;
     state.fitMessage = 'Queueing fit…';
     updateActions();
@@ -1215,38 +1218,27 @@ export function createOptimisation() {
     const revision = currentRevision();
     if (!target.enabled || !revision || state.savingManual || state.loading) return;
     state.savingManual = true;
-    state.manualMessage = 'Saving manual revision…';
+    state.manualMessage = 'Saving new revision…';
     updateActions();
     try {
-      let newRevision = null;
-      if (target.mode === 'manual') {
-        const body = {
-          mapping_file: state.modelFile, source: 'initial', revision: revision.revision, edits: target.edits,
-        };
-        const answer = await api('/api/parameterization/manual', {
-          method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body), timeoutMs: 120000,
-        });
-        newRevision = answer.revision ?? null;
-      } else {
-        const current = state.model?.record?.current?.revision;
-        const body = {
-          mode: 'new', revision: revision.revision, expected_revision: current,
-          expected_sha256: target.detail.revision_sha256, terms: target.edits,
-        };
-        const answer = await api('/api/bonded-parameterizations/' + encodeURIComponent(state.parameterization) + '/terms', {
-          method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body), timeoutMs: 120000,
-        });
-        newRevision = answer.current?.revision ?? answer.revision ?? null;
-      }
+      const current = state.model?.record?.current?.revision;
+      const body = {
+        mode: 'new', revision: revision.revision, expected_revision: current,
+        expected_sha256: target.detail.revision_sha256, terms: target.edits,
+      };
+      const answer = await api('/api/bonded-parameterizations/' + encodeURIComponent(state.parameterization) + '/terms', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body), timeoutMs: 120000,
+      });
+      const newRevision = answer.current?.revision ?? answer.revision ?? null;
       state.manualEdits.clear();
       state.preferredRevision = newRevision;
       state.selectedRevision = null; state.selectedRunId = null; state.selectedTermKey = null;
       state.selectedTerms.clear();
       await loadModel(state.modelFile);
-      state.manualMessage = `Saved manual revision ${newRevision ?? ''}; it is now current.`;
+      state.manualMessage = `Saved revision ${newRevision ?? ''}; it is now current.`;
       updateActions();
     } catch (error) {
-      state.manualMessage = `The manual revision was not saved: ${error.message}`;
+      state.manualMessage = `The revision was not saved: ${error.message}`;
     } finally {
       state.savingManual = false;
       updateActions();
@@ -1431,6 +1423,12 @@ export function createOptimisation() {
     });
     el('optimisation-engine')?.addEventListener('change', event => {
       state.engine = event.target.value || null;
+      if (state.engine !== 'fast-forward') {
+        for (const key of [...state.selectedTerms]) {
+          if (key.startsWith('constraints:')) state.selectedTerms.delete(key);
+        }
+      }
+      renderTerms();
       updateActions();
     });
     el('optimisation-start-fit')?.addEventListener('click', () => void startFit());

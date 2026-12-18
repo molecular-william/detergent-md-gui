@@ -110,7 +110,7 @@ def test_fit_selection_refusals_are_400_and_queue_nothing(dashboard, monkeypatch
         assert calls == [], 'a refused fit queues no job'
 
 
-def test_the_model_payload_shows_manual_and_fitted_revision_provenance(dashboard):
+def test_the_model_payload_shows_hand_edited_and_fitted_revision_provenance(dashboard):
     saved, model = initial_model(dashboard)
     file = saved['file']
     mapping, _context = builder.load_saved_mapping(dashboard.coordinator.ROOT, file)
@@ -122,16 +122,19 @@ def test_the_model_payload_shows_manual_and_fitted_revision_provenance(dashboard
         'engine': 'fast-forward', 'topology': base['topology'], 'options': base['options'],
         'ensemble': {'frames': 0}, 'aa_reference': None, 'checks': {},
         'base_revision': 1, 'selection': selection})
-    manual = dashboard.client.post('/api/parameterization/manual', json={
-        'mapping_file': file, 'source': 'initial',
-        'edits': [{'id': 'bonds:1', 'parameters': [0.6, 2000]}]})
-    assert manual.status_code == 201, manual.get_data(as_text=True)
+    edited = dashboard.client.post(
+        f"/api/bonded-parameterizations/{saved['parameterization_name']}/terms",
+        json={'mode': 'new', 'revision': 1, 'expected_revision': 2,
+              'expected_sha256': parameterization.revision_sha256(base),
+              'terms': [{'id': 'bonds:1', 'parameters': [0.6, 2000]}]})
+    assert edited.status_code == 200, edited.get_data(as_text=True)
 
     revisions = dashboard.client.get(f'/api/parameterization/model/{file}').json['record']['revisions']
     assert [item['revision'] for item in revisions] == [1, 2, 3]
     fitted = revisions[1]
     assert fitted['is_fit'] is True and fitted['is_manual'] is False and fitted['is_initial'] is False
     assert fitted['base_revision'] == 1 and fitted['selection'] == selection
-    manual_revision = revisions[2]
-    assert manual_revision['is_manual'] is True and manual_revision['base_revision'] == 1
-    assert 'selection' not in manual_revision
+    hand_edited = revisions[2]
+    assert hand_edited['is_initial'] is True and hand_edited['is_manual'] is False
+    assert hand_edited['base_revision'] == 1
+    assert 'selection' not in hand_edited

@@ -1,13 +1,12 @@
-{# Auto Param.: one recipe, one saved model, one automatic initial variant. The read-only starting terms carry the
-   shared refine's Fit selection; Manual Param. edits the same record through its own panel. All ids are addressed by
-   js/parameterization.js. #}
+{# Auto Param.: one recipe, one saved model, one automatic initial variant. The starting terms carry the
+   shared refine's Fit selection; hand edits live in Optimisation. All ids are addressed by js/parameterization.js. #}
 <section id="parameterization" class="panel parameterization-panel" role="tabpanel" aria-labelledby="tab-parameterization"{% if panel != 'parameterization' %} hidden{% endif %}>
   <div class="section-heading">
     <div>
       <h2>Auto Param.</h2>
       <p>The builder does the first draft: pick a molecule and a saved mapping to get its automatic initial
-      parameters. Refine the ticked terms with Fast-Forward or BARTENDER, or hand-edit the same record in
-      Manual Param.</p>
+      parameters. Refine the ticked terms with Fast-Forward or BARTENDER; hand-edit their values, including
+      constraints, in Optimisation.</p>
     </div>
     <div class="head-actions"><span class="badge" id="parameterization-state" data-status="blocked">Reading saved models…</span></div>
   </div>
@@ -61,13 +60,13 @@
       <h3>1 · Recipe and initial parameters</h3>
       <span class="hint" id="parameterization-initial-meta"></span>
     </div>
-    <p class="hint">Initial values are read-only; use Manual Param. with the same mapping to edit them by hand. Every
-    constraint, bond, angle and dihedral starts ticked in the shared Fit selection. Fast-Forward fits ticked
+    <p class="hint">Initial values are read-only here; use Optimisation with the same model to edit them by hand.
+    Every constraint, bond, angle and dihedral starts ticked in the shared Fit selection. Fast-Forward fits ticked
     constraints too; BARTENDER fits only ticked bonds, angles and dihedrals. Ticks only choose what a refine fits,
     they never edit a value in this panel.</p>
     <div class="parameterization-two-col">
       <div>
-        <h4>Initial parameterization <span class="hint">read-only · lengths ≤3 decimals, angles ≤1</span></h4>
+        <h4>Initial parameterization <span class="hint">read-only here · edit in Optimisation</span></h4>
         <div class="parameterization-initial-terms parameterization-term-grid" id="parameterization-initial-terms"></div>
         <details class="parameterization-details">
           <summary>Beads</summary>
@@ -85,10 +84,10 @@
 
   <section class="card" id="parameterization-refine-section" aria-label="Refine and compare">
     <h3>2 · Refine (optional) <span class="parameterization-badge parameterization-shared">shared module</span></h3>
-    <p class="hint">The same refine component is used in Auto Param. and Manual Param. It starts from this panel's
-    starting variant (<b>initial</b>), fits only the terms marked <b>Fit</b> in step 1, and appends a refined revision.
-    The starting variant stays. Refining queues an analysis job, not a simulation. Fast-Forward fits the ticked
-    terms including constraints; BARTENDER fits the ticked bonds, angles and dihedrals only.</p>
+    <p class="hint">Refine starts from this panel's initial variant, fits only the terms marked <b>Fit</b> in
+    step 1, and appends a refined revision. The starting variant stays. Refining queues an analysis job, not a
+    simulation. Fast-Forward fits the ticked terms including constraints; BARTENDER fits the ticked bonds, angles
+    and dihedrals only.</p>
     <div class="parameterization-refine-bar">
       <label>Atomistic reference
         <select id="parameterization-reference"></select>

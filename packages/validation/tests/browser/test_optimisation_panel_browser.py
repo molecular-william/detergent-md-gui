@@ -51,6 +51,7 @@ def revision_terms():
         {'id': 'constraints:1', 'kind': 'constraints', 'beads': ['B01', 'B02'], 'function': '1', 'parameters': ['0.30']},
         {'id': 'bonds:1', 'kind': 'bonds', 'beads': ['B02', 'B05'], 'function': '1', 'parameters': ['0.274', '10000'],
          'constraint': {'id': 'constraints:2', 'kind': 'constraints', 'parameters': ['0.274']}},
+        {'id': 'constraints:2', 'kind': 'constraints', 'beads': ['B02', 'B05'], 'function': '1', 'parameters': ['0.274']},
         {'id': 'angles:1', 'kind': 'angles', 'beads': ['B01', 'B02', 'B05'], 'function': '1', 'parameters': ['105', '25']},
         {'id': 'angles:2', 'kind': 'angles', 'beads': ['B02', 'B05', 'B04'], 'function': '1', 'parameters': ['112', '25']},
         {'id': 'dihedrals:1', 'kind': 'dihedrals', 'beads': ['B01', 'B02', 'B05', 'B04'], 'function': '1',
@@ -66,6 +67,10 @@ def comparison_terms():
         'reference': None, 'simulated': None, 'dihedral_fit': None,
     }
     return [
+        {**base, 'id': 'constraints:1', 'kind': 'constraints', 'beads': ['B01', 'B02'], 'unit': 'nm',
+         'parameters': ['0.30']},
+        {**base, 'id': 'constraints:2', 'kind': 'constraints', 'beads': ['B02', 'B05'], 'unit': 'nm',
+         'parameters': ['0.274']},
         {**base, 'id': 'bonds:1', 'kind': 'bonds', 'beads': ['B02', 'B05'], 'function': '1',
          'parameters': ['0.274', '10000'], 'constraint': {'id': 'constraints:2', 'kind': 'constraints',
                                                             'parameters': ['0.274']},
@@ -153,10 +158,10 @@ def model_detail():
                         'torsion_model': 'legacy', 'torsion_scale': 1.0},
             'has_coordinates': True,
             'revision_sha256': ('a' * 63 + str(number)),
-            'parameters_editable': number > 3,
+            'parameters_editable': True,
             'save_in_place': False,
             'save_in_place_reason': ('fitted by fast-forward; Save as new to edit it' if number > 3
-                                     else 'an automatic initial parameterization is read-only'),
+                                     else 'an automatic initial parameterization is saved as a new revision'),
         })
     return {
         'file': MODEL_FILE, 'name': 'Maltose model',
@@ -179,7 +184,7 @@ def model_detail():
 
 def install(page, *, rounds=None, presets=None):
     captured = {'requests': [], 'fit': None, 'clone': None, 'first': None, 'analysis': [], 'terms': None,
-                'manual': None, 'preset_save': None, 'preset_delete': None}
+                'preset_save': None, 'preset_delete': None}
     rounds_data = rounds if rounds is not None else rounds_payload()
     preset_store = copy.deepcopy(presets) if presets is not None else []
 
@@ -227,12 +232,6 @@ def install(page, *, rounds=None, presets=None):
         captured['requests'].append(('POST', route.request.url, body))
         route.fulfill(status=200, json={'current': {'revision': 6}, 'revision': 6})
 
-    def manual(route):
-        body = json.loads(route.request.post_data or '{}')
-        captured['manual'] = body
-        captured['requests'].append(('POST', route.request.url, body))
-        route.fulfill(status=201, json={'revision': 6})
-
     def analysis(route):
         body = json.loads(route.request.post_data or '{}')
         captured['analysis'].append((urllib.parse.urlsplit(route.request.url).path, body))
@@ -278,7 +277,6 @@ def install(page, *, rounds=None, presets=None):
     page.route(re.compile(r'/api/parameterization/model/[^/]+$'), model)
     page.route(re.compile(r'/api/mappings/context'), context)
     page.route(re.compile(r'/api/parameterization/optimisation/[^/]+$'), optimise)
-    page.route(re.compile(r'/api/parameterization/manual$'), manual)
     page.route(re.compile(r'/api/bonded-parameterizations/engines$'), engines)
     page.route(re.compile(r'/api/bonded-parameterizations/jobs(?:\?.*)?$'), jobs)
     page.route(re.compile(r'/api/bonded-parameterizations$'), start_fit)
@@ -312,7 +310,7 @@ def test_the_panel_lists_rounds_and_terms_and_shows_the_selected_dihedral_distri
     expect(page.locator('#optimisation-rounds button[data-revision="4"]')).to_contain_text('Maltose-CG-verification-rev4')
     expect(page.locator('#optimisation-round-summary')).to_contain_text(ROUND)
     expect(page.locator('#optimisation-round-summary')).to_contain_text(AA_RUN)
-    expect(page.locator('#optimisation-terms-summary')).to_contain_text('4 terms')
+    expect(page.locator('#optimisation-terms-summary')).to_contain_text('6 terms')
     page.wait_for_function(
         "() => document.querySelector('#optimisation-molecule-plot')?.classList.contains('js-plotly-plot')",
         timeout=30000)
@@ -326,10 +324,10 @@ def test_the_panel_lists_rounds_and_terms_and_shows_the_selected_dihedral_distri
       const host = document.querySelector('#optimisation-molecule-plot');
       const selected = host.data.find(trace => trace.meta === 'term' && trace.line?.width === 10);
       return selected ? selected.name : null;
-    }""") == 'bonds · B02 · B05'
+    }""") == 'constraints · B01 · B02'
     expect(page.locator('#optimisation-engine')).to_have_value('fast-forward')
     expect(page.locator('#optimisation-fit-options')).to_contain_text('Options follow revision 4')
-    expect(page.locator('#optimisation-terms tbody tr')).to_have_count(4)
+    expect(page.locator('#optimisation-terms tbody tr')).to_have_count(6)
     expect(page.locator('#optimisation-terms')).to_contain_text('centre shifted')
     expect(page.locator('#optimisation-terms')).to_contain_text('wider')
     expect(page.locator('#optimisation-terms')).to_contain_text('peaks shifted')
@@ -639,10 +637,10 @@ def test_a_hand_edit_of_an_angle_saves_a_new_revision_from_the_fitted_one(dashbo
 
     expect(page.locator('#optimisation-terms-summary')).to_contain_text('1 edited by hand')
     expect(page.locator('#optimisation-save-manual')).to_be_enabled()
-    expect(page.locator('#optimisation-save-manual')).to_have_text('Save manual revision (1 term)')
+    expect(page.locator('#optimisation-save-manual')).to_have_text('Save new revision (1 term)')
     page.locator('#optimisation-save-manual').click()
 
-    expect(page.locator('#optimisation-manual-status')).to_contain_text('Saved manual revision 6', timeout=30000)
+    expect(page.locator('#optimisation-manual-status')).to_contain_text('Saved revision 6', timeout=30000)
     body = captured['terms']
     assert body == {
         'mode': 'new', 'revision': 4, 'expected_revision': 4,
@@ -652,26 +650,28 @@ def test_a_hand_edit_of_an_angle_saves_a_new_revision_from_the_fitted_one(dashbo
     assert errors == []
 
 
-def test_editing_a_fitted_bond_edits_the_constraint_the_cg_run_actually_uses(dashboard, live_page):
+def test_a_fitted_bond_notes_its_constraint_and_the_constraint_row_edits_that_length(dashboard, live_page):
     """Fast-Forward's bond above the threshold is a dormant spring; the active row is its constraint."""
     page, errors = live_page
     captured = install(page)
     open_panel(page, live_page.base_url)
 
     bond = page.locator('#optimisation-terms tr[data-term-key="bonds:B02|B05"]')
-    expect(bond).to_contain_text('simulated as a rigid constraint')
-    expect(bond.locator('input.optimisation-edit-input')).to_have_count(1)
-    bond.locator('input.optimisation-edit-input').fill('0.250')
+    expect(bond).to_contain_text('simulated as a rigid constraint; edit its constraint row')
+    expect(bond.locator('input.optimisation-edit-input')).to_have_count(0)
+    constraint = page.locator('#optimisation-terms tr[data-term-key="constraints:B02|B05"]')
+    expect(constraint.locator('input.optimisation-edit-input')).to_have_count(1)
+    constraint.locator('input.optimisation-edit-input').fill('0.250')
 
     expect(page.locator('#optimisation-save-manual')).to_be_enabled()
     page.locator('#optimisation-save-manual').click()
 
-    expect(page.locator('#optimisation-manual-status')).to_contain_text('Saved manual revision 6', timeout=30000)
+    expect(page.locator('#optimisation-manual-status')).to_contain_text('Saved revision 6', timeout=30000)
     assert captured['terms']['terms'] == [{'id': 'constraints:2', 'parameters': [0.25]}]
     assert errors == []
 
 
-def test_a_hand_edit_of_an_initial_revision_goes_through_the_manual_door(dashboard, live_page):
+def test_a_hand_edit_of_an_initial_revision_is_saved_as_a_new_revision(dashboard, live_page):
     page, errors = live_page
     captured = install(page)
     open_panel(page, live_page.base_url)
@@ -679,13 +679,13 @@ def test_a_hand_edit_of_an_initial_revision_goes_through_the_manual_door(dashboa
     page.locator('#optimisation-rounds button[data-revision="3"]').click()
     angle = page.locator('#optimisation-terms tr[data-term-key="angles:B01|B02|B05"]')
     angle.locator('input.optimisation-edit-input').nth(1).fill('30')
-    expect(page.locator('#optimisation-manual-copy')).to_contain_text('new manual revision')
+    expect(page.locator('#optimisation-manual-copy')).to_contain_text('as a new revision')
     page.locator('#optimisation-save-manual').click()
 
-    expect(page.locator('#optimisation-manual-status')).to_contain_text('Saved manual revision 6', timeout=30000)
-    assert captured['manual'] == {
-        'mapping_file': MODEL_FILE, 'source': 'initial', 'revision': 3,
-        'edits': [{'id': 'angles:1', 'parameters': [105, 30]}],
+    expect(page.locator('#optimisation-manual-status')).to_contain_text('Saved revision 6', timeout=30000)
+    assert captured['terms'] == {
+        'mode': 'new', 'revision': 3, 'expected_revision': 4,
+        'expected_sha256': 'a' * 63 + '3',
+        'terms': [{'id': 'angles:1', 'parameters': [105, 30]}],
     }
-    assert captured['terms'] is None
     assert errors == []

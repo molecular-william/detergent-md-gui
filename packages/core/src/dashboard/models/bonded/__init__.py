@@ -1,7 +1,8 @@
 """Validated manual bonded terms, GROMACS interaction I/O, and opt-in circular AA torsion fitting.
 
 GROMACS function 2 uses V = k/2 * wrap(phi - phi0)^2 (radians).
-Only flexible interactions are replaced; paper constraints and sites are immutable. A pure sugar oligomer's
+Bonds, angles, dihedrals and rigid constraints are replaced through the range table; virtual sites are immutable. A
+pure sugar oligomer's
 ring-to-ring dihedral is the exception to the mapping's torsion model: it is written as one proper periodic term
 (function 1, multiplicity 1), the form the published Martini 3 disaccharides use.
 """

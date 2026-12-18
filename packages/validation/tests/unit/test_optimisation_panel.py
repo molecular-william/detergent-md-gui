@@ -76,32 +76,37 @@ def dihedral_fit():
     }]}
 
 
-def test_revision_terms_lists_only_flexible_terms_in_topology_order():
+def test_revision_terms_lists_constraints_and_flexible_terms_in_topology_order():
     terms = optimisation.revision_terms({'topology': TOPOLOGY})
     assert [(term['kind'], term['beads']) for term in terms] == [
+        ('constraints', ['B01', 'B02']),
         ('bonds', ['B02', 'B05']),
         ('angles', ['B01', 'B02', 'B05']),
         ('angles', ['B02', 'B05', 'B04']),
         ('dihedrals', ['B01', 'B02', 'B05', 'B04']),
     ]
-    assert terms[0]['atoms'] == [1, 4]
-    assert terms[3]['parameters'] == ['5', '10', '1']
+    assert terms[0]['parameters'] == ['0.30']
+    assert terms[1]['atoms'] == [1, 4]
+    assert terms[4]['parameters'] == ['5', '10', '1']
 
 
 def test_missing_analyses_are_stated_not_turned_into_hints():
     rows = optimisation.comparison_terms({'topology': TOPOLOGY})
-    assert len(rows) == 4
+    assert len(rows) == 5
     assert all(row['hints'] == [] for row in rows)
     assert all(row['centre_aa'] is None and row['overlap'] is None for row in rows)
-    assert 'no mapping-consistency' in rows[0]['mapping_consistency_note']
-    assert 'no ff-interactions' in rows[0]['ff_interactions_note']
+    constraint, bond = rows[0], rows[1]
+    assert constraint['kind'] == 'constraints' and constraint['unit'] == 'nm'
+    assert constraint['mapping_consistency_note'] is None and constraint['ff_interactions_note'] is None
+    assert 'no mapping-consistency' in bond['mapping_consistency_note']
+    assert 'no ff-interactions' in bond['ff_interactions_note']
 
 
 def test_the_join_uses_atom_names_and_atom_indices_and_ignores_display_labels():
     rows = optimisation.comparison_terms(
         {'topology': TOPOLOGY},
         mapping_consistency(), ff_interactions(), dihedral_fit())
-    bond, angle, quiet_angle, dihedral = rows
+    _constraint, bond, angle, quiet_angle, dihedral = rows
 
     assert bond['centre_aa'] == 0.410
     assert bond['centre_cg'] == 0.418
@@ -133,7 +138,7 @@ def test_a_compared_term_can_carry_a_missing_side_reason():
         'hellinger': None,
     }]}
     rows = optimisation.comparison_terms({'topology': TOPOLOGY}, None, ff, None)
-    dihedral = rows[3]
+    dihedral = rows[4]
     assert dihedral['reference'] is not None and dihedral['simulated'] is None
     assert 'no simulated histogram' in dihedral['ff_interactions_note']
     assert dihedral['centre_cg'] is None and dihedral['hints'] == []
@@ -176,15 +181,19 @@ SHADOWED_TOPOLOGY = (
 )
 
 
-def test_a_fitted_bond_promoted_to_a_constraint_points_at_the_constraint():
-    """The CG runs use the constraint branch; a manual edit must target that row, not the dormant spring."""
+def test_a_fitted_bond_promoted_to_a_constraint_lists_both_rows():
+    """The CG runs use the constraint branch; both active rows are listed and the constraint owns its length."""
     rows = optimisation.revision_terms({'topology': SHADOWED_TOPOLOGY})
     bond = rows[0]
     assert bond['id'] == 'bonds:1'
     assert bond['parameters'] == ['0.274', '10000']
     assert bond['constraint'] == {
         'id': 'constraints:2', 'kind': 'constraints', 'parameters': ['0.274']}
+    assert {'constraints:1', 'constraints:2'} <= {row['id'] for row in rows if row['kind'] == 'constraints'}
 
-    compared = optimisation.comparison_terms({'topology': SHADOWED_TOPOLOGY})[0]
-    assert compared['id'] == 'bonds:1'
-    assert compared['constraint'] == bond['constraint']
+    compared = optimisation.comparison_terms({'topology': SHADOWED_TOPOLOGY})
+    assert compared[0]['id'] == 'bonds:1'
+    assert compared[0]['constraint'] == bond['constraint']
+    # The promoted constraint is also a row of its own, so the panel edits its id, not the dormant spring.
+    assert any(row['kind'] == 'constraints' and row['id'] == 'constraints:2'
+               and row['parameters'] == ['0.274'] for row in compared)

@@ -18,7 +18,7 @@ NARROW = {'width': 820, 'height': 900}
 
 # The panels of each workspace, in its own order, by DOM id. The two navigations are different lists, which is the
 # point of the split: `runs` and `new` appear in both because they are different run lists and different forms.
-VALIDATION = ('runs', 'runview', 'new', 'manual-param', 'parameterization', 'optimisation',
+VALIDATION = ('runs', 'runview', 'new', 'parameterization', 'optimisation',
               'database', 'osmotic-pressure', 'water-octanol')
 SIMULATIONS = ('runs', 'runview', 'new', 'pdc', 'compare')
 
@@ -83,9 +83,9 @@ def test_the_open_panel_is_the_one_the_server_marked(dashboard, live_page):
     """
     page, errors = live_page
     page.set_viewport_size(WIDE)
-    page.goto(f'{live_page.base_url}/detergent-validation/manual-param')
-    expect(page.locator('#manual-param:not([hidden])')).to_be_visible()
-    expect(page.locator('#subtabs .subtab[aria-selected=true]')).to_contain_text('Manual Param.')
+    page.goto(f'{live_page.base_url}/detergent-validation/parameterization')
+    expect(page.locator('#parameterization:not([hidden])')).to_be_visible()
+    expect(page.locator('#subtabs .subtab[aria-selected=true]')).to_contain_text('Auto Param.')
     assert errors == []
 
 

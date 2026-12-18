@@ -1,4 +1,4 @@
-"""The parameterization routes Auto Param., Manual Param., Database and New run call, against the design contract.
+"""The parameterization routes Auto Param., Optimisation, Database and New run call, against the design contract.
 
 `docs/design/2026-10-16-parameterization-and-new-run.md` names each route, the body the panel sends and the model
 call behind it; these tests hold the route to that table rather than to the panel's rendering. One test per route,

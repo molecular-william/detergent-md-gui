@@ -46,8 +46,8 @@ TRANSCRIPTION_SOURCE = 'martini-reference'
 #: read-only in the edit gate and never a fitting engine, so ``published()`` keeps only the fit engines.
 INITIAL_SOURCE = 'initial'
 
-#: A revision's source when the Manual Param. panel saved edited terms as a new variant. It is editable in the old
-#: table but never in place (a manual variant is always appended), and changed rows carry it as their term source.
+#: A revision's source from the retired Manual Param. panel. Old records still carry it, so it stays readable, but
+#: nothing creates one now; changed rows still carry it as their term source. A hand edit appends through save_terms.
 MANUAL_SOURCE = 'manual'
 
 #: What ``validate`` accepts on a stored revision: the two fit engines, the reference transcription, the automatic
@@ -834,28 +834,6 @@ def save_initial(mapping, payload, *, coordinates=None, overwrite=False) -> dict
     return _append_revision(record, mapping, checked, coordinates=coordinates)
 
 
-def save_manual(mapping, payload, *, overwrite=False, source=None) -> dict:
-    """Append a manual parameterization revision and make it current.
-
-    The Manual Param. panel saves edited starting values as a new variant, never over an existing revision, so this
-    door is append-only like `save_initial` and accepts only `MANUAL_SOURCE`. The payload keeps the base variant's
-    `engine_terms` provenance and `engine_default_source`; its changed rows are recorded in `edited_terms` and read as
-    `manual` by `term_sources`. `overwrite` answers a name another model holds the same way `save` does. `source` is
-    the stored revision this variant was cloned from, so its stored coordinates and reference histograms travel with
-    the edited terms instead of being lost.
-    """
-    if not isinstance(payload, dict) or payload.get('engine') != MANUAL_SOURCE:
-        raise ValueError('save_manual accepts only the manual parameterization source')
-    existing = conflict(mapping)
-    if existing and not overwrite:
-        raise NameConflict(existing)
-    record = empty_document(mapping) if existing else document(mapping)
-    checked = validate(payload)
-    if checked['engine'] != MANUAL_SOURCE:
-        raise ValueError('save_manual accepts only the manual parameterization source')
-    return _append_revision(record, mapping, checked, source=source)
-
-
 def save_reference(mapping, payload, *, work=None) -> dict:
     """Append a revision that measures an AA reference against terms that were never fitted.
 
@@ -926,8 +904,8 @@ def _validated_edits(topology, edits):
     """Check one request's term edits against the stored topology, with the value it is replacing.
 
     The function is read from the row, never taken from the caller: a parameter edit changes values, not the
-    potential form. Constraints and virtual sites have no ``PARAMETER_RANGES`` row and are refused by their own
-    reading sentinel.
+    potential form. Constraints have their own range row and are editable; virtual sites have none and are refused
+    by their own reading sentinel.
     """
     if not isinstance(edits, list) or len(edits) > 300:
         raise ValueError('terms must be a list of at most 300 edits')
@@ -963,36 +941,6 @@ def _merge_edits(existing, validated):
                            'function': edit['function'], 'before': list(edit['before']),
                            'after': list(edit['parameters']), 'at': at}
     return list(merged.values())
-
-
-def apply_term_edits(topology, edits, *, round_parameters=None):
-    """Validate and rewrite a stored topology's terms through the one range table.
-
-    `edits` is the `[{id, parameters}]` shape a term edit posts: parsed term ids (`bonds:1`, `constraints:2`, ...),
-    each checked against `PARAMETER_RANGES` so constraints, bonds, angles and dihedrals are editable and virtual
-    sites, unknown ids and out-of-range values are refused. When `round_parameters` is given it is called as
-    `(kind, function, parameters)` and its result is validated again before rewriting -- the Manual Param. panel uses
-    it for the starting-value precision caps. Returns `(rewritten_topology, validated_edits)`; the validated map
-    keeps each row's `kind`, `beads`, `function`, `before` and `parameters` for the edit history.
-    """
-    validated = _validated_edits(topology, edits)
-    if round_parameters is not None:
-        validated = {
-            term_id: {**edit,
-                      'parameters': validate_term(
-                          edit['kind'], edit['function'],
-                          round_parameters(edit['kind'], edit['function'], edit['parameters']))}
-            for term_id, edit in validated.items()
-        }
-    rewritten = (rewrite_interactions(topology, {term_id: edit['parameters']
-                                                 for term_id, edit in validated.items()})
-                 if validated else topology)
-    return rewritten, validated
-
-
-def merge_edited_terms(existing, validated):
-    """Fold newly validated edits into a revision's edit history, keeping the values they replaced."""
-    return _merge_edits(existing, validated)
 
 
 def save_terms(mapping, *, mode, edits, revision=None, expected_revision=None, expected_sha256=None) -> dict:
@@ -1301,7 +1249,8 @@ def edit_gate(revision) -> dict:
     The one rule for bonded editability, derived from the stored revision at read time and never persisted, so a
     revision's digest names its terms and not this answer. A fit's own revision (``fast-forward`` or ``bartender``)
     is editable in the table, but its first edit is Save as new: Save in place rewrites the revision a run consumes,
-    and only hand edits say a person has looked at the fit. ``edited_terms`` is the one marker of hand edits -- a
+    and only hand edits say a person has looked at the fit. An initial revision is also edited only as a new
+    revision, so the automatic record stays as built. ``edited_terms`` is the one marker of hand edits -- a
     mapping's ``bonded_overrides`` are the mapping's property, not this revision's. A ``martini-reference``
     transcription is read-only whatever it carries, because nothing fitted it.
     """
@@ -1310,8 +1259,8 @@ def edit_gate(revision) -> dict:
         return {'editable': False, 'save_in_place': False,
                 'reason': 'a Martini 3 reference transcription is read-only'}
     if revision.get('engine') == INITIAL_SOURCE:
-        return {'editable': False, 'save_in_place': False,
-                'reason': 'an automatic initial parameterization is read-only'}
+        return {'editable': True, 'save_in_place': False,
+                'reason': 'an automatic initial parameterization is saved as a new revision'}
     if revision.get('engine') == MANUAL_SOURCE:
         return {'editable': True, 'save_in_place': False,
                 'reason': 'a manual parameterization is saved as a new revision'}

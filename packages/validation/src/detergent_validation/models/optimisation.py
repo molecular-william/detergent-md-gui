@@ -1,9 +1,9 @@
 """The Optimisation panel's read-only join: revisions, verification runs and published distributions.
 
 A round is one revision plus a CG run that consumed it. This module does not run anything and does not
-measure a trajectory: it reads the terms of the revision's topology, finds the run's already-published
-`mapping-consistency` and `ff-interactions` records, and puts their per-term numbers beside each term.
-A missing record is a state, not an error.
+measure a trajectory: it reads the terms of the revision's topology (constraints included, so the panel can
+edit their lengths), finds the run's already-published `mapping-consistency` and `ff-interactions` records,
+and puts their per-term numbers beside each sampled term. A missing record is a state, not an error.
 
 Two readings are kept apart on purpose. For bonds and angles the centre and width come from the
 mapping comparison's measured mean and standard deviation. For a dihedral the arithmetic mean is not a
@@ -19,7 +19,9 @@ import math
 import numpy as np
 from dashboard.models.bonded import parse_interactions
 
-#: The kinds the panel lists. Constraints are fixed geometry and are not part of this comparison.
+#: The kinds the panel lists. Constraints are fixed geometry: they are editable rows but not part of this
+#: comparison, so the mapping and Fast-Forward indexes read only the sampled kinds beside them.
+LISTED_KINDS = ('constraints', 'bonds', 'angles', 'dihedrals')
 SAMPLED_KINDS = ('bonds', 'angles', 'dihedrals')
 
 #: Descriptive bands for the reading chips. These are presentation labels, not a pass mark or a stop rule.
@@ -45,16 +47,17 @@ def _bead_key(kind, beads):
 
 
 def revision_terms(revision):
-    """The flexible terms of a revision, in topology order, with their zero-based atom indices.
+    """The listed terms of a revision, in topology order, with their zero-based atom indices.
 
     `parse_interactions` names every term by its topology atom names and also keeps the raw (one-based)
     indices. Those indices are the join to the mapping comparison; the names are the join to
-    `ff-interactions`. Constraints, virtual sites and impropers are excluded by the kind filter above.
+    `ff-interactions`. Constraints are listed so the panel can edit their lengths; virtual sites and
+    impropers are excluded by the kind filter above.
 
     Fast-Forward writes a fitted bond above the constraints threshold in both branches of the topology:
     a spring under `#ifdef FLEXIBLE` and a rigid constraint under `#ifndef FLEXIBLE`. The CG runs define
-    neither, so the constraint is what acts. A bond carrying that twin reports it as `constraint` with the
-    active row's id and parameters, so a manual edit changes the value the simulation actually uses.
+    neither, so the constraint is what acts. A bond carrying that twin still reports it as `constraint`
+    with the active row's id and parameters; the constraint row is the one that edits that length.
     """
     parsed = parse_interactions((revision or {}).get('topology') or '')
     constraints = {}
@@ -65,7 +68,7 @@ def revision_terms(revision):
     rows = []
     for row in parsed:
         kind = row.get('kind')
-        if kind not in SAMPLED_KINDS:
+        if kind not in LISTED_KINDS:
             continue
         try:
             atoms = tuple(int(index) - 1 for index in (row.get('indices') or []))
@@ -304,8 +307,9 @@ def _reading_hints(kind, centre, width_ratio, peak_count_aa=None, peak_count_cg=
 
 
 def comparison_terms(revision, mapping_consistency=None, ff_interactions=None, dihedral_fit=None):
-    """One row per flexible term of `revision`, with the two analyses' published readings beside it.
+    """One row per listed term of `revision`, with the two analyses' published readings beside it.
 
+    Constraints carry their length and no analysis note: the sampled comparisons do not measure them.
     Missing sides are reported in `mapping_consistency_note` / `ff_interactions_note`; a term is never
     dropped because one record did not mention it. The returned distribution objects are exactly the
     published arrays, so the panel draws what the Run view draws.
@@ -327,7 +331,7 @@ def comparison_terms(revision, mapping_consistency=None, ff_interactions=None, d
             'function': term['function'],
             'parameters': term['parameters'],
             'constraint': term.get('constraint'),
-            'unit': 'nm' if kind == 'bonds' else 'degrees',
+            'unit': 'nm' if kind in ('constraints', 'bonds') else 'degrees',
             'centre_aa': None,
             'centre_cg': None,
             'centre_difference': None,
@@ -349,7 +353,9 @@ def comparison_terms(revision, mapping_consistency=None, ff_interactions=None, d
         }
 
         centre = None
-        if mapping_consistency is None:
+        if kind == 'constraints':
+            pass
+        elif mapping_consistency is None:
             result['mapping_consistency_note'] = 'no mapping-consistency record has been published for this run'
         elif row is None:
             result['mapping_consistency_note'] = 'no mapping-consistency row for this term'
@@ -363,7 +369,9 @@ def comparison_terms(revision, mapping_consistency=None, ff_interactions=None, d
                 result['overlap'] = row.get('overlap') if row.get('compared') else None
                 result['wasserstein'] = row.get('wasserstein') if row.get('compared') else None
 
-        if ff_interactions is None:
+        if kind == 'constraints':
+            pass
+        elif ff_interactions is None:
             result['ff_interactions_note'] = 'no ff-interactions record has been published for this run'
         elif ff is None:
             result['ff_interactions_note'] = 'no ff-interactions row for this term'
