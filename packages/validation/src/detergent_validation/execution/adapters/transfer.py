@@ -77,8 +77,9 @@ CHOICE_SPECS = {
     'mdrun_update': ('Update and constraints', ('auto', 'cpu', 'gpu')),
 }
 #: The lambda list is a list, so -- like the osmotic series' concentrations -- it is neither a bounded scalar nor one
-#: of an enumerated set, and the form sends it under its own key.
+#: of an enumerated set, and the form sends it under its own key. `LIST_SPECS` is what lets a preset carry it.
 LAMBDA_KEY = 'transfer_lambdas'
+LIST_SPECS = {LAMBDA_KEY: ('Lambda windows',)}
 
 
 def stage_defaults(profile='standard'):
@@ -516,5 +517,6 @@ PROTOCOL = protocol.Protocol(
     readiness=readiness,
     prepare=prepare,
     choice_specs=lambda: devices.published_choices(CHOICE_SPECS),
+    list_specs=lambda: LIST_SPECS,
     progress=transfer_progress.reading,
 )

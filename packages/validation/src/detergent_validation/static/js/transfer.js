@@ -17,6 +17,9 @@ export function createWaterOctanol() {
   let catalogue = null;
   let wired = false;
   let busy = false;
+  let presets = [];
+  let appliedPreset = null;
+  let presetsGeneration = 0;
 
   const panel = () => $('.transfer-layout');
   const controls = () => (panel() ? panel().elements : {});
@@ -44,6 +47,32 @@ export function createWaterOctanol() {
     const production = Number(controls().transfer_production_ns?.value) || 0;
     const equilibration = Number(controls().transfer_equilibration_ns?.value) || 0;
     return {production, equilibration};
+  }
+
+  function runSettings() {
+    const c = controls();
+    const {production, equilibration} = durations();
+    return {
+      transfer_lambdas: parseLambdas(),
+      transfer_temperature_k: Number(c.transfer_temperature_k?.value || 300),
+      transfer_production_ps: production * 1000,
+      transfer_equilibration_ps: equilibration * 1000,
+      transfer_box_nm: Number(c.transfer_box_nm?.value || 6),
+      nstlog: Number(c.transfer_nstlog?.value || 1000),
+      nstenergy: Number(c.transfer_nstenergy?.value || 1000),
+      nstlist: Number(c.transfer_nstlist?.value || 20),
+      nstcomm: Number(c.transfer_nstcomm?.value || 100),
+      rlist: Number(c.transfer_rlist?.value || 1.35),
+      rcoulomb: Number(c.transfer_rcoulomb?.value || 1.1),
+      rvdw: Number(c.transfer_rvdw?.value || 1.1),
+      mdrun_ntomp: Number(c.transfer_mdrun_ntomp?.value || 8),
+      mdrun_ranks: Number(c.transfer_mdrun_ranks?.value || 1),
+      mdrun_gpu: Number(c.transfer_mdrun_gpu?.value || 0),
+      mdrun_cpt: Number(c.transfer_mdrun_cpt?.value || 10),
+      mdrun_stepout: Number(c.transfer_mdrun_stepout?.value || 100),
+      mdrun_nb: c.transfer_mdrun_nb?.value || 'auto',
+      mdrun_update: c.transfer_mdrun_update?.value || 'auto',
+    };
   }
 
   function renderParameterizations() {
@@ -163,6 +192,71 @@ export function createWaterOctanol() {
     return model.record ? `${model.record} · rev ${revision}` : `rev ${revision}`;
   }
 
+  function fillFormFromSettings(settings) {
+    const set = (name, value) => {
+      const control = controls()[name];
+      if (control && value !== undefined && value !== null) control.value = String(value);
+    };
+    set('transfer_temperature_k', settings.transfer_temperature_k);
+    if (settings.transfer_production_ps !== undefined && settings.transfer_production_ps !== null) {
+      set('transfer_production_ns', Number(settings.transfer_production_ps) / 1000);
+    }
+    if (settings.transfer_equilibration_ps !== undefined && settings.transfer_equilibration_ps !== null) {
+      set('transfer_equilibration_ns', Number(settings.transfer_equilibration_ps) / 1000);
+    }
+    if (Array.isArray(settings.transfer_lambdas)) {
+      set('transfer_lambdas_text', settings.transfer_lambdas.join(', '));
+    }
+    set('transfer_box_nm', settings.transfer_box_nm);
+    const fields = [
+      ['nstlog', 'transfer_nstlog'], ['nstenergy', 'transfer_nstenergy'], ['nstlist', 'transfer_nstlist'],
+      ['nstcomm', 'transfer_nstcomm'], ['rlist', 'transfer_rlist'], ['rcoulomb', 'transfer_rcoulomb'],
+      ['rvdw', 'transfer_rvdw'], ['mdrun_ntomp', 'transfer_mdrun_ntomp'], ['mdrun_ranks', 'transfer_mdrun_ranks'],
+      ['mdrun_gpu', 'transfer_mdrun_gpu'], ['mdrun_cpt', 'transfer_mdrun_cpt'], ['mdrun_stepout', 'transfer_mdrun_stepout'],
+      ['mdrun_nb', 'transfer_mdrun_nb'], ['mdrun_update', 'transfer_mdrun_update'],
+    ];
+    for (const [key, name] of fields) set(name, settings[key]);
+  }
+
+  function renderPresetMarker() {
+    const isDefault = !!presets.find(item => item.id === appliedPreset?.id)?.is_default;
+    setText($('.transfer-preset-marker', panel()), appliedPreset
+      ? `Applied preset: ${appliedPreset.name}${isDefault ? ' · default' : ''}` : 'Profile defaults');
+  }
+
+  function renderPresetOptions() {
+    const select = $('.transfer-preset-select', panel());
+    if (!select) return;
+    const chosen = appliedPreset?.id || '';
+    select.replaceChildren(new Option('Profile defaults (no preset)', ''));
+    for (const preset of presets) {
+      select.append(new Option(`${preset.name}${preset.is_default ? ' · default' : ''}`, preset.id));
+    }
+    select.value = presets.some(preset => preset.id === chosen) ? chosen : '';
+    if (!select.value) appliedPreset = null;
+    renderPresetMarker();
+  }
+
+  async function loadPresets() {
+    const generation = ++presetsGeneration;
+    try {
+      const answer = await api('/api/setting-presets?' + new URLSearchParams({run_type: 'transfer'}));
+      if (generation !== presetsGeneration) return null;
+      presets = answer.presets || [];
+      renderPresetOptions();
+      return answer;
+    } catch (error) { notice(error.message); return null; }
+  }
+
+  function applyPreset(preset) {
+    fillFormFromSettings(preset?.settings || {});
+    appliedPreset = {id: preset.id, name: preset.name};
+    const select = $('.transfer-preset-select', panel());
+    if (select && [...select.options].some(option => option.value === preset.id)) select.value = preset.id;
+    renderPresetMarker();
+    render();
+  }
+
   async function renderRuns() {
     const body = $('.transfer-run-rows', panel());
     const note = $('.transfer-runs-note', panel());
@@ -214,31 +308,12 @@ export function createWaterOctanol() {
       notice(model.reason || 'This entry cannot be transfer-sampled: the transfer protocol decouples uncharged models only.');
       return;
     }
-    const {production, equilibration} = durations();
     const lambdas = parseLambdas();
     if (!validLambdas(lambdas)) { notice('The λ list must start at 0, end at 1 and strictly increase.'); return; }
     const body = {
       molecule_class: classId(),
       parameterization: reference ? model.id : model.record,
-      transfer_lambdas: lambdas,
-      transfer_temperature_k: Number(controls().transfer_temperature_k?.value || 300),
-      transfer_production_ps: production * 1000,
-      transfer_equilibration_ps: equilibration * 1000,
-      transfer_box_nm: Number(controls().transfer_box_nm?.value || 6),
-      nstlog: Number(controls().transfer_nstlog?.value || 1000),
-      nstenergy: Number(controls().transfer_nstenergy?.value || 1000),
-      nstlist: Number(controls().transfer_nstlist?.value || 20),
-      nstcomm: Number(controls().transfer_nstcomm?.value || 100),
-      rlist: Number(controls().transfer_rlist?.value || 1.35),
-      rcoulomb: Number(controls().transfer_rcoulomb?.value || 1.1),
-      rvdw: Number(controls().transfer_rvdw?.value || 1.1),
-      mdrun_ntomp: Number(controls().transfer_mdrun_ntomp?.value || 8),
-      mdrun_ranks: Number(controls().transfer_mdrun_ranks?.value || 1),
-      mdrun_gpu: Number(controls().transfer_mdrun_gpu?.value || 0),
-      mdrun_cpt: Number(controls().transfer_mdrun_cpt?.value || 10),
-      mdrun_stepout: Number(controls().transfer_mdrun_stepout?.value || 100),
-      mdrun_nb: controls().transfer_mdrun_nb?.value || 'auto',
-      mdrun_update: controls().transfer_mdrun_update?.value || 'auto',
+      ...runSettings(),
       profile: 'standard',
     };
     if (!reference) body.revision = Number(controls().transfer_revision?.value || model.revision);
@@ -270,6 +345,53 @@ export function createWaterOctanol() {
     });
     controls().transfer_parameterization?.addEventListener('change', () => { renderRevisions(); render(); });
     controls().transfer_revision?.addEventListener('change', render);
+    $('.transfer-preset-load', panel())?.addEventListener('click', () => {
+      const chosen = $('.transfer-preset-select', panel())?.value;
+      const preset = presets.find(item => item.id === chosen);
+      if (preset) applyPreset(preset);
+    });
+    $('.transfer-preset-save', panel())?.addEventListener('click', async () => {
+      const chosen = $('.transfer-preset-select', panel())?.value;
+      const selected = presets.find(item => item.id === chosen);
+      const name = window.prompt('Name this preset', selected?.name || '');
+      if (name === null) return;
+      if (!name.trim()) { notice('A preset needs a name.'); return; }
+      const lambdas = parseLambdas();
+      if (!validLambdas(lambdas)) {
+        notice('The λ list must start at 0, end at 1 and strictly increase.');
+        return;
+      }
+      try {
+        const answer = await post('/api/setting-presets', {name: name.trim(), run_type: 'transfer',
+          settings: runSettings()});
+        appliedPreset = {id: answer.preset.id, name: answer.preset.name};
+        await loadPresets();
+        notice(`Preset ${answer.preset.name} saved.`);
+      } catch (error) { notice(error.message); }
+    });
+    $('.transfer-preset-default', panel())?.addEventListener('click', async () => {
+      const chosen = $('.transfer-preset-select', panel())?.value;
+      const preset = presets.find(item => item.id === chosen);
+      if (!preset) { notice('Select a preset to make it the default.'); return; }
+      try {
+        await api(`/api/setting-presets/${encodeURIComponent(preset.id)}`,
+          {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({is_default: true})});
+        await loadPresets();
+        notice(`${preset.name} is the transfer default.`);
+      } catch (error) { notice(error.message); }
+    });
+    $('.transfer-preset-delete', panel())?.addEventListener('click', async () => {
+      const chosen = $('.transfer-preset-select', panel())?.value;
+      const preset = presets.find(item => item.id === chosen);
+      if (!preset) { notice('Select a preset to delete.'); return; }
+      if (!window.confirm(`Delete the preset “${preset.name}”?`)) return;
+      try {
+        await api(`/api/setting-presets/${encodeURIComponent(preset.id)}`, {method: 'DELETE'});
+        if (appliedPreset?.id === preset.id) appliedPreset = null;
+        await loadPresets();
+        notice(`Preset ${preset.name} deleted.`);
+      } catch (error) { notice(error.message); }
+    });
   }
 
   async function mount() {
@@ -314,6 +436,10 @@ export function createWaterOctanol() {
     if (defaults.mdrun_update) controls().transfer_mdrun_update.value = defaults.mdrun_update;
     controls().transfer_lambdas_text.value = (catalogue.lambdas || []).map(value => value.toFixed(3)).join(', ');
     renderRevisions();
+    render();
+    const presetAnswer = await loadPresets();
+    const defaultPreset = (presetAnswer?.presets || []).find(item => item.id === presetAnswer.default);
+    if (defaultPreset) applyPreset(defaultPreset);
     render();
     await renderRuns();
   }

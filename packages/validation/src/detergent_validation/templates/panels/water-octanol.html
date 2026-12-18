@@ -33,6 +33,24 @@
       </section>
 
       <section class="card">
+        <span class="eyebrow">PRESETS</span><h3>Reusable settings</h3>
+        <div class="transfer-preset-bar" role="group" aria-label="Transfer setting presets">
+          <label>Preset
+            <select class="transfer-preset-select"><option value="">Profile defaults (no preset)</option></select>
+          </label>
+          <div class="toolbar transfer-preset-actions">
+            <button type="button" class="secondary transfer-preset-load">Load</button>
+            <button type="button" class="secondary transfer-preset-save">Save current as preset…</button>
+            <button type="button" class="secondary transfer-preset-default">Set as default</button>
+            <button type="button" class="secondary danger transfer-preset-delete">Delete</button>
+          </div>
+          <span class="hint transfer-preset-marker" role="status">Profile defaults</span>
+        </div>
+        <p class="hint">A preset saves this panel's run settings: temperature, durations, λ windows, box, MDP intervals,
+        cut-offs and mdrun choices. It never changes the molecule or parameterization.</p>
+      </section>
+
+      <section class="card">
         <span class="eyebrow">THE MEASUREMENT</span><h3>Water against octanol</h3>
         <div class="transfer-two">
           <label>Water → solvent
@@ -63,7 +81,7 @@
 
       <details class="card transfer-advanced" open>
         <summary>Advanced settings · box, MDP intervals, mdrun, cutoffs</summary>
-        <div class="transfer-two">
+        <div class="transfer-three">
           <label>Box edge
             <span class="setting-control"><input name="transfer_box_nm" type="number" min="4" max="20" step="0.5" value="6"> nm</span>
           </label>
@@ -88,8 +106,6 @@
           <label>Van der Waals cut-off
             <span class="setting-control"><input name="transfer_rvdw" type="number" min="0.1" max="5" step="0.05" value="1.1"> nm</span>
           </label>
-        </div>
-        <div class="transfer-two">
           <label>OpenMP threads per rank
             <span class="setting-control"><input name="transfer_mdrun_ntomp" type="number" min="1" max="72" step="1" value="8"></span>
           </label>

@@ -188,3 +188,32 @@ def test_an_unknown_reference_entry_is_refused(dashboard):
         response = c.post('/api/transfer/runs', json={'molecule_class': 'sugars', 'parameterization': 'NOPE'})
     assert response.status_code == 400
     assert 'has no published parameterization named NOPE' in response.get_json()['error']
+
+
+def test_a_transfer_preset_round_trips_every_setting_including_lambdas(dashboard):
+    with dashboard.client as c:
+        assert c.get('/api/setting-presets?run_type=transfer').get_json() == {'presets': [], 'default': None}
+        response = c.post('/api/setting-presets', json={
+            'name': 'Warm transfer', 'run_type': 'transfer',
+            'settings': {'transfer_temperature_k': 310, 'transfer_production_ps': 25000,
+                         'transfer_equilibration_ps': 1000, 'transfer_box_nm': 8,
+                         'transfer_lambdas': [0, 0.5, 1], 'nstlog': 50, 'mdrun_nb': 'cpu',
+                         'mdrun_update': 'cpu'}})
+        assert response.status_code == 201, response.get_json()
+        preset = response.get_json()['preset']
+        assert preset['run_type'] == 'transfer' and preset['name'] == 'Warm transfer'
+        settings = preset['settings']
+        assert settings['transfer_temperature_k'] == 310.0
+        assert settings['transfer_production_ps'] == 25000.0
+        assert settings['transfer_equilibration_ps'] == 1000.0
+        assert settings['transfer_box_nm'] == 8.0
+        assert settings['transfer_lambdas'] == [0.0, 0.5, 1.0]
+        assert settings['nstlog'] == 50 and settings['mdrun_nb'] == 'cpu'
+        listed = c.get('/api/setting-presets?run_type=transfer').get_json()
+        assert [item['id'] for item in listed['presets']] == [preset['id']]
+        patched = c.patch(f"/api/setting-presets/{preset['id']}", json={'is_default': True})
+        assert patched.status_code == 200
+        assert c.get('/api/setting-presets?run_type=transfer').get_json()['default'] == preset['id']
+        deleted = c.delete(f"/api/setting-presets/{preset['id']}")
+        assert deleted.status_code == 200
+        assert c.get('/api/setting-presets?run_type=transfer').get_json() == {'presets': [], 'default': None}

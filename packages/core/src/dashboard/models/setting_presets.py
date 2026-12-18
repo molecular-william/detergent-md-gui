@@ -94,7 +94,8 @@ def normalize_settings(run_type, settings=None, kind=None) -> dict:
 
     Every supplied key must be advertised by the run type: `CG_FIELDS` posted for an `aa_only` run is the
     mistake this catches, because the queue would drop those values without a word and the run would use
-    its defaults. The answer is `normalize_settings`, so a stored preset is exactly what a run would use.
+    its defaults. `list_specs` covers the list-valued settings neither scalar nor choice specs render. The
+    answer is `normalize_settings`, so a stored preset is exactly what a run would use.
 
     `kind` is the parameterization kind the form was showing. The `cg` run type advertises the union of three
     kinds' vocabularies and normalizes a payload in the dialect of one: its normalizer takes the kind as an
@@ -107,7 +108,7 @@ def normalize_settings(run_type, settings=None, kind=None) -> dict:
         settings = {}
     if not isinstance(settings, dict):
         raise ValueError('Preset settings must be an object')
-    advertised = set(adapter.settings_specs()) | set(adapter.choice_specs())
+    advertised = set(adapter.settings_specs()) | set(adapter.choice_specs()) | set(adapter.list_specs())
     unknown = sorted(set(settings) - advertised)
     if unknown:
         raise ValueError(f'Unknown setting(s) for {run_type}: ' + ', '.join(unknown))

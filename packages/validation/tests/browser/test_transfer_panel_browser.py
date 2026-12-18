@@ -49,10 +49,12 @@ def catalogue():
     }
 
 
-def serve_panel(page, captures, runs=()):
+def serve_panel(page, captures, runs=(), presets=(), default=None):
     page.route(re.compile(r'/api/transfer/catalogue'), lambda route: route.fulfill(json=catalogue()))
     page.route(re.compile(r'/api/jobs\?'), lambda route: route.fulfill(
         json={'jobs': list(runs), 'total': len(runs), 'page': 1, 'limit': 20}))
+    page.route(re.compile(r'/api/setting-presets\?'), lambda route: route.fulfill(
+        json={'presets': list(presets), 'default': default}))
 
     def launch(route):
         captures['body'] = json.loads(route.request.post_data or '{}')
@@ -216,4 +218,112 @@ def test_an_imported_cg_model_class_lists_its_records_and_launches_with_the_impo
     assert body['molecule_class'] == 'imported'
     assert body['parameterization'] == '0123456789abcdef'
     assert 'revision' not in body
+    assert not errors
+
+
+def preset_settings():
+    return {
+        'transfer_temperature_k': 310.0,
+        'transfer_production_ps': 10000.0,
+        'transfer_equilibration_ps': 1000.0,
+        'transfer_lambdas': [0.0, 0.5, 1.0],
+        'transfer_box_nm': 8.0,
+        'nstlog': 50, 'nstenergy': 60, 'nstlist': 30, 'nstcomm': 20,
+        'rlist': 1.4, 'rcoulomb': 1.2, 'rvdw': 1.2,
+        'mdrun_ntomp': 4, 'mdrun_ranks': 2, 'mdrun_gpu': 1, 'mdrun_cpt': 5,
+        'mdrun_stepout': 200, 'mdrun_nb': 'cpu', 'mdrun_update': 'cpu',
+    }
+
+
+def test_loading_a_preset_fills_the_measurement_and_advanced_controls(dashboard, live_page):
+    page, errors = live_page
+    preset = {'id': 'preset000001', 'name': 'Warm standard', 'run_type': 'transfer',
+              'is_default': False, 'settings': preset_settings()}
+    serve_panel(page, {}, presets=[preset])
+    open_panel(page, live_page.base_url)
+
+    expect(page.locator('.transfer-preset-marker')).to_have_text('Profile defaults')
+    page.locator('.transfer-preset-select').select_option(preset['id'])
+    page.locator('.transfer-preset-load').click()
+
+    expect(page.locator('input[name="transfer_temperature_k"]')).to_have_value('310')
+    expect(page.locator('input[name="transfer_production_ns"]')).to_have_value('10')
+    expect(page.locator('input[name="transfer_equilibration_ns"]')).to_have_value('1')
+    expect(page.locator('textarea[name="transfer_lambdas_text"]')).to_have_value('0, 0.5, 1')
+    expect(page.locator('input[name="transfer_box_nm"]')).to_have_value('8')
+    expect(page.locator('input[name="transfer_nstlog"]')).to_have_value('50')
+    expect(page.locator('input[name="transfer_rlist"]')).to_have_value('1.4')
+    expect(page.locator('input[name="transfer_mdrun_ntomp"]')).to_have_value('4')
+    expect(page.locator('select[name="transfer_mdrun_nb"]')).to_have_value('cpu')
+    expect(page.locator('.transfer-cost-windows')).to_have_text('6')
+    expect(page.locator('.transfer-preset-marker')).to_have_text('Applied preset: Warm standard')
+    assert not errors
+
+
+def test_a_default_transfer_preset_is_applied_when_the_panel_opens(dashboard, live_page):
+    page, errors = live_page
+    preset = {'id': 'preset000002', 'name': 'Warm standard', 'run_type': 'transfer',
+              'is_default': True, 'settings': {**preset_settings(), 'transfer_temperature_k': 315.0}}
+    serve_panel(page, {}, presets=[preset], default=preset['id'])
+    open_panel(page, live_page.base_url)
+
+    expect(page.locator('input[name="transfer_temperature_k"]')).to_have_value('315')
+    expect(page.locator('.transfer-preset-select')).to_have_value(preset['id'])
+    expect(page.locator('.transfer-preset-marker')).to_have_text('Applied preset: Warm standard · default')
+    assert not errors
+
+
+def test_saving_a_transfer_preset_posts_its_settings(dashboard, live_page):
+    page, errors = live_page
+    captures = {}
+    served = []
+    saved = {'id': 'saved000001', 'name': 'Maltose warm', 'run_type': 'transfer', 'is_default': False,
+             'settings': preset_settings()}
+    serve_panel(page, captures)
+    page.route(re.compile(r'/api/setting-presets\?'), lambda route: route.fulfill(
+        json={'presets': list(served), 'default': None}))
+
+    def save(route):
+        captures['body'] = json.loads(route.request.post_data or '{}')
+        served.append(saved)
+        route.fulfill(status=201, json={'preset': saved})
+
+    page.route(re.compile(r'/api/setting-presets$'), save)
+    open_panel(page, live_page.base_url)
+    page.locator('input[name="transfer_temperature_k"]').fill('320')
+    page.locator('input[name="transfer_production_ns"]').fill('5')
+    page.locator('input[name="transfer_nstlog"]').fill('250')
+    page.locator('select[name="transfer_mdrun_nb"]').select_option('cpu')
+    page.once('dialog', lambda dialog: dialog.accept('Maltose warm'))
+    page.locator('.transfer-preset-save').click()
+    for _ in range(100):
+        if 'body' in captures:
+            break
+        page.wait_for_timeout(50)
+
+    body = captures['body']
+    assert body['name'] == 'Maltose warm' and body['run_type'] == 'transfer'
+    settings = body['settings']
+    assert settings['transfer_temperature_k'] == 320
+    assert settings['transfer_production_ps'] == 5000
+    assert settings['nstlog'] == 250
+    assert settings['mdrun_nb'] == 'cpu'
+    assert settings['transfer_lambdas'] == LAMBDAS
+    assert not {'molecule_class', 'parameterization', 'profile'} & set(settings)
+    expect(page.locator('.transfer-preset-marker')).to_contain_text('Maltose warm')
+    assert not errors
+
+
+def test_advanced_settings_put_three_inputs_on_each_row(dashboard, live_page):
+    page, errors = live_page
+    serve_panel(page, {})
+    open_panel(page, live_page.base_url)
+
+    rows = page.locator('.transfer-advanced .transfer-three label').evaluate_all(
+        "labels => { const rows = new Map();"
+        " for (const label of labels) {"
+        "   const top = Math.round(label.getBoundingClientRect().top);"
+        "   rows.set(top, (rows.get(top) || 0) + 1);"
+        " } return [...rows.values()]; }")
+    assert rows == [3, 3, 3, 3, 3], rows
     assert not errors

@@ -25,6 +25,19 @@
 .transfer-two input,.transfer-two select{width:100%;min-width:0}
 @media(max-width:640px){.transfer-two{grid-template-columns:minmax(0,1fr)}}
 
+/* Advanced settings: three inputs per row, wrapping to two when the card narrows. */
+.transfer-three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 14px}
+.transfer-three label{min-width:0}
+.transfer-three input,.transfer-three select{width:100%;min-width:0}
+@media(max-width:720px){.transfer-three{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* The preset bar reuses the New run pattern without the engine's #run-form-scoped styles. */
+.transfer-preset-bar{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px 12px}
+.transfer-preset-bar>label{flex:1 1 200px;margin:0}
+.transfer-preset-actions{margin:0;gap:6px}
+.transfer-preset-actions button{padding:6px 10px;font-size:12px}
+.transfer-preset-marker{flex-basis:100%}
+
 /* The fixed method, as pills rather than controls: a control for a value nobody would change lies. */
 .transfer-pills{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 0}
 .transfer-pills span{font-size:11.5px;border:1px dashed var(--line);border-radius:999px;padding:3px 10px;color:var(--muted)}

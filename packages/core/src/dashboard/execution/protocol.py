@@ -229,6 +229,9 @@ class Protocol:
     # `settings_specs` because they are bounded differently and a caller rendering a form needs each in its own
     # control. Everything that has none takes the shared default instead of repeating an empty mapping.
     choice_specs: Callable[[], Mapping] = dict
+    #: The settings whose value is a list -- lambda windows, an osmotic series' concentrations. Kept apart from
+    #: `settings_specs` and `choice_specs` because neither shape renders a list; the preset store accepts them.
+    list_specs: Callable[[], Mapping] = dict
     #: An unnamed run's label in this type's own vocabulary. `None` keeps the engine's generated label, so the
     #: shell states no feature's naming rule and a feature that has one declares it beside its other answers.
     label: Callable[..., str] | None = None
