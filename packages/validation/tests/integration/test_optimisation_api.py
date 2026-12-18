@@ -146,6 +146,7 @@ def test_the_optimisation_route_reads_one_round_and_its_published_terms(dashboar
     assert [run['id'] for run in runs] == ['abc123abc123']
     run = runs[0]
     assert run['production_ns'] == 20.0 and run['temperature_k'] == 300.0
+    assert run['settings'] == {'cg_production_ps': 20000, 'temperature_k': 300}
     assert run['analysis_states'] == {
         'mapping-consistency': 'published', 'ff-interactions': 'published', 'dihedral-fit': 'published'}
     assert run['summary']['mean_overlap'] == round((0.62 + 0.71 + 0.88 + 0.58) / 4, 4)

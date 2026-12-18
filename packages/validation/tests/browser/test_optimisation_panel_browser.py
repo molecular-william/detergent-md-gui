@@ -12,6 +12,21 @@ MODEL_FILE = 'mapping_candidate_maltose.json'
 PARAM = 'maltose-optimisation-model'
 AA_RUN = 'Maltose-AA-200ns-20261109'
 ROUND = 'Maltose-CG-verification-rev4'
+RUN_SETTINGS = {
+    'cg_equil_ps': 2000.0, 'cg_production_ps': 20000.0, 'temperature_k': 300.0,
+    'output_interval_ps': 10.0, 'cg_seed': 12345, 'mdrun_ntomp': 4,
+    'mdrun_ranks': 1, 'mdrun_cpt': 10, 'mdrun_gpu': 1,
+    'aa_production_ps': 200000.0, 'box_nm': 3.0, 'mdrun_stepout': 1000,
+}
+DEFAULTS = {'values': {
+    'cg_equil_ps': 5000.0, 'cg_production_ps': 100000.0, 'temperature_k': 300.0,
+    'output_interval_ps': 10.0, 'cg_seed': 20260911, 'mdrun_ntomp': 8,
+    'mdrun_ranks': 1, 'mdrun_cpt': 10, 'mdrun_gpu': 0,
+}, 'sources': {}}
+DEVICES = {'devices': [
+    {'index': 0, 'name': 'GPU zero', 'memory_mib': 16384},
+    {'index': 1, 'name': 'GPU one', 'memory_mib': 16384},
+], 'in_use': {}, 'active': {}}
 
 
 def revision_terms():
@@ -78,6 +93,7 @@ def rounds_payload(mapping_consistency='published'):
                  'id': 'runrev4', 'label': ROUND, 'status': 'completed', 'stage': 'complete',
                  'created': '2026-12-16T10:05:00+00:00', 'started_at': '2026-12-16T10:05:00+00:00',
                  'ended_at': '2026-12-16T10:35:00+00:00', 'production_ns': 20.0, 'temperature_k': 300.0,
+                 'settings': dict(RUN_SETTINGS),
                  'analysis_states': {'mapping-consistency': mapping_consistency,
                                      'ff-interactions': 'published', 'dihedral-fit': 'published'},
                  'summary': {'mean_overlap': 0.6975, 'mean_hellinger': 0.35},
@@ -209,6 +225,14 @@ def install(page, *, rounds=None):
         captured['requests'].append(('POST', route.request.url, body))
         route.fulfill(status=201, json={'id': 'firstrun', 'label': 'Maltose-CG-202ns-20261216', 'status': 'queued'})
 
+    def defaults(route):
+        route.fulfill(json=copy.deepcopy(DEFAULTS))
+
+    def devices(route):
+        route.fulfill(json=copy.deepcopy(DEVICES))
+
+    page.route(re.compile(r'/api/defaults(?:\?.*)?$'), defaults)
+    page.route(re.compile(r'/api/run/devices$'), devices)
     page.route(re.compile(r'/$'), first_run)
     page.route(re.compile(r'/api/parameterization/models$'), models)
     page.route(re.compile(r'/api/parameterization/model/[^/]+$'), model)
@@ -331,6 +355,7 @@ def test_a_revision_without_a_run_copies_the_tested_run_with_its_new_revision(da
         'kind': 'revision', 'mapping': PARAM, 'mapping_candidate': MODEL_FILE,
         'revision': 5, 'starting_coordinates': 'stored'}
     assert body['label'] == 'Maltose-CG-verification-rev4 · rev 5'
+    assert body['settings'] == RUN_SETTINGS
     assert errors == []
 
 
@@ -349,6 +374,37 @@ def test_a_tested_revision_can_be_rerun_with_the_same_settings(dashboard, live_p
     assert body['parameterization'] == {
         'kind': 'revision', 'mapping': PARAM, 'mapping_candidate': MODEL_FILE,
         'revision': 4, 'starting_coordinates': 'stored'}
+    assert body['settings'] == RUN_SETTINGS
+    assert errors == []
+
+
+def test_edited_verification_run_settings_override_the_copied_run(dashboard, live_page):
+    page, errors = live_page
+    captured = install(page)
+    open_panel(page, live_page.base_url)
+
+    page.locator('#optimisation-rounds button[data-revision="5"]').click()
+    expect(page.locator('#optimisation-run-settings-note')).to_contain_text(ROUND)
+    expect(page.locator('#optimisation-run-settings input[name="cg_production_ps"]')).to_have_value('20000')
+    expect(page.locator('#optimisation-setting-mdrun_gpu')).to_have_value('1')
+    page.locator('#optimisation-run-settings input[name="cg_production_ps"]').fill('50000')
+    page.locator('#optimisation-run-settings input[name="temperature_k"]').fill('310.5')
+    page.locator('#optimisation-setting-mdrun_gpu').select_option('0')
+    expect(page.locator('#optimisation-queue-run')).to_be_enabled()
+    page.locator('#optimisation-queue-run').click()
+    expect(page.locator('#optimisation-queue-status')).to_contain_text('Verification run queued', timeout=30000)
+
+    body = captured['clone']
+    settings = body['settings']
+    assert settings['cg_production_ps'] == 50000
+    assert settings['temperature_k'] == 310.5
+    assert settings['mdrun_gpu'] == 0
+    # Values the person did not change keep the copied run's settings, including keys the panel does not show.
+    assert settings['cg_seed'] == 12345
+    assert settings['cg_equil_ps'] == 2000
+    assert settings['box_nm'] == 3.0
+    assert settings['mdrun_stepout'] == 1000
+    assert body['label'] == 'Maltose-CG-verification-rev4 · rev 5'
     assert errors == []
 
 
@@ -386,6 +442,7 @@ def test_a_model_with_no_run_starts_its_first_verification_run_from_defaults(das
 
     expect(page.locator('#optimisation-queue-copy')).to_contain_text('first verification run for revision 5')
     expect(page.locator('#optimisation-queue-run')).to_be_enabled()
+    expect(page.locator('#optimisation-run-settings-note')).to_contain_text("CG run type's defaults")
     page.locator('#optimisation-queue-run').click()
     expect(page.locator('#optimisation-queue-status')).to_contain_text('Verification run queued', timeout=30000)
 
@@ -393,7 +450,8 @@ def test_a_model_with_no_run_starts_its_first_verification_run_from_defaults(das
         'run_type': 'cg', 'molecule_id': 'Maltose', 'detergent': 'Maltose', 'gpu_sharing': 'queue',
         'parameterization': {
             'kind': 'revision', 'mapping': PARAM, 'mapping_candidate': MODEL_FILE,
-            'revision': 5, 'starting_coordinates': 'stored'}}
+            'revision': 5, 'starting_coordinates': 'stored'},
+        **DEFAULTS['values']}
     assert errors == []
 
 

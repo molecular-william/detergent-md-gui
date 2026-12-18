@@ -74,6 +74,7 @@ export function createOptimisation() {
     fitJob: null, fitTimer: null, refreshTimer: null, chartToken: 0,
     autoRequested: new Set(), busyFit: false, queueing: false,
     manualEdits: new Map(), savingManual: false,
+    defaults: null, devices: [], settingsSource: null, settingsError: '',
     status: '', fitMessage: '', queueMessage: '', manualMessage: '',
     plot: null, structure: null,
   };
@@ -159,6 +160,23 @@ export function createOptimisation() {
       state.engines = (await api('/api/bonded-parameterizations/engines')).engines || [];
     } catch {
       state.engines = [];
+    }
+  }
+
+  async function loadRunSettingsOptions() {
+    // The CG run type's defaults for the fields the panel offers; a failure leaves the fields blank and the
+    // payload then omits them, so the run still takes the same defaults the route would have applied.
+    try {
+      state.defaults = await api('/api/defaults?run_type=cg');
+    } catch (error) {
+      state.defaults = null;
+      state.settingsError = `The CG defaults could not be read: ${error.message}`;
+    }
+    try {
+      const answer = await api('/api/run/devices');
+      state.devices = Array.isArray(answer.devices) ? answer.devices : [];
+    } catch {
+      state.devices = [];
     }
   }
 
@@ -261,6 +279,7 @@ export function createOptimisation() {
         state.engine = null; state.engineRevision = undefined;
         state.fitJob = null; state.busyFit = false; state.queueing = false; state.savingManual = false;
         state.fitMessage = ''; state.queueMessage = ''; state.manualMessage = '';
+        state.settingsSource = null;
         clearTimeout(state.fitTimer); state.fitTimer = null;
         clearTimeout(state.refreshTimer); state.refreshTimer = null;
       }
@@ -631,6 +650,79 @@ export function createOptimisation() {
     return every.find(item => item.run.status === 'completed') || every[0];
   }
 
+  const runSettingsHost = () => el('optimisation-run-settings');
+  const runSettingBaseline = target => {
+    const defaults = (state.defaults && state.defaults.values) || {};
+    const copied = target?.template?.run?.settings;
+    return {...defaults, ...(copied && typeof copied === 'object' ? copied : {})};
+  };
+
+  function renderGpuOptions(values) {
+    const select = el('optimisation-setting-mdrun_gpu');
+    const field = select?.closest('label');
+    if (!field || !select) return;
+    const devices = state.devices || [];
+    field.hidden = !devices.length;
+    if (!devices.length) {
+      select.replaceChildren();
+      return;
+    }
+    select.replaceChildren(...devices.map(device => new Option(
+      `GPU ${device.index} · ${device.name || 'device'}`
+        + (device.memory_mib ? ` · ${Math.round(device.memory_mib / 1024)} GB` : ''),
+      String(device.index))));
+    const preferred = values?.mdrun_gpu;
+    const match = devices.find(device => String(device.index) === String(preferred));
+    const chosen = match || devices[0];
+    select.value = String(chosen.index);
+  }
+
+  function applyRunSettings() {
+    const host = runSettingsHost();
+    if (!host) return;
+    const target = queueTarget();
+    const source = target.enabled ? (target.template ? `run:${target.template.run.id}` : 'defaults') : 'none';
+    if (state.settingsSource === source) return;
+    state.settingsSource = source;
+    const values = runSettingBaseline(target);
+    for (const input of host.querySelectorAll('input[name]')) {
+      const value = values[input.name];
+      input.value = value === undefined || value === null ? '' : String(value);
+    }
+    renderGpuOptions(values);
+    const note = el('optimisation-run-settings-note');
+    if (note) {
+      let text;
+      if (!target.enabled) text = 'Select a revision with an AA reference to queue a verification run.';
+      else if (target.template) {
+        text = `Filled from ${target.template.run.label || target.template.run.id}; change any value for this run.`;
+      } else text = "Filled from the CG run type's defaults; change any value for this run.";
+      if (state.settingsError) text += ` ${state.settingsError}`;
+      setText(note, text);
+    }
+  }
+
+  function runSettingValues() {
+    const host = runSettingsHost();
+    if (!host) return {};
+    const baseline = runSettingBaseline(queueTarget());
+    const gpuAvailable = (state.devices || []).length > 0;
+    const values = {};
+    for (const input of host.querySelectorAll('[name]')) {
+      const key = input.name;
+      if (key === 'mdrun_gpu' && !gpuAvailable) continue;
+      const raw = String(input.value ?? '').trim();
+      if (raw === '') {
+        if (baseline[key] !== undefined && baseline[key] !== null) values[key] = baseline[key];
+        continue;
+      }
+      const parsed = Number(raw);
+      // A non-number goes to the route as typed so it is refused by name, rather than silently dropped.
+      values[key] = Number.isFinite(parsed) ? parsed : raw;
+    }
+    return values;
+  }
+
   function queueTarget() {
     const revision = currentRevision();
     if (!revision) return {enabled: false, reason: 'Select a revision first.'};
@@ -706,14 +798,15 @@ export function createOptimisation() {
     if (fitStatus) setText(fitStatus, state.fitMessage || '');
 
     const target = queueTarget();
+    applyRunSettings();
     let queueText;
     if (!target.enabled) queueText = target.reason;
     else if (!target.template) {
-      queueText = `Queues the first verification run for revision ${revision.revision} with the default run settings. It does not start until you click.`;
+      queueText = `Queues the first verification run for revision ${revision.revision} with the default run settings shown below. It does not start until you click.`;
     } else if (target.template.revision === revision.revision) {
-      queueText = `Re-runs with the settings of ${target.template.run.label || target.template.run.id} and revision ${revision.revision}. It does not start until you click.`;
+      queueText = `Re-runs with the settings of ${target.template.run.label || target.template.run.id} and revision ${revision.revision}. Change any value under Verification run settings before queueing. It does not start until you click.`;
     } else {
-      queueText = `Copies the settings of ${target.template.run.label || target.template.run.id} (revision ${target.template.revision}) with revision ${revision.revision}. It does not start until you click.`;
+      queueText = `Copies the settings of ${target.template.run.label || target.template.run.id} (revision ${target.template.revision}) with revision ${revision.revision}. Change any value under Verification run settings before queueing. It does not start until you click.`;
     }
     if (queueText && target.enabled && target.starting === 'remap') {
       queueText += ' It re-maps the starting coordinates from the AA reference.';
@@ -967,24 +1060,34 @@ export function createOptimisation() {
         kind: 'revision', mapping: state.parameterization, mapping_candidate: state.model?.file,
         revision: revision.revision, starting_coordinates: target.starting,
       };
+      const overrides = runSettingValues();
+      const gpuAvailable = (state.devices || []).length > 0;
       let job;
       if (target.template) {
         const source = target.template.run.label || 'CG verification';
         const label = (target.template.revision === revision.revision
           ? source
           : `${source.replace(/\s*·\s*rev\s+\d+\s*$/i, '')} · rev ${revision.revision}`).slice(0, 160);
+        const templateSettings = target.template.run.settings;
+        const settings = {
+          ...(templateSettings && typeof templateSettings === 'object' ? templateSettings : {}),
+          ...overrides,
+        };
+        if (!gpuAvailable) delete settings.mdrun_gpu;
         job = await api('/api/jobs/' + encodeURIComponent(target.template.run.id) + '/clone', {
           method: 'POST', headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({parameterization, label}),
+          body: JSON.stringify({parameterization, label, settings}),
         });
       } else {
         const molecule = state.model?.mapping?.molecule_id || state.model?.name || state.parameterization;
+        const body = {
+          run_type: 'cg', molecule_id: molecule, detergent: molecule, gpu_sharing: 'queue',
+          parameterization, ...overrides,
+        };
+        if (!gpuAvailable) delete body.mdrun_gpu;
         job = await api('/', {
           method: 'POST', headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({
-            run_type: 'cg', molecule_id: molecule, detergent: molecule, gpu_sharing: 'queue',
-            parameterization,
-          }),
+          body: JSON.stringify(body),
         });
       }
       state.queueMessage = `Verification run queued: ${job.label || job.id}.`;
@@ -1128,6 +1231,7 @@ export function createOptimisation() {
     if (!el('optimisation')) return;
     wire();
     await loadEngines();
+    await loadRunSettingsOptions();
     await loadModels({preserve: Boolean(state.modelFile)});
   }
 

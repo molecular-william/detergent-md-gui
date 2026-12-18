@@ -550,3 +550,7 @@
     margin-left: 0;
   }
 }
+
+.optimisation-panel .optimisation-run-settings {
+  margin-top: 8px;
+}

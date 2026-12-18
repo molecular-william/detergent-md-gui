@@ -22,7 +22,7 @@
     <div class="optimisation-step"><span class="optimisation-step-kicker">1 · pick</span><b>Revision and verification run</b><span>A round is one revision plus a CG run that consumed it. Earlier runs stay in the list.</span></div>
     <div class="optimisation-step"><span class="optimisation-step-kicker">2 · read</span><b>Two distributions, one term</b><span>Blue is the AA reference, dashed teal is CG. The centre, width and peak pattern point at different parameters.</span></div>
     <div class="optimisation-step"><span class="optimisation-step-kicker">3 · refit</span><b>Fit ticked terms or edit by hand</b><span>Only ticked terms are fitted against the AA reference. A hand edit changes the chosen parameters and saves a new revision from the current one.</span></div>
-    <div class="optimisation-step"><span class="optimisation-step-kicker">4 · test</span><b>Queue a verification run</b><span>Any revision can start a run or be re-run: it copies a tested run's settings, or uses the defaults when none exists. No fit or simulation starts by itself.</span></div>
+    <div class="optimisation-step"><span class="optimisation-step-kicker">4 · test</span><b>Queue a verification run</b><span>Any revision can start a run or be re-run: it starts from a tested run's settings, or the defaults when none exists, and you can change the run settings before queueing. No fit or simulation starts by itself.</span></div>
   </section>
 
   <div class="optimisation-layout">
@@ -71,6 +71,29 @@
         <div id="optimisation-term-body"></div>
       </section>
 
+      <section class="card" aria-label="Verification run settings">
+        <div class="optimisation-card-head">
+          <div>
+            <h3>Verification run settings</h3>
+            <p class="hint">These values travel with the queued verification run and are recorded in its manifest.
+            They start from the run the queue copies, or from the CG run type's defaults when there is none; change
+            them for this run only. A blank field keeps that copied or default value.</p>
+          </div>
+        </div>
+        <div class="settings-grid optimisation-run-settings" id="optimisation-run-settings">
+          <label>CG equilibration duration<span class="setting-control"><span class="unit-field"><input name="cg_equil_ps" type="number" min="1" max="1000000" step="1"><span class="unit">ps</span></span></label>
+          <label>CG production duration<span class="setting-control"><span class="unit-field"><input name="cg_production_ps" type="number" min="1" max="1000000" step="1"><span class="unit">ps</span></span></label>
+          <label>Temperature<span class="setting-control"><span class="unit-field"><input name="temperature_k" type="number" min="200" max="500" step="0.01"><span class="unit">K</span></span></label>
+          <label>Trajectory output interval<span class="setting-control"><span class="unit-field"><input name="output_interval_ps" type="number" min="0.001" max="100000" step="0.001"><span class="unit">ps</span></span></label>
+          <label>CG random seed<span class="setting-control"><input name="cg_seed" type="number" min="1" max="2147483646" step="1"></span></label>
+          <label>mdrun threads per rank<span class="setting-control"><input name="mdrun_ntomp" type="number" min="1" max="72" step="1"></span></label>
+          <label>mdrun ranks<span class="setting-control"><input name="mdrun_ranks" type="number" min="1" max="72" step="1"></span></label>
+          <label>Checkpoint interval<span class="setting-control"><span class="unit-field"><input name="mdrun_cpt" type="number" min="1" max="100000" step="1"><span class="unit">min</span></span></label>
+          <label hidden>GPU device<span class="setting-control"><select name="mdrun_gpu" id="optimisation-setting-mdrun_gpu" aria-label="GPU device"></select></span></label>
+        </div>
+        <p class="hint" id="optimisation-run-settings-note" role="status"></p>
+      </section>
+
       <section class="card" aria-label="Next actions">
         <div class="optimisation-actions-grid">
           <div class="optimisation-action">
@@ -85,7 +108,7 @@
           </div>
           <div class="optimisation-action">
             <h4>Queue verification run</h4>
-            <p id="optimisation-queue-copy">Any revision with an AA reference can start or repeat a verification run. A revision that has been tested copies its latest run's settings; otherwise the nearest tested revision's run is copied, or the defaults are used when the model has no run yet.</p>
+            <p id="optimisation-queue-copy">Any revision with an AA reference can start or repeat a verification run. A revision that has been tested starts from its latest run's settings; otherwise the nearest tested revision's run is copied, or the defaults are used when the model has no run yet. Change any value under Verification run settings before queueing.</p>
             <div class="optimisation-action-row">
               <button type="button" id="optimisation-queue-run" disabled>Queue verification run</button>
             </div>

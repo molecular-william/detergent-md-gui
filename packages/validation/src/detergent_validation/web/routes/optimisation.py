@@ -79,6 +79,7 @@ def _run_entry(c, job, manifest, revision):
         'ended_at': job.get('ended_at'),
         'production_ns': production_ps / 1000.0 if production_ps is not None else None,
         'temperature_k': _number(settings.get('temperature_k')),
+        'settings': settings,
         'analysis_states': {kind: _analysis_state(job, kind, published[kind]) for kind in ANALYSIS_ARTIFACTS},
         'summary': rounds_model.summary(terms),
         'terms': terms,
