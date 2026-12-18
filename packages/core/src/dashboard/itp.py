@@ -13,15 +13,22 @@ directory as `bonded.py`, so it keeps its own self-contained parser.
 from pathlib import Path
 
 
-def _content_lines(text):
-    """Every non-empty line with its inline `;` comment stripped, with its 1-based number."""
+def _content_lines(text, *, comments=False):
+    """Every non-empty line with its inline `;` comment stripped, with its 1-based number.
+
+    A comment-only line is yielded as `;<comment>` when `comments=True` and the line is live; callers that group
+    terms by a comment heading use it, and every other caller keeps the content-only view.
+    """
     for number, raw in enumerate(text.splitlines(), start=1):
-        body = raw.split(';', 1)[0].strip()
+        body, separator, comment = raw.partition(';')
+        body = body.strip()
         if body:
             yield number, body
+        elif comments and separator and comment.strip():
+            yield number, ';' + comment.strip()
 
 
-def active_lines(text, defines=()):
+def active_lines(text, defines=(), *, comments=False):
     """Yield `(line_number, line)` for the lines in the live preprocessor branch.
 
     A topology is preprocessed by `grompp` before it is a table of terms: `#ifdef FLEXIBLE` / `#ifndef FLEXIBLE` /
@@ -32,11 +39,17 @@ def active_lines(text, defines=()):
     The branch stack is `(parent_active, branch_taken)`, so nested blocks and `#else` work. `#define`/`#undef`
     inside a live branch update the set, because a topology may declare its own switches. A line is yielded only
     while the current branch is active, and its original number travels with it for the caller's error messages.
+    With `comments=True`, live comment-only lines are yielded too, as `;` followed by their text; no other caller
+    reads them.
     """
     defined = set(defines)
     stack = []
     active = True
-    for number, body in _content_lines(text):
+    for number, body in _content_lines(text, comments=comments):
+        if body.startswith(';'):
+            if active:
+                yield number, body
+            continue
         if body.startswith('#'):
             fields = body[1:].split()
             directive = fields[0].lower() if fields else ''

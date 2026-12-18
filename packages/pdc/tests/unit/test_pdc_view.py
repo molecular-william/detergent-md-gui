@@ -396,6 +396,21 @@ def test_the_elastic_network_is_not_drawn_as_chemical_connectivity():
     assert topology['elastic'] == [(1, 2)]
 
 
+def test_an_elastic_network_with_another_force_constant_is_still_not_chemical():
+    """The group heading, not the old 1,000 filter, says which pairs are the elastic network.
+
+    The force constant is a run setting now, so a changed value must not turn the restraints into chemical bonds in
+    the viewer. A topology with no heading still falls back to the old BB-BB 1,000 reading.
+    """
+    text = ('[ moleculetype ]\nPRO 1\n\n[ atoms ]\n'
+            '1 Q5 1 PRO BB 1 0 72\n2 Q5 1 PRO BB 2 0 72\n3 TC4 1 PRO SC1 3 0 54\n\n'
+            '[ bonds ]\n; Backbone bonds\n1 2 1 0.35 4000\n; Rubber band\n1 3 1 1.25 650\n')
+    topology = pdc_view.read_moleculetype_text(text)
+
+    assert topology['bonds'] == [(1, 2)]
+    assert topology['elastic'] == [(1, 3)]
+
+
 def test_an_elastic_only_series_carries_the_restraints_and_not_the_chemical_bonds(tmp_path):
     """The optional overlay is a separate file: same beads, only the force-1,000 BB-BB pairs as CONECT."""
     protein = pdc_view.read_moleculetype_text(

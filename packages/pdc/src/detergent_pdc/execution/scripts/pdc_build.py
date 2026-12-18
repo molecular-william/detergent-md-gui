@@ -590,8 +590,14 @@ def _absolute(command: list, flags=('-f', '-x', '-o')) -> list:
 
 
 def cg_protein(stage: Path, protein: Path, *, executable=None,
-               assign_structure=True) -> tuple[list, list[str] | None, dict]:
+               assign_structure=True, force_constant=pdc_protein.FORCE_CONSTANT,
+               upper_bound_nm=pdc_protein.UPPER_BOUND_NM,
+               residue_separation=pdc_protein.RESIDUE_SEPARATION) -> tuple[list, list[str] | None, dict]:
     """The CG protein's beads, running martinize2 only when the stage has not been built before.
+
+    The three elastic-network options are the run's recorded settings; a caller that does not pass them gets the
+    protocol's defaults. `martinize_command` is given only the values that differ from those defaults, so a build
+    with default settings keeps the same call it always made while a changed setting reaches the command.
 
     martinize2's own file names are its business, so what is read back is the file its own command names (`-x`, a
     PDB) rather than a name written down here: this step used to glob `*.gro` out of `cg/`, a structure the tool
@@ -619,11 +625,20 @@ def cg_protein(stage: Path, protein: Path, *, executable=None,
     """
     directory = stage / CG_DIRECTORY
     directory.mkdir(exist_ok=True)
-    # The command is `pdc_protein`'s to build, and the executable is handed over only when the caller resolved one:
+    # The command is `pdc_protein`'s to build. The executable is handed over only when the caller resolved one:
     # `None` is not a tool, it is the absence of a resolution, and the command then keeps the tool's own name --
-    # which is also what a caller that substitutes the builder with a two-argument stub expects.
-    tool = pdc_protein.martinize_command(protein, directory, executable=executable) if executable \
-        else pdc_protein.martinize_command(protein, directory)
+    # which is also what a caller that substitutes the builder with a two-argument stub expects. Only changed
+    # elastic values travel as keywords, so that same default-settings stub keeps its two-argument call.
+    options = {}
+    if executable is not None:
+        options['executable'] = executable
+    if force_constant != pdc_protein.FORCE_CONSTANT:
+        options['force_constant'] = force_constant
+    if upper_bound_nm != pdc_protein.UPPER_BOUND_NM:
+        options['upper_bound_nm'] = upper_bound_nm
+    if residue_separation != pdc_protein.RESIDUE_SEPARATION:
+        options['residue_separation'] = residue_separation
+    tool = pdc_protein.martinize_command(protein, directory, **options)
     command = _absolute(tool)
     structure = _output_path(command, '-x')
     if structure.is_file():
@@ -739,7 +754,11 @@ def build(stage: Path) -> int:
         protein_input, selected_chains, dropped = select_protein(stage, source, settings.get('protein_chains'))
         report['protein_input'] = protein_input.name if protein_input.name == SELECTED_PROTEIN else None
         report['protein_dropped_residues'] = dropped
-        beads, command, secondary = cg_protein(stage, protein_input)
+        beads, command, secondary = cg_protein(
+            stage, protein_input,
+            force_constant=settings.get('protein_elastic_force_constant', pdc_protein.FORCE_CONSTANT),
+            upper_bound_nm=settings.get('protein_elastic_cutoff_nm', pdc_protein.UPPER_BOUND_NM),
+            residue_separation=settings.get('protein_elastic_residue_separation', pdc_protein.RESIDUE_SEPARATION))
         frame = micelle_frame.frame_from_pdb(protein_input)
     points = [list(bead['position']) for bead in beads]
     # The body the gates and the belt measure: the run's own derived model when it has one (a mapping's beads, or a

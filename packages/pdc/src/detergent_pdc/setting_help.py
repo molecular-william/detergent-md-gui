@@ -56,6 +56,15 @@ _PROTEIN_WATER = ('a factor on the Lennard-Jones well depth (epsilon) of every p
                   'not GROMACS): the build writes the scaled pair rows over the installed Martini 3 set, and a factor '
                   'of 1 leaves the force field untouched. Only protein-water pairs scale; protein-protein, '
                   'protein-detergent and water-water terms keep the values the set states')
+_ELASTIC_FORCE = ('the stiffness of each spring-like bond in the protein elastic network (martinize2 -ef; dashboard '
+                  'text, not GROMACS), in kJ/mol/nm^2: every linked pair of backbone beads gets this spring, so a '
+                  'larger number holds the fold more rigidly. 1000 is the project default, and the network is always on')
+_ELASTIC_CUTOFF = ('the largest distance at which two backbone beads are linked (martinize2 -eu; dashboard text, not '
+                   'GROMACS), in nm: pairs farther apart than this get no spring. 1.0 nm is the project default')
+_ELASTIC_SEPARATION = ('the minimum separation along the protein chain between two residues that may be linked '
+                       '(martinize2 -ermd; dashboard text, not GROMACS), in residues: pairs closer than this along the '
+                       'chain are skipped, so the network reinforces the fold rather than the local backbone. 3 is '
+                       'the Martini 3 force field default and the project default')
 _SEED = ('the seed the run draws from (dashboard text, not GROMACS): the placement is deterministic in it, and the '
          'NVT leg writes it as gen-seed, so the same number repeats a run')
 _BOX_MARGIN = ('the clearance between a box face and the system (dashboard text, not GROMACS), in nm: x and y are '
@@ -183,6 +192,9 @@ HELP = {
     # The dashboard's own rules, and the choices the back-map and the scheduler carry.
     'salt_molar': _SALT,
     'protein_water_scale': _PROTEIN_WATER,
+    'protein_elastic_force_constant': _ELASTIC_FORCE,
+    'protein_elastic_cutoff_nm': _ELASTIC_CUTOFF,
+    'protein_elastic_residue_separation': _ELASTIC_SEPARATION,
     'pdc_seed': _SEED,
     'box_margin_nm': _BOX_MARGIN,
     'radius_nm': _RADIUS,

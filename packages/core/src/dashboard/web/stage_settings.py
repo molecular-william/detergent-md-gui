@@ -66,6 +66,7 @@ OSMOTIC_SEGMENTS = (('Osmotic series', 'Osmotic series', 'production'),)
 PDC_GROUPS = (
     ('System and inputs', 'System and inputs',
      ('template', 'protein', 'protein_chains', 'protein_vsite', 'force_field', 'prepare_protein', 'backmap',
+      'protein_elastic_force_constant', 'protein_elastic_cutoff_nm', 'protein_elastic_residue_separation',
       'detergent_model', 'conformation_library', 'salt_molar', 'box_margin_nm', 'initial_z_nm',
       'initial_x_nm', 'initial_y_nm', 'project_root')),
     ('Placement and belt', 'Placement and belt',
@@ -211,6 +212,9 @@ CONCISE_LABELS = {
     'protein_chains': 'Protein chains',
     'protein_vsite': 'Protein virtual sites',
     'prepare_protein': 'Protein preparation',
+    'protein_elastic_force_constant': 'Elastic force constant (kJ/mol/nm^2)',
+    'protein_elastic_cutoff_nm': 'Elastic cutoff (nm)',
+    'protein_elastic_residue_separation': 'Elastic residue separation',
     'backmap': 'Back-mapping',
     'detergent_model': 'Detergent model',
     'conformation_library': 'Conformation library',

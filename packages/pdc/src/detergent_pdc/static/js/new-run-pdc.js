@@ -27,7 +27,8 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
   const saved = () => storage.get('pdc-form', {}) || {};
   // The adapter's own names, so a field left empty is omitted and the adapter's default stands rather than a 0.
   const NUMBERS = ['aggregation_number', 'pdc_nvt_ps', 'pdc_npt_ps', 'pdc_assessment_ns', 'pdc_extension_ns', 'pdc_seed', 'salt_molar',
-                   'protein_water_scale',
+                   'protein_water_scale', 'protein_elastic_force_constant', 'protein_elastic_cutoff_nm',
+                   'protein_elastic_residue_separation',
                    'box_margin_nm', 'initial_z_nm', 'initial_x_nm', 'initial_y_nm', 'contact_nm', 'selection_threshold_fraction', 'belt_gap_nm',
                    'radius_nm', 'water_thickness_nm',
                    'min_body_gap_nm', 'belt_axial_window_nm', 'belt_vertical_spread_nm', 'belt_offset_nm',
@@ -2684,7 +2685,10 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
         // decide a run the form does not show it for.
         if (key === 'radius_nm' && !micelleOnly()) continue;
         if (key === 'water_thickness_nm' && placementMode() !== 'charmm-gui') continue;
-        if (key === 'protein_water_scale' && !field('protein').value) continue;
+        // The protein-water scale and the three elastic-network numbers have no meaning without a protein; their
+        // groups are hidden there, and a hidden control's value is not sent.
+        if (['protein_water_scale', 'protein_elastic_force_constant', 'protein_elastic_cutoff_nm',
+             'protein_elastic_residue_separation'].includes(key) && !field('protein').value) continue;
         const value = field(key)?.value;
         if (value !== '' && value != null) payload[key] = Number(value);
       }

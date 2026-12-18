@@ -211,7 +211,7 @@ def cache_key(protein_path, chains, executable, *, prepare=False, prepare_execut
     if executable and Path(executable).is_file():
         digest.update(b'\0' + _file_digest(executable).encode())
     digest.update(f'\0{pdc_protein.DEFAULT_FORCE_FIELD}|{pdc_protein.FORCE_CONSTANT}'
-                  f'|{pdc_protein.UPPER_BOUND_NM}'.encode())
+                  f'|{pdc_protein.UPPER_BOUND_NM}|{pdc_protein.RESIDUE_SEPARATION}'.encode())
     return digest.hexdigest()[:CACHE_KEY_LENGTH]
 
 

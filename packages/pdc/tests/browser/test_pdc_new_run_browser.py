@@ -49,6 +49,8 @@ CATALOG = {
                  'pdc_npt_pcoupl': 'c-rescale', 'pdc_npt_pcoupltype': 'isotropic', 'pdc_npt_ref_p': 1.0,
                  'pdc_npt_tau_p': 4.0, 'pdc_npt_compressibility': 4.5e-5,
                  'protein_water_scale': 1.0,
+                 'protein_elastic_force_constant': 1000, 'protein_elastic_cutoff_nm': 1.0,
+                 'protein_elastic_residue_separation': 3,
                  'mdrun_ntomp': 8, 'mdrun_ranks': 1, 'mdrun_nb': 'auto', 'mdrun_update': 'auto'},
 }
 
@@ -70,7 +72,9 @@ STAGE_SETTING_NAMES = (
     'belt_outlier_distance_nm',
     'initial_x_nm', 'initial_y_nm',
     'selection_threshold_fraction',
-    'protein_vsite', 'mdrun_gpu', 'mdrun_ntomp', 'mdrun_ranks', 'mdrun_cpt', 'mdrun_stepout', 'mdrun_nb',
+    'protein_vsite', 'protein_elastic_force_constant', 'protein_elastic_cutoff_nm',
+    'protein_elastic_residue_separation',
+    'mdrun_gpu', 'mdrun_ntomp', 'mdrun_ranks', 'mdrun_cpt', 'mdrun_stepout', 'mdrun_nb',
     'mdrun_update',
 )
 
@@ -151,7 +155,7 @@ def test_the_panel_asks_for_the_pdc_inputs_and_for_nothing_else(dashboard, live_
     # There is no separate fold or Run configuration card any more: the run configuration and the starting box are
     # groups of the same Run and stage settings fieldset.
     assert page.locator('#new-advanced').count() == 0, 'the Other run options fold is still in the document'
-    assert page.locator('#run-form fieldset.new-pdc-stages .new-option-group').count() == 7
+    assert page.locator('#run-form fieldset.new-pdc-stages .new-option-group').count() == 8
     fieldset = page.locator('#run-form fieldset.new-pdc-stages')
     for name in ('aggregation_number', 'remove_out_of_micelle', 'backmap'):
         assert fieldset.locator(f'[name={name}]').count() == 1, f'{name} is not in the merged settings card'
@@ -364,25 +368,26 @@ def test_the_groups_are_sections_inside_the_run_and_stage_settings(dashboard, li
     fieldset = page.locator('#run-form fieldset.new-pdc-stages')
     assert page.locator('#new-advanced').count() == 0, 'the Other run options fold is still in the document'
     groups = fieldset.locator(':scope > section.new-option-group')
-    # Seven: the run configuration and five groups the retired Other run options fold used to hold, plus the
-    # protein-water scale's own group (2026-12-08). The starting box is the Box card's group now.
-    assert groups.count() == 7, 'the option groups are not sections of the fieldset'
-    # 38 page-wide: the starting box's six controls are in the Box card and the remaining 32 stay in the fieldset.
-    assert page.locator('#run-form .new-option-group [name]').count() == 38, 'a control was lost with the fold'
-    assert fieldset.locator(':scope > section.new-option-group [name]').count() == 32
+    # Eight: the run configuration and five groups the retired Other run options fold used to hold, plus the
+    # protein-water scale's group (2026-12-08) and the protein elastic network's (2026-12-18). The starting box is
+    # the Box card's group now.
+    assert groups.count() == 8, 'the option groups are not sections of the fieldset'
+    # 41 page-wide: the starting box's six controls are in the Box card and the remaining 35 stay in the fieldset.
+    assert page.locator('#run-form .new-option-group [name]').count() == 41, 'a control was lost with the fold'
+    assert fieldset.locator(':scope > section.new-option-group [name]').count() == 35
     assert page.locator('#run-form .new-pdc-box-card .new-option-group [name]').count() == 6
-    for index in range(7):
+    for index in range(8):
         group = groups.nth(index)
         title = group.locator(':scope > h4.new-option-title')
-        # The protein-water scale has no meaning until a protein is chosen, so its group is hidden on this panel;
+        # The protein-only groups have no meaning until a protein is chosen, so they are hidden on this panel;
         # every other group is on screen with the form.
         if group.evaluate('el => el.hidden'):
-            expect(title).to_have_text('Protein–water interaction')
+            expect(title).to_contain_text('Protein')
         else:
             expect(title).to_be_visible()
-    # The six grid groups keep their grid; the two merged ones state their own grids (the pair, the belt grid, the box
-    # grid) because those have to pair controls the pairing tests measure.
-    assert fieldset.locator(':scope > section.new-option-group > div.settings-grid').count() == 6
+    # The seven grid groups keep their grid; the two merged ones state their own grids (the pair, the belt grid, the
+    # box grid) because those have to pair controls the pairing tests measure.
+    assert fieldset.locator(':scope > section.new-option-group > div.settings-grid').count() == 7
     # The order reads as the run is configured: the merged run configuration and starting box first, then the five
     # stage-setting groups after the last (production) stage editor.
     titles = page.evaluate("""() => [...document.querySelectorAll(
@@ -390,7 +395,7 @@ def test_the_groups_are_sections_inside_the_run_and_stage_settings(dashboard, li
         .map(group => group.querySelector(':scope > h4').textContent.trim())""")
     assert titles[0] in ('Detergent belt and sampling', 'Micelle and sampling'), titles
     assert titles[1:] == ['Output cadence', 'Neighbour search and cutoffs', 'Salt, seed and box',
-                      'Protein–water interaction', 'Back-map', 'Execution'], titles
+                      'Protein–water interaction', 'Protein elastic network', 'Back-map', 'Execution'], titles
     assert page.locator('#run-form .new-pdc-box-card h4').first.text_content().strip() == 'Starting box'
     after_stages = page.evaluate("""() => {
         const last = [...document.querySelectorAll('#run-form details.stage-editor')].pop();
@@ -398,7 +403,7 @@ def test_the_groups_are_sections_inside_the_run_and_stage_settings(dashboard, li
             .filter(group => last.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING)
             .map(group => group.querySelector(':scope > h4').textContent.trim()); }""")
     assert after_stages == ['Output cadence', 'Neighbour search and cutoffs', 'Salt, seed and box',
-                            'Protein–water interaction', 'Back-map', 'Execution'], after_stages
+                            'Protein–water interaction', 'Protein elastic network', 'Back-map', 'Execution'], after_stages
 
     page.set_viewport_size({'width': 390, 'height': 900})
     browser.assert_dashboard_minimum_width(page)
@@ -766,7 +771,7 @@ def test_the_protein_water_scale_hides_without_a_protein_and_travels_with_one(da
     page.route(re.compile(r'^http://127\.0\.0\.1:\d+/$'), queue)
     open_panel(page, live_page.base_url)
     page.locator('#run-form details.new-pdc-advanced').evaluate('el => { el.open = true; }')
-    group = page.locator('#run-form section[data-protein-only]')
+    group = page.locator('#run-form section[data-protein-only]').filter(has_text='Protein–water interaction')
 
     # No protein: there is no pair to scale, so the group is not on screen.
     page.wait_for_timeout(300)
@@ -791,6 +796,68 @@ def test_the_protein_water_scale_hides_without_a_protein_and_travels_with_one(da
 
     expect(page.locator('#notice')).to_contain_text('Run queued.', timeout=30000)
     assert posted.get('protein_water_scale') == 0.9, posted
+    assert errors == [], errors
+
+
+def test_the_protein_elastic_network_hides_without_a_protein_and_travels_with_one(dashboard, live_page):
+    """The three always-on elastic-network numbers follow the protein: hidden without one, stated with one.
+
+    Their defaults are the protocol's original values (1000, 1.0 nm, 3 residues), and a changed value must reach the
+    queue under the adapter's own names rather than being dropped as an unadvertised setting.
+    """
+    page, errors = live_page
+    posted = {}
+    serve_catalogue(page, proteins=CATALOG['proteins'])
+    page.route(re.compile(r'/api/readiness\?'),
+               lambda route: route.fulfill(json={'ready': True, 'checks': [], 'blockers': []}))
+    page.route('**/api/run/devices', lambda route: route.fulfill(json={
+        'devices': [{'index': 0, 'name': 'NVIDIA GeForce RTX 4090', 'memory_mib': 24564, 'uuid': 'GPU-aaaa'}],
+        'in_use': {}}))
+
+    def queue(route):
+        if route.request.method != 'POST':
+            route.fallback()
+            return
+        posted.update(route.request.post_data_json or {})
+        route.fulfill(status=201, json={'id': 'pdcqueued1', 'run_type': 'pdc'})
+
+    page.route(re.compile(r'^http://127\.0\.0\.1:\d+/$'), queue)
+    open_panel(page, live_page.base_url)
+    page.locator('#run-form details.new-pdc-advanced').evaluate('el => { el.open = true; }')
+    group = page.locator('#run-form section[data-protein-only]').filter(has_text='Protein elastic network')
+
+    page.wait_for_timeout(300)
+    expect(group).to_be_hidden()
+    page.locator('#new-protein').select_option('molecules/1qj8/1qj8.pdb')
+    expect(group).to_be_visible()
+
+    force = page.locator('[name=protein_elastic_force_constant]')
+    cutoff = page.locator('[name=protein_elastic_cutoff_nm]')
+    separation = page.locator('[name=protein_elastic_residue_separation]')
+    expect(force).to_have_value('1000')
+    expect(cutoff).to_have_value('1')
+    expect(separation).to_have_value('3')
+    force.fill('650')
+    force.press('Tab')
+    page.locator('.pdc-default[data-field=protein_elastic_force_constant]').click()
+    expect(force).to_have_value('1000')
+    force.fill('650')
+    force.press('Tab')
+    cutoff.fill('1.2')
+    cutoff.press('Tab')
+    separation.fill('5')
+    separation.press('Tab')
+
+    enter_seed(page, '20260929')
+    page.locator('[name=label]').fill('pdc elastic test')
+    page.locator('[name=label]').press('Tab')
+    expect(page.locator('#start-run')).to_be_enabled()
+    page.locator('#start-run').click()
+
+    expect(page.locator('#notice')).to_contain_text('Run queued.', timeout=30000)
+    assert posted.get('protein_elastic_force_constant') == 650, posted
+    assert posted.get('protein_elastic_cutoff_nm') == 1.2, posted
+    assert posted.get('protein_elastic_residue_separation') == 5, posted
     assert errors == [], errors
 
 
@@ -876,7 +943,10 @@ def test_the_panel_queues_the_payload_the_pdc_adapter_reads(dashboard, live_page
         'prepare_protein': True,
         'aggregation_number': 220, 'pdc_nvt_ps': 100, 'pdc_npt_ps': 200,
         'pdc_assessment_ns': 100, 'pdc_extension_ns': 900, 'pdc_seed': 20260928,
-        'salt_molar': 0.15, 'protein_water_scale': 1.0, 'box_margin_nm': 2.0, 'contact_nm': 0.6,
+        'salt_molar': 0.15, 'protein_water_scale': 1.0,
+        'protein_elastic_force_constant': 1000, 'protein_elastic_cutoff_nm': 1.0,
+        'protein_elastic_residue_separation': 3,
+        'box_margin_nm': 2.0, 'contact_nm': 0.6,
         'belt_gap_nm': 0.0,
         # The form opens on the belt's stated defaults now, so all five numbers post: the vertical spread is the 4 nm
         # default and the offset is 0.
@@ -949,6 +1019,7 @@ def test_the_stage_grids_hold_three_boxes_a_row_and_never_scroll_sideways(dashbo
 
     def grids():
         return page.evaluate("""() => Array.from(document.querySelectorAll('#run-form .new-pdc-stages .settings-grid'))
+            .filter(grid => grid.offsetParent !== null)
             .map(grid => Array.from(grid.children).filter(el => !el.hidden).map(el => {
               const r = el.getBoundingClientRect();
               return {x: r.x, y: r.y, width: r.width};

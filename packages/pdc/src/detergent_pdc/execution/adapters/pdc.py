@@ -16,7 +16,7 @@ from dashboard.execution.mdp import PROFILES, write_mdp
 from dashboard.execution.settings import normalize
 from dashboard.execution.stages import Stage
 from detergent_pdc import setting_help
-from detergent_pdc.execution.adapters import pdc_box, pdc_import, pdc_placement, pdc_preparation
+from detergent_pdc.execution.adapters import pdc_box, pdc_import, pdc_placement, pdc_preparation, pdc_protein
 
 # The coarse-grained parameters a pdc topology has to carry, from the published Martini 3 lipid set: the bead types
 # (which the detergent's own beads need defined), the solvents file that defines water as `W`, and the ions file that
@@ -70,6 +70,12 @@ DEFAULTS = {'salt_molar': 0.15, 'aggregation_number': 150, 'assessment_ns': 100,
             # weakens the pair without touching protein-protein, protein-detergent or water-water terms. The
             # literature's 0.9 was used to stop a detergent leaving its micelle for the protein surface instead.
             'protein_water_scale': 1.0,
+            # The protein elastic network is always on; these three numbers are its martinize2 tunables, with the
+            # protocol's original values as defaults (Fc 1000 kJ/mol/nm^2, upper cutoff 1.0 nm, residue separation 3
+            # -- Martini 3's force-field default). An older run with no keys builds exactly as it did before.
+            'protein_elastic_force_constant': pdc_protein.FORCE_CONSTANT,
+            'protein_elastic_cutoff_nm': pdc_protein.UPPER_BOUND_NM,
+            'protein_elastic_residue_separation': pdc_protein.RESIDUE_SEPARATION,
             # The belt's extra stand-off from the protein's measured transmembrane-cylinder surface, in nm. 0 is
             # exactly the geometry every belt had before this setting existed, and the sphere never reads it.
             'belt_gap_nm': 0.0,
@@ -213,7 +219,7 @@ SEED_PROTEIN_TREE = f'stages/02_system/{PROTEIN_TOPOLOGY_DIRECTORY}'
 # `int`, so the normalizer turned every supplied aggregation number into a float and the validator then rejected the
 # record the normalizer had just written -- no pdc build with an aggregation number could get past `prepare`.
 _INTEGRAL = ('seed', 'minimisation_steps', 'mdrun_gpu', 'mdrun_cpt', 'mdrun_stepout', 'aggregation_number',
-             'attempts_max',
+             'attempts_max', 'protein_elastic_residue_separation',
              'nstlog', 'nstenergy', 'nstxtcout', 'xtc_precision', 'nstcomm', 'nstlist',
              'pdc_nvt_nstlist', 'pdc_npt_nstlist', 'pdc_production_nstlist',
              'mdrun_ntomp', 'mdrun_ranks',
@@ -242,6 +248,11 @@ SETTING_SPECS = {
     'salt_molar': ('Salt concentration (M)', 0.0, 5.0),
     # A factor on the well depth, not a term of its own: 1.0 leaves the force field untouched.
     'protein_water_scale': ('Protein-water interaction scale', 0.5, 1.5),
+    # The always-on protein elastic network's martinize2 flags: the spring stiffness, the distance cutoff beyond
+    # which no spring is added, and the minimum residue separation along the chain (a count, not a size).
+    'protein_elastic_force_constant': ('Protein elastic-network force constant (kJ/mol/nm^2)', 1, 1000000),
+    'protein_elastic_cutoff_nm': ('Protein elastic-network cutoff (nm)', 0.1, 5.0),
+    'protein_elastic_residue_separation': ('Protein elastic-network residue separation', 0, 1000),
     # The CHARMM-GUI torus's own margin: the water between the complex and the cell face, in nm. Shown only for that
     # initialisation style; the other two keep their derived boxes.
     'water_thickness_nm': ('Water thickness (nm)', 0.5, 5.0),

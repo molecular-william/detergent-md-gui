@@ -300,14 +300,22 @@ def read_moleculetype_text(text: str, *, source: str = '<text>', defines=(), bas
     atoms, types, pairs = [], [], {section: [] for section in BONDED_SECTIONS}
     elastic = []
     section = None
+    rubber_band = False
     raw_lines = str(text).splitlines()
     # A moleculetype is preprocessed by grompp: martinize2 writes one bond family under `#ifdef FLEXIBLE` and the
     # other under `#ifndef FLEXIBLE`, and a reader that strips the `#` lines draws both. This run defines no
     # `FLEXIBLE` (`mdout.mdp`: `define =`), so the active topology is the `#ifndef` branch alone -- the number of
-    # bonds a simulation actually had, not the sum of two alternatives.
-    for number, content in itp.active_lines(text, defines):
+    # bonds a simulation actually had, not the sum of two alternatives. Comment-only lines travel with the active
+    # branch because martinize2 writes each interaction family under its own `; heading`, and the elastic network's
+    # heading is now what identifies its bonds at whatever force constant the run chose.
+    for number, content in itp.active_lines(text, defines, comments=True):
+        if content.startswith(';'):
+            if section == 'bonds':
+                rubber_band = content[1:].strip().lower() == 'rubber band'
+            continue
         if content.startswith('['):
             section = content.strip('[]').strip().lower()
+            rubber_band = False
             continue
         fields = content.split()
         line = raw_lines[number - 1]
@@ -323,18 +331,21 @@ def read_moleculetype_text(text: str, *, source: str = '<text>', defines=(), bas
                 first, second = int(fields[0]), int(fields[1])
             except ValueError as exc:
                 raise ValueError(f'{source} has an unreadable {section} pair: {line!r}') from exc
-            # martinize2's `-elastic` network connects backbone beads within a cutoff with force 1,000; it is a
-            # restraint that keeps the fold, not a chemical bond. The viewer's job is the molecule's own
-            # connectivity, so those pairs are recorded separately and never drawn. A backbone bond the model
-            # actually declares carries 4,000 (or another chemical force), not 1,000.
-            if (section == 'bonds' and len(fields) >= 5
-                    and 0 < first <= len(atoms) and 0 < second <= len(atoms)
-                    and str(atoms[first - 1]).upper() == 'BB' and str(atoms[second - 1]).upper() == 'BB'):
-                try:
-                    force = float(fields[4])
-                except ValueError:
-                    force = None
-                if force is not None and abs(force - 1000.0) < 1e-6:
+            # martinize2's `-elastic` network is a restraint that keeps the fold, not a chemical bond. The viewer's
+            # job is the molecule's own connectivity, so those pairs are recorded separately and never drawn. The
+            # `; Rubber band` group heading identifies them at any force constant; a topology with no heading is
+            # still read the old way, where 1,000-force BB-BB pairs were the elastic ones.
+            if section == 'bonds' and 0 < first <= len(atoms) and 0 < second <= len(atoms):
+                is_elastic = rubber_band
+                if (not is_elastic and len(fields) >= 5
+                        and str(atoms[first - 1]).upper() == 'BB'
+                        and str(atoms[second - 1]).upper() == 'BB'):
+                    try:
+                        force = float(fields[4])
+                    except ValueError:
+                        force = None
+                    is_elastic = force is not None and abs(force - 1000.0) < 1e-6
+                if is_elastic:
                     elastic.append((first, second))
                     continue
             pairs[section].append((first, second))
@@ -711,12 +722,12 @@ def structure_remarks(title, topology, counts, *, extra=(), subunits=None, atomi
                      "moleculetype's beads, as it declares them in [ atoms ]")
     if counts.get('protein_elastic') and counts.get('conect_kind') == 'elastic':
         lines.append(f"REMARK 950 ELASTIC-NETWORK BONDS: {counts['protein_elastic']} backbone pairs from martinize2's "
-                     '-elastic network (force 1,000) are a fold restraint, not chemical connectivity; this file '
-                     'draws only those restraints, for the optional overlay')
+                     '-elastic network are a fold restraint, not chemical connectivity; this file draws only those '
+                     'restraints, for the optional overlay')
     elif counts.get('protein_elastic'):
         lines.append(f"REMARK 950 ELASTIC-NETWORK BONDS NOT DRAWN: {counts['protein_elastic']} backbone pairs "
-                     'from martinize2\'s -elastic network (force 1,000) are a fold restraint, not the molecule\'s '
-                     'chemical connectivity; the picture draws the remaining [ bonds ] and [ constraints ]')
+                     'from martinize2\'s -elastic network are a fold restraint, not the molecule\'s chemical '
+                     'connectivity; the picture draws the remaining [ bonds ] and [ constraints ]')
     return lines + list(extra)
 
 

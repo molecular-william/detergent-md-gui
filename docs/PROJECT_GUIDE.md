@@ -211,6 +211,18 @@ parameter section. A scale of 1 writes no block, and the pair count is in `prepa
 New run panel exposes it as **Protein–water ε scale** under Advanced settings (spec 0.5–1.5, default 1); a run with
 no protein hides the control and omits it from the payload.
 
+A `pdc` run's protein **elastic network** (martinize2's `-elastic`: spring-like bonds between the protein's backbone
+beads) is always on. Its three tunables are run settings, defaulting to the protocol's original values:
+`protein_elastic_force_constant` (kJ/mol/nm^2, default 1000, range 1–1 000 000), `protein_elastic_cutoff_nm` (the
+upper distance cutoff, default 1.0 nm, range 0.1–5) and `protein_elastic_residue_separation` (the minimum chain
+separation for a linked pair, default 3, Martini 3's force-field value, range 0–1000). `pdc_protein.martinize_command`
+passes them as `-ef`, `-eu` and `-ermd`; the three values are in the manifest and `pdc-settings.json`, and the build
+report's `cg_command` shows the exact flags. The New run panel shows them as the protein-only **Protein elastic
+network** group, and the read-only Stage settings table lists them under **System and inputs**. A build whose
+settings predate these keys uses the defaults. The structure reader identifies these bonds by martinize2's
+`; Rubber band` group heading, so a run with a non-default force constant still does not draw them as chemical
+bonds; a topology with no heading keeps the old 1,000-force BB–BB fallback.
+
 The layout before this one remains readable. Nine runs keep a byte copy of their prepared tree in `inputs/` and
 copied `.py`/`.sh` helpers in their stages (`layout_version: 2`, the old file-hash map as the snapshot digest);
 two `pdc` runs keep their stage directories at the run root. `analysis/runs/layout.stage_root` resolves both,
