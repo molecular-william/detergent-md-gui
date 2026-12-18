@@ -29,6 +29,11 @@ DEVICES = {'devices': [
     {'index': 0, 'name': 'GPU zero', 'memory_mib': 16384},
     {'index': 1, 'name': 'GPU one', 'memory_mib': 16384},
 ], 'in_use': {}, 'active': {}}
+SASA = {
+    'available': True, 'unit': 'nm²',
+    'aa': {'frames': 1000, 'min': 5.5, 'q1': 5.7, 'median': 5.8, 'q3': 5.9, 'max': 6.0},
+    'cg': {'frames': 1000, 'min': 5.6, 'q1': 5.8, 'median': 5.95, 'q3': 6.1, 'max': 6.3},
+}
 PRESET = {
     'id': 'presetquick', 'name': 'Quick verification', 'run_type': 'cg', 'is_default': False,
     'settings': {
@@ -110,6 +115,7 @@ def rounds_payload(mapping_consistency='published'):
                                      'ff-interactions': 'published', 'dihedral-fit': 'published'},
                  'summary': {'mean_overlap': 0.6975, 'mean_hellinger': 0.35},
                  'terms': comparison_terms(),
+                 'sasa': copy.deepcopy(SASA),
              }]},
             {'revision': 3, 'engine': 'initial', 'engine_label': 'Automatic initial parameterization (builder v0.1)',
              'created_at': '2026-12-16T09:00:00+00:00', 'current': False, 'is_initial': True, 'is_fit': False,
@@ -343,6 +349,44 @@ def test_the_panel_lists_rounds_and_terms_and_shows_the_selected_dihedral_distri
     # Loading the view starts no fit and no simulation; the run already had its comparison.
     assert captured['fit'] is None and captured['clone'] is None
     assert not any(path.startswith('/api/jobs/runrev4/clone') for _method, path, _body in captured['requests'])
+    assert errors == []
+
+
+def test_the_sasa_card_draws_one_box_plot_for_the_aa_reference_and_one_for_the_cg_run(dashboard, live_page):
+    page, errors = live_page
+    install(page)
+    open_panel(page, live_page.base_url)
+
+    page.wait_for_function("""() => {
+      const host = document.querySelector('#optimisation-sasa-plot');
+      return host?.classList.contains('js-plotly-plot') && host.data?.length === 2;
+    }""", timeout=30000)
+    expect(page.locator('#optimisation-sasa-status')).to_contain_text(
+        'AA reference · 1000 frames · CG run · 1000 frames')
+    expect(page.locator('#optimisation-sasa-plot')).to_be_visible()
+    traces = page.locator('#optimisation-sasa-plot').evaluate(
+        "host => host.data.map(trace => ({type: trace.type, name: trace.name, x: trace.x, "
+        "lowerfence: trace.lowerfence, q1: trace.q1, median: trace.median, q3: trace.q3, "
+        "upperfence: trace.upperfence}))")
+    assert traces == [
+        {'type': 'box', 'name': 'AA reference', 'x': ['AA reference'], 'lowerfence': [5.5], 'q1': [5.7],
+         'median': [5.8], 'q3': [5.9], 'upperfence': [6.0]},
+        {'type': 'box', 'name': 'CG run', 'x': ['CG run'], 'lowerfence': [5.6], 'q1': [5.8],
+         'median': [5.95], 'q3': [6.1], 'upperfence': [6.3]},
+    ]
+    assert errors == []
+
+
+def test_the_sasa_card_states_when_the_run_has_no_samples(dashboard, live_page):
+    page, errors = live_page
+    rounds = rounds_payload()
+    rounds['revisions'][1]['runs'][0]['sasa'] = {
+        'available': False, 'reason': 'The SASA stage has no samples for CG run yet.'}
+    install(page, rounds=rounds)
+    open_panel(page, live_page.base_url)
+
+    expect(page.locator('#optimisation-sasa-status')).to_contain_text('no samples for CG run yet')
+    expect(page.locator('#optimisation-sasa-plot')).to_be_hidden()
     assert errors == []
 
 

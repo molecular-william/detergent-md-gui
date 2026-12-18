@@ -113,6 +113,16 @@ def publish_consistency(dashboard, jid, payload=None):
          'output_directory': 'output/abc123', 'wall_seconds': 1.0}))
 
 
+def publish_sasa(dashboard, jid, aa=None, cg=None):
+    stage = dashboard.coordinator.RUNS / jid / 'stages/6_SASA'
+    for folder, name, values in (('AA', 'SASA-AA.xvg', aa), ('CG', 'SASA-CG.xvg', cg)):
+        if values is None:
+            continue
+        (stage / folder).mkdir(parents=True, exist_ok=True)
+        rows = '\n'.join(f'{index * 10}.0 {value}' for index, value in enumerate(values))
+        (stage / folder / name).write_text(f'# sampled SASA\n@ s0 legend "Total"\n{rows}\n')
+
+
 def publish_dihedral_fit(dashboard, jid, payload=None):
     attempt = dashboard.coordinator.RUNS / jid / 'analyses/dihedral-fit/0001-20261001'
     output = attempt / 'output/abc123'
@@ -158,6 +168,30 @@ def test_the_optimisation_route_reads_one_round_and_its_published_terms(dashboar
     assert abs(dihedral['centre_aa']) < 10
     assert dihedral['peak_shift_deg'] >= 5.0
     assert dihedral['dihedral_fit']['fit']['dihedrals'][0]['force_constant_kj_mol'] == 11.2
+
+
+def test_the_sasa_box_summaries_read_both_sampled_series_and_state_a_missing_side(dashboard):
+    name = record(dashboard)
+    add_run(dashboard, 'abc123abc123', name, 2)
+    publish_sasa(dashboard, 'abc123abc123', aa=[5.0, 6.0, 7.0, 8.0, 9.0],
+                 cg=[6.0, 6.5, 7.0, 7.5, 8.0])
+    add_run(dashboard, 'def456def456', name, 2)
+    publish_sasa(dashboard, 'def456def456', aa=[5.0, 5.5, 6.0])
+    add_run(dashboard, 'a1b2c3d4e5f6', name, 1)
+
+    response = dashboard.client.get('/api/parameterization/optimisation/' + name)
+
+    assert response.status_code == 200, response.get_data(as_text=True)
+    by_run = {run['id']: run for revision in response.json['revisions'] for run in revision['runs']}
+    sasa = by_run['abc123abc123']['sasa']
+    assert sasa['available'] is True and sasa['unit'] == 'nm²'
+    assert sasa['aa'] == {'frames': 5, 'min': 5.0, 'q1': 6.0, 'median': 7.0, 'q3': 8.0, 'max': 9.0}
+    assert sasa['cg'] == {'frames': 5, 'min': 6.0, 'q1': 6.5, 'median': 7.0, 'q3': 7.5, 'max': 8.0}
+    partial = by_run['def456def456']['sasa']
+    assert partial['available'] is False and 'CG run' in partial['reason']
+    absent = by_run['a1b2c3d4e5f6']['sasa']
+    assert absent['available'] is False
+    assert 'AA reference' in absent['reason'] and 'CG run' in absent['reason']
 
 
 def test_a_run_without_published_records_states_the_missing_side_and_keeps_the_term_rows(dashboard):

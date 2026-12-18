@@ -1,11 +1,16 @@
 """Optimisation: the read-only rounds a parameterization has been tested in.
 
 The panel already has the revision terms and the saved mapping through the parameterization routes.
-This route answers the other half: which CG revision runs consumed which revision, and what the
-already-published distribution analyses say term by term. It runs no analysis and starts no job.
+This route answers the other half: which CG revision runs consumed which revision, what the
+already-published distribution analyses say term by term, and the sampled SASA both SASA passes
+already wrote for each verification run. It runs no analysis and starts no job.
 """
 from __future__ import annotations
 
+import math
+
+import numpy as np
+from dashboard.analysis.runs import layout
 from dashboard.models.bonded import parameterization
 from dashboard.web.routes.analyses import newest_published
 from dashboard.web.routes.common import coordinator
@@ -21,12 +26,75 @@ ANALYSIS_ARTIFACTS = {
     'dihedral-fit': ('dihedral-fit.json', True),
 }
 
+SASA_STAGE = '6_SASA'
+SASA_FILES = (
+    ('aa', 'AA reference', 'AA/SASA-AA.xvg'),
+    ('cg', 'CG run', 'CG/SASA-CG.xvg'),
+)
+
 
 def _number(value):
     try:
         return float(value)
     except (TypeError, ValueError):
         return None
+
+
+def _xvg_values(path):
+    """The second column of an XVG sample file, or None when it has no usable rows."""
+    try:
+        lines = path.read_text().splitlines()
+    except OSError:
+        return None
+    values = []
+    for line in lines:
+        if not line.strip() or line.lstrip().startswith(('#', '@')):
+            continue
+        fields = line.split()
+        if len(fields) < 2:
+            continue
+        try:
+            value = float(fields[1])
+        except ValueError:
+            continue
+        if math.isfinite(value):
+            values.append(value)
+    return values or None
+
+
+def _box(values):
+    """A five-number summary for one SASA series."""
+    data = np.asarray(values, dtype=float)
+    q1, median, q3 = (float(value) for value in np.percentile(data, [25.0, 50.0, 75.0]))
+    return {
+        'frames': int(data.size),
+        'min': round(float(data.min()), 6),
+        'q1': round(q1, 6),
+        'median': round(median, 6),
+        'q3': round(q3, 6),
+        'max': round(float(data.max()), 6),
+    }
+
+
+def _sasa(c, job):
+    """The sampled SASA of the same run's AA reference and CG trajectories, as two box summaries.
+
+    The SASA stage already measures both passes from the trajectories the run was built from; nothing is
+    recomputed here. Missing stage output is a state the panel states, not an error.
+    """
+    stage = layout.stage_root(c.run_path(job)) / SASA_STAGE
+    boxes = {}
+    missing = []
+    for key, label, relative in SASA_FILES:
+        values = _xvg_values(stage / relative)
+        if values is None:
+            missing.append(label)
+        else:
+            boxes[key] = _box(values)
+    if missing:
+        return {'available': False,
+                'reason': f'The SASA stage has no samples for {", ".join(missing)} yet.'}
+    return {'available': True, 'unit': 'nm²', 'aa': boxes['aa'], 'cg': boxes['cg']}
 
 
 def _published(c, job, kind):
@@ -83,6 +151,7 @@ def _run_entry(c, job, manifest, revision):
         'analysis_states': {kind: _analysis_state(job, kind, published[kind]) for kind in ANALYSIS_ARTIFACTS},
         'summary': rounds_model.summary(terms),
         'terms': terms,
+        'sasa': _sasa(c, job),
     }
 
 

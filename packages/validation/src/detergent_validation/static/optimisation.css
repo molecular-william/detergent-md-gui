@@ -390,6 +390,10 @@
   min-height: 230px;
 }
 
+.optimisation-panel .optimisation-sasa-plot {
+  min-height: 270px;
+}
+
 .optimisation-panel .optimisation-chart-empty {
   margin: 0;
   padding: 14px;

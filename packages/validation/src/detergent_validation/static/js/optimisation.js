@@ -71,7 +71,7 @@ export function createOptimisation() {
     engines: [], engine: null, engineRevision: undefined,
     selectedRevision: null, selectedRunId: null, selectedTermKey: null, selectedTerms: new Set(),
     preferredRevision: null, generation: 0, loading: false,
-    fitJob: null, fitTimer: null, refreshTimer: null, chartToken: 0,
+    fitJob: null, fitTimer: null, refreshTimer: null, chartToken: 0, sasaToken: 0,
     autoRequested: new Set(), busyFit: false, queueing: false,
     manualEdits: new Map(), savingManual: false,
     defaults: null, devices: [], settingsSource: null, settingsError: '',
@@ -437,6 +437,58 @@ export function createOptimisation() {
         <div class="optimisation-round-links">${links}</div>
       </div>
       <div class="optimisation-round-meta">${applied}${runSelect ? ` ${runSelect}` : ''}<br>${reference}</div>`;
+  }
+
+  function renderSasa() {
+    const host = el('optimisation-sasa-plot');
+    const statusHost = el('optimisation-sasa-status');
+    const revision = currentRevision();
+    const run = currentRun();
+    const token = ++state.sasaToken;
+    if (!host || !statusHost) return;
+    if (!run) {
+      host.hidden = true;
+      host.innerHTML = '';
+      setText(statusHost, revision
+        ? 'This revision has no verification run yet, so it has no sampled SASA to draw.'
+        : 'Choose a revision with a verification run to draw its sampled SASA.');
+      return;
+    }
+    const sasa = run.sasa;
+    if (!sasa?.available) {
+      host.hidden = true;
+      host.innerHTML = '';
+      setText(statusHost, sasa?.reason || 'No sampled SASA has been recorded for this verification run.');
+      return;
+    }
+    host.hidden = false;
+    setText(statusHost, `AA reference · ${sasa.aa.frames} frames · CG run · ${sasa.cg.frames} frames`);
+    ensurePlotly().then(() => {
+      if (token !== state.sasaToken) return;
+      const target = el('optimisation-sasa-plot');
+      if (!target) return;
+      const style = getComputedStyle(document.documentElement);
+      const aa = style.getPropertyValue('--live').trim() || '#2864b5';
+      const cg = style.getPropertyValue('--done').trim() || '#188b75';
+      const box = (label, values, colour) => ({
+        type: 'box', name: label, x: [label],
+        lowerfence: [values.min], q1: [values.q1], median: [values.median],
+        q3: [values.q3], upperfence: [values.max], boxpoints: false,
+        marker: {color: colour}, line: {color: colour, width: 1.5},
+      });
+      return window.Plotly.react(target, [box('AA reference', sasa.aa, aa), box('CG run', sasa.cg, cg)], {
+        margin: {l: 54, r: 12, t: 10, b: 36}, height: 270,
+        showlegend: false,
+        xaxis: {type: 'category', showgrid: false},
+        yaxis: {title: {text: 'SASA (nm²)', font: {size: 11}}},
+        ...plotTheme(),
+      }, {displayModeBar: false, responsive: true});
+    }).catch(error => {
+      if (token !== state.sasaToken) return;
+      const target = el('optimisation-sasa-plot');
+      if (target) target.hidden = true;
+      setText(statusHost, `The sampled SASA could not be drawn: ${error.message}`);
+    });
   }
 
   function ensurePlot() {
@@ -997,6 +1049,7 @@ export function createOptimisation() {
   function renderAll() {
     renderRounds();
     renderRoundSummary();
+    renderSasa();
     renderEngine();
     renderTerms();
     renderMoleculePlot();
@@ -1348,6 +1401,7 @@ export function createOptimisation() {
       if (!select) return;
       state.selectedRunId = select.value;
       updateTermsSummary();
+      renderSasa();
       renderTerms();
       renderMoleculePlot();
       renderTermDetail();

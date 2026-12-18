@@ -37,6 +37,22 @@
         <div id="optimisation-round-summary"><p class="hint">Select a saved model to see its rounds.</p></div>
       </section>
 
+      <section class="card" aria-label="Sampled SASA">
+        <div class="optimisation-card-head">
+          <div>
+            <h3>Sampled SASA</h3>
+            <p class="hint">SASA (solvent-accessible surface area) is the surface the solvent can touch. Each box
+            summarises the SASA measured at every saved frame of the selected verification run's SASA stage: the
+            AA reference run and the CG run.</p>
+          </div>
+          <span class="hint optimisation-card-note">The box is the middle half of the samples, with the median line;
+          the whiskers are the smallest and largest sampled values.</span>
+        </div>
+        <div id="optimisation-sasa-plot" class="optimisation-chart optimisation-sasa-plot" role="img"
+             aria-label="Box plots of sampled SASA for the AA reference and CG run" hidden></div>
+        <p class="hint" id="optimisation-sasa-status" role="status">Choose a revision with a verification run to draw its sampled SASA.</p>
+      </section>
+
       <section class="card" aria-label="Molecule parameterization 3D view">
         <div class="optimisation-card-head">
           <div>
