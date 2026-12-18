@@ -1,7 +1,7 @@
 # Credits
 
 Third-party methods this repository reimplements, and the people and projects they came from. What was *run* as a
-tool rather than reimplemented is listed where it is configured -- `config/tools.json` and the docs beside each stage
+tool rather than reimplemented is listed where it is configured -- `workspace/config/tools.json` and the docs beside each stage
 -- with the resolved version recorded per run in that run's manifest.
 
 ## shaker

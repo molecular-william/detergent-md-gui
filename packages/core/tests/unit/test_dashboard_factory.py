@@ -41,9 +41,11 @@ def test_the_launcher_serves_the_application_the_module_imported(monkeypatch):
     from dashboard import app as app_module
     from dashboard.cli import serve
     from dashboard.constants import HOST
+    from dashboard.execution import tools
 
-    served = []
+    served, ensured = [], []
     monkeypatch.setattr(app_module.app, 'run', lambda **kwargs: served.append(kwargs))
+    monkeypatch.setattr(tools, 'ensure_declared_tools', lambda: ensured.append(True) or {})
 
     def refuse_a_second_application(*_args, **_kwargs):
         raise AssertionError('the launcher built a second application over the same workspace')
@@ -59,3 +61,4 @@ def test_the_launcher_serves_the_application_the_module_imported(monkeypatch):
             os.environ['DASHBOARD_FEATURES'] = previous
 
     assert served == [{'host': HOST, 'port': 5999, 'debug': False}]
+    assert ensured == [True], 'start-up fills missing tool entries before serving'

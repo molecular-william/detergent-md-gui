@@ -300,7 +300,7 @@ def run(work, payload=None, runner=None) -> dict:
     execute = runner or _run
     bartender = tools.tool_path('bartender')
     if not bartender:
-        raise ValueError('BARTENDER is not resolvable: check config/tools.json and that the tool is present')
+        raise ValueError('BARTENDER is not resolvable: check workspace/config/tools.json and that the tool is present')
     region = Path(bartender).parent
     writer = region / 'write_bartender_inp.py'
 

@@ -194,7 +194,7 @@ def present():
 
 
 def gpu_policy():
-    """`config/dashboard.json`'s `gpus` key: `"auto"` (probe the host) or `"none"` (state that it has no device).
+    """`workspace/config/dashboard.json`'s `gpus` key: `"auto"` (probe the host) or `"none"` (state it has no device).
 
     The probe answers `[]` both for a host with no `nvidia-smi` and for one whose driver call fails, so a host whose
     devices exist but cannot be listed would otherwise lose every GPU control and every GPU flag. `"none"` says so
@@ -207,7 +207,7 @@ def gpu_policy():
         return remembered[1]
     choice = 'auto'
     try:
-        data = json.loads((paths.PROJECT_ROOT / 'config/dashboard.json').read_text())
+        data = json.loads(paths.config_file('dashboard.json').read_text())
         if isinstance(data, dict) and data.get('gpus') in ('auto', 'none'):
             choice = data['gpus']
     except (OSError, ValueError):

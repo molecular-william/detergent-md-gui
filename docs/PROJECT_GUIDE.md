@@ -127,7 +127,7 @@ A run is **two things**: `runs/<id>/` and the job row that lists it, and the das
 
 AA reference records travel: `reference.json`'s `referenced_sources` name each shared source by locator (`root: repo|workspace` + relative path, or an absolute path only when it is outside the checkout) and `references.verify` resolves it through whichever checkout reads the record. A source absent on this host is a `warnings` entry — the run's own artifacts are still hashed run-relative, and that is what the trajectory is read through — while a source that is present and changed is refused. `GET /api/references` returns `unavailable: [{id, reason}]` for a run that fails verification instead of dropping it silently, and each offered reference carries its `warnings` for the Auto Param. and Manual Param. reference pickers.
 
-The checkout selects workspace/dashboard/ in config/dashboard-paths.json (create it from the tracked config/dashboard-paths.example.json; the machine-local config files are gitignored). DASHBOARD_WORKSPACE=/absolute/path overrides that selection for an isolated instance. With neither setting, the legacy dashboard/ workspace is supported. Paths resolve at application construction; changing configuration requires a restart after all workers stop.
+The host-wide, editable configuration lives under the ignored `workspace/config/` tree, shared by every workspace: `dashboard-paths.json` selects the writable workspace, `tools.json` declares tool paths and `dashboard.json` holds resource limits and GPU policy. `paths.config_file` names the files. By default the selected workspace is `workspace/dashboard/`; setting `DASHBOARD_WORKSPACE=/absolute/path` overrides that selection for an isolated instance. Paths resolve at application construction; changing configuration requires a restart after all workers stop.
 
 One serializer defines every digest this tree writes or compares: `files.canonical_json` (sorted keys, compact
 separators), with `json_sha256` and `mappings.identity` both built on it. Stored copies of the other form are
@@ -755,7 +755,7 @@ are drawn at random on the outer half of a torus about the protein's hydrophobic
 Monte Carlo with a soft Gaussian core and a hard wall inside the protein (no clearance or body-gap gates), then
 replaced one for one by the selected conformation library's poses, head pinned and tail along the inward normal.
 The cell is the paper's `L = max(2(rm+rp), 2 max(rm, max|Z|)) + 2 tw`, where `rm` is a per-detergent constant in
-`config/micelle_radii.json` (measured once from a pure-micelle run with
+`resources/micelle_radii.json` (measured once from a pure-micelle run with
 `python -m detergent_pdc.conformations radius <run> --workspace workspace/dashboard`) and `tw` is the **Water
 thickness (nm)** setting (0.5–5, default 1.5, `water_thickness_nm`, shown only for this style). The Monte Carlo is
 capped at 200 sweeps and a packing that cannot reach half a bead is refused rather than retried; one detergent per
@@ -1125,7 +1125,7 @@ identity is one model -- and the editor names the mapping that holds it instead 
 in-place save (a rename, or an edit to the same file) is the only way to keep a mapping's identity. Mapping exports, sugar virtual sites, fitting conventions, scoring interpretation, and known bonded UI gaps are documented in DDM calibration.
 
 ### Resource policy, backup, and rollback
-config/dashboard.json (host-local, created from config/dashboard.example.json and gitignored) controls concurrency, disk headroom, storage reservations, per-run and total limits, and retention review. Its one non-limit key, `gpus`, is the host's own answer to the device probe: `"auto"` probes (the default) and `"none"` states that this host has no GPU, which hides every GPU control and omits every GPU flag; `execution/devices.py:gpu_policy` reads it and `coordination/resources.py:policy` validates it beside the limits. Usage is monitored, not enforced by a filesystem quota, so it may overshoot between checks. Storage reports never delete automatically. Explicit deletion requires terminal status, no worker lease, and no retained AA-reference consumer. Model cleanup requires a reviewed, hash-verified migration inventory. Preserve unique reports and scientific evidence.
+workspace/config/dashboard.json (host-local, editable and untracked; example at resources/config/dashboard.example.json) controls concurrency, disk headroom, storage reservations, per-run and total limits, and retention review. Its one non-limit key, `gpus`, is the host's own answer to the device probe: `"auto"` probes (the default) and `"none"` states that this host has no GPU, which hides every GPU control and omits every GPU flag; `execution/devices.py:gpu_policy` reads it and `coordination/resources.py:policy` validates it beside the limits. Usage is monitored, not enforced by a filesystem quota, so it may overshoot between checks. Storage reports never delete automatically. Explicit deletion requires terminal status, no worker lease, and no retained AA-reference consumer. Model cleanup requires a reviewed, hash-verified migration inventory. Preserve unique reports and scientific evidence.
 
 SQLite is authoritative. Back up the database with SQLite's backup facility while the coordinator is stopped, and back up model stores and run directories with it. Old generated state is not migrated into a fresh workspace.
 
@@ -1136,7 +1136,7 @@ SQLite is authoritative. Back up the database with SQLite's backup facility whil
 The reset command removes only its explicit generated-state list, recreates empty runtime directories, and writes reset-record.json. It refuses active service leases, symbolic-link roots, and missing confirmation. Never switch workspace roots while jobs are active.
 
 
-Set {"workspace": "/new/workspace"} in config/dashboard-paths.json only after verification, while both workspaces remain stopped. Historical commands and manifests retain their original paths. Console display resolves recorded stage logs within the selected workspace; references and resume resolve run IDs there.
+Set {"workspace": "/new/workspace"} in workspace/config/dashboard-paths.json only after verification, while both workspaces remain stopped. Historical commands and manifests retain their original paths. Console display resolves recorded stage logs within the selected workspace; references and resume resolve run IDs there.
 
 For the 2026-09 reorganization, original runtime stores were retained in archive/dashboard-development-20260917/runtime-original/. That tree is gitignored and is **gone from this checkout**; the workspace-migration hash/database proof lived beside it. The current workspace is the live store; never switch its root while jobs are active.
 
@@ -1201,12 +1201,15 @@ Both still resolve their path through `tests/harness/support.py` instead of a li
 
 Measured toolchain on this machine: GROMACS 2026.3 at `/usr/local/gromacs/2026.3/bin/gmx` (CUDA, OpenMPI),
 Fast_Forward 0.0.1.dev2 built from the patched vendor tree (fitter sha256 `8cbe1005…`), MDAnalysis 2.9.0,
-numba 0.61.2, vermouth 0.15.0. `config/tools.json` (host-local, created from config/tools.example.json and gitignored) declares those tools and `dashboard/execution/tools.py` is
-the one resolver: a declared path is verified executable before it is used, a declared command name is
-resolved on the composed search path (the workspace virtualenv, the declared tools' directories, then the
-inherited `PATH`), and a declaration that cannot be honoured resolves to nothing rather than to a substitute.
-A name that is not declared at all (`martinize2`, `pdb2pqr`) falls back to the same search path (`tool_path`'s
-`shutil.which`). Readiness reports such a declaration as a check, not a blocker. The guide's earlier text
+numba 0.61.2, vermouth 0.15.0. `workspace/config/tools.json` (host-local, editable and untracked; example at
+`resources/config/tools.example.json`) declares those tools and `dashboard/execution/tools.py` is
+the one resolver. On start-up `serve.py` calls `tools.ensure_declared_tools`, which fills each missing tool entry
+with what the search path finds (the equivalent of `which gmx` on the virtualenv and PATH) and writes it there;
+an entry already present is never replaced. A declared path is then verified executable before it is used, a
+declared command name is resolved on the composed search path (the workspace virtualenv, the declared tools'
+directories, then the inherited `PATH`), and a declaration that cannot be honoured resolves to nothing rather than
+to a substitute. A name that is not declared at all (`martinize2`, `pdb2pqr`) falls back to the same search path
+(`tool_path`'s `shutil.which`). Readiness reports such a declaration as a check, not a blocker. The guide's earlier text
 named a hard-coded `~/Downloads/gromacs-2026.0` build; that path appears nowhere in the code now. The same
 file pins the Fast_Forward source revision (`fast_forward_source`, `fast_forward_commit` = `61e407e6…`, the
 local commit carrying the two dihedral fixes on top of upstream `718ce2de`); each run's tool report records it
@@ -1599,7 +1602,7 @@ can be checked. `detect()` is cached for 30 s per process; `in_use()`, `describe
 record, and prepare refuses an index the host reports and does not have, by name, with the devices that do exist.
 A host that reports no device is a host with no device setting: `devices.present()` gates the adapter tables
 (`devices.published_settings`/`published_choices` drop `mdrun_gpu` and the `gpu` offload option), `aa.gpu_flags` writes no flag, the
-select hides itself and loses its `name`, and a stage records `resource_usage.gpu: null`; `config/dashboard.json`'s non-limit key
+select hides itself and loses its `name`, and a stage records `resource_usage.gpu: null`; `workspace/config/dashboard.json`'s non-limit key
 `gpus: "auto"|"none"` states the answer when the probe cannot see the host (`devices.gpu_policy`).
 `GET /api/run/devices` feeds the New run select and its sharing note; `views.gpu_name` puts the device's name in the
 run view, read from the manifest rather than from the form.

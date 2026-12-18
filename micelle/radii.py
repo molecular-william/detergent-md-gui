@@ -1,7 +1,7 @@
 """The CHARMM-GUI torus radii: a per-detergent constant, measured from a pure-micelle run.
 
 The paper fixes one radius `rm` per detergent from its own micelle simulations and uses it as the surface the head
-sites sit on. Ours is the same idea, one table at `config/micelle_radii.json`, keyed by the residue the run builds.
+sites sit on. Ours is the same idea, one table at `resources/micelle_radii.json`, keyed by the residue the run builds.
 It is a *constant*, not a setting: a run cannot state another number, and a detergent with no entry cannot use the
 torus at all -- a radius invented from a molecule's length would be a different model wearing the paper's name.
 
@@ -16,11 +16,11 @@ operator's deliberate act, because the table is data every future build reads.
 import json
 from pathlib import Path
 
-FILE = 'config/micelle_radii.json'
+FILE = 'resources/micelle_radii.json'
 
 
 def load(project_root):
-    """The table at `<project_root>/config/micelle_radii.json`, or an empty one when the file is absent.
+    """The table at `<project_root>/resources/micelle_radii.json`, or an empty one when the file is absent.
 
     A missing file is not an error: a fixture tree, a packaged copy without the data, or a project that has not
     recorded any radius yet simply cannot offer the torus, and `radius` says so by name.

@@ -331,7 +331,7 @@ if [ -f plumed.dat ]; then PLUMED="-plumed plumed.dat"; else PLUMED=""; fi
 
 #     **The kernel is loaded at run time, and GROMACS does not carry it.** This build is compiled *with* PLUMED
 #     support but not against it: with no kernel on the machine, mdrun stops with "You are trying to use plumed, but
-#     it is not available. Check your PLUMED_KERNEL environment variable." `config/tools.json` declares the entry
+#     it is not available. Check your PLUMED_KERNEL environment variable." `workspace/config/tools.json` declares the entry
 #     point, and `tools.plumed_environment` turns that into the two variables the load needs -- the kernel's path and
 #     its library directory, appended after whatever is inherited. It contributes nothing when nothing is declared,
 #     which is this repository's rule everywhere: the run then fails in mdrun saying exactly what is missing.

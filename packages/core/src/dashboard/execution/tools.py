@@ -1,11 +1,16 @@
-"""Where the declared tools are: config/tools.json first, the inherited PATH second.
+"""Where the declared tools are: workspace/config/tools.json first, the inherited PATH second.
 
-One resolver for every tool a stage may invoke. ``config/tools.json`` names the
-tools this workspace uses; a declared value may be a path (honoured once it is
-verified executable) or a command name (resolved on the search path). A
-declaration that cannot be honoured resolves to nothing -- quietly falling back to
-a different build of the same tool would turn a run's recorded provenance into a
-guess.
+One resolver for every tool a stage may invoke. The host-wide
+``workspace/config/tools.json`` names the tools this checkout uses; a declared value
+may be a path (honoured once it is verified executable) or a command name (resolved
+on the search path). A declaration that cannot be honoured resolves to nothing --
+quietly falling back to a different build of the same tool would turn a run's
+recorded provenance into a guess.
+
+On start-up the dashboard fills missing tool entries with what its search path finds
+(the same answer as `which gmx`) and writes them to that file. Once written, an entry
+is never replaced automatically: an edited path that later goes missing stays an
+error until a person fixes it.
 
 Nothing here hard-codes a home directory or a build tree. The search path is the
 bin directory of the interpreter running the dashboard, the directories of declared
@@ -22,13 +27,18 @@ from pathlib import Path
 
 from .. import files, paths
 
-# Tool identity in config/tools.json -> the commands that identity answers for.
+# Tool identity in workspace/config/tools.json -> the commands that identity answers for.
 IDENTITIES = {'gmx': 'gromacs', 'ff_map': 'fast_forward', 'ff_inter': 'fast_forward',
               'ff_assess': 'fast_forward'}
 # Declarations that name a tool the run types resolve, in the order they are reported.
 # Other keys in the same file describe where a tool came from and which revision it
 # should be at -- provenance, not something to resolve or put on PATH.
 TOOL_KEYS = ('gromacs', 'fast_forward', 'bartender', 'xtb', 'plumed', 'insane', 'polyply')
+# The command each identity is found with when the configuration has no entry for it.
+# This is the name a person would pass to `which`; `fast_forward` declares one entry
+# point and its siblings resolve beside it (FAMILIES).
+TOOL_COMMANDS = {'gromacs': 'gmx', 'fast_forward': 'ff_map', 'bartender': 'bartender',
+                 'xtb': 'xtb', 'plumed': 'plumed', 'insane': 'insane', 'polyply': 'polyply'}
 # Declarations that answer for more than one command: the declared entry point
 # locates the others, which sit beside it in the same install. A one-to-one
 # identity (gromacs, whose command is gmx) is not a family.
@@ -36,8 +46,8 @@ FAMILIES = {'fast_forward'}
 
 
 def config_file(config=None) -> Path:
-    """The declaration this workspace uses, unless a caller names another."""
-    return Path(config) if config is not None else paths.current().project_root / 'config/tools.json'
+    """The declaration this checkout uses, unless a caller names another."""
+    return Path(config) if config is not None else paths.config_file('tools.json')
 
 
 _declarations_cache = {}
@@ -144,6 +154,38 @@ def search_path(declarations=None) -> str:
     return os.pathsep.join([entry for entry in entries if entry] + ([inherited] if inherited else []))
 
 
+def _missing_tools(declarations, search=None) -> dict:
+    """The tool identities with no entry that the search path can locate, as absolute paths.
+
+    An entry already present -- even an empty or broken one -- is the operator's statement and is left alone.
+    """
+    search = search if search is not None else search_path(declarations)
+    found = {}
+    for identity, command in TOOL_COMMANDS.items():
+        if identity in declarations:
+            continue
+        located = shutil.which(command, path=search)
+        if located:
+            found[identity] = os.path.abspath(located)
+    return found
+
+
+def ensure_declared_tools(config=None, search=None) -> dict:
+    """Fill missing tool entries once, from the dashboard's search path, and return what was added.
+
+    The dashboard calls this before it starts. A fresh checkout therefore finds `gmx` (and anything else on the
+    virtualenv and PATH) without a hand-written configuration, and the chosen locations are written into
+    `workspace/config/tools.json` where they stay editable. Existing entries are never replaced, so a hand-edited
+    path remains authoritative even when it later stops resolving.
+    """
+    target = config_file(config)
+    declarations = declared_tools(target)
+    found = _missing_tools(declarations, search)
+    if found:
+        files.atomic_json(target, {**declarations, **found})
+    return found
+
+
 def _declared_executable(declared_value: str, search: str):
     """The executable a declaration names: as written when it is a path, else on the path."""
     if os.sep in declared_value:
@@ -247,6 +289,6 @@ def declared_tool_checks(config=None):
         checks.append({'label': f'Declared tool: {identity}',
                        'path': str(path),
                        'ready': ready,
-                       'detail': 'Declared in config/tools.json' if ready
-                                 else f'Declared as {declaration} in config/tools.json, which is not an executable file'})
+                       'detail': 'Declared in workspace/config/tools.json' if ready
+                                 else f'Declared as {declaration} in workspace/config/tools.json, which is not an executable file'})
     return checks, []

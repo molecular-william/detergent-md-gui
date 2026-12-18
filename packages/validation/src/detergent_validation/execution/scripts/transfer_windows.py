@@ -30,7 +30,7 @@ def _gmx():
     """The configured GROMACS, refusing by name rather than falling back to an unrelated one."""
     resolved = tools.tool_path('gmx')
     if not resolved:
-        raise SystemExit('GROMACS is unavailable: no executable resolves through config/tools.json')
+        raise SystemExit('GROMACS is unavailable: no executable resolves through workspace/config/tools.json')
     return str(resolved)
 
 

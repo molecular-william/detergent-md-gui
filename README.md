@@ -97,23 +97,20 @@ git clone https://github.com/owenvickery/cg2at tools/cg2at
 PLUMED is needed only for the `osmotic` series, and the GROMACS build must have PLUMED support: `gmx mdrun -plumed`
 loads a kernel at run time, and the code sets `PLUMED_KERNEL` from the `lib/` directory beside the declared `plumed`.
 
-### 3. Declare the tools
+### 3. Configure the tools
 
-`config/tools.json` is the one declaration `dashboard.execution.tools` reads. A declared path must be an executable
-file or it resolves to nothing -- never to a different build of the same tool. A bare command name is resolved on the
-dashboard's own search path (the environment's `bin` first, then the declared tools' directories, then `PATH`), and a
-name that is not declared at all (`martinize2`, `pdb2pqr`) resolves the same way.
+`workspace/config/tools.json` is the one declaration `dashboard.execution.tools` reads. The whole `workspace/`
+directory is gitignored, so the configuration there is editable and local to the checkout. On start the dashboard
+fills every missing tool entry by finding the command on its search path (the same answer as `which gmx`) and writes
+it there. An entry you edit by hand is never replaced; a path that later stops existing resolves to nothing -- never
+to a different build of the same tool. A bare command name is resolved on the dashboard's own search path (the
+environment's `bin` first, then the declared tools' directories, then `PATH`), and a name that is not declared at all
+(`martinize2`, `pdb2pqr`) resolves the same way.
 
-The host-local configuration files -- `config/tools.json`, `config/dashboard-paths.json` and `config/dashboard.json` --
-are gitignored, so each checkout keeps its own tool paths, workspace root, resource limits and GPU policy. Copy the
-tracked examples and edit them for your device; `config/micelle_radii.json` is measured physical data and stays
-tracked:
-
-```bash
-cp config/tools.example.json config/tools.json
-cp config/dashboard-paths.example.json config/dashboard-paths.json
-cp config/dashboard.example.json config/dashboard.json
-```
+`workspace/config/dashboard-paths.json` selects the writable workspace and `workspace/config/dashboard.json` sets
+resource limits and the GPU policy. Both are optional: the defaults select `workspace/dashboard/` and the default
+limits. Tracked examples live in `resources/config/`; copy one into `workspace/config/` when you want to edit it by
+hand. `resources/micelle_radii.json` is measured physical data, not host configuration, and stays tracked.
 
 ```json
 {
@@ -128,11 +125,12 @@ cp config/dashboard.example.json config/dashboard.json
 }
 ```
 
-The dashboard starts with none of these declared; each run type reports a missing tool at prepare time instead of
-guessing at a substitute. Set `gromacs` to your own `gmx` (the value may also be the bare name `"gmx"`), and set
-`fast_forward_commit` to the commit of your patched checkout if you provisioned a different one: the provenance is
-recorded per run, and one test fails when the pin and the checkout disagree. Omit `plumed` if you do not run the
-osmotic series.
+On a fresh start the file is created with one entry for each tool the search path finds; the example above shows the
+keys, including the provenance keys you may add. A tool that cannot be found is left out, and each run type reports it
+at prepare time instead of guessing at a substitute. A path you edit is kept as written (the value may also be the
+bare name `"gmx"`). Set `fast_forward_commit` to the commit of your patched checkout if you provisioned a different
+one: the provenance is recorded per run, and one test fails when the pin and the checkout disagree. Omit `plumed` if
+you do not run the osmotic series.
 
 ### 4. Start the dashboard
 
@@ -172,10 +170,11 @@ and logged rather than stopping the dashboard; a name that matches no installed 
 installed the engine still serves its own workspace — Runs, Run view and New run for AA-only and AA-CG runs.
 
 The first start creates `workspace/dashboard/` with its SQLite store and run directories; the Martini set is installed
-into it the first time a CG reader needs it. One coordinator per configured workspace: the checkout selects `workspace/dashboard/` through
-`config/dashboard-paths.json` (create it from the tracked `config/dashboard-paths.example.json` if it is not there
-yet), and `DASHBOARD_WORKSPACE=/absolute/path` overrides it for an isolated instance. Restart
-the process after changing Python code — routes and models are loaded at start, `static/` and templates are not.
+into it the first time a CG reader needs it. One coordinator per configured workspace: by default that is
+`workspace/dashboard/`; `workspace/config/dashboard-paths.json` (copy `resources/config/dashboard-paths.example.json`
+if you want to change it) selects another, and `DASHBOARD_WORKSPACE=/absolute/path` overrides it for an isolated
+instance. Restart the process after changing Python code — routes and models are loaded at start, `static/` and
+templates are not.
 
 ### 5. Check the installation
 
@@ -256,11 +255,11 @@ through. The Bond Interactions card states "provenance not re-checked here: N so
 happens, and a source that is present and has changed is still refused.
 
 **What it needs, and what does not travel.** The receiving clone needs the same tracked inputs (`molecules/`,
-`resources/templates/`, `config/micelle_radii.json` and the config examples) at a compatible commit; the host-local
-config files are created from the examples for that machine. It needs no sender database, and reading a completed run
-needs no GROMACS. A run still marked running is not adoptable. The sender's display label and created date are not in
-a manifest, so adoption derives them; analyses are rebuilt from their attempt records, and an attempt the sender left
-running is adopted as failed because no worker here owns it.
+`resources/templates/`, `resources/micelle_radii.json` and the `resources/config/` examples) at a compatible commit;
+its own host configuration under `workspace/config/` is created or edited for that machine. It needs no sender
+database, and reading a completed run needs no GROMACS. A run still marked running is not adoptable. The sender's
+display label and created date are not in a manifest, so adoption derives them; analyses are rebuilt from their
+attempt records, and an attempt the sender left running is adopted as failed because no worker here owns it.
 
 ## Repository layout
 
@@ -281,12 +280,13 @@ running is adopted as failed because no worker here owns it.
 * `apps/cg-mapping-comparer/` — a standalone browser app for overlaying CG mappings from local folders (one `.itp` and
   one coordinate file per model), aligning them on shared head-group atoms and comparing bonded terms. Open its
   `index.html` directly; it needs no dashboard or server and reads files locally. Details: its `README.md`.
-* `config/` — workspace selection, resource limits and declared tools. The machine-local files (`config/tools.json`,
-  `config/dashboard-paths.json`, `config/dashboard.json`) are gitignored; copy the tracked `config/*.example.json`
-  files and edit them for your device. `config/micelle_radii.json` holds measured micelle radii and is tracked.
-  `config/tools.json` is resolved by `dashboard.execution.tools`; GROMACS here is an MPI-only build, so `-ntomp` is
-  the thread knob.
+* `resources/config/` — tracked examples for the editable host configuration (`tools.example.json`,
+  `dashboard-paths.example.json`, `dashboard.example.json`); `resources/micelle_radii.json` holds measured micelle
+  radii.
 * `reports/dashboard/`, `reports/validation/` — scientific reports and acceptance evidence.
+* `workspace/config/` — editable, untracked host configuration: workspace selection, resource limits, GPU policy and
+  declared tools (`tools.json`, `dashboard-paths.json`, `dashboard.json`). `tools.json` is resolved by
+  `dashboard.execution.tools`; GROMACS here is an MPI-only build, so `-ntomp` is the thread knob.
 * `workspace/dashboard/` — runtime state: SQLite job store, runs, saved mappings, parameterizations, compositions.
 
 ## Documentation

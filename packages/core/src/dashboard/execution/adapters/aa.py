@@ -58,7 +58,7 @@ def gromacs_flavour(binary=None, *, report=None):
     GROMACS prints its own configuration, so this asks the binary rather than assuming from the host: an MPI
     build takes ranks as separate processes under mpirun, a thread-MPI build takes them inside one process with
     -ntmpi -- and passing -ntmpi to an MPI build aborts mdrun before the first step. The probe asks the same
-    declared binary the stage subprocesses will run (config/tools.json through `tools.tool_path`), not whichever
+    declared binary the stage subprocesses will run (workspace/config/tools.json through `tools.tool_path`), not whichever
     `gmx` happens to be on the dashboard process's own PATH. The probe is cached by the resolved binary path and
     mtime, so a run's stages do not each spawn it.
     """

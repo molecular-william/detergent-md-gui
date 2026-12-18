@@ -132,9 +132,9 @@ def resolve_polyply(executable=None):
         return {'path': path, 'version_output': result.stdout, 'sha256': files.sha256(path)}
     try:
         recorded = tools.record_versions(
-            'polyply', missing=lambda name: ValueError(f'{name} is unavailable: declare it in config/tools.json'))
+            'polyply', missing=lambda name: ValueError(f'{name} is unavailable: declare it in workspace/config/tools.json'))
     except FileNotFoundError as exc:
-        raise ValueError('polyply executable is unavailable: declare it in config/tools.json') from exc
+        raise ValueError('polyply executable is unavailable: declare it in workspace/config/tools.json') from exc
     return recorded['polyply']
 
 

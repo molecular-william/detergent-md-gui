@@ -1,4 +1,4 @@
-"""Tool resolution: the declaration in config/tools.json first, then PATH.
+"""Tool resolution: the declaration in workspace/config/tools.json first, then PATH.
 
 No literal home-directory path may appear in a resolved tool location or in the
 PATH handed to a stage subprocess. These tests pin the resolution rules, the
@@ -86,7 +86,7 @@ def test_search_path_introduces_only_the_workspace_and_declared_directories(tmp_
 
 
 def test_a_provenance_declaration_is_not_treated_as_a_tool(tmp_path, monkeypatch):
-    """config/tools.json also says where a tool's source is and which revision it should
+    """workspace/config/tools.json also says where a tool's source is and which revision it should
     be at. Neither is a command to resolve, nor a directory to put on PATH."""
     source = tmp_path / 'fast_forward'
     source.mkdir()
@@ -156,6 +156,34 @@ def test_a_honoured_declaration_reports_as_ready(tmp_path):
 
 def test_the_real_configuration_resolves_the_toolchain_it_declares():
     """The checked-in config must name tools that exist on this machine."""
-    assert tools.tool_path('gmx'), 'config/tools.json must name an executable GROMACS'
+    assert tools.tool_path('gmx'), 'workspace/config/tools.json must name an executable GROMACS'
     assert tools.tool_path('ff_map') and tools.tool_path('ff_inter') and tools.tool_path('ff_assess')
+
+
+def test_missing_tool_entries_are_filled_once_from_the_search_path(tmp_path):
+    """A fresh configuration gets `which`-style answers for every tool the search path holds."""
+    bindir = tmp_path / 'bin'
+    bindir.mkdir()
+    gmx = executable(bindir / 'gmx')
+    ff_map = executable(bindir / 'ff_map')
+    insane = executable(bindir / 'insane')
+    config = tmp_path / 'workspace' / 'config' / 'tools.json'
+
+    added = tools.ensure_declared_tools(config=config, search=str(bindir))
+
+    assert added == {'gromacs': str(gmx), 'fast_forward': str(ff_map), 'insane': str(insane)}
+    assert json.loads(config.read_text()) == added
+
+
+def test_an_existing_entry_is_never_replaced_by_detection(tmp_path):
+    """A hand-edited path wins, and a path that is gone stays an error rather than becoming another build."""
+    bindir = tmp_path / 'bin'
+    bindir.mkdir()
+    executable(bindir / 'gmx')
+    config = config_file(tmp_path, {'gromacs': str(tmp_path / 'edited' / 'gmx')})
+    original = config.read_text()
+
+    assert tools.ensure_declared_tools(config=config, search=str(bindir)) == {}
+    assert config.read_text() == original
+    assert tools.tool_path('gmx', config=config) is None
 

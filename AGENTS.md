@@ -22,8 +22,9 @@ analyses derived from them.
 - Protein-detergent: `pdc.py` owns the ten stages, each running a repository `pdc_*.sh`; placement is
   `pdc_placement.py` (belt/cylinder, CHARMM-GUI torus) over `micelle/` (lattice, torus and overlap gates). Osmotic:
   `osmotic.py` with `osmotic_box.py`/`osmotic_mdp.py` and the polyply initial-configuration helper `osmotic_initial.py`.
-- Tools resolve through `config/tools.json` and `execution/tools.py`: a declared path is verified or resolves to
-  nothing, never a substitute; every manifest records the resolved version and path.
+- Tools resolve through `workspace/config/tools.json` and `execution/tools.py`: missing entries are filled on start
+  (like `which gmx`), an existing entry is verified or resolves to nothing, never a substitute; every manifest records
+  the resolved version and path.
 - `packages/` holds three distributions: `core` is the engine (`detergent-core`, import `dashboard`); `validation` and
   `pdc` are features registering through the `detergent_md.features` entry point, and the engine never imports one.
   Code map, routes and ownership: `PROJECT_GUIDE.md` *Source ownership*.
@@ -171,7 +172,7 @@ analyses derived from them.
   copied per workspace; update it deliberately by adding a new version (never edit v3.0.0 files in place), never
   per run. GLYCAM06 is dropped.
 - The scheduled cron drivers and the mapping-refinement panel are cancelled; do not rebuild either.
-- Insane 1.2.0 is the solvent placer for every CG/pdc run (`dashboard.execution.scripts.insane_solvate`, declared `insane` in `config/tools.json`); `gmx solvate` is not used. It replaced the replicated water box after measured water–head contacts fell inside the Martini bead radii.
+- Insane 1.2.0 is the solvent placer for every CG/pdc run (`dashboard.execution.scripts.insane_solvate`, declared `insane` in `workspace/config/tools.json`); `gmx solvate` is not used. It replaced the replicated water box after measured water–head contacts fell inside the Martini bead radii.
 - `-improperIncrement 10` goes to every BARTENDER fit, so impropers fitted since are not comparable with earlier ones.
 - The pdc preview draws the dry system only: the protein, the detergents' full bodies and the unit cell. No water,
   no ions -- those are the run's first equilibration leg (`pdc_preview.preview`, the user's 2026-11-23 decision).

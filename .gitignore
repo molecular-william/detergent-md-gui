@@ -1,13 +1,8 @@
-# The data root: runs, the job store, uploads and the published Martini 3 set. `config/dashboard-paths.json`
-# selects `workspace/dashboard`, so nothing writable lives in the checkout itself.
+# The data root: runs, the job store, uploads and the published Martini 3 set. `workspace/config/` holds the
+# editable host configuration (tool paths, workspace selection, resource limits and GPU policy), so nothing
+# writable or machine-local lives in the checkout itself. Tracked examples live in `resources/config/`; the
+# measured `resources/micelle_radii.json` is physical data, not host configuration.
 workspace/
-
-# Machine-local configuration: tool installs, workspace root, resource limits and GPU policy follow the host, so
-# each checkout keeps its own copies (copy the tracked `config/*.example.json` files and edit them). The measured
-# `config/micelle_radii.json` is physical data, not host configuration, and stays tracked.
-config/dashboard.json
-config/dashboard-paths.json
-config/tools.json
 
 # Python and test caches.
 __pycache__/

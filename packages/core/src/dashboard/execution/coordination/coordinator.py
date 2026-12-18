@@ -8,7 +8,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 
-from dashboard import files, run_names, store
+from dashboard import files, paths, run_names, store
 
 from ... import features
 from ...analysis import kinds
@@ -603,7 +603,7 @@ class Coordinator:
 
 
     def limits(self):
-        return resources.policy(self.ROOT/'config/dashboard.json')
+        return resources.policy(paths.config_file('dashboard.json', self.ROOT))
 
 
     def storage_report(self):

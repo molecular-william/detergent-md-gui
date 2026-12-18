@@ -71,7 +71,7 @@ def test_thread_mpi_run_scripts_always_state_ntmpi(tmp_path,monkeypatch):
 
 
 def test_the_configured_thread_mpi_gmx_is_probed_not_an_mpi_build_on_path(tmp_path,monkeypatch):
-    """The probe follows config/tools.json, as the stages do, instead of an MPI build earlier on PATH."""
+    """The probe follows workspace/config/tools.json, as the stages do, instead of an MPI build earlier on PATH."""
     from dashboard.execution import tools
     from dashboard.execution.adapters import aa
     thread_dir=tmp_path/'thread'; thread_dir.mkdir()

@@ -113,8 +113,8 @@ def test_a_config_that_states_no_gpu_hides_a_device_the_probe_reports(monkeypatc
     """
     from dashboard.execution.coordination import resources
     recorded(monkeypatch, SINGLE)
-    config = tmp_path/'config'
-    config.mkdir()
+    config = tmp_path/'workspace'/'config'
+    config.mkdir(parents=True)
     (config/'dashboard.json').write_text('{"gpus": "none", "max_concurrent_runs": 2}')
     monkeypatch.setattr(devices.paths, 'PROJECT_ROOT', tmp_path)
 
@@ -151,8 +151,8 @@ def test_usage_counts_regular_files_and_skips_symlinks(tmp_path):
 
 def test_a_config_that_says_auto_leaves_the_probe_in_charge(monkeypatch, tmp_path):
     recorded(monkeypatch, SINGLE)
-    config = tmp_path/'config'
-    config.mkdir()
+    config = tmp_path/'workspace'/'config'
+    config.mkdir(parents=True)
     (config/'dashboard.json').write_text('{"gpus": "auto"}')
     monkeypatch.setattr(devices.paths, 'PROJECT_ROOT', tmp_path)
     assert devices.gpu_policy() == 'auto' and devices.present() is True

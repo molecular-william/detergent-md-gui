@@ -883,7 +883,7 @@ def place_detergents(protein_points, template, aggregation_number, seed, *, radi
         radius, radius_source = band['record']['radius_nm'], band['record']['radius_source']
         _with_density(band['record'], len(centers), band['record']['volume_nm3'])
     elif torus_record is not None:
-        radius, radius_source = torus_record['rm_nm'], 'config/micelle_radii.json'
+        radius, radius_source = torus_record['rm_nm'], 'resources/micelle_radii.json'
     else:
         # A self-assembled cloud is not a shape with a radius: `radius_nm` sizes the region an empty micelle is drawn
         # in and nothing else, so nothing was measured and nothing is claimed.
@@ -948,7 +948,7 @@ def place_detergents(protein_points, template, aggregation_number, seed, *, radi
 def _torus_placement(points, radius_nm, count, seed, frame):
     """The CHARMM-GUI paper's STEP 3: head sites on the torus, separated by Monte Carlo.
 
-    `radius_nm` is the per-detergent constant `config/micelle_radii.json` states (`micelle.radii`), resolved by the
+    `radius_nm` is the per-detergent constant `resources/micelle_radii.json` states (`micelle.radii`), resolved by the
     caller from the residue the run actually builds; the axis and plane come from the membrane frame when the
     protein states one, and the paper's `rp` is measured from the protein. The Monte Carlo is the only separation: a
     packing that cannot reach half a head bead is the mode's one refusal, and its sentence names the distance it

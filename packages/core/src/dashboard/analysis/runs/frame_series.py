@@ -518,7 +518,7 @@ def _clustered(work, universe, settings, group_atoms, indices, temps):
     gmx = tools.tool_path('gmx')
     if gmx is None:
         raise ValueError("gmx is not available, and pbc 'cluster' is the one treatment MDAnalysis does not provide: "
-                         'install GROMACS (config/tools.json declares it) or ask for another pbc mode')
+                         'install GROMACS (workspace/config/tools.json declares it) or ask for another pbc mode')
     trajectory = settings['trajectory']
     tpr = readers.run_input(work / trajectory)
     if tpr is None:

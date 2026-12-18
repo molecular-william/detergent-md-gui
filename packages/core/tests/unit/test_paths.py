@@ -28,3 +28,15 @@ def test_environment_workspace_is_resolved_when_requested(tmp_path, monkeypatch)
     assert paths.default_paths().workspace == tmp_path/'first'
     monkeypatch.setenv('DASHBOARD_WORKSPACE', str(tmp_path/'second'))
     assert paths.default_paths().workspace == tmp_path/'second'
+
+
+def test_host_config_is_under_workspace_and_selects_the_workspace(tmp_path, monkeypatch):
+    """The editable config belongs to the ignored host tree; workspace/config/dashboard-paths.json picks the store."""
+    monkeypatch.delenv('DASHBOARD_WORKSPACE', raising=False)
+    monkeypatch.setattr(paths, 'PROJECT_ROOT', tmp_path)
+    assert paths.config_file('tools.json', tmp_path) == tmp_path/'workspace'/'config'/'tools.json'
+    config = tmp_path/'workspace'/'config'
+    config.mkdir(parents=True)
+    (config/'dashboard-paths.json').write_text('{"workspace": "chosen"}')
+    assert paths.default_paths().workspace == (tmp_path/'chosen').resolve()
+    assert paths.Paths(project_root=tmp_path).workspace == (tmp_path/'workspace'/'dashboard').resolve()

@@ -6,12 +6,26 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 
-#: The data root: the checkout that holds `config/`, `molecules/`, `references/` and `resources/`. The package
-#: lives at `packages/core/src/dashboard` in this repository and in site-packages once installed, so the root is
-#: named by `DASHBOARD_ROOT` when it is set and derived from the repository layout otherwise.
+#: The data root: the checkout that holds `molecules/`, `references/` and `resources/`, and the ignored `workspace/`
+#: tree with its editable `workspace/config/`. The package lives at `packages/core/src/dashboard` in this repository
+#: and in site-packages once installed, so the root is named by `DASHBOARD_ROOT` when it is set and derived from the
+#: repository layout otherwise.
 PROJECT_ROOT = (Path(os.environ['DASHBOARD_ROOT']).expanduser().resolve() if os.environ.get('DASHBOARD_ROOT')
                 else Path(__file__).resolve().parents[4])
 PACKAGE_ROOT = Path(__file__).resolve().parent
+#: Host-wide, editable configuration lives under the ignored workspace tree, beside (not inside) the selected
+#: workspace: tool paths, resource limits and the workspace selection belong to the host, not to one workspace.
+CONFIG_DIRECTORY = Path('workspace') / 'config'
+
+
+def config_file(name, project_root=None) -> Path:
+    """A host-wide configuration file under `<project_root>/workspace/config/`.
+
+    The default is the checkout's own root, not the selected workspace: one host configuration is shared by every
+    workspace. `project_root` lets a caller name another checkout (the coordinator passes its own).
+    """
+    root = Path(project_root) if project_root is not None else PROJECT_ROOT
+    return root / CONFIG_DIRECTORY / name
 
 
 @dataclass(frozen=True)
@@ -21,7 +35,7 @@ class Paths:
 
     def __post_init__(self):
         root = Path(self.project_root).expanduser().resolve()
-        workspace = Path(self.workspace).expanduser() if self.workspace is not None else root/'dashboard'
+        workspace = Path(self.workspace).expanduser() if self.workspace is not None else root/'workspace'/'dashboard'
         if not workspace.is_absolute():
             workspace = root/workspace
         if workspace.is_symlink():
@@ -52,13 +66,13 @@ class Paths:
 def default_paths():
     """Resolve configuration at application construction, without creating state."""
     workspace = os.environ.get('DASHBOARD_WORKSPACE')
-    config = PROJECT_ROOT/'config/dashboard-paths.json'
+    config = config_file('dashboard-paths.json', PROJECT_ROOT)
     if not workspace and config.is_file():
         payload = json.loads(config.read_text())
         if not isinstance(payload, dict) or set(payload)-{'workspace'}:
             raise ValueError('Unknown dashboard path configuration')
         workspace = payload.get('workspace')
-    return Paths(workspace=workspace)
+    return Paths(project_root=PROJECT_ROOT, workspace=workspace)
 
 
 DEFAULT = Paths()

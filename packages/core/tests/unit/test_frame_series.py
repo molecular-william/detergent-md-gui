@@ -992,7 +992,7 @@ def _producer(directory, work, **view):
 
 
 @pytest.mark.slow
-@pytest.mark.skipif(GMX is None, reason='gmx is not resolvable from config/tools.json; the trjconv differential check '
+@pytest.mark.skipif(GMX is None, reason='gmx is not resolvable from workspace/config/tools.json; the trjconv differential check '
                                         'needs GROMACS')
 def test_pbc_mol_and_centre_match_gmx_trjconv(tmp_path):
     directory = tmp_path / 'gmx'
@@ -1008,7 +1008,7 @@ def test_pbc_mol_and_centre_match_gmx_trjconv(tmp_path):
 
 
 @pytest.mark.slow
-@pytest.mark.skipif(GMX is None, reason='gmx is not resolvable from config/tools.json; the trjconv differential check '
+@pytest.mark.skipif(GMX is None, reason='gmx is not resolvable from workspace/config/tools.json; the trjconv differential check '
                                         'needs GROMACS')
 def test_pbc_nojump_matches_gmx_trjconv(tmp_path):
     directory = tmp_path / 'gmx'
@@ -1113,7 +1113,7 @@ def _water_fixture(directory):
 
 
 @pytest.mark.slow
-@pytest.mark.skipif(GMX is None, reason='gmx is not resolvable from config/tools.json; the trjconv differential check '
+@pytest.mark.skipif(GMX is None, reason='gmx is not resolvable from workspace/config/tools.json; the trjconv differential check '
                                         'needs GROMACS')
 def test_cluster_writes_the_whole_system_even_when_the_group_is_a_subset(tmp_path):
     """The regression: a clustering group that is only the solute must still produce every atom, not the solute alone.
@@ -1145,7 +1145,7 @@ def test_the_cluster_index_names_the_view_and_the_whole_system(tmp_path):
 
 
 @pytest.mark.slow
-@pytest.mark.skipif(GMX is None, reason='gmx is not resolvable from config/tools.json; the trjconv differential check '
+@pytest.mark.skipif(GMX is None, reason='gmx is not resolvable from workspace/config/tools.json; the trjconv differential check '
                                         'needs GROMACS')
 @pytest.mark.parametrize('mode', ['res', 'atom'])
 def test_pbc_res_and_atom_match_gmx_trjconv(tmp_path, mode):
@@ -1163,7 +1163,7 @@ def test_pbc_res_and_atom_match_gmx_trjconv(tmp_path, mode):
 
 
 @pytest.mark.slow
-@pytest.mark.skipif(GMX is None, reason='gmx is not resolvable from config/tools.json; the trjconv differential check '
+@pytest.mark.skipif(GMX is None, reason='gmx is not resolvable from workspace/config/tools.json; the trjconv differential check '
                                         'needs GROMACS')
 @pytest.mark.parametrize('boxcenter', ['tric', 'rect'])
 def test_centre_boxcenter_matches_gmx_trjconv(tmp_path, boxcenter):
@@ -1181,7 +1181,7 @@ def test_centre_boxcenter_matches_gmx_trjconv(tmp_path, boxcenter):
 
 
 @pytest.mark.slow
-@pytest.mark.skipif(GMX is None, reason='gmx is not resolvable from config/tools.json; the trjconv differential check '
+@pytest.mark.skipif(GMX is None, reason='gmx is not resolvable from workspace/config/tools.json; the trjconv differential check '
                                         'needs GROMACS')
 def test_centre_boxcenter_zero_matches_gmx_trjconv(tmp_path):
     """A molecule away from the boundary: a centred COM exactly on one is the case GROMACS answers with an upper image."""
@@ -1199,7 +1199,7 @@ def test_centre_boxcenter_zero_matches_gmx_trjconv(tmp_path):
 
 
 @pytest.mark.slow
-@pytest.mark.skipif(GMX is None, reason='gmx is not resolvable from config/tools.json; the trjconv differential check '
+@pytest.mark.skipif(GMX is None, reason='gmx is not resolvable from workspace/config/tools.json; the trjconv differential check '
                                         'needs GROMACS')
 def test_pbc_cluster_matches_gmx_trjconv_and_leaves_no_temp_files(tmp_path):
     directory = tmp_path / 'gmx'

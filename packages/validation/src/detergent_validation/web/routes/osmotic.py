@@ -378,7 +378,7 @@ def _imported_model(record):
         blockers.append(f'Solute files not prepared: {root} is missing ' + ', '.join(missing))
     polyply = tools.tool_path('polyply')
     if not polyply:
-        blockers.append('Polyply is not available: declare the polyply executable in config/tools.json')
+        blockers.append('Polyply is not available: declare the polyply executable in workspace/config/tools.json')
     if model_error:
         state = 'refused'
     elif missing or not polyply:
@@ -414,7 +414,7 @@ def _sugar_record(coordinator_object, molecule_id, folder_exists):
 
     polyply = tools.tool_path('polyply')
     if not polyply:
-        blockers.append('Polyply is not available: declare the polyply executable in config/tools.json')
+        blockers.append('Polyply is not available: declare the polyply executable in workspace/config/tools.json')
     provisional = PROVISIONAL_MAPPINGS.get(molecule_id)
     if provisional and saved:
         blockers.append(provisional[0].upper() + provisional[1:])

@@ -25,6 +25,10 @@ def main(argv=None) -> None:
     # were minted with the same directory, the slower worker then lost the run's lock, its failure was written over
     # the winner's record, and the kinds behind it were never queued.
     os.environ['DASHBOARD_FEATURES'] = arguments.features
+    # Before the app module is imported: fill any missing tool entries from this environment's search path once.
+    # The file it writes is the editable workspace/config/tools.json; an entry already there is never replaced.
+    from ..execution import tools
+    tools.ensure_declared_tools()
     from ..app import app
     app.run(host=arguments.host, port=arguments.port, debug=False)
 
