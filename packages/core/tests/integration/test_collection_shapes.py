@@ -48,6 +48,16 @@ def test_the_job_collection_answers_the_summary_unless_the_whole_record_is_asked
     assert 'outputs' not in summary['analyses'][0] and 'outputs' in full['analyses'][0]
 
 
+def test_the_job_list_carries_the_parameterization_a_run_consumed(dashboard):
+    """The transfer panel's runs table names the revision each run used from the summary it fetches."""
+    job = seed(dashboard, 1)[0]
+    model = {'kind': 'transfer', 'record': 'Maltose-automatic-mapping-builder-v0-1', 'revision': 9}
+    job.update({'run_type': 'transfer', 'parameterization': model})
+    dashboard.coordinator.database().replace([job])
+    summary = dashboard.client.get('/api/jobs?run_type=transfer').get_json()['jobs'][0]
+    assert summary['parameterization'] == model
+
+
 def test_the_job_collection_keeps_its_order_and_the_revision_field(dashboard):
     seed(dashboard)
     client = dashboard.client

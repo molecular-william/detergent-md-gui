@@ -28,7 +28,7 @@ from . import stage_settings
 VISIBLE_FIELDS = frozenset((
     'id','label','detergent','molecule_name','molecule_id','method','profile','protein',
     'status','stage','created','started_at','ended_at','error',
-    'artifact_revision','run_type','execution_kind','trajectory_bytes','pending_rename',
+    'artifact_revision','run_type','execution_kind','trajectory_bytes','pending_rename','parameterization',
     # A protocol family's role and links: which runs are seeds, which are replicas of which seed, and the count, index
     # and velocity seed a replica records. A single run carries none of them.
     'protocol_role','seed_run_id','replica_index','replica_count','replica_seed','replica_ns',

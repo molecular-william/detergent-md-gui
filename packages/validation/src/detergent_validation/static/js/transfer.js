@@ -149,6 +149,20 @@ export function createWaterOctanol() {
     if (model) select.value = String(model.revision);
   }
 
+  function parameterizationLabel(run) {
+    const model = run.parameterization;
+    if (!model || typeof model !== 'object') return '—';
+    if (model.kind === 'imported' || model.molecule_class === 'imported') {
+      return `Imported · ${model.name || model.imported_id || '—'}`;
+    }
+    if (model.reference || ['sugars', 'lipids', 'small-molecules'].includes(model.molecule_class)) {
+      return 'M3 Reference';
+    }
+    const revision = model.revision;
+    if (revision === null || revision === undefined) return model.record || model.name || '—';
+    return model.record ? `${model.record} · rev ${revision}` : `rev ${revision}`;
+  }
+
   async function renderRuns() {
     const body = $('.transfer-run-rows', panel());
     const note = $('.transfer-runs-note', panel());
@@ -158,7 +172,7 @@ export function createWaterOctanol() {
       body.replaceChildren();
       for (const run of runs.slice(0, 20)) {
         const row = document.createElement('tr');
-        const cells = [run.id.slice(0, 12), run.label || '—', run.status || '—'];
+        const cells = [run.id.slice(0, 12), run.label || '—', parameterizationLabel(run), run.status || '—'];
         for (const text of cells) {
           const cell = document.createElement('td');
           cell.textContent = text;

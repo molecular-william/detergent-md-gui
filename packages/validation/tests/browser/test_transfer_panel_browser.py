@@ -49,10 +49,10 @@ def catalogue():
     }
 
 
-def serve_panel(page, captures):
+def serve_panel(page, captures, runs=()):
     page.route(re.compile(r'/api/transfer/catalogue'), lambda route: route.fulfill(json=catalogue()))
     page.route(re.compile(r'/api/jobs\?'), lambda route: route.fulfill(
-        json={'jobs': [], 'total': 0, 'page': 1, 'limit': 20}))
+        json={'jobs': list(runs), 'total': len(runs), 'page': 1, 'limit': 20}))
 
     def launch(route):
         captures['body'] = json.loads(route.request.post_data or '{}')
@@ -135,6 +135,34 @@ def test_launching_a_reference_posts_the_class_and_entry_without_a_revision(dash
     assert body['transfer_temperature_k'] == 300
     assert body['transfer_lambdas'] == LAMBDAS
     expect(page.locator('.transfer-refusal')).to_be_hidden()
+    assert not errors
+
+
+def test_the_runs_table_shows_the_parameterization_revision_or_m3_reference(dashboard, live_page):
+    """Each row names the saved parameterization revision it used, or M3 Reference for a published entry."""
+    page, errors = live_page
+    captures = {}
+    runs = [
+        {'id': 'own-run-000001', 'label': 'Maltose water–octanol transfer', 'status': 'failed',
+         'parameterization': {'kind': 'transfer', 'record': 'Maltose-automatic-mapping-builder-v0-1',
+                              'revision': 9}},
+        {'id': 'ref-run-000002', 'label': 'LAC water–octanol transfer', 'status': 'failed',
+         'parameterization': {'kind': 'transfer', 'record': 'LAC', 'revision': None,
+                              'molecule_class': 'sugars', 'reference': 'LAC'}},
+        {'id': 'imp-run-000003', 'label': 'Imported Maltose water–octanol transfer', 'status': 'failed',
+         'parameterization': {'kind': 'imported', 'imported_id': '0123456789abcdef',
+                              'name': 'Imported Maltose', 'revision': None}},
+    ]
+    serve_panel(page, captures, runs=runs)
+    open_panel(page, live_page.base_url)
+
+    rows = page.locator('.transfer-run-rows tr')
+    expect(rows).to_have_count(3)
+    expect(page.locator('.transfer-runs-table thead th')).to_have_text(
+        ['run', 'label', 'parameterization', 'status', 'result'])
+    expect(rows.nth(0).locator('td').nth(2)).to_have_text('Maltose-automatic-mapping-builder-v0-1 · rev 9')
+    expect(rows.nth(1).locator('td').nth(2)).to_have_text('M3 Reference')
+    expect(rows.nth(2).locator('td').nth(2)).to_have_text('Imported · Imported Maltose')
     assert not errors
 
 
