@@ -77,8 +77,20 @@
             <h3>Verification run settings</h3>
             <p class="hint">These values travel with the queued verification run and are recorded in its manifest.
             They start from the run the queue copies, or from the CG run type's defaults when there is none; change
-            them for this run only. A blank field keeps that copied or default value.</p>
+            them for this run only. A blank field keeps that copied or default value. A preset saves the full CG
+            run settings and loads them into every field here; CG presets are shared with New run.</p>
           </div>
+        </div>
+        <div class="optimisation-preset-bar" role="group" aria-label="Verification run setting presets">
+          <label>Preset
+            <select class="optimisation-preset-select"><option value="">Copied run / defaults (no preset)</option></select>
+          </label>
+          <div class="toolbar optimisation-preset-actions">
+            <button type="button" class="secondary optimisation-preset-load">Load</button>
+            <button type="button" class="secondary optimisation-preset-save">Save current as preset…</button>
+            <button type="button" class="secondary danger optimisation-preset-delete">Delete</button>
+          </div>
+          <span class="hint optimisation-preset-marker" role="status">Copied run / defaults</span>
         </div>
         <div class="settings-grid optimisation-run-settings" id="optimisation-run-settings">
           <label>CG equilibration duration<span class="setting-control"><span class="unit-field"><input name="cg_equil_ps" type="number" min="1" max="1000000" step="1"><span class="unit">ps</span></span></label>

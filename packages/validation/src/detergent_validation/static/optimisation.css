@@ -554,3 +554,36 @@
 .optimisation-panel .optimisation-run-settings {
   margin-top: 8px;
 }
+
+/* Presets for the verification run's settings: the same controls as New run's preset bar, scoped to this card. */
+.optimisation-panel .optimisation-preset-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 12px;
+  margin: 2px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--surface-2, var(--bench));
+}
+
+.optimisation-panel .optimisation-preset-bar > label {
+  flex: 1 1 220px;
+  margin: 0;
+}
+
+.optimisation-panel .optimisation-preset-actions {
+  margin: 0;
+  gap: 6px;
+}
+
+.optimisation-panel .optimisation-preset-actions button {
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+.optimisation-panel .optimisation-preset-marker {
+  flex-basis: 100%;
+  margin: 0;
+}

@@ -195,3 +195,20 @@ def test_an_unknown_parameterization_is_404_and_the_model_detail_carries_fit_opt
     assert revision['parameters_editable'] is False
     assert revision['save_in_place_reason'] == 'an automatic initial parameterization is read-only'
     assert revision['terms'][0]['id'], 'the panel edits terms by their stored ids'
+
+def test_a_cg_verification_preset_round_trips_through_the_preset_store(dashboard):
+    client = dashboard.client
+    settings = {
+        'cg_equil_ps': 2000, 'cg_production_ps': 20000, 'temperature_k': 300,
+        'output_interval_ps': 10, 'cg_seed': 42, 'mdrun_ntomp': 4,
+        'mdrun_ranks': 1, 'mdrun_cpt': 10,
+    }
+    saved = client.post('/api/setting-presets', json={
+        'name': 'Quick verification', 'run_type': 'cg', 'kind': 'revision', 'settings': settings})
+    assert saved.status_code == 201, saved.data
+    preset = saved.get_json()['preset']
+    assert preset['run_type'] == 'cg'
+    for key, value in settings.items():
+        assert preset['settings'][key] == value
+    listed = client.get('/api/setting-presets?run_type=cg').get_json()
+    assert [item['name'] for item in listed['presets']] == ['Quick verification']

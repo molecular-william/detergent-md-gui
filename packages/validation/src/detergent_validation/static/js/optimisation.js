@@ -3,7 +3,7 @@
 // /api/parameterization/optimisation route plus the existing model detail; it starts a fit and a
 // verification run only on a click. A completed verification run without mapping-consistency gets that
 // CPU analysis queued once, so the comparison is available on the next read.
-import { api, cachedApi, cell, fixed, liveVisible, plotTheme, setText, shortTime } from '/static/js/shared.js';
+import { $, api, cachedApi, cell, fixed, liveVisible, notice, plotTheme, post, setText, shortTime } from '/static/js/shared.js';
 import { ensurePlotly } from '/static/js/plotly-loader.js';
 import { mountBondedPlot } from '/static/js/bonded-plot.js';
 import { beadGeometry, exportNames } from './bead-geometry.js';
@@ -75,6 +75,7 @@ export function createOptimisation() {
     autoRequested: new Set(), busyFit: false, queueing: false,
     manualEdits: new Map(), savingManual: false,
     defaults: null, devices: [], settingsSource: null, settingsError: '',
+    presets: [], activePreset: null, presetsGeneration: 0,
     status: '', fitMessage: '', queueMessage: '', manualMessage: '',
     plot: null, structure: null,
   };
@@ -177,6 +178,47 @@ export function createOptimisation() {
       state.devices = Array.isArray(answer.devices) ? answer.devices : [];
     } catch {
       state.devices = [];
+    }
+  }
+
+  const presetSelect = () => $('.optimisation-preset-select');
+  const presetMarker = () => $('.optimisation-preset-marker');
+
+  function renderPresetMarker() {
+    const marker = presetMarker();
+    if (!marker) return;
+    const isDefault = !!state.presets.find(item => item.id === state.activePreset?.id)?.is_default;
+    setText(marker, state.activePreset
+      ? `Applied preset: ${state.activePreset.name}${isDefault ? ' · default' : ''}`
+      : 'Copied run / defaults');
+  }
+
+  function renderPresetOptions() {
+    const select = presetSelect();
+    if (!select) return;
+    const chosen = state.activePreset?.id || '';
+    select.replaceChildren(new Option('Copied run / defaults (no preset)', ''));
+    for (const preset of state.presets) {
+      select.append(new Option(`${preset.name}${preset.is_default ? ' · default' : ''}`, preset.id));
+    }
+    select.value = state.presets.some(preset => preset.id === chosen) ? chosen : '';
+    if (!select.value) state.activePreset = null;
+    renderPresetMarker();
+  }
+
+  async function loadPresets() {
+    const generation = ++state.presetsGeneration;
+    try {
+      const answer = await api('/api/setting-presets?' + new URLSearchParams({run_type: 'cg'}));
+      if (generation !== state.presetsGeneration) return null;
+      state.presets = answer.presets || [];
+      renderPresetOptions();
+      return answer;
+    } catch (error) {
+      state.presets = [];
+      renderPresetOptions();
+      say(`The presets could not be read: ${error.message}`);
+      return null;
     }
   }
 
@@ -677,35 +719,145 @@ export function createOptimisation() {
     select.value = String(chosen.index);
   }
 
+  function fillRunSettingsFromPreset(values) {
+    const host = runSettingsHost();
+    if (!host) return;
+    for (const input of host.querySelectorAll('input[name]')) {
+      if (input.name === 'mdrun_gpu') continue;
+      const value = values?.[input.name];
+      if (value === undefined || value === null) continue;
+      input.value = String(value);
+    }
+    renderGpuOptions(values || {});
+  }
+
+  function updateRunSettingsNote() {
+    const note = el('optimisation-run-settings-note');
+    if (!note) return;
+    const target = queueTarget();
+    let text;
+    if (state.activePreset) {
+      text = `Filled from preset “${state.activePreset.name}”; change any value for this run.`;
+    } else if (!target.enabled) text = 'Select a revision with an AA reference to queue a verification run.';
+    else if (target.template) {
+      text = `Filled from ${target.template.run.label || target.template.run.id}; change any value for this run.`;
+    } else text = "Filled from the CG run type's defaults; change any value for this run.";
+    if (!state.activePreset && state.settingsError) text += ` ${state.settingsError}`;
+    setText(note, text);
+  }
+
+  function filterPresetSettings(settings) {
+    // The store keys presets by run type, so a CG preset can come from another CG kind (a sugar reference's
+    // `sugar_entry`, for one). Keep only keys the revision run's own form and defaults know.
+    const allowed = new Set(Object.keys((state.defaults && state.defaults.values) || {}));
+    const copied = queueTarget()?.template?.run?.settings;
+    if (copied && typeof copied === 'object') for (const key of Object.keys(copied)) allowed.add(key);
+    const host = runSettingsHost();
+    if (host) for (const input of host.querySelectorAll('[name]')) allowed.add(input.name);
+    const filtered = {};
+    for (const [key, value] of Object.entries(settings && typeof settings === 'object' ? settings : {})) {
+      if (allowed.has(key)) filtered[key] = value;
+    }
+    return filtered;
+  }
+
+  function applyPreset(preset) {
+    state.activePreset = {id: preset.id, name: preset.name, settings: filterPresetSettings(preset.settings)};
+    state.settingsSource = `preset:${preset.id}`;
+    fillRunSettingsFromPreset(state.activePreset.settings);
+    const select = presetSelect();
+    if (select && [...select.options].some(option => option.value === preset.id)) select.value = preset.id;
+    renderPresetMarker();
+    updateRunSettingsNote();
+  }
+
+  function clearPreset() {
+    state.activePreset = null;
+    state.settingsSource = null;
+    const select = presetSelect();
+    if (select) select.value = '';
+    renderPresetMarker();
+    updateActions();
+  }
+
+  function effectiveRunSettings() {
+    const base = state.activePreset ? {...state.activePreset.settings} : runSettingBaseline(queueTarget());
+    const settings = {...base, ...runSettingValues()};
+    if (!(state.devices || []).length) delete settings.mdrun_gpu;
+    // The scheduling choice is made when the run is queued, not saved in a settings preset.
+    delete settings.gpu_sharing;
+    return settings;
+  }
+
+  async function savePreset() {
+    const select = presetSelect();
+    const selected = state.presets.find(item => item.id === (select?.value || ''));
+    const name = window.prompt('Name this preset', selected?.name || '');
+    if (name === null) return;
+    if (!name.trim()) { notice('A preset needs a name.'); return; }
+    try {
+      const answer = await post('/api/setting-presets', {
+        name: name.trim(), run_type: 'cg', kind: 'revision', settings: effectiveRunSettings(),
+      });
+      state.activePreset = {id: answer.preset.id, name: answer.preset.name,
+                            settings: {...(answer.preset.settings || {})}};
+      state.settingsSource = `preset:${answer.preset.id}`;
+      await loadPresets();
+      renderPresetMarker();
+      updateRunSettingsNote();
+      notice(`Preset ${answer.preset.name} saved.`);
+    } catch (error) {
+      notice(error.message);
+    }
+  }
+
+  function loadChosenPreset() {
+    const selected = presetSelect()?.value || '';
+    if (!selected) { clearPreset(); return; }
+    const preset = state.presets.find(item => item.id === selected);
+    if (preset) applyPreset(preset);
+  }
+
+  async function deletePreset() {
+    const select = presetSelect();
+    const preset = state.presets.find(item => item.id === (select?.value || ''));
+    if (!preset) { notice('Select a preset to delete.'); return; }
+    if (!window.confirm(`Delete the preset “${preset.name}”?`)) return;
+    try {
+      await api(`/api/setting-presets/${encodeURIComponent(preset.id)}`, {method: 'DELETE'});
+      if (state.activePreset?.id === preset.id) {
+        state.activePreset = null;
+        state.settingsSource = null;
+      }
+      await loadPresets();
+      updateActions();
+      notice(`Preset ${preset.name} deleted.`);
+    } catch (error) {
+      notice(error.message);
+    }
+  }
+
   function applyRunSettings() {
     const host = runSettingsHost();
     if (!host) return;
     const target = queueTarget();
-    const source = target.enabled ? (target.template ? `run:${target.template.run.id}` : 'defaults') : 'none';
+    const source = state.activePreset ? `preset:${state.activePreset.id}`
+      : (target.enabled ? (target.template ? `run:${target.template.run.id}` : 'defaults') : 'none');
     if (state.settingsSource === source) return;
     state.settingsSource = source;
-    const values = runSettingBaseline(target);
+    const values = state.activePreset ? state.activePreset.settings : runSettingBaseline(target);
     for (const input of host.querySelectorAll('input[name]')) {
       const value = values[input.name];
       input.value = value === undefined || value === null ? '' : String(value);
     }
     renderGpuOptions(values);
-    const note = el('optimisation-run-settings-note');
-    if (note) {
-      let text;
-      if (!target.enabled) text = 'Select a revision with an AA reference to queue a verification run.';
-      else if (target.template) {
-        text = `Filled from ${target.template.run.label || target.template.run.id}; change any value for this run.`;
-      } else text = "Filled from the CG run type's defaults; change any value for this run.";
-      if (state.settingsError) text += ` ${state.settingsError}`;
-      setText(note, text);
-    }
+    updateRunSettingsNote();
   }
 
   function runSettingValues() {
     const host = runSettingsHost();
     if (!host) return {};
-    const baseline = runSettingBaseline(queueTarget());
+    const baseline = state.activePreset ? state.activePreset.settings : runSettingBaseline(queueTarget());
     const gpuAvailable = (state.devices || []).length > 0;
     const values = {};
     for (const input of host.querySelectorAll('[name]')) {
@@ -1062,6 +1214,10 @@ export function createOptimisation() {
       };
       const overrides = runSettingValues();
       const gpuAvailable = (state.devices || []).length > 0;
+      const preset = state.activePreset;
+      const presetSettings = preset ? {...preset.settings} : null;
+      if (presetSettings) delete presetSettings.gpu_sharing;
+      const provenance = preset ? {settings_preset: {id: preset.id, name: preset.name}} : {};
       let job;
       if (target.template) {
         const source = target.template.run.label || 'CG verification';
@@ -1071,18 +1227,19 @@ export function createOptimisation() {
         const templateSettings = target.template.run.settings;
         const settings = {
           ...(templateSettings && typeof templateSettings === 'object' ? templateSettings : {}),
+          ...(presetSettings || {}),
           ...overrides,
         };
         if (!gpuAvailable) delete settings.mdrun_gpu;
         job = await api('/api/jobs/' + encodeURIComponent(target.template.run.id) + '/clone', {
           method: 'POST', headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({parameterization, label, settings}),
+          body: JSON.stringify({parameterization, label, settings, ...provenance}),
         });
       } else {
         const molecule = state.model?.mapping?.molecule_id || state.model?.name || state.parameterization;
         const body = {
-          run_type: 'cg', molecule_id: molecule, detergent: molecule, gpu_sharing: 'queue',
-          parameterization, ...overrides,
+          run_type: 'cg', molecule_id: molecule, detergent: molecule,
+          ...(presetSettings || {}), parameterization, ...overrides, gpu_sharing: 'queue', ...provenance,
         };
         if (!gpuAvailable) delete body.mdrun_gpu;
         job = await api('/', {
@@ -1225,6 +1382,9 @@ export function createOptimisation() {
     el('optimisation-start-fit')?.addEventListener('click', () => void startFit());
     el('optimisation-queue-run')?.addEventListener('click', () => void queueVerification());
     el('optimisation-save-manual')?.addEventListener('click', () => void saveManual());
+    $('.optimisation-preset-load')?.addEventListener('click', loadChosenPreset);
+    $('.optimisation-preset-save')?.addEventListener('click', () => void savePreset());
+    $('.optimisation-preset-delete')?.addEventListener('click', () => void deletePreset());
   }
 
   async function mount() {
@@ -1232,6 +1392,7 @@ export function createOptimisation() {
     wire();
     await loadEngines();
     await loadRunSettingsOptions();
+    await loadPresets();
     await loadModels({preserve: Boolean(state.modelFile)});
   }
 

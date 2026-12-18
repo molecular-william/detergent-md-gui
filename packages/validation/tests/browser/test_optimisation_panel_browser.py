@@ -27,6 +27,15 @@ DEVICES = {'devices': [
     {'index': 0, 'name': 'GPU zero', 'memory_mib': 16384},
     {'index': 1, 'name': 'GPU one', 'memory_mib': 16384},
 ], 'in_use': {}, 'active': {}}
+PRESET = {
+    'id': 'presetquick', 'name': 'Quick verification', 'run_type': 'cg', 'is_default': False,
+    'settings': {
+        'cg_equil_ps': 1000.0, 'cg_production_ps': 5000.0, 'temperature_k': 298.15,
+        'output_interval_ps': 5.0, 'cg_seed': 7, 'mdrun_ntomp': 2, 'mdrun_ranks': 1,
+        'mdrun_cpt': 5, 'mdrun_gpu': 0, 'box_nm': 2.5, 'aa_production_ps': 150000.0,
+        'sugar_entry': 'SUCR',
+    },
+}
 
 
 def revision_terms():
@@ -159,9 +168,11 @@ def model_detail():
     }
 
 
-def install(page, *, rounds=None):
-    captured = {'requests': [], 'fit': None, 'clone': None, 'first': None, 'analysis': [], 'terms': None, 'manual': None}
+def install(page, *, rounds=None, presets=None):
+    captured = {'requests': [], 'fit': None, 'clone': None, 'first': None, 'analysis': [], 'terms': None,
+                'manual': None, 'preset_save': None, 'preset_delete': None}
     rounds_data = rounds if rounds is not None else rounds_payload()
+    preset_store = copy.deepcopy(presets) if presets is not None else []
 
     def models(route):
         route.fulfill(json={'models': [{
@@ -231,8 +242,28 @@ def install(page, *, rounds=None):
     def devices(route):
         route.fulfill(json=copy.deepcopy(DEVICES))
 
+    def setting_presets(route):
+        method = route.request.method
+        path = urllib.parse.urlsplit(route.request.url).path
+        if method == 'GET':
+            route.fulfill(json={'presets': copy.deepcopy(preset_store), 'default': None})
+        elif method == 'POST':
+            body = json.loads(route.request.post_data or '{}')
+            captured['preset_save'] = body
+            record = {'id': 'preset-new', 'name': body.get('name'), 'run_type': body.get('run_type'),
+                      'settings': copy.deepcopy(body.get('settings') or {}), 'is_default': False}
+            preset_store.append(record)
+            route.fulfill(status=201, json={'preset': copy.deepcopy(record)})
+        else:
+            preset_id = path.rsplit('/', 1)[-1]
+            captured['preset_delete'] = preset_id
+            preset_store[:] = [item for item in preset_store if item['id'] != preset_id]
+            route.fulfill(json={'deleted': preset_id})
+
     page.route(re.compile(r'/api/defaults(?:\?.*)?$'), defaults)
     page.route(re.compile(r'/api/run/devices$'), devices)
+    page.route(re.compile(r'/api/setting-presets(?:\?[^/]*)?$'), setting_presets)
+    page.route(re.compile(r'/api/setting-presets/[^/]+$'), setting_presets)
     page.route(re.compile(r'/$'), first_run)
     page.route(re.compile(r'/api/parameterization/models$'), models)
     page.route(re.compile(r'/api/parameterization/model/[^/]+$'), model)
@@ -429,6 +460,65 @@ def test_a_revision_whose_base_has_no_run_copies_the_nearest_tested_ancestor(das
     assert body['label'] == 'Maltose-CG-verification-rev3 · rev 5'
     assert body['parameterization']['revision'] == 5
     assert body['parameterization']['starting_coordinates'] == 'stored'
+    assert errors == []
+
+
+def test_a_saved_verification_preset_loads_into_the_run_settings_and_the_queue(dashboard, live_page):
+    page, errors = live_page
+    captured = install(page, presets=[PRESET])
+    open_panel(page, live_page.base_url)
+
+    select = page.locator('.optimisation-preset-select')
+    expect(select.locator('option')).to_have_count(2)
+    expect(page.locator('.optimisation-preset-marker')).to_contain_text('Copied run / defaults')
+    select.select_option('presetquick')
+    page.locator('.optimisation-preset-load').click()
+    expect(page.locator('.optimisation-preset-marker')).to_contain_text('Applied preset: Quick verification')
+    expect(page.locator('#optimisation-run-settings-note')).to_contain_text('Quick verification')
+    expect(page.locator('#optimisation-run-settings input[name="cg_production_ps"]')).to_have_value('5000')
+    expect(page.locator('#optimisation-run-settings input[name="temperature_k"]')).to_have_value('298.15')
+    expect(page.locator('#optimisation-setting-mdrun_gpu')).to_have_value('0')
+    page.locator('#optimisation-queue-run').click()
+    expect(page.locator('#optimisation-queue-status')).to_contain_text('Verification run queued', timeout=30000)
+
+    body = captured['clone']
+    assert body['settings']['box_nm'] == 2.5
+    assert body['settings']['cg_production_ps'] == 5000
+    assert body['settings']['temperature_k'] == 298.15
+    assert body['settings']['mdrun_gpu'] == 0
+    # Another CG kind's key in a shared preset is dropped rather than sent to a revision run.
+    assert 'sugar_entry' not in body['settings']
+    # A key the preset does not name still comes from the copied run.
+    assert body['settings']['mdrun_stepout'] == 1000
+    assert body['settings_preset'] == {'id': 'presetquick', 'name': 'Quick verification'}
+    assert errors == []
+
+
+def test_saving_a_verification_preset_posts_the_full_effective_run_settings(dashboard, live_page):
+    page, errors = live_page
+    captured = install(page)
+    open_panel(page, live_page.base_url)
+
+    page.locator('#optimisation-rounds button[data-revision="5"]').click()
+    page.locator('#optimisation-run-settings input[name="cg_production_ps"]').fill('50000')
+    page.locator('#optimisation-run-settings input[name="temperature_k"]').fill('310.5')
+    page.on('dialog', lambda dialog: dialog.accept('Verification fast'))
+    page.locator('.optimisation-preset-save').click()
+    expect(page.locator('.optimisation-preset-marker')).to_contain_text('Applied preset: Verification fast', timeout=30000)
+
+    body = captured['preset_save']
+    assert body['name'] == 'Verification fast'
+    assert body['run_type'] == 'cg' and body['kind'] == 'revision'
+    settings = body['settings']
+    assert settings['cg_production_ps'] == 50000
+    assert settings['temperature_k'] == 310.5
+    assert settings['cg_seed'] == 12345
+    assert settings['mdrun_gpu'] == 1
+    # Keys the card does not show still travel with the copied run's settings.
+    assert settings['box_nm'] == 3.0
+    assert settings['mdrun_stepout'] == 1000
+    assert 'gpu_sharing' not in settings
+    expect(page.locator('.optimisation-preset-select')).to_contain_text('Verification fast')
     assert errors == []
 
 
