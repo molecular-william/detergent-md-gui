@@ -5,7 +5,7 @@
   "fast_forward_commit": "dd05dd15af0d45c7c6cb274519165b9334cdda5e",
   "bartender": "tools/bartender/m3_bartender/bartender",
   "xtb": "tools/bartender/m3_bartender/xtb-6.4.1/bin/xtb",
-  "plumed": "/mnt/data/wee/miniconda/envs/plumed/bin/plumed",
+  "plumed": "/opt/plumed/bin/plumed",
   "insane": "insane",
   "polyply": "tools/polyply-venv/bin/polyply"
 }

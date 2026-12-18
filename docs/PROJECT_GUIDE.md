@@ -127,7 +127,7 @@ A run is **two things**: `runs/<id>/` and the job row that lists it, and the das
 
 AA reference records travel: `reference.json`'s `referenced_sources` name each shared source by locator (`root: repo|workspace` + relative path, or an absolute path only when it is outside the checkout) and `references.verify` resolves it through whichever checkout reads the record. A source absent on this host is a `warnings` entry — the run's own artifacts are still hashed run-relative, and that is what the trajectory is read through — while a source that is present and changed is refused. `GET /api/references` returns `unavailable: [{id, reason}]` for a run that fails verification instead of dropping it silently, and each offered reference carries its `warnings` for the Auto Param. and Manual Param. reference pickers.
 
-The checkout selects workspace/dashboard/ in config/dashboard-paths.json. DASHBOARD_WORKSPACE=/absolute/path overrides that selection for an isolated instance. With neither setting, the legacy dashboard/ workspace is supported. Paths resolve at application construction; changing configuration requires a restart after all workers stop.
+The checkout selects workspace/dashboard/ in config/dashboard-paths.json (create it from the tracked config/dashboard-paths.example.json; the machine-local config files are gitignored). DASHBOARD_WORKSPACE=/absolute/path overrides that selection for an isolated instance. With neither setting, the legacy dashboard/ workspace is supported. Paths resolve at application construction; changing configuration requires a restart after all workers stop.
 
 One serializer defines every digest this tree writes or compares: `files.canonical_json` (sorted keys, compact
 separators), with `json_sha256` and `mappings.identity` both built on it. Stored copies of the other form are
@@ -1109,7 +1109,7 @@ identity is one model -- and the editor names the mapping that holds it instead 
 in-place save (a rename, or an edit to the same file) is the only way to keep a mapping's identity. Mapping exports, sugar virtual sites, fitting conventions, scoring interpretation, and known bonded UI gaps are documented in DDM calibration.
 
 ### Resource policy, backup, and rollback
-config/dashboard.json controls concurrency, disk headroom, storage reservations, per-run and total limits, and retention review. Its one non-limit key, `gpus`, is the host's own answer to the device probe: `"auto"` probes (the default) and `"none"` states that this host has no GPU, which hides every GPU control and omits every GPU flag; `execution/devices.py:gpu_policy` reads it and `coordination/resources.py:policy` validates it beside the limits. Usage is monitored, not enforced by a filesystem quota, so it may overshoot between checks. Storage reports never delete automatically. Explicit deletion requires terminal status, no worker lease, and no retained AA-reference consumer. Model cleanup requires a reviewed, hash-verified migration inventory. Preserve unique reports and scientific evidence.
+config/dashboard.json (host-local, created from config/dashboard.example.json and gitignored) controls concurrency, disk headroom, storage reservations, per-run and total limits, and retention review. Its one non-limit key, `gpus`, is the host's own answer to the device probe: `"auto"` probes (the default) and `"none"` states that this host has no GPU, which hides every GPU control and omits every GPU flag; `execution/devices.py:gpu_policy` reads it and `coordination/resources.py:policy` validates it beside the limits. Usage is monitored, not enforced by a filesystem quota, so it may overshoot between checks. Storage reports never delete automatically. Explicit deletion requires terminal status, no worker lease, and no retained AA-reference consumer. Model cleanup requires a reviewed, hash-verified migration inventory. Preserve unique reports and scientific evidence.
 
 SQLite is authoritative. Back up the database with SQLite's backup facility while the coordinator is stopped, and back up model stores and run directories with it. Old generated state is not migrated into a fresh workspace.
 
@@ -1185,7 +1185,7 @@ Both still resolve their path through `tests/harness/support.py` instead of a li
 
 Measured toolchain on this machine: GROMACS 2026.3 at `/usr/local/gromacs/2026.3/bin/gmx` (CUDA, OpenMPI),
 Fast_Forward 0.0.1.dev2 built from the patched vendor tree (fitter sha256 `8cbe1005…`), MDAnalysis 2.9.0,
-numba 0.61.2, vermouth 0.15.0. `config/tools.json` declares those tools and `dashboard/execution/tools.py` is
+numba 0.61.2, vermouth 0.15.0. `config/tools.json` (host-local, created from config/tools.example.json and gitignored) declares those tools and `dashboard/execution/tools.py` is
 the one resolver: a declared path is verified executable before it is used, a declared command name is
 resolved on the composed search path (the workspace virtualenv, the declared tools' directories, then the
 inherited `PATH`), and a declaration that cannot be honoured resolves to nothing rather than to a substitute.

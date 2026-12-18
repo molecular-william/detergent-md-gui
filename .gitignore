@@ -2,6 +2,13 @@
 # selects `workspace/dashboard`, so nothing writable lives in the checkout itself.
 workspace/
 
+# Machine-local configuration: tool installs, workspace root, resource limits and GPU policy follow the host, so
+# each checkout keeps its own copies (copy the tracked `config/*.example.json` files and edit them). The measured
+# `config/micelle_radii.json` is physical data, not host configuration, and stays tracked.
+config/dashboard.json
+config/dashboard-paths.json
+config/tools.json
+
 # Python and test caches.
 __pycache__/
 *.py[cod]

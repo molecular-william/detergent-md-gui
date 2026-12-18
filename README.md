@@ -104,6 +104,17 @@ file or it resolves to nothing -- never to a different build of the same tool. A
 dashboard's own search path (the environment's `bin` first, then the declared tools' directories, then `PATH`), and a
 name that is not declared at all (`martinize2`, `pdb2pqr`) resolves the same way.
 
+The host-local configuration files -- `config/tools.json`, `config/dashboard-paths.json` and `config/dashboard.json` --
+are gitignored, so each checkout keeps its own tool paths, workspace root, resource limits and GPU policy. Copy the
+tracked examples and edit them for your device; `config/micelle_radii.json` is measured physical data and stays
+tracked:
+
+```bash
+cp config/tools.example.json config/tools.json
+cp config/dashboard-paths.example.json config/dashboard-paths.json
+cp config/dashboard.example.json config/dashboard.json
+```
+
 ```json
 {
   "gromacs": "/usr/local/gromacs/2026.3/bin/gmx",
@@ -162,7 +173,8 @@ installed the engine still serves its own workspace — Runs, Run view and New r
 
 The first start creates `workspace/dashboard/` with its SQLite store and run directories; the Martini set is installed
 into it the first time a CG reader needs it. One coordinator per configured workspace: the checkout selects `workspace/dashboard/` through
-`config/dashboard-paths.json`, and `DASHBOARD_WORKSPACE=/absolute/path` overrides it for an isolated instance. Restart
+`config/dashboard-paths.json` (create it from the tracked `config/dashboard-paths.example.json` if it is not there
+yet), and `DASHBOARD_WORKSPACE=/absolute/path` overrides it for an isolated instance. Restart
 the process after changing Python code — routes and models are loaded at start, `static/` and templates are not.
 
 ### 5. Check the installation
@@ -244,7 +256,8 @@ through. The Bond Interactions card states "provenance not re-checked here: N so
 happens, and a source that is present and has changed is still refused.
 
 **What it needs, and what does not travel.** The receiving clone needs the same tracked inputs (`molecules/`,
-`resources/templates/`, `config/`) at a compatible commit; it needs no sender database, and reading a completed run
+`resources/templates/`, `config/micelle_radii.json` and the config examples) at a compatible commit; the host-local
+config files are created from the examples for that machine. It needs no sender database, and reading a completed run
 needs no GROMACS. A run still marked running is not adoptable. The sender's display label and created date are not in
 a manifest, so adoption derives them; analyses are rebuilt from their attempt records, and an attempt the sender left
 running is adopted as failed because no worker here owns it.
@@ -268,8 +281,11 @@ running is adopted as failed because no worker here owns it.
 * `apps/cg-mapping-comparer/` — a standalone browser app for overlaying CG mappings from local folders (one `.itp` and
   one coordinate file per model), aligning them on shared head-group atoms and comparing bonded terms. Open its
   `index.html` directly; it needs no dashboard or server and reads files locally. Details: its `README.md`.
-* `config/` — workspace selection and declared tools (`config/tools.json`, resolved by `dashboard.execution.tools`;
-  GROMACS here is `/usr/local/gromacs/2026.3/bin/gmx`, an MPI-only build, so `-ntomp` is the thread knob).
+* `config/` — workspace selection, resource limits and declared tools. The machine-local files (`config/tools.json`,
+  `config/dashboard-paths.json`, `config/dashboard.json`) are gitignored; copy the tracked `config/*.example.json`
+  files and edit them for your device. `config/micelle_radii.json` holds measured micelle radii and is tracked.
+  `config/tools.json` is resolved by `dashboard.execution.tools`; GROMACS here is an MPI-only build, so `-ntomp` is
+  the thread knob.
 * `reports/dashboard/`, `reports/validation/` — scientific reports and acceptance evidence.
 * `workspace/dashboard/` — runtime state: SQLite job store, runs, saved mappings, parameterizations, compositions.
 
