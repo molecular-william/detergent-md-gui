@@ -46,12 +46,64 @@ def test_aa_groups_show_no_key_the_run_did_not_record():
     assert sorted(flattened) == sorted(recorded), 'every recorded key appears once, and nothing else'
 
 
-def test_a_label_comes_from_the_adapters_table_else_the_key_is_spaced():
+def test_a_concise_label_wins_and_an_unknown_key_is_still_spaced():
     groups = stage_settings.groups(
         {'run_type': 'aa_only', 'settings': {'aa_nvt_dt_fs': 2, 'my_own_number': 3}}, {})
 
-    assert groups[0]['fields'][0]['label'] == 'NVT timestep (fs)'
+    assert groups[0]['fields'][0]['label'] == 'Timestep (fs)'
     assert groups[1]['fields'][0]['label'] == 'my own number'
+
+
+def test_concise_labels_cover_the_verbose_names_and_raw_fallback_keys():
+    settings = {
+        'temperature_k': 303.15, 'solute_root': '/solute', 'series_id': 'series-a',
+        'osmotic_attempts_max': 3, 'mdrun_ntomp': 8, 'mdrun_ranks': 1, 'mdrun_gpu': 0,
+        'mdrun_gpus': '0,1', 'mdrun_cpt': 10, 'mdrun_stepout': 100,
+        'molalities': [0.5, 1.0], 'gpu_sharing': 'queue', 'conformations_key': 'k',
+        'replica_index': 2, 'replica_ns': 300, 'an_unlisted_key': 1,
+    }
+    groups = stage_settings.groups({'run_type': 'osmotic', 'settings': settings}, {})
+    labels = {field['key']: field['label'] for group in groups for field in group['fields']}
+
+    assert labels['temperature_k'] == 'Temperature'
+    assert labels['solute_root'] == 'Solute directory'
+    assert labels['series_id'] == 'Series'
+    assert labels['osmotic_attempts_max'] == 'Max attempts'
+    assert labels['mdrun_ntomp'] == 'OpenMP threads/rank'
+    assert labels['mdrun_ranks'] == 'MPI ranks'
+    assert labels['mdrun_gpu'] == 'GPU'
+    assert labels['mdrun_gpus'] == 'GPU pool'
+    assert labels['mdrun_cpt'] == 'Checkpoint (min)'
+    assert labels['mdrun_stepout'] == 'Progress output (steps)'
+    assert labels['molalities'] == 'Molalities'
+    assert labels['gpu_sharing'] == 'GPU sharing'
+    assert labels['conformations_key'] == 'Conformation key'
+    assert labels['replica_index'] == 'Replica index'
+    assert labels['replica_ns'] == 'Replica length (ns)'
+    assert labels['an_unlisted_key'] == 'an unlisted key', 'unknown keys keep the spaced spelling'
+
+
+def test_a_pdc_run_shortens_stage_prefixes_and_keeps_units():
+    settings = {
+        'minimisation_steps': 200000, 'pdc_minimisation_emtol': 100.0,
+        'nvt_ps': 500, 'pdc_nvt_dt_fs': 5, 'pdc_nvt_nstlist': 40,
+        'pdc_nvt_ref_t': 300, 'pdc_npt_tau_p': 4.0,
+        'pdc_production_nstlist': 40, 'pdc_production_ref_t': 300,
+        'nstlog': 2000, 'verlet_buffer_tolerance': 0.005, 'rlist': 1.35,
+    }
+    groups = stage_settings.groups({'run_type': 'pdc', 'settings': settings}, {})
+    labels = {field['key']: field['label'] for group in groups for field in group['fields']}
+
+    assert labels['minimisation_steps'] == 'Max steps'
+    assert labels['nvt_ps'] == 'Duration (ps)'
+    assert labels['pdc_nvt_dt_fs'] == 'Timestep (fs)'
+    assert labels['pdc_nvt_nstlist'] == 'Neighbour list (steps)'
+    assert labels['pdc_nvt_ref_t'] == 'Temperature (K)'
+    assert labels['pdc_npt_tau_p'] == 'Barostat coupling (ps)'
+    assert labels['pdc_production_nstlist'] == 'Neighbour list (steps)'
+    assert labels['nstlog'] == 'Log interval (steps)'
+    assert labels['verlet_buffer_tolerance'] == 'Verlet buffer tolerance'
+    assert labels['rlist'] == 'Neighbour cut-off (nm)'
 
 
 def test_values_keep_their_recorded_type_and_arrays_stay_arrays():
@@ -89,7 +141,8 @@ def test_another_run_type_has_one_group_from_its_adapters_vocabulary(monkeypatch
 
     assert len(groups) == 1 and groups[0]['label'] == 'Run settings'
     assert [(field['key'], field['label']) for field in groups[0]['fields']] == \
-           [('protein', 'Protein structure'), ('ions', 'Ions')]
+           [('protein', 'Protein'), ('ions', 'Ions')], \
+           'a concise label wins; an unoverridden adapter label is still the fallback'
 
 
 PDC_SETTINGS = {

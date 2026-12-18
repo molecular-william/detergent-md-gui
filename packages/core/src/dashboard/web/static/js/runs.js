@@ -454,6 +454,10 @@ export function createRuns({ onDeleted } = {}) {
         const viewRun = $('.job-view-run', card);
         const workspace = document.body.dataset.workspace || location.pathname.split('/').filter(Boolean)[0] || 'detergent-validation';
         if (viewRun) viewRun.href = `/${workspace}/run-view?run=${job.id}`;
+        // The same dialog the Run view opens: a row can move its identity without leaving the table, and the
+        // refresh after a successful rename replaces the row under the new id.
+        const rowRename = $('.job-rename', card);
+        if (rowRename) rowRename.onclick = () => openRename(card.job || job);
         // Continue sends the stopped stage's checkpoint when the run has one, and otherwise re-runs the last stage
         // the run reached. The server's `can_continue`/`resume_stages` are the authority; a run still working has no
         // target and the button is disabled.

@@ -90,8 +90,9 @@ def test_runs_views_checkpoints_and_stage_settings(dashboard, live_page):
         files.atomic_json(directory/'manifest.json', {'stage_plan': stages, 'stages': [{'name': name, 'status': status} for name, status in zip(stages, states)]})
     settings = {'id': '000000000001', 'stage_settings': {'groups': [{
         'stage': 'AA minimization', 'label': 'AA minimization', 'fields': [
-            {'key': 'aa_minimization_steps', 'label': 'Maximum steps', 'value': 20000},
-            {'key': 'aa_emtol', 'label': 'Force tolerance', 'value': 1000, 'unit': 'kJ/mol/nm'}]}],
+            {'key': 'aa_minimization_steps', 'label': 'Max steps', 'value': 20000},
+            {'key': 'aa_emtol', 'label': 'Force tolerance (kJ/mol/nm)', 'value': 1000, 'unit': 'kJ/mol/nm'},
+            {'key': 'mdrun_ntomp', 'label': 'OpenMP threads/rank', 'value': 8}]}],
         'segments': None, 'total_steps': None}}
     page, errors = live_page
     page.route(re.compile(r'/api/jobs/000000000001$'), lambda route: route.fulfill(json=settings))
@@ -138,17 +139,33 @@ def test_runs_views_checkpoints_and_stage_settings(dashboard, live_page):
     complete.locator('.job-stage-settings > summary').click()
     host = complete.locator('.stage-settings-host')
     expect(host.locator('h4')).to_have_text('AA minimization')
-    expect(host).to_contain_text('Maximum steps')
+    expect(host).to_contain_text('Max steps')
     expect(host).to_contain_text('20000')
-    expect(host).to_contain_text('Force tolerance')
+    expect(host).to_contain_text('Force tolerance (kJ/mol/nm)')
     expect(host).to_contain_text('1000 kJ/mol/nm')
+    expect(host).to_contain_text('OpenMP threads/rank')
     # A poll while the disclosure is open re-renders it from the same keyed answer rather than clearing it.
     page.evaluate('refreshJobs()')
-    expect(host).to_contain_text('Maximum steps')
+    expect(host).to_contain_text('Max steps')
     # The groups are four columns at every width the table is read at; only the phone falls to one.
     page.set_viewport_size({'width':1000, 'height':844})
     columns = host.evaluate("el => getComputedStyle(el).gridTemplateColumns.split(' ').length")
     assert columns == 4, columns
+    # The label column wraps rather than squeezing the value column into fragments: the value column is the wider
+    # of the two and a short value fits on one line inside its cell.
+    page.set_viewport_size({'width':1400, 'height':844})
+    table = host.locator('.stage-settings-table').first
+    assert table.evaluate("el => getComputedStyle(el).tableLayout") == 'fixed'
+    row = table.locator('tr').nth(1)
+    label_box = row.locator('th').bounding_box()
+    value_box = row.locator('td').bounding_box()
+    assert value_box['width'] > label_box['width'], (label_box, value_box)
+    assert row.locator('td').evaluate(
+        "el => el.scrollWidth <= el.clientWidth + 1 && getComputedStyle(el).whiteSpace == 'normal'"
+    ), 'the value fits its cell and is allowed to wrap only when genuinely long'
+    assert row.locator('td').evaluate(
+        "el => el.getBoundingClientRect().height <= parseFloat(getComputedStyle(el).lineHeight) * 2 + 8"
+    ), 'a short value is not broken into fragments'
     page.set_viewport_size({'width':390, 'height':844})
     # The table itself scrolls inside its frame; the page must not widen past its own minimum because of it.
     browser.assert_dashboard_minimum_width(page)
@@ -375,13 +392,13 @@ def test_a_run_card_states_how_much_of_it_is_trajectory(dashboard, live_page):
 
 
 def test_the_run_row_keeps_open_continue_and_delete_when_the_server_allows(dashboard, live_page):
-    """The ledger keeps one door per run, plus Continue, Cancel when allowed and Delete.
+    """The ledger keeps one door per run, plus Rename, Continue, Cancel when allowed and Delete.
 
-    Continue is the row's shortcut to the stopped run's recovery path and Delete is how a finished run leaves the
-    table; Clone, Rename, Resume and Restart stay in the Run view. Continue is drawn disabled for a finished or
-    running run, and Delete is the server's `can_delete`, so a running run offers none. Cancel follows the server's
-    `can_cancel`: this running record has no worker owned here, so its Cancel is absent. Opening a run still lands
-    on the full actions block.
+    Rename opens the shared dialog from the row; Continue is the row's shortcut to the stopped run's recovery path
+    and Delete is how a finished run leaves the table; Clone, Resume and Restart stay in the Run view. Continue is
+    drawn disabled for a finished or running run, and Delete is the server's `can_delete`, so a running run offers
+    none. Cancel follows the server's `can_cancel`: this running record has no worker owned here, so its Cancel is
+    absent. Opening a run still lands on the full actions block.
     """
     runs = dashboard.coordinator.RUNS
     done, active = '00000000000e', '00000000000f'
@@ -403,6 +420,9 @@ def test_the_run_row_keeps_open_continue_and_delete_when_the_server_allows(dashb
     expect(link).to_be_visible()
     expect(link).to_have_text('Open')
     expect(link).to_have_attribute('href', f'/detergent-validation/run-view?run={done}')
+    rename = card.locator('.run-actions .job-rename')
+    expect(rename).to_be_visible()
+    expect(rename).to_have_text('Rename…')
     delete = card.locator('.run-actions .job-delete')
     expect(delete).to_be_visible()
     expect(delete).to_have_text('Delete')
@@ -415,8 +435,7 @@ def test_the_run_row_keeps_open_continue_and_delete_when_the_server_allows(dashb
     assert card.locator('.run-summary .job-view-run').count() == 0, 'the link is not riding the title'
     # Continue and Delete are the row's stateful controls; Cancel follows can_cancel, and the other actions remain
     # the Run view's.
-    assert card.locator('.run-actions .job-clone, .run-actions .job-rename, '
-                        '.run-actions .job-retry, .run-actions .job-resume, '
+    assert card.locator('.run-actions .job-clone, .run-actions .job-retry, .run-actions .job-resume, '
                         '.run-actions .resume-control').count() == 0, 'the row gained another action'
     expect(card.locator('.run-actions .job-cancel')).to_be_hidden()
     # A run still going with no worker owned here is neither cancellable nor continuable nor deletable.

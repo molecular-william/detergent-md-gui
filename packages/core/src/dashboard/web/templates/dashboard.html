@@ -207,9 +207,9 @@
             aria-controls="run-view-monitors">Hide second monitor</button>
     <span id="run-view-note" class="hint" role="status">Reading the run list…</span>
   </div>
-  {# The selected run's own actions. The ledger keeps Open, Continue, Cancel (for a queued or running run the server
-     allows) and Delete; the Run view additionally offers Clone, Rename, Cancel, Retry, Resume, Restart and Delete for
-     the run in the first monitor. #}
+  {# The selected run's own actions. The ledger keeps Open, Rename, Continue, Cancel (for a queued or running run
+     the server allows) and Delete; the Run view additionally offers Clone, Cancel, Retry, Resume, Restart and
+     Delete for the run in the first monitor. #}
   <div id="run-view-actions" class="run-view-actions" hidden></div>
   <div id="run-view-monitors" class="run-view-monitors"></div>
 </section>
@@ -611,7 +611,7 @@
       <td class="run-summary" data-label="Run"><div class="run-identity"><h3 class="job-title"></h3><span class="job-meta hint"></span></div><div class="job-parts" hidden></div><ol class="workflow-timeline" aria-label="Workflow stage checkpoints"></ol><span class="job-progress" role="progressbar" aria-label="Stage progress" aria-valuemin="0" aria-valuemax="100" hidden><span class="job-progress-fill"></span></span><span class="job-progress-text hint"></span></td>
       <td class="run-status" data-label="Status"><span class="badge job-status"></span><span class="badge execution-note" hidden></span><span class="job-stage"></span><span class="job-eta hint"></span></td>
       <td class="job-molecule" data-label="Molecule"></td><td class="job-method" data-label="Method"></td><td class="job-created" data-label="Created"></td><td class="job-elapsed" data-label="Duration"></td>
-      <td class="run-actions" data-label="Actions"><div class="toolbar"><a class="button secondary job-view-run" href="#">Open</a><button type="button" class="secondary job-continue" disabled>Continue</button><button type="button" class="secondary job-cancel" title="Cancel this run." hidden>Cancel</button><button type="button" class="secondary danger job-delete" hidden>Delete</button></div></td>
+      <td class="run-actions" data-label="Actions"><div class="toolbar"><a class="button secondary job-view-run" href="#">Open</a><button type="button" class="secondary job-rename">Rename…</button><button type="button" class="secondary job-continue" disabled>Continue</button><button type="button" class="secondary job-cancel" title="Cancel this run." hidden>Cancel</button><button type="button" class="secondary danger job-delete" hidden>Delete</button></div></td>
     </tr>
     <tr class="run-detail-row"><td colspan="7">
       <p class="job-error notice" hidden></p>

@@ -30,6 +30,29 @@ def rename_button(page):
     return page.locator('#run-view-actions button', has_text='Rename…')
 
 
+def test_renaming_a_run_from_the_runs_list_moves_its_row_to_the_new_name(dashboard, live_page):
+    seed(dashboard, 'old-run')
+    page, errors = live_page
+    page.goto(f'{live_page.base_url}/detergent-validation/runs')
+    old_row = page.locator('.job[data-id="old-run"]')
+    expect(old_row).to_be_visible()
+
+    old_row.locator('.job-rename').click()
+    expect(page.locator('#rename-run-dialog')).to_be_visible()
+    expect(page.locator('#rename-run-current')).to_have_text('old-run')
+    expect(page.locator('#rename-run-name')).to_have_value('old-run')
+
+    page.locator('#rename-run-name').fill('new-run')
+    page.locator('#rename-run-confirm').click()
+
+    expect(page.locator('#rename-run-dialog')).to_be_hidden()
+    new_row = page.locator('.job[data-id="new-run"]')
+    expect(new_row).to_be_visible(timeout=15000)
+    expect(page.locator('.job[data-id="old-run"]')).to_have_count(0)
+    expect(new_row.locator('.job-meta')).to_contain_text('new-run')
+    assert errors == [], errors
+
+
 def test_renaming_a_run_moves_the_run_view_and_its_actions_to_the_new_name(dashboard, live_page):
     seed(dashboard, 'old-run')
     page, errors = live_page
