@@ -555,6 +555,47 @@
   margin-top: 8px;
 }
 
+/* The unit rides inside the input's border box: one wrapper border, the input has none. */
+.optimisation-panel .optimisation-run-settings .unit-field {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 1px solid var(--rule-strong);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.optimisation-panel .optimisation-run-settings .unit-field:focus-within {
+  outline: 2px solid var(--live);
+  outline-offset: 1px;
+}
+
+.optimisation-panel .optimisation-run-settings .unit-field > input {
+  flex: 1 1 2.5rem;
+  width: auto;
+  min-width: 0;
+  padding: 8px 2px 8px 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  outline: none;
+}
+
+.optimisation-panel .optimisation-run-settings .unit-field:focus-within > input {
+  outline: none;
+}
+
+.optimisation-panel .optimisation-run-settings .unit-field > .unit {
+  flex: none;
+  padding: 0 8px 0 2px;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.2;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
 /* Presets for the verification run's settings: the same controls as New run's preset bar, scoped to this card. */
 .optimisation-panel .optimisation-preset-bar {
   display: flex;

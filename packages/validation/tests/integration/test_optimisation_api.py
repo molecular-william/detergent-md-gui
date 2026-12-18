@@ -200,6 +200,7 @@ def test_a_cg_verification_preset_round_trips_through_the_preset_store(dashboard
     client = dashboard.client
     settings = {
         'cg_equil_ps': 2000, 'cg_production_ps': 20000, 'temperature_k': 300,
+        'cg_equil_dt_fs': 10, 'cg_production_dt_fs': 20,
         'output_interval_ps': 10, 'cg_seed': 42, 'mdrun_ntomp': 4,
         'mdrun_ranks': 1, 'mdrun_cpt': 10,
     }

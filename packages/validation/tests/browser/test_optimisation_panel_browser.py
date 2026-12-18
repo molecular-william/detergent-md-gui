@@ -14,12 +14,14 @@ AA_RUN = 'Maltose-AA-200ns-20261109'
 ROUND = 'Maltose-CG-verification-rev4'
 RUN_SETTINGS = {
     'cg_equil_ps': 2000.0, 'cg_production_ps': 20000.0, 'temperature_k': 300.0,
+    'cg_equil_dt_fs': 10.0, 'cg_production_dt_fs': 20.0,
     'output_interval_ps': 10.0, 'cg_seed': 12345, 'mdrun_ntomp': 4,
     'mdrun_ranks': 1, 'mdrun_cpt': 10, 'mdrun_gpu': 1,
     'aa_production_ps': 200000.0, 'box_nm': 3.0, 'mdrun_stepout': 1000,
 }
 DEFAULTS = {'values': {
     'cg_equil_ps': 5000.0, 'cg_production_ps': 100000.0, 'temperature_k': 300.0,
+    'cg_equil_dt_fs': 10.0, 'cg_production_dt_fs': 20.0,
     'output_interval_ps': 10.0, 'cg_seed': 20260911, 'mdrun_ntomp': 8,
     'mdrun_ranks': 1, 'mdrun_cpt': 10, 'mdrun_gpu': 0,
 }, 'sources': {}}
@@ -31,6 +33,7 @@ PRESET = {
     'id': 'presetquick', 'name': 'Quick verification', 'run_type': 'cg', 'is_default': False,
     'settings': {
         'cg_equil_ps': 1000.0, 'cg_production_ps': 5000.0, 'temperature_k': 298.15,
+        'cg_equil_dt_fs': 5.0, 'cg_production_dt_fs': 10.0,
         'output_interval_ps': 5.0, 'cg_seed': 7, 'mdrun_ntomp': 2, 'mdrun_ranks': 1,
         'mdrun_cpt': 5, 'mdrun_gpu': 0, 'box_nm': 2.5, 'aa_production_ps': 150000.0,
         'sugar_entry': 'SUCR',
@@ -419,6 +422,7 @@ def test_edited_verification_run_settings_override_the_copied_run(dashboard, liv
     expect(page.locator('#optimisation-run-settings input[name="cg_production_ps"]')).to_have_value('20000')
     expect(page.locator('#optimisation-setting-mdrun_gpu')).to_have_value('1')
     page.locator('#optimisation-run-settings input[name="cg_production_ps"]').fill('50000')
+    page.locator('#optimisation-run-settings input[name="cg_production_dt_fs"]').fill('10')
     page.locator('#optimisation-run-settings input[name="temperature_k"]').fill('310.5')
     page.locator('#optimisation-setting-mdrun_gpu').select_option('0')
     expect(page.locator('#optimisation-queue-run')).to_be_enabled()
@@ -428,6 +432,8 @@ def test_edited_verification_run_settings_override_the_copied_run(dashboard, liv
     body = captured['clone']
     settings = body['settings']
     assert settings['cg_production_ps'] == 50000
+    assert settings['cg_production_dt_fs'] == 10
+    assert settings['cg_equil_dt_fs'] == 10.0
     assert settings['temperature_k'] == 310.5
     assert settings['mdrun_gpu'] == 0
     # Values the person did not change keep the copied run's settings, including keys the panel does not show.
@@ -476,6 +482,7 @@ def test_a_saved_verification_preset_loads_into_the_run_settings_and_the_queue(d
     expect(page.locator('.optimisation-preset-marker')).to_contain_text('Applied preset: Quick verification')
     expect(page.locator('#optimisation-run-settings-note')).to_contain_text('Quick verification')
     expect(page.locator('#optimisation-run-settings input[name="cg_production_ps"]')).to_have_value('5000')
+    expect(page.locator('#optimisation-run-settings input[name="cg_production_dt_fs"]')).to_have_value('10')
     expect(page.locator('#optimisation-run-settings input[name="temperature_k"]')).to_have_value('298.15')
     expect(page.locator('#optimisation-setting-mdrun_gpu')).to_have_value('0')
     page.locator('#optimisation-queue-run').click()
@@ -484,6 +491,8 @@ def test_a_saved_verification_preset_loads_into_the_run_settings_and_the_queue(d
     body = captured['clone']
     assert body['settings']['box_nm'] == 2.5
     assert body['settings']['cg_production_ps'] == 5000
+    assert body['settings']['cg_production_dt_fs'] == 10
+    assert body['settings']['cg_equil_dt_fs'] == 5
     assert body['settings']['temperature_k'] == 298.15
     assert body['settings']['mdrun_gpu'] == 0
     # Another CG kind's key in a shared preset is dropped rather than sent to a revision run.
@@ -511,6 +520,8 @@ def test_saving_a_verification_preset_posts_the_full_effective_run_settings(dash
     assert body['run_type'] == 'cg' and body['kind'] == 'revision'
     settings = body['settings']
     assert settings['cg_production_ps'] == 50000
+    assert settings['cg_production_dt_fs'] == 20.0
+    assert settings['cg_equil_dt_fs'] == 10.0
     assert settings['temperature_k'] == 310.5
     assert settings['cg_seed'] == 12345
     assert settings['mdrun_gpu'] == 1

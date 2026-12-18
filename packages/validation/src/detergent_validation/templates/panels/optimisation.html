@@ -94,7 +94,9 @@
         </div>
         <div class="settings-grid optimisation-run-settings" id="optimisation-run-settings">
           <label>CG equilibration duration<span class="setting-control"><span class="unit-field"><input name="cg_equil_ps" type="number" min="1" max="1000000" step="1"><span class="unit">ps</span></span></label>
+          <label>CG equilibration timestep<span class="setting-control"><span class="unit-field"><input name="cg_equil_dt_fs" type="number" min="0.5" max="20" step="0.5"><span class="unit">fs</span></span></label>
           <label>CG production duration<span class="setting-control"><span class="unit-field"><input name="cg_production_ps" type="number" min="1" max="1000000" step="1"><span class="unit">ps</span></span></label>
+          <label>CG production timestep<span class="setting-control"><span class="unit-field"><input name="cg_production_dt_fs" type="number" min="0.5" max="50" step="0.5"><span class="unit">fs</span></span></label>
           <label>Temperature<span class="setting-control"><span class="unit-field"><input name="temperature_k" type="number" min="200" max="500" step="0.01"><span class="unit">K</span></span></label>
           <label>Trajectory output interval<span class="setting-control"><span class="unit-field"><input name="output_interval_ps" type="number" min="0.001" max="100000" step="0.001"><span class="unit">ps</span></span></label>
           <label>CG random seed<span class="setting-control"><input name="cg_seed" type="number" min="1" max="2147483646" step="1"></span></label>
