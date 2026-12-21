@@ -799,9 +799,12 @@ export function createAutoParameterization() {
     const rings = Number(recipe.rings) || 0;
     const groups = (recipe.tail_groups || []).map(String).join(' + ') || recipe.tail_rule || '—';
     const tail = recipe.tail_length ? `C${recipe.tail_length} → ${groups}` : '—';
+    const head = recipe.family === 'Fos-choline'
+      ? 'fos-choline head (phosphate + choline)'
+      : `${rings} sugar ring${rings === 1 ? '' : 's'}`;
     host.innerHTML = `
       <dt>Family</dt><dd>${esc(recipe.family || 'Unresolved')}</dd>
-      <dt>Head</dt><dd>${rings} sugar ring${rings === 1 ? '' : 's'}</dd>
+      <dt>Head</dt><dd>${esc(head)}</dd>
       <dt>Tail</dt><dd>${esc(tail)}</dd>
       <dt>Chains</dt><dd>${esc(recipe.chains ?? '—')}</dd>
       <dt>Builder</dt><dd>automatic detergent <span class="parameterization-code">v0.1</span></dd>`;

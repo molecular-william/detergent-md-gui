@@ -109,10 +109,53 @@ def test_c11_puts_the_small_bead_at_the_head_side():
     assert recipe['tail_rule'] == '4n+3 -> 3 then 4s'
 
 
-@pytest.mark.parametrize('molecule_id', ['FC12', 'FC16'])
-def test_the_automatic_builder_refuses_a_molecule_with_no_sugar_head(molecule_id):
-    with pytest.raises(ValueError, match='sugar-head'):
-        builder.automatic_mapping(context_of(molecule_id), root=PROJECT_ROOT)
+@pytest.mark.parametrize('molecule_id, tail', [
+    ('FC12', [4, 4, 4]),
+    ('FC16', [4, 4, 4, 4]),
+])
+def test_the_automatic_builder_recognises_a_fos_choline_head(molecule_id, tail):
+    context = context_of(molecule_id)
+    structure = mapping_context.as_structure(context)
+    mapping = builder.automatic_mapping(context, root=PROJECT_ROOT)
+    by_type = {}
+    for bead in mapping['beads']:
+        by_type.setdefault(bead['type'], []).append(bead)
+    assert by_type['Q5'][0]['size'] == 'R'
+    assert by_type['Q1'][0]['size'] == 'R'
+    assert by_type['SP1'][0]['size'] == 'S'
+    phosphate = by_type['Q5'][0]['atoms']
+    choline = by_type['Q1'][0]['atoms']
+    linker = by_type['SP1'][0]['atoms']
+    heavy = {atom['id'] for atom in structure['atoms'] if atom['heavy']}
+    assert set(phosphate) | set(linker) | set(choline) < heavy
+    assert not (set(phosphate) | set(linker) | set(choline)) & {
+        atom for bead in mapping['beads'] if bead['name'].startswith('TAIL')
+        for atom in bead['atoms']}
+    recipe = builder.recipe_summary(mapping, structure)
+    assert recipe == {'family': 'Fos-choline', 'rings': 0, 'tail_length': sum(tail),
+                      'tail_groups': tail, 'tail_rule': '4n -> 4s', 'chains': 1}
+    # Existing saved FC mappings keep the candidate's B/BEAD names; the recipe still reads the tail from
+    # chemistry rather than the name prefix.
+    legacy = copy.deepcopy(mapping)
+    for number, bead in enumerate(legacy['beads'], 1):
+        bead['name'] = f'BEAD{number:02d}'
+    legacy['connections'] = [[f'BEAD{int(a[1:]):02d}', f'BEAD{int(b[1:]):02d}']
+                             for a, b in legacy['connections']]
+    assert builder.recipe_summary(legacy, structure)['tail_groups'] == tail
+
+
+def test_the_automatic_builder_refuses_a_molecule_with_no_sugar_or_fos_choline_head():
+    context = {
+        'molecule_id': 'XTEST', 'name': 'XTEST', 'path': 'molecules/XTEST',
+        'atoms': [{'id': 1, 'element': 'C', 'heavy': True, 'xyz': [0.0, 0.0, 0.0]},
+                  {'id': 2, 'element': 'O', 'heavy': True, 'xyz': [0.1, 0.0, 0.0]}],
+        'bonds': [{'a': 1, 'b': 2}],
+        'snapshot': {'molecule_id': 'XTEST', 'version': 'v1'},
+        'capabilities': {'manual': {'available': True, 'reasons': []},
+                         'automatic': {'available': True, 'reasons': []}},
+    }
+    with pytest.raises(ValueError, match='fos-choline-head'):
+        builder.automatic_mapping(context)
 
 
 def test_export_mapping_renames_every_reference_to_a_bead():

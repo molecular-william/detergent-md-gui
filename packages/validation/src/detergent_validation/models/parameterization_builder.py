@@ -23,6 +23,7 @@ from dashboard import paths
 from dashboard.models import mappings
 from dashboard.models.bonded import canonical_term, generation, parameterization, parse_interactions
 from dashboard.models.mappings import context as mapping_context
+from dashboard.models.mappings import fragments as mapping_fragments
 from dashboard.models.mappings import references as mapping_references
 from dashboard.models.mappings import store as mapping_store
 from dashboard.models.mappings import suggestions as mapping_suggestions
@@ -214,18 +215,94 @@ def _rechunk_tail_beads(candidate, structure):
     return mapping
 
 
+#: The atom split of a phosphocholine head: phosphate P with its three non-choline oxygens, the O-CH2-CH2
+#: linker, and the choline N with its three methyls. The head is recognised from the heavy-atom graph, not a
+#: molecule name, so any fos-choline detergent with this connectivity gets the same template.
+_FOS_CHOLINE_HEAD_BEADS = ('phosphate', 'linker', 'choline')
+
+
+def _fos_choline_head(structure):
+    """The recognised fos-choline head atom groups, or None.
+
+    A fos-choline head is a phosphate (a P carrying four oxygens) joined through O-C-C to a quaternary
+    nitrogen whose remaining three carbon neighbours are its methyls. Returns
+    `{'phosphate': atoms, 'linker': atoms, 'choline': atoms}` with the phosphate bead's oxygen split from the
+    choline-side bridging oxygen, matching the Martini 3 partial head (`Q5`, `SP1`, `Q1`).
+    """
+    atoms, adjacency = _heavy_graph(structure)
+
+    def element(atom):
+        return (atoms[atom].get('element') or '').upper()
+
+    def is_choline_nitrogen(atom):
+        return (element(atom) == 'N' and len(adjacency[atom]) == 4
+                and all(element(other) == 'C' for other in adjacency[atom]))
+
+    for phosphorus in sorted(atoms):
+        if element(phosphorus) != 'P':
+            continue
+        oxygens = {other for other in adjacency[phosphorus] if element(other) == 'O'}
+        if len(oxygens) != 4:
+            continue
+        for bridge in sorted(oxygens):
+            for first_carbon in sorted(adjacency[bridge] - {phosphorus}):
+                if element(first_carbon) != 'C':
+                    continue
+                for second_carbon in sorted(adjacency[first_carbon] - {bridge}):
+                    if element(second_carbon) != 'C':
+                        continue
+                    for nitrogen in sorted(adjacency[second_carbon]):
+                        if not is_choline_nitrogen(nitrogen):
+                            continue
+                        phosphate = {phosphorus} | (oxygens - {bridge})
+                        linker = {bridge, first_carbon, second_carbon}
+                        choline = {nitrogen} | ({other for other in adjacency[nitrogen]
+                                                 if element(other) == 'C'} - {second_carbon})
+                        if len(phosphate) == 4 and len(linker) == 3 and len(choline) == 4:
+                            return {'phosphate': phosphate, 'linker': linker, 'choline': choline}
+    return None
+
+
+def _fos_choline_beads(context, structure, head, index):
+    """The head template and v0.1 tail beads for one recognised fos-choline molecule."""
+    atoms, adjacency = _heavy_graph(structure)
+    head_atoms = set().union(*(head[name] for name in _FOS_CHOLINE_HEAD_BEADS))
+    tail_atoms = set(atoms) - head_atoms
+    if not tail_atoms or any((atoms[atom].get('element') or '').upper() != 'C' for atom in tail_atoms):
+        raise ValueError('A recognised fos-choline head must carry a pure-carbon tail')
+    _, tail_adjacency = _heavy_graph(structure, tail_atoms)
+    groups = [set(head[name]) for name in _FOS_CHOLINE_HEAD_BEADS]
+    for component in _components(tail_adjacency, tail_atoms):
+        order = _head_order(component, tail_adjacency, adjacency)
+        at = 0
+        for size in chunk_tail(len(component)):
+            groups.append(set(order[at:at + size]))
+            at += size
+    groups.sort(key=min)
+    beads = []
+    for number, group in enumerate(groups, 1):
+        suggestion = mapping_fragments.classify(context, group, adjacency, index)
+        beads.append({'name': f'B{number:02d}', 'size': suggestion['size'], 'type': suggestion['type'],
+                      'atoms': sorted(group), 'suggestion': suggestion})
+    return beads
+
+
 def automatic_mapping(context, root=None, index=None):
-    """The v0.1 automatic candidate for one sugar-head molecule.
+    """The v0.1 automatic candidate for one sugar-head or fos-choline-head molecule.
 
     The engine's sugar-first candidate supplies the ring layer and its link/ring beads; only pure-carbon `TAIL`
-    beads are re-chunked by the v0.1 rule. Connections are recomputed from the molecule's AA bond graph. A
-    molecule whose sugar candidate is absent (no recognised sugar ring) is refused with that reason.
+    beads are re-chunked by the v0.1 rule. A molecule with no recognised sugar ring but a recognised
+    phosphocholine head gets the fos-choline head template (phosphate `Q5`, O-CH2-CH2 linker `SP1`, choline
+    `Q1`) and its pure-carbon tail grouped by the same rule. Connections are recomputed from the molecule's AA
+    bond graph. Any other molecule is refused with that reason.
     """
     molecule_id = context.get('molecule_id')
     structure = mapping_context.as_structure(context)
-    if sugar_candidate(structure, molecule_id) is None:
-        raise ValueError(f'The automatic initial builder supports sugar-head molecules only: {molecule_id} has no '
-                         'recognised sugar ring')
+    sugar = sugar_candidate(structure, molecule_id)
+    fos_choline = _fos_choline_head(structure) if sugar is None else None
+    if sugar is None and fos_choline is None:
+        raise ValueError(f'The automatic initial builder supports sugar-head and fos-choline-head molecules only: '
+                         f'{molecule_id} has no recognised sugar ring or fos-choline head')
     if index is None:
         root = Path(root) if root is not None else paths.current().project_root
         index = mapping_references.load_index(root)
@@ -233,11 +310,18 @@ def automatic_mapping(context, root=None, index=None):
     if not preview.get('available'):
         reasons = '; '.join(preview.get('reasons') or []) or 'no automatic candidate could be built'
         raise ValueError(f'The automatic initial builder cannot map {molecule_id}: {reasons}')
-    candidate = _rechunk_tail_beads(preview['candidate'], structure)
+    if sugar is not None:
+        candidate = _rechunk_tail_beads(preview['candidate'], structure)
+    else:
+        candidate = preview['candidate']
+        candidate['beads'] = _fos_choline_beads(context, structure, fos_choline, index)
+        candidate['connections'] = sugar_coords.connections_for(candidate['beads'], structure)
     candidate['name'] = f'{molecule_id} automatic mapping (builder v{BUILDER_VERSION})'
     provenance = dict(candidate.get('provenance') or {})
     provenance.update({'builder': 'initial', 'builder_version': BUILDER_VERSION,
                        'tail_rule': 'v0.1 pure-carbon tails grouped from the head side'})
+    if fos_choline is not None:
+        provenance['head_template'] = 'fos-choline'
     candidate['provenance'] = provenance
     return candidate
 
@@ -516,12 +600,42 @@ def initial_payload(mapping, root, *, context=None, structure=None, residue_name
     return payload
 
 
-def _bead_adjacency(mapping, structure=None):
+def _tail_bead_names(mapping, structure=None, head=None):
+    """The names of a mapping's pure-carbon tail beads.
+
+    Sugar mappings name their tails `TAIL*`. A generic or older fos-choline mapping keeps the candidate's
+    `B*`/`BEAD*` names, so its tail is read from chemistry: beads with no atom in the recognised head and
+    only carbon atoms.
+    """
+    beads = [bead for bead in mapping.get('beads') or []
+             if isinstance(bead, dict) and isinstance(bead.get('name'), str) and not bead.get('virtual_site')]
+    named = {bead['name'] for bead in beads if bead['name'].startswith('TAIL')}
+    if named:
+        return named
+    if structure is None:
+        # No chemistry to read: the v0.1 tail rule uses only C1/SC1 beads, so a saved mapping that kept the
+        # candidate's generic names still has its tail. This is the fallback for a model route without a molecule.
+        return {bead['name'] for bead in beads if bead.get('type') in ('C1', 'SC1')}
+    if head is None:
+        return set()
+    head_atoms = set().union(*(head[name] for name in _FOS_CHOLINE_HEAD_BEADS))
+    atoms = {atom['id']: atom for atom in structure.get('atoms', []) if atom.get('heavy')}
+    names = set()
+    for bead in beads:
+        owned = [atom for atom in bead.get('atoms') or [] if atom in atoms]
+        if owned and not (set(owned) & head_atoms) and all(
+                (atoms[atom].get('element') or '').upper() == 'C' for atom in owned):
+            names.add(bead['name'])
+    return names
+
+
+def _bead_adjacency(mapping, structure=None, tail_names=None):
     """Tail-bead adjacency and external links, from the mapping's connections (or the AA graph when absent)."""
     beads = [bead for bead in mapping.get('beads') or []
              if isinstance(bead, dict) and isinstance(bead.get('name'), str) and not bead.get('virtual_site')]
     names = [bead['name'] for bead in beads]
-    tail = {name for name in names if name.startswith('TAIL')}
+    tail = set(tail_names) if tail_names is not None else {name for name in names if name.startswith('TAIL')}
+    tail &= set(names)
     adjacency = {name: set() for name in tail}
     external = {}
     connections = mapping.get('connections') or []
@@ -558,9 +672,9 @@ def _bead_adjacency(mapping, structure=None):
     return adjacency, external, beads
 
 
-def _tail_chains(mapping, structure=None):
+def _tail_chains(mapping, structure=None, tail_names=None):
     """Tail components in mapping order, each ordered from its head-side bead to its terminal bead."""
-    adjacency, external, beads = _bead_adjacency(mapping, structure)
+    adjacency, external, beads = _bead_adjacency(mapping, structure, tail_names)
     if not adjacency:
         return []
     order = {bead['name']: index for index, bead in enumerate(beads)}
@@ -598,21 +712,24 @@ def recipe_summary(mapping, structure=None):
 
     `tail_groups` are the pure-carbon tail beads' atom counts from the head side to the terminal bead (one flat
     list across chains, chains named by `chains`); `tail_length` is their total carbon count and `tail_rule` is
-    the v0.1 rule that length takes. The family is the sugar rings' count, with FC12/FC16 named fos-choline.
+    the v0.1 rule that length takes. The family is read from the chemistry: sugar rings give maltoside or
+    glucoside, a recognised phosphocholine head gives fos-choline (the FC12/FC16 name is a fallback when no
+    structure is supplied).
     """
     mapping = mapping or {}
     rings = len(mapping.get('rings') or [])
     molecule_id = mapping.get('molecule_id') or (mapping.get('molecule_snapshot') or {}).get('molecule_id')
+    head = _fos_choline_head(structure) if structure is not None else None
     if rings == 2:
         family = 'Maltoside'
     elif rings == 1:
         family = 'Glucoside'
-    elif rings == 0 and molecule_id in ('FC12', 'FC16'):
+    elif rings == 0 and (head is not None or molecule_id in ('FC12', 'FC16')):
         family = 'Fos-choline'
     else:
         family = 'Unresolved'
     beads_by_name = {bead.get('name'): bead for bead in mapping.get('beads') or [] if isinstance(bead, dict)}
-    chains = _tail_chains(mapping, structure)
+    chains = _tail_chains(mapping, structure, _tail_bead_names(mapping, structure, head))
     tail_groups = []
     for chain in chains:
         tail_groups.extend(len(beads_by_name[name].get('atoms') or []) for name in chain)

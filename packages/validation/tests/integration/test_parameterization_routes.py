@@ -150,12 +150,20 @@ def test_the_initial_route_builds_then_reuses_the_v01_automatic_mapping(dashboar
     assert [tail['atoms'] for tail in c10_tails] == [[1, 2, 3, 4, 5], [6, 7, 8, 9, 10]]
 
 
-def test_the_initial_route_refuses_unsupported_molecules_and_unknown_mappings(dashboard):
-    for molecule_id in ('FC12', 'FC16'):
+def test_the_initial_route_builds_fos_choline_models(dashboard):
+    for molecule_id, tail_length, tail_groups in (
+            ('FC12', 12, [4, 4, 4]), ('FC16', 16, [4, 4, 4, 4])):
         response = dashboard.client.post('/api/parameterization/initial', json={'molecule_id': molecule_id})
-        assert response.status_code == 400
-        assert 'sugar-head' in response.json['error']
+        assert response.status_code == 201, response.get_data(as_text=True)
+        model = response.json['model']
+        assert model['recipe'] == {
+            'family': 'Fos-choline', 'rings': 0, 'tail_length': tail_length,
+            'tail_groups': tail_groups, 'tail_rule': '4n -> 4s', 'chains': 1}
+        assert {'Q5', 'SP1', 'Q1'} <= {bead['type'] for bead in model['mapping']['beads']}
+        assert model['record']['revisions'][0]['is_initial'] is True
 
+
+def test_the_initial_route_refuses_unknown_molecules_and_mappings(dashboard):
     assert dashboard.client.post('/api/parameterization/initial',
                                  json={'molecule_id': 'NoSuchMolecule'}).status_code == 400
     missing = dashboard.client.post('/api/parameterization/initial', json={})
