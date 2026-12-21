@@ -806,10 +806,17 @@ mv neutral.gro system.gro
         # A continue re-enters one stage with MDRUN_CONTINUE naming that stage's final checkpoint (`run.cpt`); the
         # leg then skips `grompp` and appends to the trajectory it already wrote. Without that variable the script
         # takes the same branch it always did, so an ordinary run's commands do not move.
+        #
+        # The executor supplies the flags at stage start, because only then does the coordinator know which CPU
+        # block (`-pinoffset`) the run owns. The prepare-time text stays as the fallback for a script run outside
+        # the executor; an ordinary lone run's fallback is the same command it always was.
+        bracket = 'MDRUN_FLAGS_AUTO' if kind == 'em' else 'MDRUN_FLAGS_PME'
+        launcher_env = f'${{MDRUN_LAUNCHER:-{launcher}}}'
+        flags_env = f'${{{bracket}:-{mdrun_flags}}}'
         grompp = f'gmx grompp -f run.mdp -c ../{prev}/{coord}{checkpoint} -p system.top -o run.tpr'
-        mdrun = f'{launcher}gmx mdrun -deffnm run {mdrun_flags} -v'
+        mdrun = f'{launcher_env}gmx mdrun -deffnm run {flags_env} -v'
         continuation = ('if [ -n "${MDRUN_CONTINUE:-}" ] && [ "$MDRUN_CONTINUE" -ef "$(pwd -P)/run.cpt" ]; then\n'
-                        f'  {launcher}gmx mdrun -deffnm run -cpi "$MDRUN_CONTINUE" -append {mdrun_flags} -v\n'
+                        f'  {launcher_env}gmx mdrun -deffnm run -cpi "$MDRUN_CONTINUE" -append {flags_env} -v\n'
                         'else\n'
                         f'  {grompp}\n  {mdrun}\n'
                         'fi\n')

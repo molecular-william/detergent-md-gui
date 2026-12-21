@@ -194,3 +194,19 @@ def test_a_checkpoint_naming_another_stage_leaves_the_script_on_its_usual_path(p
     calls = run_stage(run, '05_npt', MDRUN_CONTINUE=str(run / 'stages/04_nvt/run.cpt'))
     assert any('grompp' in call for call in calls), calls
     assert not any('-cpi' in call for call in calls), calls
+
+
+def test_the_generated_mdrun_reads_the_executors_flags_and_cpu_offset(prepared):
+    """The offset is allocated when the stage starts, so the generated script must read the executor's bracket.
+
+    An AA-only run used to bake the prepare-time flags into `run.sh`; the coordinator's `-pinoffset` was recorded
+    in the manifest and exported in `MDRUN_FLAGS_*`, but the script never read it, so every concurrent AA run
+    pinned to logical cores 0-7.
+    """
+    run, _ = prepared
+    (run / 'stages/02_ions').mkdir(parents=True, exist_ok=True)
+    (run / 'stages/02_ions/system.top').write_text('')
+    calls = run_stage(run, '03_minimization', MDRUN_FLAGS_AUTO='-ntomp 2 -pinoffset 32')
+    assert 'mdrun -deffnm run -ntomp 2 -pinoffset 32 -v' in calls, calls
+    calls = run_stage(run, '05_npt', MDRUN_FLAGS_PME='-ntomp 2 -pinoffset 16')
+    assert 'mdrun -deffnm run -ntomp 2 -pinoffset 16 -v' in calls, calls
