@@ -90,15 +90,38 @@ def test_sucroses_blocker_carries_the_provisional_mapping_note(dashboard):
     assert _sugar(_catalogue(dashboard), 'Maltose')['provisional'] is False
 
 
-def test_a_sugar_with_a_mapping_and_its_solute_files_is_ready(dashboard):
-    """Both halves present is the only state that is ready, and the mapping is listed with its own name."""
+def test_a_complete_prepared_solute_is_ready_and_a_raw_mapping_is_not_a_solute_model(dashboard):
+    """The prepared files are a complete model; a saved mapping without a parameterization is not.
+
+    The box is sized from the topology's own atoms, so the prepared files alone make the sugar ready. A raw
+    mapping is still listed (the panel says it was seen), but it is not offered as a selectable solute model.
+    """
+    assert _sugar(_catalogue(dashboard), 'Maltose')['ready'] is False, 'no solute files yet'
     solute_files(dashboard, 'maltose', files=SOLUTE_FILES)
-    assert _sugar(_catalogue(dashboard), 'Maltose')['ready'] is False, 'no mapping yet'
+    prepared = _sugar(_catalogue(dashboard), 'Maltose')
+    assert prepared['ready'] is True
+    assert any(item['kind'] == 'prepared' and item['ready'] for item in prepared['solute_models'])
     saved = save_mapping(dashboard, 'Maltose')
     maltose = _sugar(_catalogue(dashboard), 'Maltose')
     assert maltose['ready'] is True
     assert [item['file'] for item in maltose['mappings']] == [saved['file']]
     assert maltose['mappings'][0]['name'] == saved['name']
+    assert [item['name'] for item in maltose['raw_mappings']] == [saved['name']]
+    assert not [item for item in maltose['solute_models'] if item['kind'] == 'parameterized_mapping']
+
+
+def test_the_prepared_m3_solute_is_labelled_as_the_reference(dashboard):
+    """The panel must say M3 reference — LAC when the prepared files are the published topology, not 'prepared'."""
+    from dashboard.models.sugars import reference
+
+    root = solute_files(dashboard, 'lactose')
+    (root / 'solute.itp').write_text(reference.run_topology('LAC', provenance={
+        'path': 'references/martini_v3.0.0_sugars_v2.itp', 'sha256': reference.sha256()}))
+    lactose = _sugar(_catalogue(dashboard), 'Lactose')
+    prepared = next(item for item in lactose['solute_models'] if item['id'] == 'prepared')
+    assert prepared['kind'] == 'm3_reference'
+    assert prepared['label'] == 'M3 reference — LAC'
+    assert prepared['solute_model_kind'] == 'prepared'
 
 
 def test_the_standing_setup_is_the_pipelines_own_numbers(dashboard):

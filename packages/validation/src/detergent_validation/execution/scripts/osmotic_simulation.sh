@@ -88,6 +88,33 @@ path.write_text(json.dumps(data, indent=2, sort_keys=True) + '\n')
 PY
 }
 
+# The pressure the condition's own trajectory implies, written beside the condition's outputs for the panel's
+# reader. The pure-solvent control has no confined molecule and therefore no report by construction; a failed
+# measurement is logged without turning a completed simulation into a failed condition.
+publish_pressure() {
+    "$PYTHON" - "$1" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+directory = Path(sys.argv[1])
+condition = json.loads((directory / 'osmotic_condition.json').read_text())
+if int(condition.get('solute_molecules') or 0) <= 0:
+    print('pressure: no solute in this condition, so there is no wall force to measure')
+    raise SystemExit(0)
+try:
+    from detergent_validation.analysis.runs import osmotic_pressure
+    report = osmotic_pressure.publish(directory)
+except Exception as error:
+    print(f'### osmotic pressure analysis failed: {error}', file=sys.stderr)
+else:
+    symmetry = report.get('symmetry')
+    symmetry_text = f'{symmetry:.4f}' if symmetry is not None else 'n/a'
+    print(f"pressure: {report['pressure_bar']:.3f} bar (symmetry {symmetry_text}, "
+          f"{report['frames']} frames)")
+PY
+}
+
 run_stage() {
     local stage="$1" attempt=1 resumed outcome
     while [ "$attempt" -le "$OSMOTIC_ATTEMPTS_MAX" ]; do
@@ -425,9 +452,12 @@ placement = json.loads(Path('placement.json').read_text())
 topology = Path('system.top').read_text()
 water = re.search(r'^W\s+(\d+)\s*$', topology, re.M)
 water_built = int(water.group(1)) if water else 0
+outside_water = int(condition.get('water_beads') or 0) - int(condition.get('slab_water_beads') or 0)
+slab_water = water_built - outside_water
 polyply = placement.get('polyply') or {}
 built = {
     'water_beads_solvated': water_built,
+    'slab_water_beads_solvated': slab_water,
     'water_beads_requested': placement.get('water_beads_requested'),
     'solute_molecules_placed': placement['solute_molecules_placed'],
     'solute_positions_preserved': placement.get('solute_positions_preserved'),
@@ -435,8 +465,8 @@ built = {
     'polyply_path': polyply.get('path'),
     'polyply_version': (polyply.get('version_output') or '').strip(),
 }
-if built['water_beads_solvated']:
-    grams = built['water_beads_solvated'] * (condition['water_bead_mass'] / 1000.0) / 6.02214076e23
+if slab_water > 0:
+    grams = slab_water * (condition['water_bead_mass'] / 1000.0) / 6.02214076e23
     built['molality_from_what_was_built'] = built['solute_molecules_placed'] / 6.02214076e23 / grams
 Path('built.json').write_text(json.dumps(
     {'predicted': {'water_beads': condition['water_beads'],
@@ -445,6 +475,9 @@ Path('built.json').write_text(json.dumps(
                    'dividing_area_nm2': condition['dividing_area_nm2']},
      'actual': built}, indent=2, sort_keys=True) + '\n')
 PY
+
+# 7. The pressure the condition's own trajectory implies, written beside its outputs for the panel's reader.
+publish_pressure "$PWD"
 
 exit 0
 fi
@@ -609,6 +642,9 @@ if [ "${USE_HARDWARE:-0}" = 1 ]; then
         fi
         if [ "$(condition_status "$CONDITIONS_DIRECTORY/$directory")" = complete ]; then
             echo "condition $directory already complete: not run again"
+            if [ ! -s "$CONDITIONS_DIRECTORY/$directory/osmotic-pressure.json" ]; then
+                publish_pressure "$CONDITIONS_DIRECTORY/$directory"
+            fi
             continue
         fi
         batch_dirs+=("$directory")
@@ -631,6 +667,9 @@ else
             # makes a second entry into the series a resume -- the conditions that survived are exactly the ones the
             # retry does not repeat.
             echo "condition $directory already complete: not run again"
+            if [ ! -s "$CONDITIONS_DIRECTORY/$directory/osmotic-pressure.json" ]; then
+                publish_pressure "$CONDITIONS_DIRECTORY/$directory"
+            fi
             continue
         fi
         echo "condition $directory: entering"

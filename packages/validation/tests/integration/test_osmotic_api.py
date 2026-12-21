@@ -306,8 +306,8 @@ def test_an_unmeasured_molality_shows_its_newest_attempt(dashboard, tmp_path):
     assert body['measured'] == 0
 
 
-def test_the_papers_numbers_are_attached_beside_the_measurement(dashboard, tmp_path):
-    """The target is a citation and an uncertainty, and a ratio exists only where something was measured."""
+def test_the_measured_values_are_attached_beside_the_simulation(dashboard, tmp_path):
+    """The reference is the 308 K dataset, interpolated between its rows, and a ratio needs a simulation."""
     database, runs = _stores(dashboard, tmp_path)
     with database, runs:
         _condition_on_disk(tmp_path / 'runs', 'measured0001', 1.0, measured=_measurement(29.877), written_at=1_700_000_000)
@@ -315,11 +315,12 @@ def test_the_papers_numbers_are_attached_beside_the_measurement(dashboard, tmp_p
         with dashboard.client as c:
             body = c.get('/api/osmotic/conditions').get_json()
     measured, unmeasured = body['conditions']
-    assert measured['paper'] == {'pressure_bar': 26.54, 'uncertainty_bar': 0.08}
-    assert round(measured['ratio'], 4) == round(29.877 / 26.54, 4)
-    assert unmeasured['paper'] == {'pressure_bar': 56.09, 'uncertainty_bar': 0.16}
+    assert measured['reference'] == {'pressure_bar': 26.4505, 'interpolated': True}
+    assert round(measured['ratio'], 4) == round(29.877 / 26.4505, 4)
+    assert unmeasured['reference'] == {'pressure_bar': 56.041, 'interpolated': True}
     assert unmeasured['ratio'] is None, 'a ratio against an unmeasured condition would be a number with no subject'
-    assert 'doi:10.1016/j.fluid.2016.02.030' in body['citation']
+    assert body['citation'] == 'references/carbohydrate_osmotic_pressure_308K-v2.csv'
+    assert 'uncertainty_bar' not in measured['reference'], 'the dataset has no uncertainty and none is invented'
     assert body['measured'] == 1 and body['total'] == 2
 
 
@@ -338,8 +339,29 @@ def test_the_control_is_a_row_and_not_a_missing_one(dashboard, tmp_path):
     assert body['total'] == 2
     control, first = body['conditions']
     assert control['molality_requested'] == 0.0 and control['measured'] is None
-    assert 'paper' not in control, 'the paper reports the control as 0.00 and it is not one of the fitted points'
+    assert 'reference' not in control, 'the dataset starts above zero, so the control has no measured point to show'
     assert first['molality_requested'] == 0.5
+
+
+def test_each_sugar_uses_its_own_measured_values_and_extrapolates_above_them(dashboard, tmp_path):
+    """A condition's own run manifest picks the sugar; above its last row the reference is flagged extrapolated."""
+    import json
+
+    database, runs = _stores(dashboard, tmp_path)
+    with database, runs:
+        _series_condition_on_disk(tmp_path / 'runs', 'lactose00001', '00_0.5molal', 0.5,
+                                  measured=_measurement(13.04), staged=True)
+        _series_condition_on_disk(tmp_path / 'runs', 'lactose00001', '01_1molal', 1.0, staged=True)
+        (tmp_path / 'runs' / 'lactose00001' / 'manifest.json').write_text(json.dumps(
+            {'id': 'lactose00001', 'molecule_id': 'Lactose', 'run_type': 'osmotic'}))
+        with dashboard.client as c:
+            body = c.get('/api/osmotic/conditions').get_json()
+    assert body['molecule_id'] == 'Lactose'
+    first, beyond = body['conditions']
+    assert first['reference'] == {'pressure_bar': 13.4987, 'interpolated': True}
+    assert beyond['reference'] == {'pressure_bar': 27.3344, 'interpolated': False, 'extrapolated': True}
+    assert beyond['ratio'] is None
+    assert round(first['ratio'], 4) == round(13.04 / 13.4987, 4)
 
 
 # --- the reader: the series layout, one run with N conditions ---------------------------------------------------

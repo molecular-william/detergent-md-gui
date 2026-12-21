@@ -18,7 +18,10 @@ The paper's box and restraint are fixed, so they are constants here with the sou
 
 **Molality is moles of solute per kilogram of *water*, so the water count is what has to be right.** The box is fixed,
 the solute displaces some water, and the count follows; the *achieved* molality is reported beside the requested one
-so a series cannot quietly land at the wrong concentration with every internal check still passing.
+so a series cannot quietly land at the wrong concentration with every internal check still passing. The solute is
+confined by the flat-bottom walls to the middle half of the box in z (the slab), so the solution whose pressure the
+walls measure is the slab's: its water is the slab's water, and the pure solvent outside the slab only fills the
+box. Counting the whole box's water as the solvent doubles the concentration the walls feel.
 """
 import math
 
@@ -41,6 +44,21 @@ def box_volume_nm3():
 def dividing_area_nm2():
     """The xy area the osmotic force is divided by -- one number for the whole series, because the box is fixed."""
     return BOX_NM[0] * BOX_NM[1]
+
+
+def slab_volume_nm3():
+    """The volume the flat-bottom walls confine the solute to: the middle half of the box in z.
+
+    The walls sit at `+/- CONFINEMENT_NM` from the box centre, and `CONFINEMENT_NM` is a quarter of the box's z
+    length, so the solution slab is `2 * CONFINEMENT_NM` tall -- half the box. Molality is the concentration of
+    that slab solution, so the water it is measured against is the water inside this volume, not the whole box.
+    """
+    return dividing_area_nm2() * (2.0 * CONFINEMENT_NM)
+
+
+def outside_volume_nm3():
+    """The pure-solvent part of the box outside the confinement slab."""
+    return box_volume_nm3() - slab_volume_nm3()
 
 
 def solvent_density_beads_per_nm3():
@@ -87,39 +105,57 @@ def solute_volume_nm3(bead_radii_nm):
 def plan_condition(molality, *, bead_radii_nm=(), solute_beads_per_molecule=None):
     """Everything one concentration needs, with the requested and the achieved molality both stated.
 
-    **The two counts are solved together, and in closed form.** Molality is per kilogram of water; the water occupies
-    what the solute does not; and the solute's count follows from the water. Writing those as `m = molality * q * N_A
-    * w` and `w = (V - k*m)/v` and eliminating `m` gives
+    **Molality is the slab solution's, not the whole box's.** The solute is confined to the middle half of the box
+    in z (the walls sit at `+/- CONFINEMENT_NM` and that is a quarter of the box's z length), and its osmotic
+    pressure is the pressure on those walls. The water it is measured against is the water in that slab, not the
+    water everywhere in the box. Counting the whole box's water halves the solute count and doubles the
+    concentration the walls actually feel -- which is exactly the factor-two offset the first run showed against
+    the measured pressures.
 
-        w = (V / v) / (1 + (k / v) * molality * q * N_A)
+    **The two counts are solved together, and in closed form.** Writing the slab's water bead count as `w_s` and the
+    number of solute molecules as `N`, with `k` the solute volume per molecule and `v` the water bead volume:
 
-    exactly, so there is nothing to iterate. The first version subtracted the solute's volume *after* counting it
-    from a box assumed full of water -- and an iterated version of the same thing oscillated, because each pass both
-    removed volume and reduced the count that removed it.
+        N = molality * q * w_s
+        w_s = (V_slab - k * N) / v
+
+    Eliminating `N` gives
+
+        w_s = (V_slab / v) / (1 + (k / v) * molality * q)
+
+    exactly, so there is nothing to iterate. The water in the pure-solvent region outside the slab is added at the
+    solvent density to give the box's total water count. `achieved_molality` divides the solute by the slab's water
+    mass; the whole-box water mass is kept beside it at `water_kg` because that is what actually goes in the box.
     """
     volume_per_molecule = solute_volume_nm3(bead_radii_nm)
     volume_per_bead = 1.0 / solvent_density_beads_per_nm3()
-    # (k / v) * molality * q * N_A: how much box one bead's worth of water gives up to the solute at this molality.
-    slope = (volume_per_molecule / volume_per_bead) * (
-        float(molality) * water_kg(1) * AVOGADRO)
-    water_bead_count = int(box_volume_nm3() / volume_per_bead / (1.0 + slope))
-    molecules = _molecules_for(float(molality), water_bead_count)
+    # (k / v) * molality * q: how much of the slab one bead's worth of water gives up to the solute at this molality.
+    slope = (volume_per_molecule / volume_per_bead) * (float(molality) * water_kg(1) * AVOGADRO)
+    slab_water = int(slab_volume_nm3() / volume_per_bead / (1.0 + slope))
+    molecules = _molecules_for(float(molality), slab_water)
+    outside_water = int(outside_volume_nm3() / volume_per_bead)
+    water_bead_count = slab_water + outside_water
     present = water_kg(water_bead_count)
+    slab_present = water_kg(slab_water)
     return {
         'requested_molality': float(molality),
-        'achieved_molality': (molecules / AVOGADRO) / present if present else 0.0,
+        'achieved_molality': (molecules / AVOGADRO) / slab_present if slab_present else 0.0,
         'box_nm': list(BOX_NM),
         'box_volume_nm3': box_volume_nm3(),
+        'slab_volume_nm3': slab_volume_nm3(),
         'dividing_area_nm2': dividing_area_nm2(),
         'water_beads': water_bead_count,
         'water_kg': present,
+        'slab_water_beads': slab_water,
+        'slab_water_kg': slab_present,
         'water_bead_mass': WATER_BEAD_MASS,
         'solute_molecules': molecules,
         'solute_beads': (molecules * int(solute_beads_per_molecule)
                          if solute_beads_per_molecule else None),
         'solute_volume_nm3': volume_per_molecule,
         'solute_volume_total_nm3': volume_per_molecule * molecules,
-        'solved': 'closed form: w = (V/v) / (1 + (k/v) * molality * q * N_A)',
+        'solved': ('closed form on the confinement slab: w_s = (V_slab/v) / (1 + (k/v) * molality * q); '
+                   'N = molality * q * w_s; w_box = w_s + V_outside/v'),
+        'molality_basis': 'water in the flat-bottom confinement slab (the middle half of the box in z)',
         'confinement_nm': CONFINEMENT_NM,
         'confinement_kj_mol_nm2': CONFINEMENT_KJ_MOL_NM2,
         'temperature_source': 'user-specified; the paper requires the experimental dataset\'s temperature',

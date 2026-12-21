@@ -125,6 +125,25 @@ def test_the_reference_relative_layout_measures_each_molecule_against_the_restra
     assert 'PRINT ARG=upper1.bias,lower1.bias,d1,m1.z,ref.z' in text
 
 
+def test_the_bias_diagnostic_is_written_sparsely():
+    """`plumed_bias.dat` has no analysis reader; only its existence as a diagnostic is wanted. Printing every 500
+    steps wrote 502 lines (29,010 bytes) per 5 ns; the 1 ns production default keeps a small diagnostic. Explicit
+    callers can still override it, and `0` omits the PRINT line entirely."""
+    assert osmotic_mdp.DEFAULT_BIAS_PRINT_STRIDE == 50000
+
+    default = osmotic_mdp.plumed_walls(solute_molecules=1, solute_atoms=range(1, 3), reference_atom=3)
+    assert 'PRINT ARG=upper1.bias,lower1.bias,d1,m1.z,ref.z' in default
+    assert 'STRIDE=50000' in default
+
+    explicit = osmotic_mdp.plumed_walls(solute_molecules=1, solute_atoms=range(1, 3),
+                                        reference_atom=3, print_stride=500)
+    assert 'STRIDE=500' in explicit
+
+    silent = osmotic_mdp.plumed_walls(solute_molecules=1, solute_atoms=range(1, 3),
+                                      reference_atom=3, print_stride=0)
+    assert 'PRINT' not in silent
+
+
 def test_the_reference_relative_layout_honours_the_papers_constants_and_refuses_bad_index():
     text = osmotic_mdp.plumed_walls(solute_molecules=1, solute_atoms=range(1, 9), reference_atom=9,
                                     confinement_nm=1.0, force_constant=5.0)
@@ -225,6 +244,20 @@ def test_the_output_interval_divides_the_duration_exactly():
         mdps(production_ps=5.0, output_interval_ps=10.0)
     with pytest.raises(ValueError, match='positive'):
         mdps(output_interval_ps=0.0)
+
+
+def test_energy_and_log_cadence_is_independent_of_the_trajectory_interval():
+    """`.edr` and `.log` are diagnostics, not inputs to the pressure measurement, so they record every 10000 steps
+    regardless of how often the trajectory is written (approved 2026-12-19). At 20 fs that is every 0.2 ns."""
+    assert osmotic_mdp.RECORDING_INTERVAL_STEPS == 10000
+
+    for interval in (10.0, 100.0):
+        built = mdps(output_interval_ps=interval)
+        for stage in ('equilibration', 'production'):
+            read = settings(built[stage])
+            assert int(read['nstlog']) == 10000, (stage, interval)
+            assert int(read['nstenergy']) == 10000, (stage, interval)
+        assert int(settings(built['production'])['nstxtcout']) * 0.02 == pytest.approx(interval)
 
 
 def test_the_trajectory_is_written_often_enough_to_average_a_force_over():

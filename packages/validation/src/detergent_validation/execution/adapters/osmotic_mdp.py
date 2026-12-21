@@ -32,6 +32,13 @@ DEFAULT_CONFINEMENT_KJ_MOL_NM2 = 1000.0
 DEFAULT_EQUILIBRATION_PS = 10000.0     # 10 ns, the paper's
 DEFAULT_PRODUCTION_PS = 500000.0       # 500 ns, the paper's
 DEFAULT_OUTPUT_INTERVAL_PS = 10.0      # dense enough that the force average is not a handful of frames
+#: `.log` and `.edr` are diagnostics, not inputs to the pressure measurement, so they are recorded on their own slow
+#: cadence instead of following the trajectory interval (approved 2026-12-19).
+RECORDING_INTERVAL_STEPS = 10000
+#: The diagnostic `plumed_bias.dat` is not read by any analysis; printing it every 500 steps wrote ~2.9 MB per
+#: 500 ns condition. One nanosecond at the 20 fs production step keeps it a small diagnostic without changing the
+#: dynamics (measured 2026-12-19: identical frames at 500 and 50000 steps over 20 ps single-threaded).
+DEFAULT_BIAS_PRINT_STRIDE = 50000
 EQUILIBRATION_DT = 0.005               # 5 fs, the time step the CG equilibration integrates at
 PRODUCTION_DT = 0.02                   # 20 fs, the time step CG production integrates at
 WATER_COMPRESSIBILITY = 4.5e-5         # the CG templates' own value, from the papers
@@ -70,7 +77,7 @@ def _check_duration(duration_ps, output_interval_ps, what):
 def plumed_walls(*, solute_molecules, solute_atoms, box_centre_nm=None,
                  confinement_nm=DEFAULT_CONFINEMENT_NM,
                  force_constant=DEFAULT_CONFINEMENT_KJ_MOL_NM2,
-                 print_stride=500, reference_atom=None):
+                 print_stride=DEFAULT_BIAS_PRINT_STRIDE, reference_atom=None):
     """The flat-bottomed confinement as a PLUMED input, which is the paper's potential and GROMACS's `pull` cannot be.
 
     **Two layouts, and `reference_atom` selects the new one.** When `reference_atom` names the restrained reference
@@ -221,7 +228,7 @@ def restraint_block(*, solute_molecules):
     return ['; the confinement is PLUMED (plumed_walls writes plumed.dat): mdrun -plumed plumed.dat']
 
 
-def _lines(*, dt, nsteps, nstxtcout, nstenergy, thermostat, barostat, tau_p, temperature,
+def _lines(*, dt, nsteps, nstxtcout, thermostat, barostat, tau_p, temperature,
            compressibility, gen_vel, continuation, restraint, pull_nstfout=0):
     return [
         'title                    = Martini, osmotic pressure series',
@@ -237,8 +244,8 @@ def _lines(*, dt, nsteps, nstxtcout, nstenergy, thermostat, barostat, tau_p, tem
         'nstxout                  = 0',
         'nstvout                  = 0',
         'nstfout                  = 0',
-        'nstlog                   = 10000',
-        f'nstenergy                = {int(nstenergy)}',
+        f'nstlog                   = {RECORDING_INTERVAL_STEPS}',
+        f'nstenergy                = {RECORDING_INTERVAL_STEPS}',
         f'nstxtcout                = {int(nstxtcout)}',
         'xtc_precision            = 100',
         '',
@@ -310,13 +317,11 @@ def osmotic_mdps(*, temperature, solute_molecules, production_ps=DEFAULT_PRODUCT
     equilibration = _lines(
         dt=EQUILIBRATION_DT, nsteps=math.ceil(equilibration_ps / EQUILIBRATION_DT),
         nstxtcout=_every_steps(output_interval_ps, EQUILIBRATION_DT, 'equilibration'),
-        nstenergy=_every_steps(output_interval_ps, EQUILIBRATION_DT, 'equilibration'),
         thermostat='v-rescale', barostat='berendsen', tau_p=4.0, temperature=temperature,
         compressibility=WATER_COMPRESSIBILITY, gen_vel='yes', continuation='no', restraint=restraint)
     production = _lines(
         dt=PRODUCTION_DT, nsteps=int(round(production_ps / PRODUCTION_DT)),
         nstxtcout=_every_steps(output_interval_ps, PRODUCTION_DT, 'production'),
-        nstenergy=_every_steps(output_interval_ps, PRODUCTION_DT, 'production'),
         thermostat='v-rescale', barostat='parrinello-rahman', tau_p=12.0, temperature=temperature,
         compressibility=WATER_COMPRESSIBILITY, gen_vel='no', continuation='yes', restraint=restraint)
     minimization = [

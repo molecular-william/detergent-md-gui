@@ -16,8 +16,10 @@ the requested *and* achieved molality, the confinement and its constant, and the
 An analysis that recomputed the area from a trajectory would be dividing a force by a number the build never agreed
 to; recording it at build time means the two are the same number by construction.
 """
+import hashlib
 import json
 import math
+import re
 import shutil
 from pathlib import Path
 
@@ -26,6 +28,7 @@ from dashboard.execution import devices, protocol, run_inputs, tools
 from dashboard.execution.environment import ROOT, recorded_environment
 from dashboard.execution.settings import coerce_integers, normalize
 from dashboard.execution.stages import Stage, stage_tables
+from dashboard.models import cg_imports
 from detergent_validation.execution.adapters import osmotic_box, osmotic_mdp, osmotic_progress
 
 #: The repository file the one stage runs. Recorded in the manifest's `stage_scripts` by name and version (`run_scripts`); the stage's
@@ -152,14 +155,18 @@ def build(destination, *, plan, temperature, production_ps=osmotic_mdp.DEFAULT_P
         'molality_achieved': plan['achieved_molality'],
         'box_nm': plan['box_nm'],
         'box_volume_nm3': plan['box_volume_nm3'],
+        'slab_volume_nm3': plan.get('slab_volume_nm3'),
         'dividing_area_nm2': plan['dividing_area_nm2'],
         'water_beads': plan['water_beads'],
+        'slab_water_beads': plan.get('slab_water_beads'),
         # **The bead mass, which the runner reads back at the end to report the molality it actually built.** It was
         # in `plan_condition`'s output all along and was dropped here, so `built.json` died with
         # `KeyError: 'water_bead_mass'` -- a defect three runs could not reach, because they failed before the last
         # step. Written down because a reader needs it: the count is meaningless without what a bead weighs.
         'water_bead_mass': plan['water_bead_mass'],
         'water_kg': plan.get('water_kg'),
+        'slab_water_kg': plan.get('slab_water_kg'),
+        'molality_basis': plan.get('molality_basis'),
         'solute_molecules': plan['solute_molecules'],
         'solute_beads': plan.get('solute_beads'),
         'confinement_nm': plan['confinement_nm'],
@@ -277,7 +284,10 @@ SETTING_SPECS = {
 #: already verifies; inventing a second place to keep it would be a second thing to keep in step. `solute_root` is
 #: here for the same reason and one more: it is what `prepare` reads to find the molecule's files, and a run whose
 #: files could not be found afterwards would be a run type that cannot be resumed.
+SOLUTE_MODEL_KINDS = ('prepared', 'imported', 'parameterized_mapping')
 CHOICE_SPECS = {'series_id': ('The series this condition belongs to', ()),
+                'solute_model_kind': ('Where the solute model comes from: prepared files, an imported CG model, '
+                                      'or a parameterized CG mapping', SOLUTE_MODEL_KINDS),
                 'solute_root': ('Directory holding the solute, its topology and the water tile', ()),
                 'imported_id': ('The imported CG model this series consumes', ())}
 
@@ -528,6 +538,297 @@ def solute_bead_radii(mapping_snapshot):
     return beads
 
 
+#: The published water tile; the same file the sugar CG run uses. One bead per water molecule, so the water
+#: molecule count and the water bead count are the same number.
+WATER_TILE = 'resources/templates/small_mols_fast_forward/4_CG_sim/inputs/water.gro'
+PARAMETERIZED_HEADER = '; Parameterized CG mapping:'
+M3_HEADER = re.compile(r'^; Published Martini 3 sugar topology: (\S+) from (\S+?)\.?$')
+PROVENANCE_HEADER = re.compile(r'^; provenance: (.*)$')
+FF_HEADER = '; This file was generated using the following command:'
+
+
+def _atoms_section(topology_text):
+    """The `[ atoms ]` rows of a topology as field lists, comments and blanks removed."""
+    rows = []
+    inside = False
+    for raw in str(topology_text or '').splitlines():
+        line = raw.split(';', 1)[0].strip()
+        if not line:
+            continue
+        if line.startswith('['):
+            inside = line.strip('[] ').lower() == 'atoms'
+            continue
+        if inside:
+            rows.append(line.split())
+    return rows
+
+
+def solute_atom_count(topology_text):
+    """How many atoms one solute molecule has, virtual sites included."""
+    return len(_atoms_section(topology_text))
+
+
+def solute_bead_radii_from_topology(topology_text):
+    """The volume radii of the physical beads a topology declares.
+
+    Truth comes from the atoms the run will actually simulate, not from a mapping that may only have sized an
+    earlier box. A virtual site has zero mass and occupies no volume, so it is skipped exactly as the mapping
+    helper skips a virtual-site bead.
+    """
+    from dashboard.models.sugars import recognition
+    radii = []
+    for fields in _atoms_section(topology_text):
+        if len(fields) < 2:
+            continue
+        letter = str(fields[1] or '')[:1].upper()
+        mass = 0.0
+        if len(fields) >= 8:
+            try:
+                mass = float(fields[7])
+            except ValueError:
+                mass = 0.0
+        if mass <= 0.0 or letter not in recognition.RADII_NM:
+            continue
+        radii.append(recognition.RADII_NM[letter])
+    return radii
+
+
+def _provenance_fields(line):
+    """`path=... sha256=... commit=...` from the provenance header, as a dict."""
+    fields = {}
+    for token in line.split():
+        if '=' in token:
+            key, value = token.split('=', 1)
+            fields[key] = value
+    return fields
+
+
+def read_solute_model(solute_root, molecule_id=None, *, reference_root=None):
+    """What the prepared `solute.itp` actually is, from its own recorded provenance header.
+
+    Only a recorded header counts: a bead layout that looks like the published sugar entry is not evidence that the
+    topology was transcribed from it. M3 reference provenance is verified against the molecule's own published
+    entry and the vendored reference digest; when it does not match, the file is reported as prepared with the
+    mismatch named, never as the reference.
+    """
+    from dashboard.models.sugars import reference
+    root = Path(solute_root)
+    itp = root / 'solute.itp'
+    if not itp.is_file():
+        return {'kind': 'prepared', 'label': 'Prepared solute files', 'solute_root': str(root),
+                'source': None, 'warning': f'{itp} is missing'}
+    lines = itp.read_text(errors='replace').splitlines()
+    head = lines[:20]
+    text = '\n'.join(head)
+    if PARAMETERIZED_HEADER in text:
+        line = next(item for item in head if item.startswith(PARAMETERIZED_HEADER))
+        name = line[len(PARAMETERIZED_HEADER):].strip()
+        return {'kind': 'parameterized_mapping', 'label': name, 'solute_root': str(root), 'source': str(itp)}
+    match = M3_HEADER.match(head[0].strip()) if head else None
+    if match:
+        entry, source_name = match.group(1), match.group(2)
+        fields = {}
+        for item in head:
+            found = PROVENANCE_HEADER.match(item.strip())
+            if found:
+                fields = _provenance_fields(found.group(1))
+                break
+        expected = reference.PUBLISHED_FOR.get(str(molecule_id or ''))
+        actual_sha = fields.get('sha256')
+        try:
+            vendored_sha = reference.sha256(reference_root)
+        except OSError:
+            vendored_sha = None
+        verified = (expected is not None and entry == expected
+                    and source_name == reference.REFERENCE_NAME
+                    and bool(actual_sha) and actual_sha == vendored_sha)
+        label = f'M3 reference — {entry}'
+        warning = None
+        if not verified:
+            if expected is None:
+                warning = f'{molecule_id} has no published Martini 3 sugar entry; the header names {entry}'
+            elif entry != expected:
+                warning = f'the header names {entry}, but {molecule_id} is published for {expected}'
+            elif actual_sha != vendored_sha:
+                warning = 'the provenance digest does not match the vendored sugar reference'
+            else:
+                warning = 'the provenance does not match the vendored sugar reference'
+        return {'kind': 'm3_reference' if verified else 'prepared', 'label': label,
+                'entry': entry, 'source': fields.get('path') or source_name, 'sha256': actual_sha,
+                'verified': verified, 'solute_root': str(root), 'warning': warning}
+    if head and head[0].startswith(FF_HEADER):
+        return {'kind': 'prepared', 'label': 'Prepared solute files — Fast-Forward fit', 'solute_root': str(root),
+                'source': 'Fast-Forward (ff_inter)'}
+    return {'kind': 'prepared', 'label': 'Prepared solute files', 'solute_root': str(root),
+            'source': 'prepared files'}
+
+
+def parameterized_mapping(mapping_snapshot):
+    """Public spelling of the rule: a parameterized CG mapping's current revision and stored coordinates."""
+    return _parameterized_mapping(mapping_snapshot)
+
+
+def _solute_model_kind(metadata):
+    """Which solute model a payload names: prepared files, an imported model, or a parameterized mapping.
+
+    A saved mapping named without a kind is a parameterized-mapping payload when it has a parameterization, and
+    otherwise its prepared files are used (the mapping only ever sized the box). That keeps an old prepared
+    payload readable without ever treating a raw mapping as the simulated model.
+    """
+    settings = metadata.get('settings') or {}
+    kind = str(settings.get('solute_model_kind') or metadata.get('solute_model_kind') or '').strip()
+    if kind:
+        if kind not in SOLUTE_MODEL_KINDS:
+            raise ValueError('solute_model_kind must be one of ' + ', '.join(SOLUTE_MODEL_KINDS))
+        return kind
+    if _imported_id(metadata):
+        return 'imported'
+    if metadata.get('mapping_snapshot') or metadata.get('mapping_candidate'):
+        try:
+            _parameterized_mapping(metadata.get('mapping_snapshot') or {})
+        except ValueError:
+            return 'prepared'
+        return 'parameterized_mapping'
+    return 'prepared'
+
+
+def _parameterized_mapping(mapping_snapshot):
+    """The current revision and stored coordinates a parameterized CG mapping would simulate, or a refusal.
+
+    A saved mapping alone holds bead membership, types and maybe atoms; it does not hold bonded terms, constraints,
+    virtual sites or starting coordinates. Those are the parameterization revision. Requiring the revision is the
+    user's "only accept parameterized CG mappings" rule, enforced here so route, readiness and prepare agree.
+    """
+    from dashboard.models.bonded import parameterization as parameterizations
+    mapping = mapping_snapshot
+    if not isinstance(mapping, dict) or not mapping:
+        raise ValueError('a parameterized CG mapping is required: no saved mapping was selected')
+    name = str(mapping.get('name') or mapping.get('file') or 'mapping')
+    try:
+        revision = parameterizations.current(mapping)
+    except (KeyError, ValueError, OSError) as exc:
+        raise ValueError(f'Saved CG mapping {name} cannot be read: {exc}') from exc
+    if not revision:
+        raise ValueError(f'Saved CG mapping {name} has no parameterization revision, so it is only a bead '
+                         'assignment: bonds, angles, dihedrals, virtual sites and starting coordinates are missing. '
+                         'Only a parameterized CG mapping can be simulated')
+    try:
+        stored = parameterizations.coordinates(mapping, revision.get('revision'))
+    except (KeyError, ValueError, OSError) as exc:
+        raise ValueError(f'Saved CG mapping {name} revision {revision.get("revision")} has unreadable coordinates: '
+                         f'{exc}') from exc
+    if not stored:
+        raise ValueError(f'Saved CG mapping {name} revision {revision.get("revision")} stores no starting '
+                         'coordinates, so the solute cannot be generated')
+    topology = revision.get('topology')
+    if not isinstance(topology, str) or '[ moleculetype ]' not in topology or '[ atoms ]' not in topology:
+        raise ValueError(f'Saved CG mapping {name} revision {revision.get("revision")} has no complete topology')
+    return revision, stored
+
+
+def _stored_gro(stored):
+    """The revision's mapped starting coordinates, checked against the digest the record stored."""
+    entries = {str(item.get('name')): item for item in (stored.get('files') or []) if isinstance(item, dict)}
+    chosen = next((entries[name] for name in ('mapped.gro', 'solute.gro', 'initial.gro') if name in entries), None)
+    if chosen is None:
+        raise ValueError('the parameterization revision stores no mapped.gro starting coordinates')
+    directory = Path(stored['directory'])
+    path = directory / str(chosen['name'])
+    if not path.is_file():
+        raise ValueError(f'the parameterization revision is missing its stored coordinates: {path}')
+    data = path.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    expected = chosen.get('sha256')
+    if expected and digest != expected:
+        raise ValueError(f'the stored coordinates do not match the revision record: {path}')
+    return str(chosen['name']), data, digest
+
+
+def _moleculetype_from_topology(topology):
+    lines = str(topology or '').splitlines()
+    for index, line in enumerate(lines):
+        if line.strip().lower().startswith('[ moleculetype'):
+            for following in lines[index + 1:]:
+                stripped = following.split(';', 1)[0].strip()
+                if stripped:
+                    return stripped.split()[0]
+            break
+    return None
+
+
+def parameterized_model_info(mapping_snapshot):
+    """Everything a catalogue or a build needs to know about a parameterized mapping before writing a run.
+
+    Runs the same GROMACS preprocessing check imported CG models pass. The returned `coordinate_bytes` is the
+    stored `mapped.gro`; a caller that writes a run copies those exact bytes, while a catalogue read only records
+    the check and the digests.
+    """
+    revision, stored = _parameterized_mapping(mapping_snapshot)
+    name = str(mapping_snapshot.get('name') or mapping_snapshot.get('file') or 'mapping')
+    topology = revision['topology']
+    coordinate_name, coordinate_bytes, coordinate_sha = _stored_gro(stored)
+    molecule_type = _moleculetype_from_topology(topology)
+    if not molecule_type:
+        raise ValueError(f'Saved CG mapping {name} revision {revision.get("revision")} declares no moleculetype')
+    check = cg_imports.preprocess_check(topology, coordinate_bytes.decode('utf-8', errors='replace'),
+                                        molecule_type, project_root=paths.current().project_root)
+    radii = solute_bead_radii_from_topology(topology)
+    return {'name': name, 'address': parameterizations_address(mapping_snapshot),
+            'revision': revision, 'stored': stored, 'topology': topology,
+            'coordinate_name': coordinate_name, 'coordinate_bytes': coordinate_bytes,
+            'coordinate_sha': coordinate_sha, 'molecule_type': molecule_type,
+            'preprocess': check, 'bead_radii': radii,
+            'atom_count': solute_atom_count(topology)}
+
+
+def solute_from_mapping(destination, mapping_snapshot, molecule_id=None):
+    """Write `solute.itp`, `solute.gro` and `water.gro` from a parameterized CG mapping into its own directory.
+
+    This is the per-run generation: the run's inputs hold the exact bytes that were checked, and no shared
+    `osmotic/<sugar>/` folder is read or written. The GROMACS preprocessing check is the same one imported CG
+    models get, so a model that parses and resolves its parameters is distinguished from one that does not.
+    """
+    destination = Path(destination)
+    destination.mkdir(parents=True, exist_ok=True)
+    info = parameterized_model_info(mapping_snapshot)
+    revision = info['revision']
+    name = info['name']
+    check = info['preprocess']
+    if check.get('status') != 'passed':
+        detail = str(check.get('detail') or '').strip()
+        raise ValueError(f'Saved CG mapping {name} revision {revision.get("revision")} failed the GROMACS '
+                         f'preprocessing check ({check.get("status")})' + (f': {detail}' if detail else ''))
+    header = '\n'.join([
+        f'{PARAMETERIZED_HEADER} {name} (revision {revision.get("revision")}, {info["address"]})',
+        f'; Parameterization content hash: {revision.get("mapping_content_hash") or ""}',
+        f'; Coordinates: {info["coordinate_name"]} sha256={info["coordinate_sha"]}',
+        '; The topology is the complete parameterization revision; the coordinates are its stored starting frame.',
+        '',
+    ])
+    (destination / 'solute.itp').write_text(header + info['topology'])
+    (destination / 'solute.gro').write_bytes(info['coordinate_bytes'])
+    tile = Path(paths.PROJECT_ROOT) / WATER_TILE
+    if not tile.is_file():
+        raise ValueError(f'the published water tile is missing: {tile}')
+    shutil.copy2(tile, destination / 'water.gro')
+    return {'kind': 'parameterized_mapping', 'name': name,
+            'address': info['address'],
+            'revision': revision.get('revision'),
+            'mapping_hash': revision.get('mapping_hash'),
+            'mapping_content_hash': revision.get('mapping_content_hash'),
+            'coordinates': {'name': info['coordinate_name'], 'sha256': info['coordinate_sha']},
+            'preprocess': check,
+            'solute_root': str(destination),
+            'files': {file_name: hashlib.sha256((destination / file_name).read_bytes()).hexdigest()
+                      for file_name in SOLUTE_FILES if (destination / file_name).is_file()}}
+
+
+def parameterizations_address(mapping_snapshot):
+    """The parameterization record's slug for a saved mapping, for labels and provenance."""
+    from dashboard.models.bonded import parameterization as parameterizations
+    return parameterizations.address(mapping_snapshot)
+
+
 def _solute_root(metadata):
     """Where the solute's files are.
 
@@ -631,11 +932,19 @@ def readiness(metadata):
                               + ', '.join(condition['directory'] for condition in conditions))
                    if conditions else 'No concentration is set, so there is no series to run'})
 
-    # The box is sized from the solute's own beads: an imported CG model's atoms when one is named, otherwise the
-    # mapping snapshot's beads. `plan_condition` subtracts the solute's volume, and none of these leaves it with none.
+    # The box is sized from the solute model that will actually be simulated: an imported model's atoms, a
+    # parameterized mapping's revision topology, or the prepared topology's own atoms. A raw saved mapping is never
+    # the model; it may only have sized an older box.
     imported_id = _imported_id(metadata)
     imported = None
-    if imported_id:
+    try:
+        kind = _solute_model_kind(metadata)
+    except ValueError as exc:
+        kind = 'prepared'
+        blockers.append(str(exc))
+    solute_root = _solute_root(metadata)
+    radii, count = [], 0
+    if kind == 'imported':
         try:
             imported = imported_record(imported_id, molecule_id)
             radii, count = imported_solute(imported)
@@ -649,19 +958,54 @@ def readiness(metadata):
                        'detail': (f'{imported.get("name")}, {count} physical beads, {len(radii)} radii from its '
                                   'own Martini type size classes' if radii else
                                   'No usable imported CG model beads to size the box from')})
-    else:
-        mapping = metadata.get('mapping_snapshot') or metadata.get('mapping_candidate') or {}
-        radii = solute_bead_radii(mapping)
-        checks.append({'label': 'CG mapping', 'path': str(mapping.get('file') or 'selected snapshot'),
-                       'ready': bool(radii),
-                       'detail': (f"{len(radii)} bead radii, which size the volume the solute occupies"
-                                  if radii else "No beads: the box is sized from the mapping's bead radii "
-                                                '(`osmic.solute_bead_radii`)')})
+    elif kind == 'parameterized_mapping':
+        try:
+            info = parameterized_model_info(metadata.get('mapping_snapshot') or {})
+            radii, count = info['bead_radii'], info['atom_count']
+            check = info['preprocess']
+            if check.get('status') != 'passed':
+                raise ValueError(f'the parameterization revision failed GROMACS preprocessing '
+                                 f'({check.get("status")})' + (f': {check.get("detail")}' if check.get('detail')
+                                                               else ''))
+            detail = (f'{count} atoms, {len(radii)} physical bead radii from the revision topology; '
+                      f'revision {info["revision"].get("revision")} as the current parameterization; '
+                      'GROMACS preprocessing passed')
+        except (KeyError, ValueError, OSError) as exc:
+            radii, count = [], 0
+            detail = str(exc)
+            blockers.append(str(exc))
+        checks.append({'label': 'Parameterized CG mapping',
+                       'path': str((metadata.get('mapping_snapshot') or {}).get('file') or 'selected mapping'),
+                       'ready': bool(radii), 'detail': detail})
         if not radii:
-            blockers.append("a saved CG mapping is required: the box's solute volume is sized from its beads' radii, "
-                            'and a mapping with no beads leaves the solute with no volume to displace')
+            blockers.append('the parameterization revision declares no physical bead radii, so the box cannot '
+                            'be sized and the solute has no volume to displace')
+    else:
+        if solute_root and Path(str(solute_root)).is_dir():
+            model = read_solute_model(solute_root, molecule_id)
+            itp = Path(str(solute_root)) / 'solute.itp'
+            try:
+                topology = itp.read_text(errors='replace') if itp.is_file() else ''
+            except OSError as exc:
+                topology = ''
+                blockers.append(f'solute.itp could not be read: {exc}')
+            radii = solute_bead_radii_from_topology(topology)
+            if not radii:
+                radii = solute_bead_radii(metadata.get('mapping_snapshot') or {})
+            count = solute_atom_count(topology)
+            if not count:
+                count = len((metadata.get('mapping_snapshot') or {}).get('beads') or [])
+            if model.get('warning'):
+                blockers.append(str(model['warning']))
+            checks.append({'label': 'Solute model', 'path': str(solute_root), 'ready': bool(radii),
+                           'detail': (f"{model.get('label')}, {count} atoms, {len(radii)} physical bead radii"
+                                      if radii else "No physical bead radii in solute.itp, so the box cannot be sized")})
+            if not radii:
+                blockers.append('the prepared solute topology has no readable physical bead radii, so the box '
+                                'cannot be sized')
+        else:
+            blockers.append('solute_root is required: a directory holding ' + ', '.join(SOLUTE_FILES))
 
-    solute_root = _solute_root(metadata)
     if imported_id and imported is not None and solute_root:
         try:
             expected_root = _imported_root(imported)
@@ -669,15 +1013,16 @@ def readiness(metadata):
             expected_root = None
         if expected_root is not None and Path(solute_root).resolve() != expected_root.resolve():
             blockers.append(f'solute_root {solute_root} is not the imported CG model folder {expected_root}')
-    if not solute_root or not Path(str(solute_root)).is_dir():
-        blockers.append('solute_root is required: a directory holding ' + ', '.join(SOLUTE_FILES))
-    else:
-        missing = [name for name in SOLUTE_FILES if not (Path(str(solute_root)) / name).is_file()]
-        checks.append({'label': 'Solute', 'path': str(solute_root), 'ready': not missing,
-                       'detail': ('One molecule with its topology and the water tile.'
-                                  if not missing else 'Missing: ' + ', '.join(missing))})
-        if missing:
-            blockers.append('solute_root is missing ' + ', '.join(missing))
+    if kind != 'parameterized_mapping':
+        if not solute_root or not Path(str(solute_root)).is_dir():
+            blockers.append('solute_root is required: a directory holding ' + ', '.join(SOLUTE_FILES))
+        else:
+            missing = [name for name in SOLUTE_FILES if not (Path(str(solute_root)) / name).is_file()]
+            checks.append({'label': 'Solute', 'path': str(solute_root), 'ready': not missing,
+                           'detail': ('One molecule with its topology and the water tile.'
+                                      if not missing else 'Missing: ' + ', '.join(missing))})
+            if missing:
+                blockers.append('solute_root is missing ' + ', '.join(missing))
 
     executable = tools.tool_path('gmx')
     available = bool(executable)
@@ -723,18 +1068,28 @@ def prepare(run_dir, metadata):
     if refused:
         raise ValueError(refused)
 
-    # The molecule's files, checked once and recorded where they already are. A missing one is a refusal here, where
-    # its name is known, rather than a failure inside GROMACS.
-    root = _solute_root(metadata)
-    if not root:
-        raise ValueError('solute_root is required: a directory holding ' + ', '.join(SOLUTE_FILES))
+    # The solute model, resolved before any reference is built: a parameterized mapping is generated into this
+    # run's own inputs; prepared files and an imported model are read where they live.
+    kind = _solute_model_kind(metadata)
     imported_id = _imported_id(metadata)
     imported = imported_record(imported_id, molecule_id) if imported_id else None
-    if imported is not None:
-        expected_root = _imported_root(imported)
-        if Path(root).resolve() != expected_root.resolve():
-            raise ValueError(f'solute_root {root} is not the imported CG model folder {expected_root}')
-    references, solute_paths = _solute_references(Path(root), SOLUTE_FILES)
+    if kind == 'imported' and imported is None:
+        raise ValueError('imported_id is required when solute_model_kind is imported')
+    generated = None
+    root = _solute_root(metadata)
+    if kind == 'parameterized_mapping':
+        destination = run_dir / 'inputs' / 'solute'
+        generated = solute_from_mapping(destination, metadata.get('mapping_snapshot') or {}, molecule_id)
+        root = str(destination)
+        references, solute_paths = [], {name: str(destination / name) for name in SOLUTE_FILES}
+    else:
+        if not root:
+            raise ValueError('solute_root is required: a directory holding ' + ', '.join(SOLUTE_FILES))
+        if imported is not None:
+            expected_root = _imported_root(imported)
+            if Path(root).resolve() != expected_root.resolve():
+                raise ValueError(f'solute_root {root} is not the imported CG model folder {expected_root}')
+        references, solute_paths = _solute_references(Path(root), SOLUTE_FILES)
     force_field = 'martini_v3.0.0.itp'
     force_field_entry = run_inputs.published('force_field', martini3.relative(force_field), label=force_field)
     references.append(force_field_entry)
@@ -749,16 +1104,42 @@ def prepare(run_dir, metadata):
                    'martini_v3.0.0_solvents_v1.itp': str(run_inputs.resolve(solvents_entry))}
 
     conditions = series_conditions(settings[SERIES_KEY])
+    topology = None
     if imported is not None:
         bead_radii, beads_per_molecule = imported_solute(imported)
         if not bead_radii:
             raise ValueError(f'Imported CG model {imported_id} has no physical beads to size the box from')
         beads_per_molecule = beads_per_molecule or None
     else:
-        mapping_snapshot = metadata.get('mapping_snapshot') or {}
-        bead_radii = solute_bead_radii(mapping_snapshot)
-        beads_per_molecule = len([bead for bead in (mapping_snapshot.get('beads') or [])
-                                  if isinstance(bead, dict) and bead.get('atoms')]) or None
+        itp = Path(root) / 'solute.itp'
+        topology = itp.read_text(errors='replace') if itp.is_file() else ''
+        if kind != 'parameterized_mapping':
+            model = read_solute_model(root, molecule_id)
+            if model.get('warning'):
+                raise ValueError(str(model['warning']))
+        bead_radii = solute_bead_radii_from_topology(topology)
+        beads_per_molecule = solute_atom_count(topology) or None
+        if not bead_radii:
+            # A legacy prepared payload may name the mapping that sized its box; use it only as a fallback when
+            # the topology itself did not parse (a test fixture, or an unusual ITP layout).
+            bead_radii = solute_bead_radii(metadata.get('mapping_snapshot') or {})
+        if not beads_per_molecule:
+            beads_per_molecule = len((metadata.get('mapping_snapshot') or {}).get('beads') or []) or None
+        if not bead_radii:
+            raise ValueError('the solute topology has no readable physical bead radii, so the box cannot be sized')
+
+    if kind == 'imported':
+        solute_model = {'kind': 'imported', 'imported_id': imported['id'], 'name': imported.get('name'),
+                        'molecule_id': imported.get('molecule_id'), 'solute_root': str(root),
+                        'files': {key: dict(value) for key, value in (imported.get('files') or {}).items()}}
+    elif kind == 'parameterized_mapping':
+        solute_model = dict(generated)
+    else:
+        solute_model = read_solute_model(root, molecule_id)
+        solute_model['files'] = {
+            name: hashlib.sha256((Path(root) / name).read_bytes()).hexdigest()
+            for name in SOLUTE_FILES if (Path(root) / name).is_file()}
+        solute_model['solute_root'] = str(root)
 
     inputs = run_dir / 'inputs'
     stage = run_dir / 'stages' / '01_simulate'
@@ -785,7 +1166,8 @@ def prepare(run_dir, metadata):
     # The series' own manifest -- the ordered conditions plus the retry ceiling. It is the only place the order is
     # written down, and the runner reads it from its own directory, so both halves read one file.
     series = {'series_id': settings.get('series_id'), 'molecule_id': molecule_id,
-              'attempts_max': int(settings['osmotic_attempts_max']), 'conditions': conditions}
+              'attempts_max': int(settings['osmotic_attempts_max']), 'conditions': conditions,
+              'solute_model': solute_model}
     if imported is not None:
         series['imported_id'] = imported['id']
     inputs.mkdir(parents=True, exist_ok=True)
@@ -806,13 +1188,22 @@ def prepare(run_dir, metadata):
                 shutil.copy2(source / name, target / name)
 
     prepared = {'molecule_id': molecule_id, 'settings': dict(settings),
-                'run_type': 'osmotic', 'workflow_version': VERSION, 'series': series}
+                'run_type': 'osmotic', 'workflow_version': VERSION, 'series': series,
+                'solute_model': solute_model}
     if imported is not None:
         # The run record names the imported model and the digests its files were imported under.
         prepared['parameterization'] = {
             'kind': 'imported', 'imported_id': imported['id'], 'name': imported.get('name'),
             'molecule_id': imported.get('molecule_id'),
             'files': {key: dict(value) for key, value in (imported.get('files') or {}).items()},
+        }
+    elif kind == 'parameterized_mapping':
+        prepared['parameterization'] = {
+            'kind': 'revision', 'name': generated.get('name'), 'address': generated.get('address'),
+            'revision': generated.get('revision'), 'mapping_hash': generated.get('mapping_hash'),
+            'mapping_content_hash': generated.get('mapping_content_hash'),
+            'coordinates': generated.get('coordinates'), 'preprocess': generated.get('preprocess'),
+            'molecule_id': molecule_id,
         }
     protocol.write_prepared_manifest(
         run_dir, prepared,

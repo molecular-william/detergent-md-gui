@@ -51,6 +51,21 @@ def test_a_requested_molality_comes_back_as_the_same_molality():
         assert plan['achieved_molality'] == pytest.approx(molality, rel=0.01), plan
 
 
+def test_the_molality_is_measured_against_the_water_inside_the_confinement_slab():
+    """The walls enclose the middle half of the box, so the solution the walls feel is twice as concentrated as the
+    whole box's water suggests. Counting the whole box's water halved the solute count and doubled every pressure."""
+    assert osmotic_box.slab_volume_nm3() == pytest.approx(osmotic_box.box_volume_nm3() / 2.0)
+    plan = osmotic_box.plan_condition(0.5)
+    slab_molality = (plan['solute_molecules'] / osmotic_box.AVOGADRO) / plan['slab_water_kg']
+    whole_box_molality = (plan['solute_molecules'] / osmotic_box.AVOGADRO) / plan['water_kg']
+
+    assert slab_molality == pytest.approx(0.5, rel=0.01)
+    assert plan['slab_water_beads'] < plan['water_beads']
+    assert plan['water_kg'] >= 2 * plan['slab_water_kg']
+    assert whole_box_molality < 0.5 * 0.55, 'the whole-box water is roughly twice the slab water, not the basis'
+    assert plan['molality_basis'].startswith('water in the flat-bottom confinement slab')
+
+
 def test_the_counts_fill_the_box_exactly_once():
     """The check the round trip cannot make, and the one that caught the first version of the module.
 

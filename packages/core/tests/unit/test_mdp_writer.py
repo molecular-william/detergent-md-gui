@@ -429,8 +429,7 @@ def test_osmotic_profiles_match_osmotic_mdps(production_ps, equilibration_ps, in
             ('production', osmotic_mdp.PRODUCTION_DT, round(production_ps / osmotic_mdp.PRODUCTION_DT),
              'osmotic-production-v1')):
         stride = round(interval_ps / dt)
-        values = {'nsteps': steps, 'nstxtcout': stride, 'nstenergy': stride,
-                  'ref-t': TEMPERATURE, 'gen-temp': TEMPERATURE}
+        values = {'nsteps': steps, 'nstxtcout': stride, 'ref-t': TEMPERATURE, 'gen-temp': TEMPERATURE}
         assert_same(profile, mdps[stage], values)
 
 

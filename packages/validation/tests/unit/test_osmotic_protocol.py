@@ -262,7 +262,7 @@ def test_prepare_builds_a_run_the_executor_could_start(tmp_path):
     # The shared prepared-run record: layout 4, the referenced inputs by name and path, and the repository script the
     # one stage runs, named with its version -- not a copy of it and not a digest.
     assert document['layout_version'] == 4
-    assert document['stage_scripts']['Osmotic series'] == {'name': 'osmotic_simulation', 'version': 2}
+    assert document['stage_scripts']['Osmotic series'] == {'name': 'osmotic_simulation', 'version': 3}
     assert document['tools']['polyply']['version_output'].startswith('polyply version 1.')
     kinds = {entry['label']: entry for entry in document['inputs']}
     assert set(osmotic.SOLUTE_FILES) <= set(kinds)

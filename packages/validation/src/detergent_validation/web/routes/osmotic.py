@@ -9,19 +9,19 @@ A series is only comparable if every condition in it was built the same way, so 
 everything first and creates nothing if anything is refused -- a half-queued series would be conditions whose
 relationship to each other is a guess.
 """
-import json
 import uuid
 from pathlib import Path
 
-from dashboard.analysis.runs import layout
 from dashboard.execution import devices, protocol, tools
 from dashboard.execution.coordination import admission
 from dashboard.models import cg_imports, mappings
 from dashboard.models.mappings import context as mapping_context
 from dashboard.models.molecules import aa as aa_molecules
 from dashboard.web.routes.common import coordinator, json_object
+from detergent_validation.analysis.validation import osmotic as osmotic_validation
 from detergent_validation.execution.adapters import osmotic, osmotic_box, osmotic_mdp
-from flask import Blueprint, abort, current_app, jsonify, request
+from detergent_validation.web import osmotic_figures, osmotic_series
+from flask import Blueprint, Response, abort, current_app, jsonify, request
 
 blueprint = Blueprint('osmotic', __name__)
 
@@ -68,8 +68,14 @@ def series_api():
 
     imported_id = str(data.get('imported_id') or '').strip()
     solute_root = str(data.get('solute_root') or '').strip()
+    solver_kind = str(data.get('solute_model_kind') or '').strip()
+    if solver_kind and solver_kind not in osmotic.SOLUTE_MODEL_KINDS:
+        abort(400, 'solute_model_kind must be one of ' + ', '.join(osmotic.SOLUTE_MODEL_KINDS))
     imported = None
     if imported_id:
+        if solver_kind and solver_kind != 'imported':
+            abort(400, 'imported_id is only valid with solute_model_kind "imported"')
+        solver_kind = 'imported'
         try:
             imported = osmotic.imported_record(imported_id, molecule_id)
             folder = cg_imports.folder(imported_id)
@@ -79,12 +85,48 @@ def series_api():
             abort(400, f'solute_root {solute_root} is not the imported CG model folder {folder}')
         # The record folder is the solute root; it is resolved from the store rather than trusted as a free path.
         solute_root = str(folder)
-    if not solute_root:
-        abort(400, 'solute_root is required: the directory holding ' + ', '.join(osmotic.SOLUTE_FILES))
+    elif solver_kind == 'imported':
+        abort(400, 'imported_id is required with solute_model_kind "imported"')
+
+    mapping_candidate = str(data.get('mapping_candidate') or '').strip()
+    if not solver_kind:
+        solver_kind = 'prepared'
+        if mapping_candidate:
+            # A saved mapping with a parameterization is a solute model that is generated for the run. A raw
+            # mapping has no bonded terms or coordinates, so it is never the model; at most it sized an older box,
+            # and the prepared files are what is simulated.
+            try:
+                context = mapping_context.build_context(c.ROOT / 'molecules', molecule_id)
+                candidate = mappings.get(mapping_candidate, context=context)
+                osmotic.parameterized_mapping(candidate)
+                solver_kind = 'parameterized_mapping'
+            except (KeyError, ValueError, OSError):
+                solver_kind = 'prepared'
+    job_mapping_candidate = None
+    if solver_kind == 'parameterized_mapping':
+        if not mapping_candidate:
+            abort(400, 'mapping_candidate is required with solute_model_kind "parameterized_mapping"')
+        try:
+            context = mapping_context.build_context(c.ROOT / 'molecules', molecule_id)
+            candidate = mappings.get(mapping_candidate, context=context)
+            osmotic.parameterized_mapping(candidate)
+        except (KeyError, ValueError, OSError) as exc:
+            abort(400, str(exc))
+        if solute_root:
+            abort(400, 'solute_root must not be given for a parameterized CG mapping: the run generates its '
+                       'solute from the mapping revision')
+        job_mapping_candidate = mapping_candidate
+    elif solver_kind == 'prepared':
+        if not solute_root:
+            abort(400, 'solute_root is required: the directory holding ' + ', '.join(osmotic.SOLUTE_FILES))
+    else:
+        solver_kind = 'imported'
 
     try:
         admission.validate_run_type(dict(data, run_type='osmotic', solute_root=solute_root,
-                                         imported_id=imported_id or None))
+                                         imported_id=imported_id or None,
+                                         solute_model_kind=solver_kind,
+                                         mapping_candidate=job_mapping_candidate or ''))
     except ValueError as exc:
         abort(400, str(exc))
 
@@ -101,7 +143,11 @@ def series_api():
     # through the run type's own normalizer, which is also where a value outside the box's range or a multi-GPU
     # request on a host with no devices is refused before a job exists.
     settings = dict(base, **{osmotic.SERIES_KEY: molalities, 'series_id': series_id,
-                             'solute_root': solute_root})
+                             'solute_model_kind': solver_kind})
+    if solver_kind == 'parameterized_mapping':
+        settings.pop('solute_root', None)
+    else:
+        settings['solute_root'] = solute_root
     if imported is not None:
         settings['imported_id'] = imported['id']
     if data.get('mdrun_gpus') not in (None, ''):
@@ -111,7 +157,6 @@ def series_api():
     except ValueError as exc:
         abort(400, str(exc))
 
-    mapping_candidate = None if imported is not None else data.get('mapping_candidate')
     reference_run_id = data.get('reference_run_id') or None
     # The method is how the CG topology was fitted, not which workflow this is -- `pdc` posts `method: 'bartender'`
     # with `run_type: 'pdc'`. Fast_Forward is the method this repository's CG path fits with, so it is the default
@@ -119,141 +164,21 @@ def series_api():
     method = str(data.get('method') or 'fast_forward')
     label = f'{molecule_id} osmotic series · {len(molalities)} condition' + ('' if len(molalities) == 1 else 's')
     job = c.create_job(molecule_id, method, label, profile=profile, settings=settings,
-                       reference_run_id=reference_run_id, mapping_candidate=mapping_candidate,
+                       reference_run_id=reference_run_id, mapping_candidate=job_mapping_candidate,
                        molecule_id=molecule_id, run_type='osmotic')
 
     return jsonify({'series_id': series_id, 'run_id': job['id'], 'label': job.get('label', ''),
                     'molecule_id': molecule_id, 'solute_root': solute_root,
+                    'solute_model_kind': solver_kind,
+                    'mapping_candidate': job_mapping_candidate,
                     'imported_id': imported['id'] if imported is not None else None,
                     'molalities': molalities, 'count': len(molalities),
                     'gpus': [int(gpu) for gpu in str(settings.get('mdrun_gpus') or '').split(',') if gpu]}), 201
 
 
-#: The paper's own measurements for maltose, at 308.15 K, from Ebrahimi & Sadeghi, Fluid Phase Equilibria 417 (2016)
-#: 171-180, table 2 -- `(molality, pressure bar, uncertainty bar)`. They are written here rather than read from
-#: `resources/validation/carbohydrates/targets-v1.json` because that file is still `metadata_only` for this molecule:
-#: it carries the citation and no numbers. That is the honest state, and copying the numbers in beside their citation
-#: is more truthful than a reader that silently finds nothing. When the registry gains a measured target the panel
-#: should read it from there and this constant should go.
-PAPER_MALTOSE = ((0.5, 13.04, 0.04), (1.0, 26.54, 0.08), (1.5, 40.58, 0.12),
-                 (2.0, 56.09, 0.16), (2.5, 72.72, 0.20))
-PAPER_CITATION = 'Ebrahimi & Sadeghi, Fluid Phase Equilibria 417 (2016) 171-180, doi:10.1016/j.fluid.2016.02.030'
-
-
-def condition_for(directory, run_id=None):
-    """One condition as the panel needs it: what was built, what the paper says, and what was measured.
-
-    The measurement is read from the report `osmotic_pressure.publish` wrote beside the condition's own outputs. A
-    condition with no report is *unmeasured*, which is a different state from measured-and-zero -- and the 0 molal
-    control has no report by construction, because there is no solute for a wall to push against. `state` is the
-    condition's own terminal record (`condition.json`), which is how a condition that *failed* is shown as failed
-    rather than as one nobody has got to yet.
-    """
-    directory = Path(directory)
-    record_path = directory / 'osmotic_condition.json'
-    if not record_path.is_file():
-        return None
-    record = json.loads(record_path.read_text())
-    condition = {'run_id': run_id or directory.parent.parent.name,
-                 'condition': directory.name,
-                 'molality_requested': record.get('molality_requested'),
-                 'molality_achieved': record.get('molality_achieved'),
-                 'solute_molecules': record.get('solute_molecules'),
-                 'dividing_area_nm2': record.get('dividing_area_nm2'),
-                 'temperature_k': record.get('temperature'),
-                 'attempted_at': record_path.stat().st_mtime,
-                 'state': None, 'measured': None}
-    outcome_path = directory / 'condition.json'
-    if outcome_path.is_file():
-        try:
-            condition['state'] = json.loads(outcome_path.read_text()).get('status')
-        except (OSError, ValueError):
-            condition['state'] = None
-    report_path = directory / 'osmotic-pressure.json'
-    if report_path.is_file():
-        condition['measured'] = json.loads(report_path.read_text())
-    for molality, pressure, uncertainty in PAPER_MALTOSE:
-        if condition['molality_requested'] is not None and abs(molality - float(condition['molality_requested'])) < 0.01:
-            condition['paper'] = {'pressure_bar': pressure, 'uncertainty_bar': uncertainty}
-            condition['ratio'] = (condition['measured']['pressure_bar'] / pressure) if condition['measured'] else None
-    return condition
-
-
-def conditions_for(run_dir):
-    """Every condition a run directory holds, in whichever of the two layouts it was built in.
-
-    **Both are real and both are read.** The series layout this run type owns now is one run with one directory per
-    concentration under `stages/01_simulate/conditions/`; the layout every run made before it has is a run whose
-    `01_simulate/` *is* its one condition, at the run root. The completed six-condition series on this workspace's
-    disk is the second, and a reader that stopped reading it would drop the record this panel exists to show.
-    """
-    run_dir = Path(run_dir)
-    # `stages/` when the run has it, the run root for a legacy run -- the same answer every analysis reader uses.
-    stage = layout.stage_root(run_dir) / '01_simulate'
-    conditions = []
-    series = stage / osmotic.CONDITIONS_DIRECTORY
-    if series.is_dir():
-        conditions = [condition for directory in sorted(series.iterdir()) if directory.is_dir()
-                      and (condition := condition_for(directory, run_dir.name))]
-    if conditions:
-        return conditions
-    condition = condition_for(stage, run_dir.name)
-    return [condition] if condition else []
-
-
-def representative(conditions):
-    """One condition per molality: the measured attempt if any, otherwise the most recent one.
-
-    The first version returned every directory that had a condition record, which was 27 rows for six conditions --
-    thirteen of them abandoned attempts at 0.5 molal alone, each of them a run that built its box and died. They are
-    evidence, and this panel is not their reader: what it shows is the state of the series, so an attempt that was
-    superseded by the one which succeeded must not appear beside it. Measured beats recent deliberately -- a
-    completed run whose report has been written is the answer for its molality even if a probe was started later --
-    and among unmeasured attempts the newest wins, so a running condition shows as *itself*, unmeasured, rather than
-    as whichever attempt happened to sort last.
-
-    A series' own conditions and a hand-queued single condition for the same molality are the same row here, which
-    is the point: the panel shows one row per concentration, however many attempts produced it.
-    """
-    best = {}
-    for condition in conditions:
-        key = condition['molality_requested']
-        current = best.get(key)
-        if current is None:
-            best[key] = condition
-            continue
-        if condition['measured'] and not current['measured']:
-            best[key] = condition
-        elif bool(condition['measured']) == bool(current['measured']) and \
-                condition['attempted_at'] > current['attempted_at']:
-            best[key] = condition
-    return sorted(best.values(), key=lambda entry: (entry['molality_requested'] is None,
-                                                    entry['molality_requested'] or 0.0))
-
-
-def _conditions_signature(run_dir):
-    """Fingerprint the files a run's conditions are read from, so unchanged runs are not re-parsed."""
-    stage = layout.stage_root(run_dir) / '01_simulate'
-    series = stage / osmotic.CONDITIONS_DIRECTORY
-    directories = [stage] + ([directory for directory in sorted(series.iterdir()) if directory.is_dir()]
-                             if series.is_dir() else [])
-    signature = []
-    for directory in directories:
-        entries = []
-        for name in ('osmotic_condition.json', 'condition.json', 'osmotic-pressure.json'):
-            try:
-                stat = (directory / name).stat()
-            except OSError:
-                entries.append(None)
-            else:
-                entries.append((stat.st_mtime_ns, stat.st_size))
-        signature.append((directory.name, tuple(entries)))
-    return tuple(signature)
-
-
 @blueprint.get('/api/osmotic/conditions')
 def conditions_api():
-    """The series as it stands: one condition per molality, with the paper's own numbers beside them.
+    """The series as it stands: one condition per molality, with the measured values beside them.
 
     Read from the runs directory rather than from the job store, because what the panel needs is what was *built and
     measured* -- the molality actually achieved and the report -- and both are files. `representative` then collapses
@@ -261,12 +186,15 @@ def conditions_api():
     work and the thread experiments. Those runs are why the number exists and are readable through their own run
     entries; they are not six extra rows here.
 
-    The directory comes from the coordinator's own `RUNS` -- the path a fixture redirects -- rather than from the
-    environment, so a test drives this route against a fixture instead of against whatever the developer's workspace
-    happens to hold. That is the rule every other test in this suite follows, and it is the rule this route broke in
-    its first draft.
+    Beside each condition is the measured value from `references/carbohydrate_osmotic_pressure_308K-v2.csv` for the
+    condition's own sugar: interpolated between its rows, extrapolated from its last measured interval above the
+    span, and absent below it. The dataset has no uncertainty column, so none is invented. The directory comes from
+    the coordinator's own `RUNS` -- the path a fixture
+    redirects -- rather than from the environment, so a test drives this route against a fixture instead of against
+    whatever the developer's workspace happens to hold.
     """
-    runs = coordinator().RUNS
+    c = coordinator()
+    runs = c.RUNS
     cache = current_app.extensions.setdefault('osmotic_conditions', {})
     run_dirs = sorted(runs.iterdir())
     live = {str(run_dir) for run_dir in run_dirs}
@@ -276,25 +204,31 @@ def conditions_api():
     conditions = []
     for run_dir in run_dirs:
         key = str(run_dir)
-        signature = _conditions_signature(run_dir)
+        signature = osmotic_series.conditions_signature(run_dir)
         remembered = cache.get(key)
         if remembered and remembered[0] == signature:
             conditions.extend(remembered[1])
         else:
-            found = conditions_for(run_dir)
+            found = osmotic_series.conditions_for(run_dir)
             cache[key] = (signature, found)
             conditions.extend(found)
-    shown = representative(conditions)
-    return jsonify({'molecule_id': MOLECULE_FOR_SERIES, 'citation': PAPER_CITATION,
+    shown = [dict(entry) for entry in osmotic_series.representative(conditions)]
+    series = osmotic_validation.load_measured(c.ROOT / osmotic_validation.MEASURED_DATASET)
+    for entry in shown:
+        reference = osmotic_validation.measured_pressure(
+            series, entry.get('molecule_id'), entry.get('molality_requested'))
+        if reference is not None:
+            entry['reference'] = reference
+            measured = entry.get('measured')
+            entry['ratio'] = (measured['pressure_bar'] / reference['pressure_bar']
+                              if measured and reference['pressure_bar'] else None)
+    molecules = {entry.get('molecule_id') for entry in shown if entry.get('molecule_id')}
+    return jsonify({'molecule_id': next(iter(molecules)) if len(molecules) == 1 else osmotic_series.MOLECULE_FOR_SERIES,
+                    'citation': osmotic_validation.MEASURED_DATASET.as_posix(),
                     'conditions': shown,
                     'measured': sum(1 for entry in shown if entry['measured']),
                     'total': len(shown),
                     'attempts_on_disk': len(conditions)})
-
-
-#: Which molecule the panel describes. One series exists today; a second molecule's series would make this a
-#: parameter rather than a constant, and the condition records already carry enough to group by themselves.
-MOLECULE_FOR_SERIES = 'Maltose'
 
 
 # --- the set-up door: GET /api/osmotic/catalogue ---------------------------------------------------------------
@@ -330,13 +264,48 @@ def _molecule_folders(root):
 
 
 def _saved_mappings(root, molecule_id):
-    """A molecule's saved CG mapping candidates, or an empty list when there is no context to scope them by."""
+    """A molecule's saved CG mappings, with the parameterization check each one needs to be a solute model.
+
+    A mapping is only a *model* when it has a current parameterization revision with stored starting coordinates
+    and a complete topology that passes GROMACS preprocessing. A raw mapping is still returned so the panel can
+    say it was seen and is not offered; it is never selectable as the simulated solute.
+    """
     try:
         context = mapping_context.build_context(Path(root) / 'molecules', molecule_id)
     except (OSError, ValueError):
         return []
-    return [{'file': item['file'], 'name': item.get('name') or item['file']}
-            for item in mappings.list_candidates(context=context) if not item.get('error')]
+    found = []
+    for item in mappings.list_candidates(context=context):
+        if item.get('error'):
+            continue
+        entry = {'file': item['file'], 'name': item.get('name') or item['file'], 'raw_only': True}
+        try:
+            info = osmotic.parameterized_model_info(item)
+            revision = info['revision']
+            check = info['preprocess']
+            blockers = []
+            if check.get('status') != 'passed':
+                blockers.append(f'parameterization revision {revision.get("revision")} failed GROMACS '
+                                f'preprocessing ({check.get("status")})'
+                                + (f': {check.get("detail")}' if check.get('detail') else ''))
+            if not info['bead_radii']:
+                blockers.append('the parameterization topology declares no physical bead radii to size the box from')
+            entry.update({
+                'raw_only': False, 'parameterized': True,
+                'revision': revision.get('revision'),
+                'label': f"{entry['name']} · revision {revision.get('revision')}",
+                'address': info['address'],
+                'preprocess': check.get('status'),
+                'ready': not blockers,
+                'state': 'ready' if not blockers else 'refused',
+                'blockers': blockers,
+            })
+        except (KeyError, ValueError, OSError) as exc:
+            entry.update({'parameterized': False, 'ready': False, 'state': 'refused',
+                          'reason': str(exc), 'blockers': [str(exc)],
+                          'label': f"{entry['name']} · no usable parameterization"})
+        found.append(entry)
+    return found
 
 
 def solute_root_for(coordinator_object, molecule_id):
@@ -385,7 +354,7 @@ def _imported_model(record):
         state = 'blocked'
     else:
         state = 'ready'
-    return {'id': identifier, 'name': name, 'molecule_id': record.get('molecule_id'),
+    return {'id': identifier, 'kind': 'imported', 'name': name, 'molecule_id': record.get('molecule_id'),
             'model': model, 'residue': model.get('residue'), 'beads': model.get('beads'),
             'charge': model.get('net_charge'), 'preprocess': check.get('status'),
             'solute_root': str(root),
@@ -395,47 +364,113 @@ def _imported_model(record):
 
 
 def _sugar_record(coordinator_object, molecule_id, folder_exists):
-    """One carbohydrate as the panel needs it: what is there, what is missing, and whether a run can be built."""
-    root = coordinator_object.ROOT
-    blockers = []
-    saved = _saved_mappings(root, molecule_id) if folder_exists else []
-    if not folder_exists:
-        blockers.append(f'No saved CG mapping: {molecule_id} has no folder under molecules/, so it has no '
-                        'mapping candidate and its beads have no radii to size the box from')
-    elif not saved:
-        blockers.append(f'No saved CG mapping: {molecule_id} has no mapping candidate in the mapping store, so '
-                        'its beads have no radii to size the box from')
+    """One carbohydrate as the panel needs it: what is there, what is missing, and which solute models can run.
 
+    The selectable models are complete parameterized models only: the prepared files (the published M3 reference
+    or a complete fitted topology), each saved mapping that has a current parameterization revision and stored
+    coordinates, and each imported CG model. A raw saved mapping is reported as seen but not offered.
+    """
+    root = coordinator_object.ROOT
+    saved = _saved_mappings(root, molecule_id) if folder_exists else []
     solute_root = solute_root_for(coordinator_object, molecule_id)
     missing = [name for name in osmotic.SOLUTE_FILES if not (solute_root / name).is_file()]
     present = [name for name in osmotic.SOLUTE_FILES if name not in missing]
-    if missing:
-        blockers.append(f'Solute files not prepared: {solute_root} is missing ' + ', '.join(missing))
-
     polyply = tools.tool_path('polyply')
-    if not polyply:
-        blockers.append('Polyply is not available: declare the polyply executable in workspace/config/tools.json')
     provisional = PROVISIONAL_MAPPINGS.get(molecule_id)
-    if provisional and saved:
-        blockers.append(provisional[0].upper() + provisional[1:])
-
     imported_models = [_imported_model(record) for record in cg_imports.records(molecule_id=molecule_id)]
-    mapping_ready = bool(folder_exists and saved and not missing and polyply)
-    imported_ready = any(item['ready'] for item in imported_models)
-    ready = mapping_ready or imported_ready
+
+    models = []
+    # The prepared files are one model, and their own header says which one: M3 reference, a Fast-Forward fit, or
+    # an unrecognised complete topology. Missing files or a contradiction is a blocked option, not a silent ready.
+    prepared_model = None
+    if not missing:
+        model = osmotic.read_solute_model(solute_root, molecule_id)
+        topology = (solute_root / 'solute.itp').read_text(errors='replace')
+        radii = osmotic.solute_bead_radii_from_topology(topology)
+        blocked = []
+        if model.get('warning'):
+            blocked.append(str(model['warning']))
+        if not radii:
+            blocked.append('solute.itp declares no physical bead radii, so the box cannot be sized')
+        if not polyply:
+            blocked.append('Polyply is not available: declare the polyply executable in workspace/config/tools.json')
+        state = 'ready' if not blocked else 'refused'
+        prepared_model = {
+            'kind': model.get('kind') if model.get('kind') in ('m3_reference', 'prepared') else 'prepared',
+            'id': 'prepared', 'name': model.get('label'),
+            'label': model.get('label'), 'solute_model_kind': 'prepared',
+            'solute_root': str(solute_root),
+            'entry': model.get('entry'), 'source': model.get('source'),
+            'sha256': model.get('sha256'), 'verified': model.get('verified'),
+            'ready': state == 'ready', 'state': state, 'blockers': blocked,
+            'solute_files_present': len(present), 'solute_files_missing': missing,
+            'warning': model.get('warning'),
+        }
+    else:
+        blocked = [f'Solute files not prepared: {solute_root} is missing ' + ', '.join(missing)]
+        if not polyply:
+            blocked.append('Polyply is not available: declare the polyply executable in workspace/config/tools.json')
+        prepared_model = {
+            'kind': 'prepared', 'id': 'prepared', 'name': 'Prepared solute files',
+            'label': 'Prepared solute files', 'solute_model_kind': 'prepared',
+            'solute_root': str(solute_root), 'ready': False, 'state': 'blocked', 'blockers': blocked,
+            'solute_files_present': len(present), 'solute_files_missing': missing,
+        }
+    models.append(prepared_model)
+
+    raw_mappings = []
+    for item in saved:
+        if not item.get('parameterized'):
+            raw_mappings.append({'file': item['file'], 'name': item['name'],
+                                 'reason': item.get('reason') or 'no parameterization revision'})
+            continue
+        blocked = list(item.get('blockers') or [])
+        if not polyply:
+            blocked.append('Polyply is not available: declare the polyply executable in workspace/config/tools.json')
+        ready = bool(item.get('ready')) and not blocked
+        models.append({
+            'kind': 'parameterized_mapping', 'id': 'mapping:' + item['file'], 'name': item['name'],
+            'file': item['file'], 'label': item['label'], 'solute_model_kind': 'parameterized_mapping',
+            'mapping_candidate': item['file'], 'revision': item.get('revision'),
+            'address': item.get('address'), 'preprocess': item.get('preprocess'),
+            'ready': ready, 'state': 'ready' if ready else ('refused' if item.get('blockers') else 'blocked'),
+            'blockers': blocked,
+        })
+
+    for item in imported_models:
+        models.append({
+            'kind': 'imported', 'id': 'imported:' + item['id'], 'imported_id': item['id'],
+            'name': item['name'], 'label': 'Imported — ' + item['name'],
+            'solute_model_kind': 'imported', 'solute_root': item['solute_root'],
+            'residue': item.get('residue'), 'beads': item.get('beads'), 'preprocess': item.get('preprocess'),
+            'ready': item['ready'], 'state': item['state'], 'blockers': list(item.get('blockers') or []),
+        })
+
+    ready = any(item['ready'] for item in models)
     if ready:
         state = 'ready'
-    elif not saved and not imported_models:
-        state = 'refused'
-    elif not saved and not any(item['state'] == 'blocked' for item in imported_models):
-        state = 'refused'
-    else:
+    elif any(item['state'] == 'blocked' for item in models):
         state = 'blocked'
+    else:
+        state = 'refused'
+    blockers = []
     if not ready:
-        # The per-model reasons are what the panel shows when no path can build the box.
-        blockers.extend(blocker for item in imported_models for blocker in item['blockers'])
+        blockers.extend(blocker for item in models for blocker in item.get('blockers') or [])
+        if not folder_exists:
+            blockers.append(f'No saved CG mapping: {molecule_id} has no folder under molecules/, so it has no '
+                            'mapping candidate to build one from')
+        elif raw_mappings and not any(item['kind'] == 'parameterized_mapping' for item in models):
+            names = ', '.join(item['name'] for item in raw_mappings)
+            blockers.append(f'No parameterized CG mapping: {names} records bead membership only, so it has no '
+                            'bonded terms, virtual sites or starting coordinates to simulate')
+        if provisional and saved:
+            blockers.append(provisional[0].upper() + provisional[1:])
+    mapping_ready = any(item['kind'] != 'imported' and item['ready'] for item in models)
     return {'molecule_id': molecule_id, 'label': molecule_id, 'molecule_folder': bool(folder_exists),
             'mappings': saved, 'mapping_ready': mapping_ready,
+            'raw_mappings': raw_mappings,
+            'solute_models': models,
+            'prepared_model': prepared_model,
             'imported_models': imported_models,
             'solute_root': str(solute_root),
             'solute_files': list(osmotic.SOLUTE_FILES),
@@ -521,3 +556,53 @@ def catalogue_api():
         # measurement, and agreement with the paper's points is evidence about the model and the mapping at once.
         'scientifically_validated': False,
     })
+
+
+# --- the comparison: one series per run, and one figure of the selection --------------------------------
+
+def _osmotic_jobs(coordinator_object):
+    """The run records of this run type, keyed by run id, for the status the file reader cannot know."""
+    try:
+        records = coordinator_object.database().all()
+    except (OSError, ValueError):
+        records = []
+    return {record['id']: record for record in records if record.get('run_type') == 'osmotic'}
+
+
+@blueprint.get('/api/osmotic/series')
+def series_list_api():
+    """Every osmotic run as one series, for the comparison rail and figure -- per run, never collapsed by molality."""
+    c = coordinator()
+    rows = osmotic_series.all_series(c.RUNS, jobs=_osmotic_jobs(c))
+    return jsonify({'series': rows,
+                    'citation': osmotic_validation.MEASURED_DATASET.as_posix(),
+                    'measured_temperature_k': osmotic_series.MEASURED_TEMPERATURE_K,
+                    'max_series': osmotic_series.MAX_SERIES})
+
+
+@blueprint.post('/api/osmotic/figure.png')
+def figure_api():
+    """The selected series as one PNG, drawn per request and never stored.
+
+    The selection is a body because a dozen ids and their order are not a query string; the same URL renders a
+    different picture as soon as a condition publishes a newer report. Unknown ids are refused by name.
+    """
+    payload = json_object()
+    runs = payload.get('runs') if isinstance(payload, dict) else None
+    if not isinstance(runs, list) or not 1 <= len(runs) <= osmotic_series.MAX_SERIES:
+        abort(400, f'runs must name 1–{osmotic_series.MAX_SERIES} osmotic series run ids')
+    ids = []
+    for run in runs:
+        if not isinstance(run, str) or not run.strip():
+            abort(400, f'a run id must be a non-empty string, not {run!r}')
+        ids.append(run.strip())
+    if len(set(ids)) != len(ids):
+        abort(400, 'a run id is named more than once in the figure selection')
+    c = coordinator()
+    jobs = _osmotic_jobs(c)
+    rows = [osmotic_series.series_by_id(c.RUNS, run_id, jobs=jobs) for run_id in ids]
+    unknown = [run_id for run_id, row in zip(ids, rows) if row is None]
+    if unknown:
+        abort(400, 'unknown osmotic series: ' + ', '.join(unknown))
+    png = osmotic_figures.render(rows, osmotic_validation.load_measured())
+    return Response(png, mimetype='image/png', headers={'Cache-Control': 'no-store'})

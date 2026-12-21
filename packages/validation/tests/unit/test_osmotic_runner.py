@@ -41,10 +41,25 @@ case "$sub" in
   grompp) exit 0 ;;
   trjconv)
     shift
+    out=""
     while [ $# -gt 0 ]; do
-      [ "$1" = -o ] && : > "$2"
+      [ "$1" = -o ] && out="$2"
       shift
     done
+    if [ -n "$out" ]; then
+      python - "$out" <<'PY'
+import sys
+from pathlib import Path
+import MDAnalysis as mda
+
+target = Path(sys.argv[1])
+target.parent.mkdir(parents=True, exist_ok=True)
+universe = mda.Universe('solvated.gro')
+with mda.Writer(str(target), universe.atoms.n_atoms) as writer:
+    for _ in range(3):
+        writer.write(universe.atoms)
+PY
+    fi
     exit 0
     ;;
   mdrun)
@@ -341,11 +356,14 @@ def test_a_condition_that_already_finished_is_not_run_again_and_a_failed_one_res
                      '01_1molal:min', '01_1molal:eq', '01_1molal:md']
     (tmp_path / 'mdrun_calls').unlink()
     polyply_before = len(_polyply_calls(tmp_path))
+    missing_report = _condition(tmp_path, '01_1molal') / 'osmotic-pressure.json'
+    missing_report.unlink()
 
     second = _run(tmp_path)
     assert second.returncode == 0, second.stderr[-2000:]
     assert _launches(tmp_path) == ['00_0.5molal:min', '00_0.5molal:eq', '00_0.5molal:md'], (
         'the finished condition is not entered again; the failed one resumes from its own checkpoint')
+    assert missing_report.is_file(), 'a completed condition whose report is missing is analysed on resume'
     # The failed condition re-enters the script but keeps the initial configuration it already built: regenerating
     # a random polyply conformation would put a different system under the same checkpoint.
     assert len(_polyply_calls(tmp_path)) == polyply_before
@@ -403,6 +421,12 @@ def test_the_runner_builds_with_polyply_and_writes_the_reference_relative_walls(
     assert built['actual']['water_beads_solvated'] == placement['water_beads_placed']
     assert built['actual']['water_gate_met'] is True
     assert built['actual']['polyply_path'] == str(tmp_path / 'polyply')
+    assert record['slab_water_beads'] < record['water_beads']
+    assert built['actual']['molality_from_what_was_built'] == pytest.approx(record['molality_achieved'], rel=1e-6)
+    pressure = json.loads((condition / 'osmotic-pressure.json').read_text())
+    assert pressure['frames'] == 3 and pressure['molecules'] > 0
+    assert pressure['pressure_bar'] == pytest.approx(pressure['summary']['mean'])
+    assert pressure['error_method'] == 'block_sem'
 
 
 def test_the_script_has_no_insert_molecules_fallback():

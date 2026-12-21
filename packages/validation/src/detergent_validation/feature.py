@@ -67,6 +67,8 @@ def _readiness(data, root):
         'project_root': str(root), 'solute_root': data.get('solute_root'),
         'imported_id': data.get('imported_id') or (data.get('settings') or {}).get('imported_id'),
         'parameterization': data.get('parameterization'),
+        'mapping_candidate': data.get('mapping_candidate'),
+        'solute_model_kind': data.get('solute_model_kind') or (data.get('settings') or {}).get('solute_model_kind'),
         'mapping_snapshot': data.get('mapping_snapshot'), 'settings': data.get('settings') or {}})
 
 
@@ -76,8 +78,14 @@ def _admission(data):
     refused = osmotic_adapter.refuse_legacy_shape(settings)
     if refused:
         raise ValueError(refused)
-    # The one thing a condition cannot be built without: the directory its own files are copied out of.
-    if settings.get('solute_root') in (None, ''):
+    kind = str(settings.get('solute_model_kind') or data.get('solute_model_kind') or '').strip()
+    if kind == 'parameterized_mapping':
+        # A parameterized mapping is generated into the run's own inputs, so there is no pre-existing solute
+        # directory. The saved mapping is the input, and it must be the one the route resolved.
+        if not (settings.get('mapping_candidate') or data.get('mapping_candidate')):
+            raise ValueError('A parameterized CG mapping requires mapping_candidate: the saved mapping to '
+                             'generate the solute from')
+    elif settings.get('solute_root') in (None, ''):
         raise ValueError('Osmotic runs require solute_root: the molecule, its topology and the water tile')
     # Not a shared-reference consumer: its solute comes from a mapping, which records the run it was made from.
     if data.get('reference_run_id') not in (None, ''):

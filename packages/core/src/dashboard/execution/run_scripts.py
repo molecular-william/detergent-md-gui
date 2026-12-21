@@ -54,7 +54,10 @@ CODE_VERSIONS: dict[str, dict] = {
     'sugar_cg_simulation': {'path': 'dashboard/execution/scripts/sugar_cg_simulation.sh', 'version': 2},
     # Version 2: initial configuration comes from polyply, the walls are reference-relative, and conditions may run
     # concurrently across a selected GPU pool. Version 1 would prepare the old absolute walls and custom placement.
-    'osmotic_simulation': {'path': 'dashboard/execution/scripts/osmotic_simulation.sh', 'version': 2},
+    # Version 3: each completed condition publishes its own `osmotic-pressure.json` beside its outputs (and a resume
+    # backfills a missing one), and `built.json` reports molality against the confinement slab's water rather than the
+    # whole box's, so the osmotic panel reads the simulated pressures instead of an empty column.
+    'osmotic_simulation': {'path': 'dashboard/execution/scripts/osmotic_simulation.sh', 'version': 3},
     # Version 2: every grompp now receives the `-r` reference frame the anchored solute's position restraint
     # needs; version 1 would build a tpr whose restraint cannot use the box's centred solute.
     'transfer_simulation': {'path': 'dashboard/execution/scripts/transfer_simulation.sh', 'version': 2},

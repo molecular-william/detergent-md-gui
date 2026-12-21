@@ -1,63 +1,73 @@
-{# The osmotic series set-up door. The validation workspace's seventh panel: it collects the settings
-   `execution/adapters/osmotic.py` reads -- the solute, the concentrations, the durations, the temperature and the
-   execution settings -- and reads the series as it stands from the route that already reported it. Controls are
-   reached through `form.elements` and class hooks rather than panel-only ids, the same
-   way the protein-detergent fieldset is, because the DOM-id guard renders this page's ids in both directions.
-   Their `name`s carry an `osmotic_` prefix on purpose: `temperature_k` and `mapping_candidate` are already used
-   by the single-molecule form in this same document, and a second `[name=temperature_k]` turns every
-   `page.locator('[name=temperature_k]')` in the browser tier into a strict-mode violation. The wire keys are
-   built in `osmotic.js`, where `osmotic_temperature_k` becomes `temperature_k` on the request. #}
-<section id="osmotic-pressure" class="panel" role="tabpanel" aria-labelledby="tab-osmotic-pressure"{% if panel != 'osmotic-pressure' %} hidden{% endif %}>
-  <div class="section-heading"><div><h2>Osmotic series</h2><p>Set up a concentration series for one carbohydrate: one confined box per molality, each condition on its own GPU, and the wall force divided by the box's xy area to give an osmotic pressure.</p></div></div>
+{# The osmotic series set-up door and comparison. Controls are reached through `form.elements` and class hooks
+   rather than panel-only ids, the same way the protein-detergent fieldset is, because the DOM-id guard renders
+   this page's ids in both directions. The control names carry an `osmotic_` prefix because `temperature_k` and
+   `mapping_candidate` are already used by the single-molecule form in this document. The wire keys are built in
+   `osmotic.js`, where `osmotic_temperature_k` becomes `temperature_k` on the request. #}
+<section id="osmotic-pressure" class="panel osmotic-panel" role="tabpanel" aria-labelledby="tab-osmotic-pressure"{% if panel != 'osmotic-pressure' %} hidden{% endif %}>
+  <div class="section-heading"><div><h2>Osmotic series</h2><p>One carbohydrate per series: a confined box at each molality, pressure from the wall force. Compare any mix of sugars and parameterizations below.</p></div></div>
+
   <form class="osmotic-layout" novalidate>
     <div class="osmotic-inputs">
-
       <section class="card">
-        <span class="eyebrow">THE SUGAR</span><h3>Which carbohydrate this series is for</h3>
-        <p class="hint">The solute is one mapped molecule. The box is sized from the mapping's own beads
-        (<code>osmotic.solute_bead_radii</code> reads <code>RADII_NM</code> for every non-virtual bead), so a
-        carbohydrate with no saved CG mapping has no box to build and is not offered a run.</p>
-        <label>Sugar<select name="osmotic_sugar" class="osmotic-sugar"><option value="">Reading the carbohydrate catalogue…</option></select></label>
-        <label>CG mapping<select name="osmotic_mapping_candidate" class="osmotic-mapping"></select></label>
-        <label>Imported CG model<select name="osmotic_imported_model" class="osmotic-imported"></select></label>
-        <p class="hint">This is what <code>mapping_candidate</code> carries; <code>create_job</code> resolves it to
-        the mapping snapshot the build sizes the box from. An imported CG model attached to this carbohydrate supplies
-        its own topology, coordinates and beads instead: its folder is the solute root, and the box is sized from
-        its Martini type size classes. The carbohydrate gate still applies.</p>
-        <p class="hint">Temperature of the experimental dataset
-        <span class="setting-control"><input name="osmotic_temperature_k" type="number" step="0.01" min="200" max="400" value="308.15"></span> K.
-        It is <code>temperature_k</code> (200–400 K); 308.15 K is maltose's, from Ebrahimi &amp; Sadeghi 2016. A
-        series is compared against the dataset it matches, so this is not a default to leave alone.</p>
+        <div class="card-head">
+          <div><span class="eyebrow">THE SUGAR</span><h3>Solute</h3></div>
+          <span class="field-help"><button type="button" class="info-btn" aria-label="About the solute" aria-describedby="osmotic-tip-solute">i</button>
+            <span class="setting-tip" id="osmotic-tip-solute" role="tooltip">A series is one carbohydrate. The box is sized from the solute model's own beads. A sugar with no prepared solute files, no parameterized CG mapping and no ready imported CG model is not offered a run.</span></span>
+        </div>
+        <div class="field-grid">
+          <label>Sugar
+            <select name="osmotic_sugar" class="osmotic-sugar"><option value="">Reading the carbohydrate catalogue…</option></select>
+          </label>
+          <label>CG mapping
+            <span class="field-label">
+              <select name="osmotic_mapping_candidate" class="osmotic-mapping"></select>
+              <span class="field-help tip-left"><button type="button" class="info-btn" aria-label="About the CG mapping" aria-describedby="osmotic-tip-mapping">i</button>
+                <span class="setting-tip" id="osmotic-tip-mapping" role="tooltip">When the prepared solute is the published Martini 3 sugar reference, this field says so and names its entry instead of showing a mapping that did not build the solute. The published topology is not a fit. A parameterized CG mapping (a saved mapping with a current parameterization revision and stored starting coordinates) is generated into this run's own inputs; a raw mapping without a parameterization revision is not accepted. Imported complete models stay in the field below.</span></span>
+            </span>
+          </label>
+          <label>Imported CG model
+            <span class="field-label">
+              <select name="osmotic_imported_model" class="osmotic-imported"></select>
+              <span class="field-help tip-left"><button type="button" class="info-btn" aria-label="About the imported model" aria-describedby="osmotic-tip-imported">i</button>
+                <span class="setting-tip" id="osmotic-tip-imported" role="tooltip">An imported CG model is a complete ITP + GRO model attached to this carbohydrate. Choosing one replaces the CG mapping above: its own folder is the solute root and the box is sized from its own beads. Models that have not passed GROMACS preprocessing are named but cannot be started.</span></span>
+            </span>
+          </label>
+          <label>Temperature
+            <span class="field-label">
+              <span class="setting-control"><input name="osmotic_temperature_k" type="number" step="0.01" min="200" max="400" value="308.15"></span> K
+              <span class="field-help tip-left"><button type="button" class="info-btn" aria-label="About temperature" aria-describedby="osmotic-tip-temperature">i</button>
+                <span class="setting-tip" id="osmotic-tip-temperature" role="tooltip">Used for the run and to choose the matching measured dataset. The measured dataset is at 308.15 K; another temperature is recorded and flagged when series are compared.</span></span>
+            </span>
+          </label>
+        </div>
+        <p class="osmotic-provenance" role="status"></p>
         <div class="osmotic-sugar-status bad" role="status"><strong>Reading the catalogue…</strong></div>
       </section>
 
       <section class="card">
-        <span class="eyebrow">THE SERIES</span><h3>How many conditions, at which concentrations</h3>
-        <p class="hint"><strong>One run owns the whole series.</strong> The concentrations below are its
-        conditions: it runs them one at a time, each in its own directory with its own checkpoint, so a condition
-        that dies resumes where it stopped and the ones that finished are not repeated. The default is the
-        <strong>five measured points</strong> at 308.15 K — <code>0.5, 1.0, 1.5, 2.0, 2.5</code> molal. The
-        <strong>0.0 control is skipped</strong>: it is the same for every sugar, so it is not this series'
-        business to run it — and <em>Add a concentration</em> puts it back for a run that wants it. Molality is
-        confined to the paper's 0.0–2.5 range (<code>osmotic_box.MOLALITY_RANGE</code>); the route fills in nothing
-        behind a caller, and this panel always sends its set.</p>
+        <div class="card-head">
+          <div><span class="eyebrow">THE SERIES</span><h3>Conditions</h3></div>
+          <span class="field-help"><button type="button" class="info-btn" aria-label="About conditions" aria-describedby="osmotic-tip-conditions">i</button>
+            <span class="setting-tip" id="osmotic-tip-conditions" role="tooltip">One directory and one checkpoint per condition, so a failed condition resumes where it stopped and finished ones are not repeated. One run owns the whole series and runs its conditions one at a time. The 0.0 molal pure-solvent control is skipped by default because it is the same for every sugar; add it back for a run that wants it. Molality is confined to 0.0–2.5 molal, the paper's range.</span></span>
+        </div>
         <ul class="osmotic-concentrations"></ul>
         <div class="osmotic-conc-actions">
           <button type="button" class="secondary osmotic-add-conc">+ Add a concentration</button>
-          <button type="button" class="secondary osmotic-reset-conc">Reset to the five measured points</button>
+          <button type="button" class="secondary osmotic-reset-conc">Reset to 0.5, 1.0, 1.5, 2.0, 2.5</button>
         </div>
-        <label class="osmotic-duration">Duration per condition
-          <span class="setting-control"><input name="osmotic_duration_ns" type="number" min="1" step="1" value="500"> ns</span>
+        <label class="osmotic-duration">Duration
+          <span class="field-label">
+            <span class="setting-control"><input name="osmotic_duration_ns" type="number" min="1" step="1" value="500"> ns / condition</span>
+            <span class="field-help tip-left"><button type="button" class="info-btn" aria-label="About duration" aria-describedby="osmotic-tip-duration">i</button>
+              <span class="setting-tip" id="osmotic-tip-duration" role="tooltip">Production length of every condition. 500 ns is the paper's value and the default; shorter runs are allowed and recorded with the duration actually used. It is series-wide on purpose: conditions with different durations are not directly comparable and are flagged. Per-row inputs beyond molality (replicates) were considered and deferred for now because they would lengthen each series.</span></span>
+          </span>
         </label>
-        <p class="hint">Sent as <code>osmotic_production_ps</code> (500 ns = 500000 ps).
-        <strong>500 ns is the default</strong> and the paper's production length (Methods 5.3); shorter runs are
-        allowed and are recorded with the duration they actually used.</p>
         <div class="osmotic-gpus" role="group" aria-label="GPU devices for the conditions">
-          <span class="osmotic-gpus-label">GPU devices</span>
+          <span class="osmotic-gpus-label">GPUs
+            <span class="field-help"><button type="button" class="info-btn" aria-label="About GPUs" aria-describedby="osmotic-tip-gpus">i</button>
+              <span class="setting-tip" id="osmotic-tip-gpus" role="tooltip">Conditions run in parallel, one per selected GPU, up to the safe CPU limit. With one device, conditions still run one at a time. All reported devices start selected.</span></span>
+          </span>
           <div class="osmotic-gpu-options"></div>
-          <p class="hint osmotic-gpu-note">Conditions run in parallel, one per selected GPU, up to the safe CPU
-          limit. All reported GPUs are selected by default; clear any device you do not want this series to claim.
-          With one device, conditions still run one at a time.</p>
         </div>
         <div class="osmotic-tally" aria-live="polite">
           <strong class="osmotic-count-line">5 runs · 2,500 ns</strong>
@@ -67,43 +77,58 @@
       </section>
 
       <details class="osmotic-run-settings" open>
-        <summary>Run settings</summary>
+        <summary>Run settings
+          <span class="field-help"><button type="button" class="info-btn" aria-label="About run settings" aria-describedby="osmotic-tip-run-settings">i</button>
+            <span class="setting-tip" id="osmotic-tip-run-settings" role="tooltip">These values travel with the run and are recorded in its manifest. Defaults are the paper's durations and the thread count measured for this box; change them for this series only. The route refuses a value it cannot run rather than silently replacing it.</span></span>
+        </summary>
         <section class="card">
-          <p class="hint">These values travel with the run and are recorded in its manifest. The defaults are the
-          paper's durations and the thread count measured for this box; change them for this series only.</p>
           <div class="settings-grid">
-            <label>CPU threads per rank
-              <span class="setting-control"><input name="osmotic_mdrun_ntomp" type="number" min="1" max="72" step="1" value="4"></span>
+            <label>Threads
+              <span class="field-label"><span class="setting-control"><input name="osmotic_mdrun_ntomp" type="number" min="1" max="72" step="1" value="4"></span>
+                <span class="field-help tip-left"><button type="button" class="info-btn" aria-label="About threads" aria-describedby="osmotic-tip-threads">i</button>
+                  <span class="setting-tip" id="osmotic-tip-threads" role="tooltip">CPU threads per rank. With one rank, this is the number of cores each condition gets. One condition uses threads × ranks cores.</span></span>
+              </span>
             </label>
-            <label>MPI ranks <span class="hint">(separate processes; usually 1)</span>
-              <span class="setting-control"><input name="osmotic_mdrun_ranks" type="number" min="1" max="72" step="1" value="1"></span>
+            <label>Ranks
+              <span class="field-label"><span class="setting-control"><input name="osmotic_mdrun_ranks" type="number" min="1" max="72" step="1" value="1"></span>
+                <span class="field-help tip-left"><button type="button" class="info-btn" aria-label="About ranks" aria-describedby="osmotic-tip-ranks">i</button>
+                  <span class="setting-tip" id="osmotic-tip-ranks" role="tooltip">MPI ranks: separate processes. Usually 1. One condition uses threads × ranks cores.</span></span>
+              </span>
             </label>
-            <label>Checkpoint interval
-              <span class="setting-control"><input name="osmotic_mdrun_cpt" type="number" min="1" max="100000" step="1" value="10"> min</span>
+            <label>Checkpoint
+              <span class="field-label"><span class="setting-control"><input name="osmotic_mdrun_cpt" type="number" min="1" max="100000" step="1" value="10"> min</span>
+                <span class="field-help tip-left"><button type="button" class="info-btn" aria-label="About checkpoints" aria-describedby="osmotic-tip-checkpoint">i</button>
+                  <span class="setting-tip" id="osmotic-tip-checkpoint" role="tooltip">How often a running condition writes a checkpoint. A failed condition resumes from its last checkpoint; finished conditions are not repeated.</span></span>
+              </span>
             </label>
-            <label>Attempts before a condition ends failed
-              <span class="setting-control"><input name="osmotic_attempts_max" type="number" min="1" max="10" step="1" value="3"></span>
+            <label>Attempts
+              <span class="field-label"><span class="setting-control"><input name="osmotic_attempts_max" type="number" min="1" max="10" step="1" value="3"></span>
+                <span class="field-help tip-left"><button type="button" class="info-btn" aria-label="About attempts" aria-describedby="osmotic-tip-attempts">i</button>
+                  <span class="setting-tip" id="osmotic-tip-attempts" role="tooltip">Automatic resumes before a condition is left failed. The series then carries on past it; a failed condition is a gap in the plot, never zero.</span></span>
+              </span>
             </label>
-            <label>Equilibration per condition
-              <span class="setting-control"><input name="osmotic_equilibration_ns" type="number" min="0.001" max="100" step="0.1" value="10"> ns</span>
+            <label>Equilibration
+              <span class="field-label"><span class="setting-control"><input name="osmotic_equilibration_ns" type="number" min="0.001" max="100" step="0.1" value="10"> ns</span>
+                <span class="field-help tip-left"><button type="button" class="info-btn" aria-label="About equilibration" aria-describedby="osmotic-tip-equilibration">i</button>
+                  <span class="setting-tip" id="osmotic-tip-equilibration" role="tooltip">Equilibration before production, per condition. The series-wide value is part of what makes conditions comparable.</span></span>
+              </span>
             </label>
-            <label>Trajectory output interval
-              <span class="setting-control"><input name="osmotic_output_interval_ps" type="number" min="0.002" max="10000" step="0.002" value="10"> ps</span>
+            <label>Output interval
+              <span class="field-label"><span class="setting-control"><input name="osmotic_output_interval_ps" type="number" min="0.002" max="10000" step="0.002" value="10"> ps</span>
+                <span class="field-help tip-left"><button type="button" class="info-btn" aria-label="About the output interval" aria-describedby="osmotic-tip-output">i</button>
+                  <span class="setting-tip" id="osmotic-tip-output" role="tooltip">Spacing of saved trajectory frames. Production must be a whole number of intervals, so every condition averages over the same window.</span></span>
+              </span>
             </label>
           </div>
-          <p class="hint">Threads and ranks multiply: one condition uses <code>CPU threads per rank × MPI ranks</code>
-          CPU cores, so with one rank the threads box is the number of cores each condition gets. The selected GPUs
-          form the device pool: each condition that runs on one uses this CPU budget, up to the safe CPU limit. The
-          route refuses a value it cannot run rather than silently replacing it. Production and temperature are set
-          above; the GPU devices are the pool above.</p>
         </section>
       </details>
 
       <details class="osmotic-setup" open>
-        <summary>The physical setup the run will use</summary>
+        <summary>Physical setup (read-only)
+          <span class="field-help"><button type="button" class="info-btn" aria-label="About the physical setup" aria-describedby="osmotic-tip-setup">i</button>
+            <span class="setting-tip" id="osmotic-tip-setup" role="tooltip">Read-only values fixed by the method or the pipeline. Every value is shown rather than offered because a control for a value nobody would change from run to run is a control that lies.</span></span>
+        </summary>
         <section class="card">
-          <p class="hint">Read-only, and shown rather than offered: every one of these is fixed by the method or
-          the pipeline, and a control for a value nobody would change from run to run is a control that lies.</p>
           <table class="osmotic-setup-table"><tbody class="osmotic-setup-rows"></tbody></table>
         </section>
       </details>
@@ -115,7 +140,7 @@
           <span class="osmotic-review-status" role="status">Reading the catalogue…</span></div>
         <dl class="osmotic-review-grid">
           <dt>Sugar</dt><dd class="osmotic-summary-sugar">—</dd>
-          <dt>Mapping</dt><dd class="osmotic-summary-mapping">—</dd>
+          <dt>CG mapping</dt><dd class="osmotic-summary-mapping">—</dd>
           <dt>Solute files</dt><dd class="osmotic-summary-solute">—</dd>
           <dt>Conditions</dt><dd class="osmotic-summary-count">—</dd>
           <dt>Concentrations</dt><dd class="osmotic-summary-conc">—</dd>
@@ -129,28 +154,28 @@
           <dt>Temperature</dt><dd class="osmotic-summary-temp">308.15 K</dd>
           <dt>Series id</dt><dd><code>assigned at queue time</code></dd>
         </dl>
-        <p class="hint">Execution success does not establish scientific validation. A completed series proves the
-        calculation ran; agreement with the paper's points is evidence about the model and the mapping at once.</p>
-        <p class="hint osmotic-review-note" role="status"></p>
+        <p class="osmotic-review-note" role="status"></p>
         <button type="submit" class="primary osmotic-start" disabled>Start series</button>
+        <p class="osmotic-caveat"><span class="field-help"><button type="button" class="info-btn" aria-label="About validation" aria-describedby="osmotic-tip-validation">i</button>
+          <span class="setting-tip" id="osmotic-tip-validation" role="tooltip">Execution success does not establish scientific validation. A series is execution and measurement; comparison with the measured dataset is evidence about the solute model and the mapping together. This is why the panel shows both and never labels a series validated.</span></span>
+          Execution and measurement does not establish scientific validation.</p>
       </section>
 
       <section class="card osmotic-reader">
-        <span class="eyebrow">THE SERIES AS IT STANDS</span><h3 class="osmotic-reader-title">Measured</h3>
-        <p class="hint">Read from <code>GET /api/osmotic/conditions</code> — the existing reader, rendered and not
-        recomputed. The control has no measurement by construction: no solute, so no wall to push against.</p>
+        <div class="card-head"><div><span class="eyebrow">SELECTED SERIES</span><h3 class="osmotic-reader-title">As it stands</h3></div>
+          <span class="field-help"><button type="button" class="info-btn" aria-label="About the selected series" aria-describedby="osmotic-tip-reader">i</button>
+            <span class="setting-tip" id="osmotic-tip-reader" role="tooltip">The focused series: the first series ticked in Compare series, or the newest series for the sugar selected above when nothing is ticked. Exact numbers; the chart draws every selected series. Ratio = simulated / measured. "Built at" is the molality the build actually achieved.</span></span>
+        </div>
         <table class="osmotic-series-table">
-          <thead><tr><th>molal</th><th>molecules</th><th>measured</th><th>paper</th><th>ratio</th></tr></thead>
+          <thead><tr><th>molal</th><th>built at</th><th>simulated</th><th>measured</th><th>ratio</th></tr></thead>
           <tbody class="osmotic-series-rows"></tbody>
         </table>
-        <p class="hint osmotic-reader-note">Reading the series…</p>
+        <p class="hint osmotic-reader-source"></p>
+        <p class="hint osmotic-reader-note" role="status">Reading the series…</p>
       </section>
 
       <section class="card osmotic-runs">
         <span class="eyebrow">THE SERIES' RUNS</span><h3>Runs of this run type</h3>
-        <p class="hint">Read from <code>GET /api/jobs?run_type=osmotic</code> — the run-type filter on the run list,
-        so this panel asks for the series and not for every run in the workspace. One run owns every concentration
-        of a series; its <em>conditions</em> are the rows above, which are files of that run.</p>
         <table class="osmotic-series-table osmotic-runs-table">
           <thead><tr><th>run</th><th>label</th><th>status</th><th>conditions</th></tr></thead>
           <tbody class="osmotic-run-rows"></tbody>
@@ -159,4 +184,56 @@
       </section>
     </aside>
   </form>
+
+  <section class="card osmotic-compare" aria-labelledby="osmotic-compare-title">
+    <div class="osmotic-compare-head">
+      <div>
+        <span class="eyebrow">SERIES COMPARISON</span>
+        <h3 id="osmotic-compare-title">Compare series
+          <span class="field-help"><button type="button" class="info-btn" aria-label="About Compare series" aria-describedby="osmotic-tip-compare">i</button>
+            <span class="setting-tip" id="osmotic-tip-compare" role="tooltip">One subplot per selected series, with one point per built condition at the molality the build achieved. Each subplot carries that sugar's measured curve (solid within the measured rows, dotted where extrapolated above the highest measured row) and that series' simulated line in its own colour. The figure is rendered on the server with matplotlib from condition reports; no trajectory is read. A failed or missing condition is a gap, never zero and never interpolated across.</span></span>
+        </h3>
+        <p>Every osmotic series on disk, including other sugars and other parameterizations of the same sugar. One subplot per selected series; each subplot has the sugar's measured curve and that series' simulated line in its own colour.</p>
+      </div>
+      <div class="osmotic-compare-actions">
+        <label>Search <input type="search" class="osmotic-compare-search" placeholder="sugar, model, run" aria-label="Search series"></label>
+        <button type="button" class="secondary osmotic-refresh">Refresh</button>
+        <button type="button" class="secondary osmotic-select-newest">Select newest per sugar</button>
+        <button type="button" class="secondary osmotic-deselect-all">Deselect all</button>
+      </div>
+    </div>
+    <div class="osmotic-compare-layout">
+      <aside class="osmotic-rail" aria-label="Series to compare">
+        <div class="osmotic-rail-title"><strong>Series</strong><span class="osmotic-rail-count">0 selected</span></div>
+        <ul class="osmotic-rail-list"></ul>
+        <p class="osmotic-rail-foot">One series = one run. Conditions are the rows of that run; a failed condition is a gap. Each selected series gets its own subplot and its own colour. The last selection is restored when the interface is reopened; if a remembered series no longer exists it is dropped. Unfinished series can be ticked but are named below the table and their unmeasured conditions are gaps.</p>
+      </aside>
+      <div class="osmotic-compare-main">
+        <div class="osmotic-summary-wrap">
+          <table class="osmotic-summary-table">
+            <caption class="sr-only">Summary of the selected series</caption>
+            <thead><tr><th>Series</th><th>Status</th><th>Conditions</th><th>T (K)</th><th>Duration (ns)</th><th>Mean sim / meas</th><th>Max |ratio − 1|</th><th>Run</th></tr></thead>
+            <tbody class="osmotic-summary-rows"></tbody>
+          </table>
+        </div>
+        <p class="osmotic-comparable" role="status"></p>
+        <figure class="osmotic-figure">
+          <img class="osmotic-figure-img" alt="" hidden>
+          <figcaption class="osmotic-figure-caption">The figure appears once at least one series is selected and a condition has a pressure report.</figcaption>
+        </figure>
+        <div class="osmotic-figure-actions">
+          <button type="button" class="secondary osmotic-download" disabled>Download PNG</button>
+          <span class="osmotic-figure-status" role="status"></span>
+        </div>
+        <details class="osmotic-facts">
+          <summary>What differs between the selected series</summary>
+          <table class="osmotic-facts-table">
+            <thead><tr><th>Series</th><th>Sugar</th><th>Solute model</th><th>T (K)</th><th>Duration (ns)</th><th>Equilibration (ns)</th><th>Output (ps)</th><th>Conditions</th><th>Source</th></tr></thead>
+            <tbody class="osmotic-facts-rows"></tbody>
+          </table>
+        </details>
+        <p class="osmotic-rail-foot">Measurements are compared at the sugar's own temperature. A series at another temperature, or with a different duration or output interval, is labelled not directly comparable rather than hidden. The measured dataset has no uncertainty column, so measured values carry no error bars; simulated bars are each condition's block standard error. Panel order follows the rail, so two parameterizations of one sugar sit next to each other.</p>
+      </div>
+    </div>
+  </section>
 </section>

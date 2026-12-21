@@ -90,6 +90,10 @@ analyses derived from them.
 - A run's progress counts mdrun legs from the stage log and its ETA is GROMACS' own text; `percent` is `null` until a
   leg prints. An osmotic series returns `progress.parts` (one bar per condition, read from that condition's own files
   by `osmotic_progress.reading`), because its conditions run at once and the stage log interleaves.
+- Osmotic molality is the confinement slab's: the walls sit at `CONFINEMENT_NM` (a quarter of the box's z length), so
+  `osmotic_box.plan_condition` solves solute and water against the slab's water, not the whole box's (~twice as much).
+  A solute model must be parameterized (prepared M3/FF, imported, or a saved mapping's current revision); a raw
+  mapping is never simulated. `.edr`/`.log` record every 10000 steps; other trims wait for a measured comparison.
 - Simulation admission is per GPU: `Coordinator.admit_device` compares every device the run names (its
   `mdrun_gpus` pool, or `mdrun_gpu` alone), and `max_concurrent_runs` is a per-device ceiling, so runs on different
   GPUs start together and a multi-GPU series claims each selected device.

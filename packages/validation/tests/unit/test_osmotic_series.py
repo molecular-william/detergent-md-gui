@@ -214,8 +214,9 @@ def test_prepare_writes_one_directory_per_concentration_each_able_to_carry_its_o
     """
     record = osmotic.prepare(tmp_path, metadata(tmp_path, molalities=[0.5, 1.5]))
 
+    # Half-molecule rounding sets the floor: at 0.5 molal one molecule is ~2% of the slab's solute count.
     assert [condition['molality_achieved'] for condition in record['conditions']] == \
-           pytest.approx([0.5, 1.5], rel=0.01)
+           pytest.approx([0.5, 1.5], rel=0.02)
 
     stage = tmp_path / 'stages' / '01_simulate'
     for directory in ('00_0.5molal', '01_1.5molal'):
@@ -266,7 +267,7 @@ def test_the_checkpoint_ceiling_travels_in_the_series_record_not_a_stamped_scrip
     assert series['attempts_max'] == 5
     assert not (stage / 'run.sh').exists(), 'the driver is the repository script, not a copy in the run'
     manifest = json.loads((tmp_path / 'manifest.json').read_text())
-    assert manifest['stage_scripts']['Osmotic series'] == {'name': 'osmotic_simulation', 'version': 2}
+    assert manifest['stage_scripts']['Osmotic series'] == {'name': 'osmotic_simulation', 'version': 3}
 
 
 # --- the declaration: what the driver is GIVEN, not what it works in ------------------------------------------

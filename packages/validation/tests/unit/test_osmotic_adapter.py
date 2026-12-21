@@ -23,9 +23,12 @@ def a_plan(molality=0.5):
 
 def test_the_build_writes_the_mdps_the_reference_the_index_and_the_manifest(tmp_path):
     plan = osmotic_box.plan_condition(1.0, bead_radii_nm=RADII, solute_beads_per_molecule=BEADS)
+    solute_atoms = list(range(1, BEADS * plan['solute_molecules'] + 1))
+    reference_atom = len(solute_atoms) + 1
+    solvent_atoms = list(range(reference_atom + 1, reference_atom + 3025))
     record = osmotic.build(tmp_path, plan=plan, temperature=308.15,
-                           solute_atoms=range(1, 977), reference_atom=4001,
-                           solvent_atoms=range(977, 4001))
+                           solute_atoms=solute_atoms, reference_atom=reference_atom,
+                           solvent_atoms=solvent_atoms)
 
     for name in ('minimization.mdp', 'eq.mdp', 'md.mdp', 'reference.itp', 'index.ndx', osmotic.MANIFEST):
         assert (tmp_path / name).is_file(), name
@@ -33,7 +36,7 @@ def test_the_build_writes_the_mdps_the_reference_the_index_and_the_manifest(tmp_
     assert record['molality_achieved'] == pytest.approx(1.0, rel=0.01)
     assert record['dividing_area_nm2'] == pytest.approx(25.4173, rel=1e-4)
     assert record['temperature'] == pytest.approx(308.15)
-    assert record['groups'] == {'solute': 976, 'solvent': 3024}
+    assert record['groups'] == {'solute': len(solute_atoms), 'solvent': len(solvent_atoms)}
 
 
 def test_the_manifest_carries_the_area_so_the_analysis_never_recomputes_it(tmp_path):

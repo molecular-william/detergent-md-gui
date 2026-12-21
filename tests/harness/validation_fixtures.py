@@ -217,11 +217,25 @@ SOLUTE_FILES = ('solute.gro', 'solute.itp', 'water.gro', 'martini_v3.0.0_solvent
 
 
 def solute_files(dashboard, molecule: str = 'maltose', files=SOLUTE_FILES):
-    """The directory `prepare` copies out of, under the fixture's own workspace rather than the developer's."""
+    """The directory `prepare` copies out of, under the fixture's own workspace rather than the developer's.
+
+    The solute topology is a minimal valid one: the box is sized from the topology's own physical bead radii now,
+    so a placeholder with no `[ atoms ]` would make every series unbuildable rather than test what it claims.
+    """
     root = dashboard.coordinator.RUNS.parent / 'osmotic' / molecule
     root.mkdir(parents=True, exist_ok=True)
+    contents = {
+        'solute.itp': ('[ moleculetype ]\nLIG1 1\n\n[ atoms ]\n'
+                       '1 SP4r 1 LIG1 B01 1 0 54\n'),
+        'solute.gro': ('fixture solute\n    1\n'
+                       '    1LIG1   B01    1   0.000   0.000   0.000\n'
+                       '   5.04156   5.04156  10.08312\n'),
+        'water.gro': ('fixture water\n    1\n'
+                      '    1W        W    1   0.000   0.000   0.000\n'
+                      '   5.04156   5.04156  10.08312\n'),
+    }
     for name in files:
-        (root / name).write_text('fixture\n')
+        (root / name).write_text(contents.get(name, 'fixture\n'))
     return root
 
 
