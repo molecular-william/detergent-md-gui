@@ -53,6 +53,7 @@ import re
 import shutil
 import subprocess
 import time
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -152,26 +153,15 @@ def protein_structure_basis(key, entry):
     return {'key': token, 'url': f'{PROTEIN_STRUCTURE_ROUTE}?key={token}'}
 
 
-#: File contents read for a cache key, keyed by path, size and mtime so unchanged files are not re-read
-#: on every preview; bounded so a long-lived dashboard does not accumulate every input it has seen.
-_FILE_BYTES: dict[tuple[str, int, int], bytes] = {}
-_FILE_MEMO_LIMIT = 8
-
-
-def _file_key(path):
-    stat = Path(path).stat()
-    return (str(path), stat.st_size, stat.st_mtime_ns)
+@lru_cache(maxsize=8)
+def _cached_file_bytes(path, size, mtime_ns):
+    """Unchanged files are not re-read on every preview; eight entries bound a long-lived dashboard."""
+    return Path(path).read_bytes()
 
 
 def _file_bytes(path):
-    key = _file_key(path)
-    data = _FILE_BYTES.get(key)
-    if data is None:
-        data = Path(path).read_bytes()
-        if len(_FILE_BYTES) >= _FILE_MEMO_LIMIT:
-            _FILE_BYTES.pop(next(iter(_FILE_BYTES)))
-        _FILE_BYTES[key] = data
-    return data
+    stat = Path(path).stat()
+    return _cached_file_bytes(str(path), stat.st_size, stat.st_mtime_ns)
 
 
 def _file_digest(path):

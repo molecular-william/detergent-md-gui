@@ -8,6 +8,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 import weakref
 from pathlib import Path, PurePosixPath
 
@@ -479,7 +480,7 @@ def run(run_dir: Path, log: Path, execute=None, on_stage=None, stop_after=None, 
             if stage_log is None:
                 raise ValueError(f'No log location for stage {name}')
             entry['log'] = str(stage_log)
-            tick = __import__('time').monotonic()
+            tick = time.monotonic()
 
             def write_stage(record, **fields):
                 """How this site writes: into the stage entry, and a terminal status into the run.
@@ -522,7 +523,7 @@ def run(run_dir: Path, log: Path, execute=None, on_stage=None, stop_after=None, 
 
             def finish_stage(record):
                 usages = [devices.usage(index) for index in gpu_indices] if devices.present() else []
-                usage = {'wall_seconds': __import__('time').monotonic()-tick, 'openmp_threads': int(stage_settings.get('mdrun_ntomp') or 8), 'mpi_ranks': int(stage_settings.get('mdrun_ranks') or 1), 'gromacs_flavour': gromacs_flavour, 'cpu_pinoffset': pinoffset,
+                usage = {'wall_seconds': time.monotonic()-tick, 'openmp_threads': int(stage_settings.get('mdrun_ntomp') or 8), 'mpi_ranks': int(stage_settings.get('mdrun_ranks') or 1), 'gromacs_flavour': gromacs_flavour, 'cpu_pinoffset': pinoffset,
                                         # A host that reports no device records no device, not index 0 with an empty name.
                                         'gpu': usages[0] if usages else None,
                                         'output_bytes': sum(p.stat().st_size for p in files.safe_files(stage_dir))}

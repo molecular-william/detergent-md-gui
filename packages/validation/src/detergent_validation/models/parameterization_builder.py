@@ -108,25 +108,6 @@ def _heavy_graph(structure, priority=None):
     return atoms, adjacency
 
 
-def _components(adjacency, nodes):
-    """Connected components of a node subset, lowest atom id first."""
-    remaining = set(nodes)
-    parts = []
-    while remaining:
-        seed = min(remaining)
-        remaining.remove(seed)
-        part = {seed}
-        stack = [seed]
-        while stack:
-            node = stack.pop()
-            for other in sorted(adjacency.get(node, set()) & remaining):
-                remaining.remove(other)
-                part.add(other)
-                stack.append(other)
-        parts.append(part)
-    return sorted(parts, key=min)
-
-
 def _head_order(component, adjacency, full_adjacency=None):
     """Atoms of one tail component from the head side (the atom bonded outside the component) to the end."""
     outside = full_adjacency if full_adjacency is not None else adjacency
@@ -166,7 +147,7 @@ def _rechunk_tail_beads(candidate, structure):
         tail_atoms.update(owned)
     _, full_adjacency = _heavy_graph(structure)
     _, adjacency = _heavy_graph(structure, tail_atoms)
-    components = _components(adjacency, tail_atoms)
+    components = sugar_coords.components(adjacency, tail_atoms)
     component_beads = []
     new_beads_for = {}
     number = 0
@@ -272,7 +253,7 @@ def _fos_choline_beads(context, structure, head, index):
         raise ValueError('A recognised fos-choline head must carry a pure-carbon tail')
     _, tail_adjacency = _heavy_graph(structure, tail_atoms)
     groups = [set(head[name]) for name in _FOS_CHOLINE_HEAD_BEADS]
-    for component in _components(tail_adjacency, tail_atoms):
+    for component in sugar_coords.components(tail_adjacency, tail_atoms):
         order = _head_order(component, tail_adjacency, adjacency)
         at = 0
         for size in chunk_tail(len(component)):
