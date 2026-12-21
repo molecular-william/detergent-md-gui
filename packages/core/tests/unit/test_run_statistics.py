@@ -123,7 +123,35 @@ def test_an_unstructured_series_is_worth_about_one_frame_each():
     tau = summary['autocorr_time_samples']
     assert tau is not None and math.isfinite(tau)
     assert 0.5 <= tau <= 5.0
-    assert summary['effective_samples'] == pytest.approx(200 / (2.0 * tau))
+    assert summary['effective_samples'] == pytest.approx(200 / tau)
+
+
+def test_an_alternating_series_does_not_claim_more_than_its_frames():
+    """A negative lag-1 correlation stops the sum at tau=1, so the count stays at n (conservative)."""
+    summary = series_summary([1.0, -1.0] * 100)
+
+    assert summary['autocorr_time_samples'] == pytest.approx(1.0)
+    assert summary['effective_samples'] == pytest.approx(200.0)
+
+
+def test_a_correlated_series_has_fewer_effective_samples_than_frames():
+    rng = np.random.default_rng(7)
+    noise = rng.normal(size=400)
+    correlated = np.convolve(noise, [0.25, 0.25, 0.25, 0.25], mode='valid')
+    summary = series_summary(correlated)
+
+    assert summary['autocorr_time_samples'] > 1.0
+    assert summary['effective_samples'] == pytest.approx(
+        summary['n'] / summary['autocorr_time_samples'])
+    assert 0.0 < summary['effective_samples'] < summary['n']
+
+
+def test_the_shortest_series_with_autocorrelation_still_reports_independence():
+    summary = series_summary([0.0, 1.0, 0.0, 1.0])
+
+    assert summary['autocorr_time_samples'] is not None
+    assert summary['effective_samples'] == pytest.approx(
+        summary['n'] / summary['autocorr_time_samples'])
 
 
 def test_a_correlated_ramp_has_a_long_autocorrelation_time():

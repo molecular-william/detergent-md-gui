@@ -96,7 +96,7 @@ def series_summary(values, *, times_ns=None, block_count=5):
                 break
             tau += 2.0 * float(rho[k])
         autocorr_time_samples = float(tau)
-        effective_samples = float(n / (2.0 * tau))
+        effective_samples = float(n / tau)
 
     return {
         'n': n,
