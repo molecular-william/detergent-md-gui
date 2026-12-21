@@ -56,7 +56,7 @@ AREAS = {
         'unit/test_analysis_*', 'unit/test_assessment_rescore.py',
         'unit/test_consistency_*', 'unit/test_current_figures.py', 'unit/test_distance_diagnostics_plot.py',
         'unit/test_overlap_*', 'unit/test_cross_check_reader.py', 'unit/test_kinds_published.py',
-        'unit/test_transferability_reader.py', 'unit/test_transfer_free_energy.py',
+        'unit/test_transferability_reader.py',
         'unit/test_model_topology.py', 'unit/test_reference_caching.py', 'unit/test_trajectory_header.py',
         'unit/test_energy_conservation.py',
         # The equilibration diagnostics a completed run's row draws from each leg's own .edr.
@@ -75,8 +75,8 @@ AREAS = {
         'unit/test_osmotic_*', 'integration/test_osmotic_*', 'browser/test_osmotic_*',
     ),
     'transfer': (
-        # Named files, not a wildcard: `test_transfer_free_energy.py` is an analysis test and a broader
-        # `test_transfer_*` would put one module in two areas.
+        # Named files, not a wildcard: the old duplicate `test_transfer_free_energy.py` was an analysis test and a
+        # broader `test_transfer_*` would put one module in two areas.
         'unit/test_transfer_mdp.py', 'unit/test_transfer_box.py', 'unit/test_transfer_prepare.py',
         'unit/test_transfer_analysis.py', 'unit/test_transfer_progress.py', 'integration/test_transfer_api.py',
         'unit/test_transfer_references.py', 'browser/test_transfer_panel_browser.py',

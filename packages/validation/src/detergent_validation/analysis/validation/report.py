@@ -3,9 +3,9 @@
 from pathlib import Path
 
 from dashboard.models.sugars.validation import derive_representation
+from detergent_validation.analysis.runs import transfer_free_energy
 from detergent_validation.analysis.validation import geometry as carbohydrate_geometry
 from detergent_validation.analysis.validation import osmotic as osmotic_pressure
-from detergent_validation.analysis.validation import transfer as transfer_free_energy
 
 
 def _insufficient(message):
@@ -28,7 +28,7 @@ def run(work_dir, payload):
                     duration_ns=payload.get('duration_ns', (200 if tier == 'evidence' else 1)))
     geometry = transform_error or carbohydrate_geometry.run(work_dir, representation, protocol)
     try:
-        transfer = transfer_free_energy.run(work_dir, payload)
+        transfer = transfer_free_energy.publish(work_dir, payload)
     except ValueError as exc:
         transfer = _insufficient(str(exc))
     osmotic = osmotic_pressure.run(work_dir, dict(payload, tier=tier))
