@@ -18,12 +18,14 @@ RUN_SETTINGS = {
     'output_interval_ps': 10.0, 'cg_seed': 12345, 'mdrun_ntomp': 4,
     'mdrun_ranks': 1, 'mdrun_cpt': 10, 'mdrun_gpu': 1,
     'aa_production_ps': 200000.0, 'box_nm': 3.0, 'mdrun_stepout': 1000,
+    'nstlog': 2500, 'nstenergy': 1500,
 }
 DEFAULTS = {'values': {
     'cg_equil_ps': 5000.0, 'cg_production_ps': 100000.0, 'temperature_k': 300.0,
     'cg_equil_dt_fs': 10.0, 'cg_production_dt_fs': 20.0,
     'output_interval_ps': 10.0, 'cg_seed': 20260911, 'mdrun_ntomp': 8,
     'mdrun_ranks': 1, 'mdrun_cpt': 10, 'mdrun_gpu': 0,
+    'nstlog': 100, 'nstenergy': 100, 'mdrun_stepout': 100,
 }, 'sources': {}}
 DEVICES = {'devices': [
     {'index': 0, 'name': 'GPU zero', 'memory_mib': 16384},
@@ -462,10 +464,16 @@ def test_edited_verification_run_settings_override_the_copied_run(dashboard, liv
     page.locator('#optimisation-rounds button[data-revision="5"]').click()
     expect(page.locator('#optimisation-run-settings-note')).to_contain_text(ROUND)
     expect(page.locator('#optimisation-run-settings input[name="cg_production_ps"]')).to_have_value('20000')
+    expect(page.locator('#optimisation-run-settings input[name="nstlog"]')).to_have_value('2500')
+    expect(page.locator('#optimisation-run-settings input[name="nstenergy"]')).to_have_value('1500')
+    expect(page.locator('#optimisation-run-settings input[name="mdrun_stepout"]')).to_have_value('1000')
     expect(page.locator('#optimisation-setting-mdrun_gpu')).to_have_value('1')
     page.locator('#optimisation-run-settings input[name="cg_production_ps"]').fill('50000')
     page.locator('#optimisation-run-settings input[name="cg_production_dt_fs"]').fill('10')
     page.locator('#optimisation-run-settings input[name="temperature_k"]').fill('310.5')
+    page.locator('#optimisation-run-settings input[name="nstlog"]').fill('3000')
+    page.locator('#optimisation-run-settings input[name="nstenergy"]').fill('2000')
+    page.locator('#optimisation-run-settings input[name="mdrun_stepout"]').fill('500')
     page.locator('#optimisation-setting-mdrun_gpu').select_option('0')
     expect(page.locator('#optimisation-queue-run')).to_be_enabled()
     page.locator('#optimisation-queue-run').click()
@@ -482,7 +490,8 @@ def test_edited_verification_run_settings_override_the_copied_run(dashboard, liv
     assert settings['cg_seed'] == 12345
     assert settings['cg_equil_ps'] == 2000
     assert settings['box_nm'] == 3.0
-    assert settings['mdrun_stepout'] == 1000
+    assert settings['nstlog'] == 3000 and settings['nstenergy'] == 2000
+    assert settings['mdrun_stepout'] == 500
     assert body['label'] == 'Maltose-CG-verification-rev4 · rev 5'
     assert errors == []
 
@@ -586,6 +595,9 @@ def test_a_model_with_no_run_starts_its_first_verification_run_from_defaults(das
     expect(page.locator('#optimisation-queue-copy')).to_contain_text('first verification run for revision 5')
     expect(page.locator('#optimisation-queue-run')).to_be_enabled()
     expect(page.locator('#optimisation-run-settings-note')).to_contain_text("CG run type's defaults")
+    expect(page.locator('#optimisation-run-settings input[name="nstlog"]')).to_have_value('1000')
+    expect(page.locator('#optimisation-run-settings input[name="nstenergy"]')).to_have_value('1000')
+    expect(page.locator('#optimisation-run-settings input[name="mdrun_stepout"]')).to_have_value('1000')
     page.locator('#optimisation-queue-run').click()
     expect(page.locator('#optimisation-queue-status')).to_contain_text('Verification run queued', timeout=30000)
 
@@ -594,7 +606,7 @@ def test_a_model_with_no_run_starts_its_first_verification_run_from_defaults(das
         'parameterization': {
             'kind': 'revision', 'mapping': PARAM, 'mapping_candidate': MODEL_FILE,
             'revision': 5, 'starting_coordinates': 'stored'},
-        **DEFAULTS['values']}
+        **DEFAULTS['values'], 'nstlog': 1000, 'nstenergy': 1000, 'mdrun_stepout': 1000}
     assert errors == []
 
 

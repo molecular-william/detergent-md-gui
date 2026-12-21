@@ -119,6 +119,9 @@
           <label>mdrun threads per rank<span class="setting-control"><input name="mdrun_ntomp" type="number" min="1" max="72" step="1"></span></label>
           <label>mdrun ranks<span class="setting-control"><input name="mdrun_ranks" type="number" min="1" max="72" step="1"></span></label>
           <label>Checkpoint interval<span class="setting-control"><span class="unit-field"><input name="mdrun_cpt" type="number" min="1" max="100000" step="1"><span class="unit">min</span></span></label>
+          <label>Log interval<span class="setting-control"><span class="unit-field"><input name="nstlog" type="number" min="1" max="1000000" step="1"><span class="unit">steps</span></span></label>
+          <label>EDR interval<span class="setting-control"><span class="unit-field"><input name="nstenergy" type="number" min="1" max="1000000" step="1"><span class="unit">steps</span></span></label>
+          <label>Stepout interval<span class="setting-control"><span class="unit-field"><input name="mdrun_stepout" type="number" min="1" max="1000000" step="1"><span class="unit">steps</span></span></label>
           <label hidden>GPU device<span class="setting-control"><select name="mdrun_gpu" id="optimisation-setting-mdrun_gpu" aria-label="GPU device"></select></span></label>
         </div>
         <p class="hint" id="optimisation-run-settings-note" role="status"></p>

@@ -13,6 +13,9 @@ const PLOT_KINDS = new Set(['constraints', 'bonds', 'angles', 'dihedrals']);
 const KIND_LABEL = {constraints: 'Constraint', bonds: 'Bond', angles: 'Angle', dihedrals: 'Dihedral'};
 const POLL_FIT_MS = 3000;
 const REFRESH_MS = 5000;
+// Verification runs default their log, EDR and mdrun progress intervals to 1000 steps unless a copied run
+// records its own value. The run type's own defaults stay untouched for CG reference/composition runs.
+const VERIFICATION_INTERVAL_DEFAULTS = {nstlog: 1000, nstenergy: 1000, mdrun_stepout: 1000};
 
 const termKey = term => `${term.kind}:${(term.beads || []).join('|')}`;
 const signed = (value, unit) => {
@@ -752,7 +755,8 @@ export function createOptimisation() {
   const runSettingBaseline = target => {
     const defaults = (state.defaults && state.defaults.values) || {};
     const copied = target?.template?.run?.settings;
-    return {...defaults, ...(copied && typeof copied === 'object' ? copied : {})};
+    return {...defaults, ...VERIFICATION_INTERVAL_DEFAULTS,
+            ...(copied && typeof copied === 'object' ? copied : {})};
   };
 
   function renderGpuOptions(values) {
