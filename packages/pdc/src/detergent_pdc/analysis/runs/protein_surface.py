@@ -98,13 +98,9 @@ def sasa_split(positions_nm, radii_nm, hydrophilic, protein_count, *, probe_nm=P
 
 def kabsch(mobile, reference):
     """The row-vector rotation that best maps `mobile` onto `reference` (both already centred)."""
-    covariance = np.asarray(mobile, dtype=float).T @ np.asarray(reference, dtype=float)
-    left, _singular, right = np.linalg.svd(covariance)
-    rotation = left @ right
-    if np.linalg.det(rotation) < 0:
-        left[:, -1] *= -1.0
-        rotation = left @ right
-    return rotation
+    from MDAnalysis.analysis.align import rotation_matrix
+
+    return rotation_matrix(np.asarray(mobile, dtype=float), np.asarray(reference, dtype=float))[0].T
 
 
 def mean_distances(distances):

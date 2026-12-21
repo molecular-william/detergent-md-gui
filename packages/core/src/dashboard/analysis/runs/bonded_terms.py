@@ -60,27 +60,26 @@ def read_terms(text):
 
 def distance_nm(positions, atoms):
     """The distance between two beads, in nanometres (GROMACS positions are angstroms)."""
-    return float(np.linalg.norm(positions[atoms[0]] - positions[atoms[1]]) / 10)
+    from MDAnalysis.lib.distances import calc_bonds
+
+    return float(calc_bonds(positions[atoms[0]], positions[atoms[1]])) / 10
 
 
 def angle_deg(positions, atoms):
     """The angle at the middle bead, in degrees."""
+    from MDAnalysis.lib.distances import calc_angles
+
     first, middle, last = (positions[index] for index in atoms)
-    one, two = first - middle, last - middle
-    cosine = float(np.dot(one, two) / (np.linalg.norm(one) * np.linalg.norm(two)))
-    return math.degrees(math.acos(max(-1.0, min(1.0, cosine))))
+    return math.degrees(float(calc_angles(first, middle, last)))
 
 
 def dihedral_deg(positions, atoms):
     """The proper dihedral along four beads, in degrees, in the range (-180, 180]."""
+    from MDAnalysis.lib.distances import calc_dihedrals
+
     first, second, third, fourth = (positions[index] for index in atoms)
-    axis = -(second - first)
-    middle = third - second
-    middle = middle / np.linalg.norm(middle)
-    plane = axis - np.dot(axis, middle) * middle
-    other = fourth - third
-    other = other - np.dot(other, middle) * middle
-    return math.degrees(math.atan2(float(np.dot(np.cross(middle, plane), other)), float(np.dot(plane, other))))
+    angle = math.degrees(float(calc_dihedrals(first, second, third, fourth)))
+    return angle + 360.0 if angle <= -180.0 else angle
 
 
 def measure(trajectory, structure, terms, stride=1, limit=None):

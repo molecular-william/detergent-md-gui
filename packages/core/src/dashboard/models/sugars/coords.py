@@ -113,18 +113,13 @@ def _ordered_rings(structure, found):
 
 def components(adjacency, nodes):
     """The connected components of a node set, lowest id first."""
-    parts, remaining = [], set(nodes)
-    while remaining:
-        seed = min(remaining)
-        part = {seed}; frontier = [seed]
-        while frontier:
-            node = frontier.pop()
-            for neighbour in sorted(adjacency[node] & remaining):
-                if neighbour not in part:
-                    part.add(neighbour); frontier.append(neighbour)
-        remaining -= part
-        parts.append(part)
-    return parts
+    import networkx as nx
+    nodes = set(nodes)
+    graph = nx.Graph()
+    graph.add_nodes_from(nodes)
+    graph.add_edges_from((node, neighbour) for node in nodes
+                         for neighbour in adjacency[node] if neighbour in nodes)
+    return [set(part) for part in sorted(nx.connected_components(graph), key=min)]
 
 
 def _walk(adjacency, component):
@@ -154,17 +149,16 @@ def _balanced(order):
 
 def _arms(adjacency, component, vertex):
     """The arms leaving a branch atom: (the atom bonded to it, every atom of that arm)."""
+    import networkx as nx
     rest = component - {vertex}
+    graph = nx.Graph()
+    graph.add_nodes_from(rest)
+    graph.add_edges_from((node, other) for node in rest
+                         for other in adjacency[node] if other in rest)
     arms = []
     for root in sorted(adjacency[vertex] & rest):
         if any(root in arm for _root, arm in arms): continue
-        arm = {root}; frontier = [root]
-        while frontier:
-            node = frontier.pop()
-            for other in sorted(adjacency[node] & rest):
-                if other not in arm:
-                    arm.add(other); frontier.append(other)
-        arms.append((root, arm))
+        arms.append((root, set(nx.node_connected_component(graph, root))))
     return arms
 
 

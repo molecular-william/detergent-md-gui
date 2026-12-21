@@ -197,3 +197,19 @@ def test_a_fitted_bond_promoted_to_a_constraint_lists_both_rows():
     # The promoted constraint is also a row of its own, so the panel edits its id, not the dormant spring.
     assert any(row['kind'] == 'constraints' and row['id'] == 'constraints:2'
                and row['parameters'] == ['0.274'] for row in compared)
+
+
+def test_circular_peaks_span_the_wrap_and_plateaus_pick_their_last_sample():
+    """A wrapped peak is one peak with a half-height width, and a flat top keeps the last equal sample."""
+    x = list(range(-180, 180, 2))
+    density = [math.exp(-0.5 * (((angle - 179.0 + 180.0) % 360.0 - 180.0) / 8.0) ** 2)
+               for angle in x]
+    wrapped = {'x': x, 'density': density}
+    peaks = optimisation._peaks(wrapped)
+
+    assert len(peaks) == 1
+    assert abs(optimisation._angle_difference(peaks[0][0], 179.0)) < 4.0
+    assert optimisation._peak_widths(wrapped), 'the width is measured across the wrap'
+
+    plateau = {'x': [0, 1, 2, 3, 4, 5, 6], 'density': [0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0]}
+    assert optimisation._peaks(plateau) == [(4.0, 0.75)]

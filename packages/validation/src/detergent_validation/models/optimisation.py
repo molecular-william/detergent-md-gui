@@ -175,17 +175,27 @@ def _peak_positions(xs, ys):
     """`(index, height)` of the smoothed histogram's local maxima above the peak fraction."""
     if xs.size < 3:
         return []
+    from scipy.signal import find_peaks
+
     smoothed = _smoothed(ys)
     top = float(smoothed.max())
     if top <= 0:
         return []
     threshold = top * PEAK_FRACTION
+    count = xs.size
+    # The circular wrap is three copies: a peak in the middle copy has its true neighbours on both sides.
+    # The rank-plus-index tie-break keeps the historical plateau rule -- a value equal to its predecessor is a
+    # peak when the next value drops -- which plain find_peaks would report at the plateau's midpoint instead.
+    ranks = np.unique(smoothed, return_inverse=True)[1]
+    transformed = np.tile(ranks, 3) * (count + 1) + np.arange(3 * count)
+    found, _ = find_peaks(transformed)
     peaks = []
-    for index in range(xs.size):
-        value = float(smoothed[index])
-        if value < threshold:
+    for position in found:
+        if not count <= position < 2 * count:
             continue
-        if value >= float(smoothed[index - 1]) and value > float(smoothed[(index + 1) % xs.size]):
+        index = int(position - count)
+        value = float(smoothed[index])
+        if value >= threshold:
             peaks.append((index, value))
     return peaks
 
@@ -213,33 +223,31 @@ def _peak_widths(histogram):
                      for index in range(count)) / count)
     if step <= 0:
         return []
+    from scipy.signal import peak_widths
+
     smoothed = _smoothed(ys)
-    widths = []
-    for index, value in peaks:
+    # Three copies let each middle-copy peak cross the wrap; the bases sit one full cycle from it, where the
+    # original scan stopped. Prominence equal to the peak height puts half-height at the historical value/2.
+    tiled = np.tile(smoothed, 3)
+    positions = np.asarray([count + index for index, _value in peaks], dtype=int)
+    values = np.asarray([value for _index, value in peaks], dtype=float)
+    left_bases = positions - count + 1
+    right_bases = positions + count - 1
+    widths, _heights, left_ips, right_ips = peak_widths(
+        tiled, positions, rel_height=0.5,
+        prominence_data=(values.copy(), left_bases, right_bases))
+    result = []
+    for value, left_base, right_base, left_ip, right_ip, width in zip(
+            values, left_bases, right_bases, left_ips, right_ips, widths):
         half = value / 2.0
         if half <= 0:
             continue
-        left = None
-        for distance in range(1, count + 1):
-            low_index = (index - distance) % count
-            high_index = (index - distance + 1) % count
-            if float(smoothed[low_index]) <= half:
-                high, low = float(smoothed[high_index]), float(smoothed[low_index])
-                fraction = (high - half) / (high - low) if high > low else 0.0
-                left = (distance - 1 + fraction) * step
-                break
-        right = None
-        for distance in range(1, count + 1):
-            low_index = (index + distance) % count
-            high_index = (index + distance - 1) % count
-            if float(smoothed[low_index]) <= half:
-                high, low = float(smoothed[high_index]), float(smoothed[low_index])
-                fraction = (high - half) / (high - low) if high > low else 0.0
-                right = (distance - 1 + fraction) * step
-                break
-        if left is not None and right is not None:
-            widths.append(left + right)
-    return widths
+        # peak_widths pins an absent crossing to the base; the historical scan returned no width then.
+        if ((left_ip == left_base and tiled[left_base] > half)
+                or (right_ip == right_base and tiled[right_base] > half)):
+            continue
+        result.append(float(width) * step)
+    return result
 
 
 def _peak_shift(peaks_aa, peaks_cg):

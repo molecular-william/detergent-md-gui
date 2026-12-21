@@ -329,14 +329,7 @@ def _aggregates(molecule_sizes, positions, threshold, box):
     reach = threshold + radii[:, None] + radii[None, :]
     first, second = np.nonzero(np.triu(np.sqrt((centre_delta ** 2).sum(axis=-1)) <= reach, 1))
 
-    parent = list(range(count))
-
-    def find(index):
-        while parent[index] != index:
-            parent[index] = parent[parent[index]]
-            index = parent[index]
-        return index
-
+    labels = np.arange(count)
     if first.size:
         widths = sizes[first]
         per_pair = widths * sizes[second]
@@ -361,15 +354,19 @@ def _aggregates(molecule_sizes, positions, threshold, box):
             squared = (delta ** 2).sum(axis=-1)
             touching[begin:end] = np.minimum.reduceat(squared, np.concatenate(([0], np.cumsum(local_per)[:-1])))
             begin = end
-        for index in np.nonzero(touching <= threshold * threshold)[0]:
-            root, other = find(int(first[index])), find(int(second[index]))
-            if root != other:
-                parent[other] = root
+        joined = np.nonzero(touching <= threshold * threshold)[0]
+        if joined.size:
+            from scipy.sparse import coo_matrix
+            from scipy.sparse.csgraph import connected_components
+
+            graph = coo_matrix((np.ones(joined.size), (first[joined], second[joined])),
+                               shape=(count, count))
+            _components, labels = connected_components(graph, directed=False)
 
     groups = {}
     for index in range(count):
-        groups.setdefault(find(index), []).append(index)
-    return sorted(groups.values(), key=len, reverse=True)
+        groups.setdefault(int(labels[index]), []).append(index)
+    return sorted(groups.values(), key=lambda group: (-len(group), group[0]))
 
 
 
@@ -442,13 +439,13 @@ def _kabsch_fit(mobile, reference):
 
     Translation and rotation are removed, so the residual is the internal difference the two conformations hold.
     """
+    from MDAnalysis.analysis.align import rotation_matrix
+
     mobile = np.asarray(mobile, dtype=float)
     reference = np.asarray(reference, dtype=float)
     centred_m = mobile - mobile.mean(axis=0)
     centred_r = reference - reference.mean(axis=0)
-    left, _, right = np.linalg.svd(centred_m.T @ centred_r)
-    sign = np.sign(np.linalg.det(left @ right))
-    rotation = left @ np.diag([1.0, 1.0, sign]) @ right
+    rotation = rotation_matrix(centred_m, centred_r)[0].T
     return centred_m @ rotation, centred_r
 
 

@@ -95,19 +95,17 @@ def partition(atoms, adjacency, component):
 
 def _distances(bonds):
     """Bond counts between every pair of atoms -- upstream's `floyd_warshall` on the adjacency."""
+    import networkx as nx
+    graph = nx.Graph()
+    count = len(bonds)
+    graph.add_nodes_from(range(count))
+    graph.add_edges_from((node, other) for node, neighbours in enumerate(bonds) for other in neighbours)
+    missing = count + 1
     distances = []
-    for start in range(len(bonds)):
-        row = [len(bonds) + 1] * len(bonds)
-        row[start] = 0
-        frontier = [start]
-        while frontier:
-            following = []
-            for node in frontier:
-                for other in bonds[node]:
-                    if row[other] > row[node] + 1:
-                        row[other] = row[node] + 1
-                        following.append(other)
-            frontier = following
+    for start in range(count):
+        row = [missing] * count
+        for other, distance in nx.single_source_shortest_path_length(graph, start).items():
+            row[other] = distance
         distances.append(row)
     return distances
 

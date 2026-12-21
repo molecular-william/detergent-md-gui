@@ -36,9 +36,10 @@ def validate(data, structure=None, *, context=None, allow_partial=False):
     for name, count in names.items():
         if count > 1:
             issue('name', f'Duplicate bead name: {name}')
-    adjacency = {a: set() for a in known}
-    for a, b in structure['bonds']:
-        adjacency[a].add(b); adjacency[b].add(a)
+    import networkx as nx
+    bond_graph = nx.Graph()
+    bond_graph.add_nodes_from(known)
+    bond_graph.add_edges_from((a, b) for a, b in structure['bonds'] if a in known and b in known)
     for i, bead in enumerate(data['beads']):
         if bead.get('virtual_site'): continue
         ids = set(bead['atoms']) & heavy
@@ -49,20 +50,18 @@ def validate(data, structure=None, *, context=None, allow_partial=False):
         if not ids:
             issue('empty', f'{bead["name"]}: empty heavy-atom group', i)
         else:
-            seen = {next(iter(ids))}; pending = list(seen)
-            while pending:
-                for neighbor in adjacency[pending.pop()] & ids - seen:
-                    seen.add(neighbor); pending.append(neighbor)
+            seen = nx.node_connected_component(bond_graph.subgraph(ids), next(iter(ids)))
             if seen != ids:
                 issue('disconnected', f'{bead["name"]}: atoms do not form a connected group in the SwissParam bond graph', i)
     if 'connections' in data:
         edges = {frozenset(pair) for pair in data['connections']}
         physical = {b['name'] for b in data['beads'] if not b.get('virtual_site')}
-        seen = {next(iter(physical))} if physical else set()
-        while True:
-            expanded = seen | set().union(*(edge for edge in edges if edge & seen))
-            if expanded == seen: break
-            seen = expanded
+        connection_graph = nx.Graph()
+        connection_graph.add_nodes_from(physical)
+        for edge in edges:
+            members = list(edge)
+            connection_graph.add_edges_from((members[0], other) for other in members[1:])
+        seen = nx.node_connected_component(connection_graph, next(iter(physical))) if physical else set()
         if seen != physical or len(edges)!=len(data['connections']):
             issue('connections','Manual CG connectivity must connect all massive beads without duplicate edges')
         for ring in data.get('rings',[]):

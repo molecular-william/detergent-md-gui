@@ -55,10 +55,10 @@ def envelope(positions, radii, spacing=.04):
 
 
 def align(points, target, physical):
+    from MDAnalysis.analysis.align import rotation_matrix
     a=points[physical]; b=target[physical]
-    u,_,v=np.linalg.svd((a-a.mean(axis=0)).T@(b-b.mean(axis=0)))
-    fix=np.eye(3);fix[2,2]=np.linalg.det(u@v)
-    return (points-a.mean(axis=0))@(u@fix@v)+b.mean(axis=0)
+    rotation=rotation_matrix(a-a.mean(axis=0), b-b.mean(axis=0))[0].T
+    return (points-a.mean(axis=0))@rotation+b.mean(axis=0)
 
 
 def _sasa_commands(gmx):
