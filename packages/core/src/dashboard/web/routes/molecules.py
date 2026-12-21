@@ -327,13 +327,13 @@ def defaults_api():
     # The fallback is the run type's own profile, not this route's opinion (`protocol.profile_for_run_type`): the
     # panel fills every field from this answer and posts it back as explicit settings, so a default that differed from
     # the profile the run is stamped with would queue a different simulation than the one the form showed.
-    if run_type=='aa_only':return jsonify(_with_force_fields(aa.stage_defaults(_requested_profile(profile_for_run_type(run_type)))))
+    if run_type=='aa_only':return jsonify(_with_force_fields(aa.stage_defaults(_requested_profile(profile_for_run_type(run_type))), run_type))
     if run_type not in (None,'cg'):abort(400,'Unknown run type')
     kind = request.args.get('parameterization_kind') or request.args.get('kind')
     if run_type == 'cg' and kind in ('reference', 'composition', 'imported'):
         from ...execution.adapters import cg_run
         try:
-            return jsonify(_with_force_fields(cg_run.defaults_for(kind)))
+            return jsonify(_with_force_fields(cg_run.defaults_for(kind), run_type))
         except ValueError as exc:
             abort(400, str(exc))
     profile = _requested_profile(profile_for_run_type(run_type or 'cg'))
@@ -343,10 +343,10 @@ def defaults_api():
         # own and `aa_equil_ps` (whose halves are the AA equilibration stages) is dropped.
         result['values'].update(aa.stage_defaults(profile)['values']);result['values'].pop('aa_equil_ps',None)
         result['sources']['AA']=aa.VERSION
-    return jsonify(_with_force_fields(result))
+    return jsonify(_with_force_fields(result, run_type))
 
 
-def _with_force_fields(result):
+def _with_force_fields(result, run_type='cg'):
     """The force fields a run may choose, beside the defaults they imply.
 
     The list comes from the registry rather than from a copy held in the template, so adding an entry there is
@@ -355,12 +355,20 @@ def _with_force_fields(result):
     The help map travels with every defaults answer for the same reason: it is one server-side map keyed by setting
     name (`execution.settings_help`), quoted from the GROMACS manual and `gmx mdrun -h`, so the template states no
     help text of its own and the panel renders the same sentences the run type accepts.
+
+    The bounds and choice lists are the adapter's own published settings, sent with the defaults so a hand-written
+    form does not carry a second, drifting copy of a server rule.
     """
     result['force_fields'] = list(_FORCE_FIELDS)
     result['help'] = settings_help.HELP
     result['help_sources'] = settings_help.SOURCES
     result['setting_options'] = settings_help.OPTION_LABELS
     result['setting_blanks'] = settings_help.BLANK_DEFAULTS
+    adapter = adapter_for(run_type or 'cg')
+    result['setting_bounds'] = {key: {'min': low, 'max': high}
+                                for key, (_, low, high) in adapter.settings_specs().items()}
+    result['setting_choices'] = {key: list(options)
+                                 for key, (_, options) in adapter.choice_specs().items()}
     return result
 
 

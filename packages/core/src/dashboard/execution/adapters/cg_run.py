@@ -178,12 +178,16 @@ def settings_specs():
     own bounds and durations. Where two kinds bound the same key the same value, the tighter one wins -- the
     published table is what a form shows, and a value it accepts is one the normalizer then accepts for that kind.
     """
-    published = dict(cg.protocol_settings_specs())
+    published = {}
     sugar = _sugar()
     if sugar is not None:
         published.update(sugar.PROTOCOL.settings_specs())
     published.update(composition.PROTOCOL.settings_specs())
     published.update(cg_import.PROTOCOL.settings_specs())
+    # Last, so a key shared by the kinds keeps the AA-to-CG half's rule: its output cadence floor is 0.002 ps,
+    # while a CG-only kind's own table states 0.001 -- publishing the looser number offered a value the revision
+    # normalizer refuses. Unique keys from the kinds above are untouched.
+    published.update(cg.protocol_settings_specs())
     return published
 
 

@@ -344,6 +344,29 @@ def test_the_cg_production_timestep_field_states_the_adapters_own_range(dashboar
     assert errors == []
 
 
+def test_the_form_takes_bounds_and_options_from_the_defaults_answer(dashboard, live_page):
+    """The form's constraints are the adapter's published ones, not a second copy in the markup."""
+    page, errors = live_page
+
+    def constrain(route):
+        response = route.fetch()
+        body = response.json()
+        body['setting_bounds']['output_interval_ps'] = {'min': 0.123, 'max': 45}
+        body['setting_choices']['vdwtype'] = ['pme', 'custom']
+        route.fulfill(status=response.status, headers=response.headers, json=body)
+
+    page.route('**/api/defaults?*', constrain)
+    page.goto(f'{live_page.base_url}/detergent-validation/new-run')
+    page.get_by_role('tab', name='New run', exact=True).click()
+    field = page.locator('#run-form [name=output_interval_ps]')
+    expect(field).to_have_attribute('min', '0.123', timeout=SERVER_WAIT)
+    expect(field).to_have_attribute('max', '45')
+    options = page.locator('#run-form [name=vdwtype] option')
+    expect(options).to_have_count(2, timeout=SERVER_WAIT)
+    assert options.evaluate_all('(els) => els.map(el => el.value)') == ['pme', 'custom']
+    assert errors == []
+
+
 def test_a_saved_composition_is_a_molecule_and_posts_its_derived_model(dashboard, live_page):
     """A composition is offered as a CG molecule, and the run it queues names the derived model, not a mapping.
 

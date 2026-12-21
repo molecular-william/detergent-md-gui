@@ -1015,6 +1015,7 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
     if (runType !== form.elements.run_type.value || kind !== currentKind()) return;
     stageDefaults = result;
     fillForceFields(result.force_fields);
+    applySettingConstraints(result);
     attachHelpIcons(form, result.help, {options: result.setting_options,
       blanks: result.setting_blanks, values: result.values});
     for (const [field, value] of Object.entries(result.values)) {
@@ -1152,6 +1153,29 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
       if (entry) form.elements.temperature_k.value = entry.temperature_k;
       syncRunSummary(); refreshReadiness(); storage.set('form', formValues());
     };
+  }
+  // The server's published bounds and options are the one copy of the form's constraints. Existing options keep
+  // their human labels; an empty option stays because blank means "use the reviewed default", not a setting value.
+  function applySettingConstraints(result) {
+    for (const [name, spec] of Object.entries(result.setting_bounds || {})) {
+      const input = form.elements[name];
+      if (!input || input.type !== 'number') continue;
+      if (spec.min != null) input.min = spec.min;
+      if (spec.max != null) input.max = spec.max;
+      else input.removeAttribute('max');
+    }
+    for (const [name, options] of Object.entries(result.setting_choices || {})) {
+      const select = form.elements[name];
+      if (!select || select.tagName !== 'SELECT' || !Array.isArray(options) || !options.length) continue;
+      const allowed = new Set(options.map(String));
+      const labels = new Map([...select.options].map(option => [option.value, option.textContent]));
+      const keepBlank = [...select.options].some(option => option.value === '');
+      const chosen = select.value;
+      select.replaceChildren(
+        ...(keepBlank ? [new Option(labels.get('') || 'Default', '')] : []),
+        ...options.map(value => new Option(labels.get(String(value)) || String(value), String(value))));
+      select.value = allowed.has(chosen) ? chosen : (keepBlank ? '' : String(options[0]));
+    }
   }
   // The run type is one radio group now: a saved value selects the matching card, and every other named control keeps
   // the one-value path it always had.

@@ -144,6 +144,17 @@ def test_defaults_reject_an_unknown_profile(dashboard):
     assert dashboard.client.get('/api/defaults?run_type=aa_only&profile=nonsense').status_code == 400
 
 
+def test_defaults_publish_the_adapters_own_bounds_and_choices(dashboard):
+    """The New run form takes its numeric limits and select options from the same adapter the run validates against."""
+    data = dashboard.client.get('/api/defaults?run_type=cg').get_json()
+    assert data['setting_bounds']['output_interval_ps'] == {'min': 0.002, 'max': 100000}
+    assert data['setting_bounds']['cg_production_ps'] == {'min': 1, 'max': 1000000}
+    assert data['setting_choices']['coulombtype'] == ['cut-off', 'ewald', 'pme', 'reaction-field']
+    aa_data = dashboard.client.get('/api/defaults?run_type=aa_only').get_json()
+    assert aa_data['setting_bounds']['output_interval_ps']['min'] == 0.002
+    assert 'constraints' in aa_data['setting_choices']
+
+
 def test_new_run_rejects_invalid_stage_setting(dashboard):
     with patch.object(cg, 'parameterization_readiness', return_value={'ready': True}):
         response = dashboard.client.post('/', json={'detergent': 'DDM', 'method': 'fast_forward', 'temperature_k': 100})

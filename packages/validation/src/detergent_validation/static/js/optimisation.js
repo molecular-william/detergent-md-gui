@@ -182,6 +182,7 @@ export function createOptimisation() {
     } catch {
       state.devices = [];
     }
+    applyRunSettingConstraints();
   }
 
   const presetSelect = () => $('.optimisation-preset-select');
@@ -752,6 +753,18 @@ export function createOptimisation() {
   }
 
   const runSettingsHost = () => el('optimisation-run-settings');
+  // The bounds come with the CG defaults, so a verification run cannot offer a value the adapter refuses.
+  function applyRunSettingConstraints() {
+    const host = runSettingsHost();
+    if (!host) return;
+    for (const [name, spec] of Object.entries((state.defaults && state.defaults.setting_bounds) || {})) {
+      const input = host.querySelector(`input[name="${name}"]`);
+      if (!input || input.type !== 'number') continue;
+      if (spec.min != null) input.min = spec.min;
+      if (spec.max != null) input.max = spec.max;
+      else input.removeAttribute('max');
+    }
+  }
   const runSettingBaseline = target => {
     const defaults = (state.defaults && state.defaults.values) || {};
     const copied = target?.template?.run?.settings;
