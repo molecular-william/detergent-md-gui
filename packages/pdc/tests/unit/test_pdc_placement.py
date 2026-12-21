@@ -14,7 +14,7 @@ import json
 
 import numpy as np
 import pytest
-from detergent_pdc.execution.adapters import pdc_placement
+from detergent_pdc.execution.adapters import pdc_geometry, pdc_placement
 from detergent_pdc.execution.adapters.pdc_box import initial_box
 from detergent_pdc.execution.scripts import pdc_build
 from micelle.frame import frame_from_structure
@@ -1671,18 +1671,18 @@ def test_problem_marks_are_capped_and_the_leftovers_counted(tmp_path, monkeypatc
     long_entry = [[[0.0, 0.0, 0.0], [0.0, 0.0, -3.0]]]
     library = DrawnLibrary(long_entry)
 
-    monkeypatch.setattr(pdc_placement, 'MAX_PROBLEMS', 10_000)
+    monkeypatch.setattr(pdc_geometry, 'MAX_PROBLEMS', 10_000)
     uncapped = pdc_placement.place_detergents([[0.0, 0.0, 0.0]], template, 250, seed=7, conformations=library)
     total = len(uncapped['problems'])
     assert total > 200 and uncapped['problems_truncated'] == 0
 
-    monkeypatch.setattr(pdc_placement, 'MAX_PROBLEMS', 50)
+    monkeypatch.setattr(pdc_geometry, 'MAX_PROBLEMS', 50)
     capped = pdc_placement.place_detergents([[0.0, 0.0, 0.0]], template, 250, seed=7, conformations=library)
-    assert pdc_placement.MAX_PROBLEMS == 50
+    assert pdc_geometry.MAX_PROBLEMS == 50
     assert len(capped['problems']) == 50
     assert capped['problems_truncated'] == total - 50
     assert capped['problems'] == uncapped['problems'][:50]
-    assert pdc_placement.MAX_PROBLEMS == 50
+    assert pdc_geometry.MAX_PROBLEMS == 50
 
 
 def test_the_whole_belt_can_be_lifted_along_the_membrane_normal(tmp_path):
