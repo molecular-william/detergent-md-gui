@@ -57,14 +57,15 @@ how a dashboard gains a workspace; the engine never imports one.
   `detergent-import-run` console scripts.
 
 detergent-validation (`packages/validation/src/detergent_validation/`): web/routes/ (bonded, parameterization, optimisation, osmotic, targets, the analyses payload and the comparison/diagnostics endpoints), models/parameterization_builder.py (builder v0.1 automatic mapping and initial parameterization) and models/optimisation.py (the Optimisation panel's read-only joins and readings), templates/panels/{parameterization,optimisation,database}.html with static/js/{parameterization,optimisation,database}.js and static/{parameterization,optimisation,database}.css (Auto Param., Optimisation and the Database deletion home), execution/adapters/osmotic.py with
-osmotic_box/osmotic_mdp/osmotic_initial and the series runner,
+osmotic_solute/osmotic_box/osmotic_mdp/osmotic_initial and the series runner,
 analysis/runs/ (mapping_consistency, transferability, overlap, surfaces, refinement, osmotic_pressure, consistency),
-analysis/validation/ (report, targets, osmotic, geometry, transfer), analysis/sugar_ensemble.py, evidence.py (the
+analysis/validation/ (report, targets, osmotic, geometry), analysis/sugar_ensemble.py, evidence.py (the
 carbohydrate evidence sections and profile), and kinds.py (carbohydrate-validation, mapping-consistency,
 osmotic-pressure, overlap, refinement-score, surfaces, targets).
 
-detergent-pdc (`packages/pdc/src/detergent_pdc/`): execution/adapters/ (pdc, pdc_import, pdc_preparation, pdc_protein,
-pdc_placement, pdc_box, pdc_solvation, pdc_assessment), execution/pdc_preview.py, the repository `pdc_*.sh` scripts,
+detergent-pdc (`packages/pdc/src/detergent_pdc/`): execution/adapters/ (pdc, pdc_settings, pdc_geometry, pdc_import,
+pdc_preparation, pdc_protein, pdc_placement, pdc_box, pdc_solvation, pdc_assessment), execution/pdc_preview.py, the
+repository `pdc_*.sh` scripts,
 conformations/ (the detergent conformation library: source validation, extraction, selection, canonical store and
 resolver), analysis/runs/encapsulation.py, layout.py (stage directories, roles, review order, detergent topology),
 segments.py
@@ -704,7 +705,8 @@ Lists compatible completed AA runs for AA reference reuse. Selecting one records
 is re-verified before every stage, and its artifacts are never modified.
 
 In the **protein-detergent** workspace the same panel queues a `pdc` run and reads its controls from
-`execution/adapters/pdc.py` (`validate_payload`, `SETTING_SPECS`, `CHOICE_SPECS`): the detergent template and
+`execution/adapters/pdc.py` (`validate_payload`, `SETTING_SPECS`, `CHOICE_SPECS`; the settings vocabulary lives in
+`pdc_settings.py` and is re-exported): the detergent template and
 protein, the **model** the belt is built from — `GET /api/pdc/models` lists that detergent's saved mappings a
 build can reuse, joins each to its parameterization by content hash (a revision is keyed by content identity,
 and a record's `owners` list is inferred, so a name is not an address), puts fitted ones first and labels
@@ -1044,7 +1046,8 @@ The validation tab **Database** (`database`) lists every saved mapping, its para
 - **Delete mapping** calls `DELETE /api/mappings/drafts/<file>` and removes the mapping and any parameterization stored under its name, unless another mapping holds the same parameterization.
 - **Delete parameterization** calls `DELETE /api/bonded-parameterizations/<slug>` with `{confirm: true, revision: <current>}`; it removes the revisions, fit jobs, work/frames and recorded histograms, and leaves the saved mapping. The route refuses with `409` when the named current revision has moved on since the page read it.
 - **Delete revision** calls `DELETE /api/bonded-parameterizations/<slug>/revisions/<n>` with `{confirm: true, expected_current: <current>}`; it refuses with `409` when `expected_current` no longer matches and `404` for an unknown record or revision. It removes that revision, its `records/<slug>.revisions/<n>` directory and the completed fit job stamped with that name and revision. Deleting the current revision makes the highest remaining revision current; deleting the last revision removes the whole parameterization record, its jobs and work (and purges the saved mapping's feature libraries, as Delete parameterization does). The mapping stays.
-- Revision numbers are never reused. `parameterization._append_revision` numbers the next revision above the stored `revision_high_water` mark (also kept by `make_current`), so deleting the highest revision or making an earlier one current leaves a permanent gap. `delete_revision` lives in `models/bonded/parameterization.py`; the old strip's entries stay readable.
+- Revision numbers are never reused. `parameterization._append_revision` numbers the next revision above the stored `revision_high_water` mark (also kept by `make_current`), so deleting the highest revision or making an earlier one current leaves a permanent gap. `delete_revision` lives in `models/bonded/parameterization_store.py` and is re-exported by
+`models/bonded/parameterization.py`; the old strip's entries stay readable.
 
 Auto Param. and Optimisation have no delete button; the `DELETE` routes and stores remain the API the Database page calls.
 
