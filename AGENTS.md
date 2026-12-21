@@ -138,6 +138,8 @@ analyses derived from them.
 - When work is parallel, lanes own disjoint files, one integrator runs the tiers and commits, and shared tables
   (`tests/harness/areas.py`) and a form's markup belong to the integrator. Before the gate the integrator reads
   `git status` in full: a path nobody named is restored or explained.
+- After a confirmed code update that is validated and passes all tests, always commit it; do not leave verified work
+  uncommitted.
 - Keep force-field and tool versions and exact commands in run metadata; never silently overwrite a run.
 - Validate uploaded structures, detergent definitions, resource limits and paths at trust boundaries.
 - Stages are resumable, idempotent, cancellable and safe to run concurrently.
