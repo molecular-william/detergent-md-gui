@@ -30,6 +30,7 @@ from dashboard.execution.adapters.aa import PME_SETTINGS
 from dashboard.execution.environment import ROOT, environment, recorded_environment
 from dashboard.execution.settings import coerce_integers, normalize
 from dashboard.execution.stages import Stage, stage_tables
+from dashboard.models import cg_imports
 from dashboard.models.mappings.context import as_structure, build_context
 from dashboard.models.molecules import aa as aa_molecules
 from dashboard.models.sugars import coords, reference
@@ -38,7 +39,7 @@ VERSION = 'sugar-cg-v1'
 SCRIPT = 'dashboard/execution/scripts/sugar_cg_simulation.sh'
 SUGAR_REFERENCE = martini3.SUGARS[0]
 SUGAR_PROVENANCE = martini3.SUGARS[1]
-WATER_BOX = 'resources/templates/small_mols_fast_forward/4_CG_sim/inputs/water.gro'
+WATER_BOX = cg_imports.WATER_BOX
 ENTRIES = ('SUCR', 'TREH', 'LAC', 'GLC')
 
 #: One stage: the CG build's minimisation, equilibration and production, the same command sequence the AA-CG

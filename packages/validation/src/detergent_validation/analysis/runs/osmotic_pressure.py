@@ -55,7 +55,6 @@ REPORT = 'osmotic-pressure.json'
 #: Every frame by default. A caller may pass an explicit stride as a speed choice; the stride used is recorded.
 DEFAULT_SAMPLE_STRIDE = 1
 WALLS = 'plumed.dat'
-BIAS = 'plumed_bias.dat'
 TRAJECTORY = ('prod/md_whole.xtc', 'md.xtc')
 STRUCTURE = ('solvated.gro', 'system.gro')
 #: Production topology, used for masses when the condition manifest has no readable `solute.itp`.
