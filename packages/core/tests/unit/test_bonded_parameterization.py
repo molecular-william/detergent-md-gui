@@ -9,6 +9,7 @@ Nothing here touches the run store, and nothing reads a developer's workspace: t
 written into the isolated workspace the `dashboard` fixture selects.
 """
 import json
+import shutil
 
 import pytest
 from dashboard.models import mappings
@@ -506,6 +507,73 @@ def test_saving_terms_as_new_clones_the_shown_revision_and_leaves_it_alone():
     assert any('cloned from revision 1' in note for note in cloned['notes'])
     sources = {row['id']: row['source'] for row in cloned['sources']}
     assert sources['bonds:2'] == 'manual' and sources['bonds:1'] == 'ff_inter'
+
+
+def test_a_cloned_revision_owns_copies_of_its_files_and_keeps_them_when_the_source_is_deleted():
+    candidate = mapping()
+    work = parameterization.work_root() / 'clone-source'
+    histograms = work / '3_initial_CG'
+    histograms.mkdir(parents=True)
+    histogram = histograms / '1_B01_1_B02_distances_distr.dat'
+    histogram.write_text('0.005 0.0\n')
+    frames = work / '2_mapping'
+    frames.mkdir(parents=True)
+    (frames / 'mapped.gro').write_text('mapped gro')
+    (frames / 'mapped.xtc').write_bytes(b'frames')
+    first = parameterization.save(candidate, revision(), work=work)
+    name = parameterization.address(candidate)
+
+    clone = parameterization.save_terms(
+        candidate, mode='new', revision=1, expected_revision=1, expected_sha256=_sha(first),
+        edits=[{'id': 'bonds:2', 'parameters': [0.33, 6200]}])['current']
+
+    for key, filename in (('distributions', histogram.name), ('coordinates', 'mapped.gro')):
+        assert first[key]['directory'] == f'records/{name}.revisions/1'
+        assert clone[key]['directory'] == f'records/{name}.revisions/2'
+        assert clone[key]['files'] == first[key]['files'], 'the copy keeps the recorded names, hashes and sizes'
+        assert (parameterization.revisions_root(name) / '2' / filename).is_file()
+
+    parameterization.delete_revision(name, 1)
+
+    assert not (parameterization.revisions_root(name) / '1').exists()
+    recorded = parameterization.distributions(candidate, 2)
+    coordinate = parameterization.coordinates(candidate, 2)
+    assert recorded['directory'] == parameterization.revisions_root(name) / '2'
+    assert coordinate['directory'] == parameterization.revisions_root(name) / '2'
+    assert (recorded['directory'] / histogram.name).read_text() == '0.005 0.0\n'
+    assert (coordinate['directory'] / 'mapped.gro').read_text() == 'mapped gro'
+    assert (coordinate['directory'] / 'mapped.xtc').read_bytes() == b'frames'
+
+
+def test_deleting_a_source_revision_first_copies_files_for_an_older_clone_that_shared_them():
+    candidate = mapping()
+    work = parameterization.work_root() / 'legacy-shared-source'
+    histograms = work / '3_initial_CG'
+    histograms.mkdir(parents=True)
+    histogram = histograms / '1_B01_1_B02_distances_distr.dat'
+    histogram.write_text('0.005 0.0\n')
+    frames = work / '2_mapping'
+    frames.mkdir(parents=True)
+    (frames / 'mapped.gro').write_text('mapped gro')
+    parameterization.save(candidate, revision(), work=work)
+    parameterization.save(candidate, revision(engine='bartender'), work=work)
+    name = parameterization.address(candidate)
+    path = parameterization.records_root() / f'{name}.json'
+    record = json.loads(path.read_text())
+    first, second = record['revisions']
+    for key in ('coordinates', 'distributions'):
+        second[key] = first[key]
+    path.write_text(json.dumps(record))
+    shutil.rmtree(parameterization.revisions_root(name) / '2')
+
+    parameterization.delete_revision(name, 1)
+
+    assert not (parameterization.revisions_root(name) / '1').exists()
+    item = parameterization.get(candidate, 2)
+    assert item['coordinates']['directory'] == f'records/{name}.revisions/2'
+    assert item['distributions']['directory'] == f'records/{name}.revisions/2'
+    assert (parameterization.revisions_root(name) / '2' / histogram.name).is_file()
+    assert (parameterization.revisions_root(name) / '2' / 'mapped.gro').read_text() == 'mapped gro'
 
 
 def test_saving_terms_as_new_from_an_earlier_revision_makes_the_clone_current():

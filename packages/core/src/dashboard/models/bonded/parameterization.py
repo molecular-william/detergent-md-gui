@@ -317,6 +317,50 @@ def _record_initial_coordinates(name, revision, files):
             'source': 'the mapped molecule coordinates the automatic initial builder read'}
 
 
+def _recorded_directory(block) -> Path:
+    """The absolute directory a revision's recorded files name, whether it was stored relative or absolute."""
+    directory = Path(block.get('directory') or '')
+    if not directory.is_absolute():
+        directory = storage_root() / directory
+    return directory
+
+
+def _copy_recorded_files(name, revision, block):
+    """Copy one revision's recorded files into that revision's own directory, hashed.
+
+    A clone used to point at the source revision's directory, so deleting the source also took the
+    clone's histograms and coordinates. Each revision now owns its copy; deleting a revision also calls
+    this for any remaining revision that still shares the directory being removed.
+    """
+    files = block.get('files')
+    if not isinstance(files, list) or not files:
+        return None
+    directory = _recorded_directory(block)
+    target = revisions_root(name) / str(revision)
+    target.mkdir(parents=True, exist_ok=True)
+    listing = []
+    for entry in files:
+        if not isinstance(entry, dict):
+            raise ValueError('A recorded revision file must be an object')
+        filename = entry.get('name')
+        if (not isinstance(filename, str) or not filename or filename in ('.', '..')
+                or Path(filename).name != filename):
+            raise ValueError('A recorded revision file must be a plain file name')
+        source = directory / filename
+        if not source.is_file():
+            raise ValueError(f'The revision file to copy is missing: {filename}')
+        digest = hashlib.sha256()
+        destination = target / filename
+        with source.open('rb') as reader, destination.open('wb') as writer:
+            while chunk := reader.read(1024 * 1024):
+                digest.update(chunk)
+                writer.write(chunk)
+        if isinstance(entry.get('sha256'), str) and digest.hexdigest() != entry['sha256']:
+            raise ValueError(f'The revision file changed before it could be copied: {filename}')
+        listing.append({**entry, 'sha256': digest.hexdigest()})
+    return {**block, 'directory': str(target.relative_to(storage_root())), 'files': listing}
+
+
 def coordinates(mapping, revision=None) -> dict | None:
     """The revision's stored starting coordinates as an absolute directory and a hashed file list, or None.
 
@@ -330,9 +374,7 @@ def coordinates(mapping, revision=None) -> dict | None:
     recorded = item.get('coordinates')
     if not isinstance(recorded, dict) or not recorded.get('files'):
         return None
-    directory = Path(recorded.get('directory') or '')
-    if not directory.is_absolute():
-        directory = storage_root() / directory
+    directory = _recorded_directory(recorded)
     return {'directory': directory, 'files': recorded['files'], 'revision': item['revision']}
 
 
@@ -601,9 +643,11 @@ def delete_revision(identifier, revision) -> dict:
 
     The revision's stored files (`records/<name>.revisions/<n>`) and the completed fit that produced it go with
     it. If the deleted revision was current, the highest remaining revision becomes current; revision numbers
-    are never reused, so a later append takes the next number after the high-water mark. Deleting the last
-    revision has nothing left to keep and removes the whole parameterization through `delete`, which also
-    removes its fit jobs and work directories. The saved mapping is never this function's to remove.
+    are never reused, so a later append takes the next number after the high-water mark. A remaining revision
+    that still records files in the directory being deleted (a clone made before revisions owned their files)
+    gets its own copy first. Deleting the last revision has nothing left to keep and removes the whole
+    parameterization through `delete`, which also removes its fit jobs and work directories. The saved mapping
+    is never this function's to remove.
     """
     value = _validate_id(identifier)
     path = _record_path(value)
@@ -622,6 +666,15 @@ def delete_revision(identifier, revision) -> dict:
     current = record.get('current') or {}
     was_current = current.get('revision') == revision
     remaining = [item for item in revisions if item.get('revision') != revision]
+    directory = revisions_root(name) / str(revision)
+    if directory.is_dir():
+        for item in remaining:
+            for key in ('coordinates', 'distributions'):
+                block = item.get(key)
+                if isinstance(block, dict) and _recorded_directory(block).resolve() == directory.resolve():
+                    copied = _copy_recorded_files(name, item.get('revision'), block)
+                    if copied:
+                        item[key] = copied
     record['revisions'] = remaining
     record['revision_high_water'] = max([*_revision_numbers(record), revision])
     if was_current:
@@ -631,7 +684,6 @@ def delete_revision(identifier, revision) -> dict:
     record['updated_at'] = files.now_iso()
     files.atomic_json(path, record)
     jobs = _delete_jobs_for_revision(name, revision)
-    directory = revisions_root(name) / str(revision)
     removed_directory = None
     if directory.is_dir():
         shutil.rmtree(directory)
@@ -775,8 +827,8 @@ def _append_revision(record, mapping, checked, *, work=None, source=None, coordi
     """Append one revision and make it current, in one atomic write under the mapping's name.
 
     The one writer for a fit (``save``) and for both term saves: it stamps the identities and the computed
-    ``sources``, numbers the revision, and attaches the coordinate/distribution records either
-    from ``source`` (a clone of an earlier revision shares them), from the fit's ``work`` directory, or from the
+    ``sources``, numbers the revision, and attaches the coordinate/distribution records either by copying
+    them from ``source`` into the new revision's own directory, from the fit's ``work`` directory, or from the
     initial builder's own starting frame (``coordinates``).
     The file it writes is `records/<slug>.json`. The number is the next never-used one, not `revision + 1`:
     a deleted revision or a `make_current` that points at an earlier one must not recycle a number.
@@ -792,8 +844,11 @@ def _append_revision(record, mapping, checked, *, work=None, source=None, coordi
     item = {'revision': revision, 'created_at': files.now_iso(), **checked}
     if source is not None:
         for key in ('coordinates', 'distributions'):
-            if isinstance(source.get(key), dict):
-                item[key] = source[key]
+            block = source.get(key)
+            if isinstance(block, dict):
+                copied = _copy_recorded_files(name, revision, block)
+                if copied:
+                    item[key] = copied
     if work is not None:
         distributions = _record_distributions(name, revision, work)
         if distributions:
@@ -949,8 +1004,8 @@ def save_terms(mapping, *, mode, edits, revision=None, expected_revision=None, e
     ``mode='in_place'`` rewrites the *current* revision's topology and only that; the revision number and its fit
     provenance stay, its ``checks`` are cleared (they described the pre-edit terms), and ``edited_terms`` keeps the
     values it replaced. ``mode='new'`` clones the shown revision -- current or earlier -- with its engine, ensemble,
-    AA reference, options and coordinate/distribution records, replaces the topology, clears the checks, appends it
-    and makes it current; the source revision is untouched.
+    AA reference, options and copies of its coordinate/distribution files, replaces the topology, clears the checks,
+    appends it and makes it current; the source revision is untouched.
 
     Whether either write is allowed is ``edit_gate``'s answer: a fresh fit revision is editable but its first edit is
     Save as new, and a ``martini-reference`` transcription is read-only. Returns the stored record.
@@ -1021,9 +1076,7 @@ def distributions(mapping, revision=None) -> dict | None:
     recorded = item.get('distributions')
     if not isinstance(recorded, dict) or not recorded.get('files'):
         return None
-    directory = Path(recorded.get('directory') or '')
-    if not directory.is_absolute():
-        directory = storage_root() / directory
+    directory = _recorded_directory(recorded)
     return {'directory': directory, 'files': recorded['files'], 'revision': item['revision']}
 
 
