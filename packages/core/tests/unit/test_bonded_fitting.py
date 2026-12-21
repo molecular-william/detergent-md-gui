@@ -26,7 +26,7 @@ import pytest
 from dashboard import martini3
 from dashboard.execution.adapters import cg
 from dashboard.models import mappings
-from dashboard.models.bonded import fitting, parameterization
+from dashboard.models.bonded import fit_jobs, fitting, parameterization
 
 from tests.harness.support import PROJECT_ROOT, saved_mapping
 
@@ -498,7 +498,7 @@ def test_a_keyed_poll_reads_one_record_not_the_whole_job_directory(candidate, mo
         seen.append(text)
         return original(text, *args, **kwargs)
 
-    monkeypatch.setattr(fitting.json, 'loads', counting)
+    monkeypatch.setattr(fit_jobs.json, 'loads', counting)
     assert [record['id'] for record in fitting.jobs(job_id=first['id'])] == [first['id']]
     assert len(seen) == 1, 'the keyed answer reads the one record it names'
 
