@@ -45,7 +45,7 @@ def test_a_carbohydrate_with_no_molecule_folder_is_refused_and_the_blocker_names
                                                                                                   monkeypatch):
     """A registry name with no molecule folder is still listed, with the reason naming which of the two sources is
     missing. The repository happens to carry all four today, so the folder set is narrowed here."""
-    from detergent_validation.web.routes import osmotic as route
+    from detergent_validation.web.routes import osmotic_catalogue as route
 
     monkeypatch.setattr(route, '_molecule_folders', lambda root: [])
     glucose = _sugar(_catalogue(dashboard), 'Glucose')

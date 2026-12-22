@@ -10,7 +10,7 @@ from .execution.adapters import osmotic as osmotic_adapter
 from .execution.adapters import transfer as transfer_adapter
 from .execution.adapters import transfer_references
 from .web.routes import analyses as analyses_routes
-from .web.routes import bonded, osmotic, targets, transfer
+from .web.routes import bonded, osmotic, osmotic_catalogue, targets, transfer
 from .web.routes import optimisation as optimisation_routes
 from .web.routes import parameterization as parameterization_routes
 
@@ -125,7 +125,8 @@ def _mapping_payload(c, jid, body):
 
 FEATURE = features.Feature(
     name='validation',
-    blueprints=(bonded.blueprint, osmotic.blueprint, transfer.blueprint, targets.blueprint,
+    blueprints=(bonded.blueprint, osmotic.blueprint, osmotic_catalogue.blueprint, transfer.blueprint,
+                targets.blueprint,
                 analyses_routes.blueprint, parameterization_routes.blueprint, optimisation_routes.blueprint),
     protocols={'osmotic': lambda: osmotic_adapter.PROTOCOL,
                'transfer': lambda: transfer_adapter.PROTOCOL},
