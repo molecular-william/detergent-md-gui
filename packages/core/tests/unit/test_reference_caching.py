@@ -10,7 +10,7 @@ is cheap (no hashing to decide whether to hash) and it sees every ordinary edit.
 that preserves both the size and the timestamp is not seen, which is true of any such key
 and is why the tests change the size.
 """
-from dashboard.models.bonded import generation
+from dashboard.models.bonded import generation, reference_index
 from dashboard.models.mappings import references
 
 
@@ -40,8 +40,8 @@ def test_the_mapping_index_is_built_once_and_rebuilt_when_a_source_changes(tmp_p
 def test_the_bonded_index_is_built_once_and_rebuilt_when_a_source_changes(tmp_path, monkeypatch):
     reference_tree(tmp_path)
     builds = []
-    monkeypatch.setattr(generation, '_build_bond_index', lambda root: builds.append(1) or {'bonds': {}, 'angles': {}, 'dihedrals': {}, 'diagnostics': []})
-    generation._BOND_INDEX_CACHE.clear()
+    monkeypatch.setattr(reference_index, '_build_bond_index', lambda root: builds.append(1) or {'bonds': {}, 'angles': {}, 'dihedrals': {}, 'diagnostics': []})
+    reference_index._BOND_INDEX_CACHE.clear()
     generation.reference_bond_index(tmp_path)
     generation.reference_bond_index(tmp_path)
     assert len(builds) == 1
