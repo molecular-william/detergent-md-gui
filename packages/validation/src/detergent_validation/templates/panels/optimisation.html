@@ -73,6 +73,10 @@
           </div>
           <span class="hint optimisation-card-note">Click a row to see its two distributions. Constraint lengths are editable; the sampled analyses do not measure them.</span>
         </div>
+        <div class="optimisation-add-bar" role="group" aria-label="Add terms">
+          <button type="button" class="secondary" id="optimisation-open-bond">+ Add bond</button>
+          <button type="button" class="secondary" id="optimisation-open-dihedral">+ Add dihedral</button>
+        </div>
         <div id="optimisation-terms"></div>
         <div class="optimisation-metric-note">
           <span><b>Overlap and Wasserstein</b> come from <code>mapping-consistency</code> (AA-mapped versus CG-simulated).
@@ -80,6 +84,122 @@
           formulas, so their magnitudes are not interchangeable.</span>
           <span>Centre and width are AA and CG summaries, not new parameters. No row is a pass or fail; the reading chips
           describe the shape and the curves decide.</span>
+        </div>
+      </section>
+
+      <section class="card optimisation-composer" id="optimisation-add-term" aria-label="Add a bond or dihedral" hidden>
+        <div class="optimisation-composer-head">
+          <div>
+            <h3 id="optimisation-add-title">Add a term</h3>
+            <p class="hint">The preview is the current coarse-grained molecule with the proposed term highlighted. It is
+            not a simulation or a measurement; Save new revision writes the staged term.</p>
+          </div>
+          <button type="button" class="secondary" id="optimisation-add-close">Close</button>
+        </div>
+
+        <div class="optimisation-composer-layout">
+          <div class="optimisation-composer-controls">
+            <div class="optimisation-add-panel" id="optimisation-add-bond-panel" hidden>
+              <div class="optimisation-composer-step">1 · Pick two beads</div>
+              <div class="optimisation-pick-grid">
+                <label>Bead 1
+                  <select id="optimisation-add-bond-a" aria-label="First bead for the new bond"></select>
+                </label>
+                <label>Bead 2
+                  <select id="optimisation-add-bond-b" aria-label="Second bead for the new bond"></select>
+                </label>
+                <button type="button" id="optimisation-add-bond-guess">Get AA starting guess</button>
+              </div>
+              <p class="hint">Click two beads in the preview, or choose them here.
+              Clicking a selected bead removes it; when two are already picked, a new click replaces the older one.</p>
+
+              <div class="optimisation-guess" id="optimisation-add-bond-guess-box" hidden>
+                <b>Starting guess from AA samples <span class="optimisation-example-tag">not a fit</span></b>
+                <span id="optimisation-add-bond-guess-line"></span>
+                <button type="button" id="optimisation-add-bond-use-guess">Use this guess</button>
+              </div>
+
+              <div class="optimisation-composer-step">2 · Form and values</div>
+              <div class="optimisation-composer-form">
+                <fieldset>
+                  <legend>Simulation form</legend>
+                  <div class="optimisation-seg" role="radiogroup" aria-label="Simulation form for the new bond">
+                    <label><input type="radio" name="optimisation-add-bond-form" value="spring" checked><span>Spring</span></label>
+                    <label><input type="radio" name="optimisation-add-bond-form" value="rigid"><span>Rigid</span></label>
+                  </div>
+                </fieldset>
+                <label>Length
+                  <span class="optimisation-unit-field"><input type="number" step="any" id="optimisation-add-bond-length" aria-label="New bond length"><span class="optimisation-unit">nm</span></span>
+                </label>
+                <label id="optimisation-add-bond-k-label">K
+                  <span class="optimisation-unit-field"><input type="number" step="any" id="optimisation-add-bond-k" aria-label="New bond force constant"><span class="optimisation-unit">kJ/mol/nm²</span></span>
+                </label>
+                <label class="optimisation-check"><input type="checkbox" id="optimisation-add-bond-pin" checked> Keep form on refit</label>
+              </div>
+              <p class="hint" id="optimisation-add-bond-form-note">A spring gets a length and K; Rigid adds a constraint with only the length.</p>
+              <div class="optimisation-composer-actions">
+                <button type="button" class="primary" id="optimisation-add-bond-stage">Stage new bond</button>
+                <span class="hint">The preview does not change the revision.</span>
+              </div>
+              <p class="hint optimisation-composer-status" id="optimisation-add-bond-status" role="status"></p>
+            </div>
+
+            <div class="optimisation-add-panel" id="optimisation-add-dihedral-panel" hidden>
+              <div class="optimisation-composer-step">1 · Choose a missing torsion, or pick four beads in order</div>
+              <div class="optimisation-candidate-row" id="optimisation-add-dihedral-candidates" role="group" aria-label="Missing torsions on the current chain"></div>
+              <div class="optimisation-pick-grid">
+                <label>Bead A <select id="optimisation-add-dih-a" aria-label="Dihedral bead A"></select></label>
+                <label>Bead B <select id="optimisation-add-dih-b" aria-label="Dihedral bead B"></select></label>
+                <label>Bead C <select id="optimisation-add-dih-c" aria-label="Dihedral bead C"></select></label>
+                <label>Bead D <select id="optimisation-add-dih-d" aria-label="Dihedral bead D"></select></label>
+                <button type="button" id="optimisation-add-dih-guess">Get AA starting guess</button>
+              </div>
+              <p class="hint">Click four beads in order in the preview, or choose them here.
+              The torsion turns around the middle pair B – C; order matters.</p>
+
+              <div class="optimisation-guess" id="optimisation-add-dih-guess-box" hidden>
+                <b>Starting guess from AA dihedral samples <span class="optimisation-example-tag">not a fit</span></b>
+                <span id="optimisation-add-dih-guess-line"></span>
+                <button type="button" id="optimisation-add-dih-use-guess">Use this guess</button>
+              </div>
+
+              <div class="optimisation-composer-step">2 · Type and values</div>
+              <p class="hint">Proper periodic torsion (function 1). Impropers and multi-term manual adds are not in this first slice.</p>
+              <div class="optimisation-composer-form">
+                <label>Phase
+                  <span class="optimisation-unit-field"><input type="number" step="any" id="optimisation-add-dih-phase" value="5" aria-label="Dihedral phase"><span class="optimisation-unit">°</span></span>
+                </label>
+                <label>K
+                  <span class="optimisation-unit-field"><input type="number" step="any" id="optimisation-add-dih-k" value="10" aria-label="Dihedral force constant"><span class="optimisation-unit">kJ/mol</span></span>
+                </label>
+                <label>Multiplicity
+                  <span class="optimisation-unit-field"><input type="number" step="1" min="1" max="6" id="optimisation-add-dih-multiplicity" value="1" aria-label="Dihedral multiplicity"><span class="optimisation-unit">n</span></span>
+                </label>
+              </div>
+              <div class="optimisation-composer-actions">
+                <button type="button" class="primary" id="optimisation-add-dih-stage">Stage new dihedral</button>
+                <span class="hint">The preview does not change the revision.</span>
+              </div>
+              <p class="hint optimisation-composer-status" id="optimisation-add-dih-status" role="status"></p>
+            </div>
+          </div>
+
+          <aside class="optimisation-preview-pane" aria-label="Coarse-grained molecule preview">
+            <div class="optimisation-preview-head">
+              <div>
+                <h4>CG molecule preview</h4>
+                <span class="hint">Current coarse-grained molecule · click beads to pick</span>
+              </div>
+              <button type="button" class="secondary" id="optimisation-add-clear">Clear picks</button>
+            </div>
+            <div id="optimisation-add-preview" class="optimisation-add-preview"></div>
+            <p class="hint optimisation-preview-caption" id="optimisation-add-preview-caption" role="status"></p>
+            <p class="hint optimisation-preview-legend">
+              Solid bead = pickable · open diamond = virtual site (not pickable) · grey line = current connection ·
+              blue = proposed term; amber = unusual or incomplete; red = duplicate.
+            </p>
+            <p class="hint" id="optimisation-add-preview-status" role="status"></p>
+          </aside>
         </div>
       </section>
 

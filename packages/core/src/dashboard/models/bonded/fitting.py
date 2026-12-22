@@ -45,6 +45,7 @@ from ... import files, paths
 from ..molecules import draft as draft_model
 from . import parameterization as parameterizations
 from . import selection as fit_selection
+from . import topology_edit
 from .fit_jobs import (
     _ACTIVE,
     _LOCK,
@@ -349,6 +350,18 @@ def execute(job_id, *, mapping, loaded=None, reference=None, runner=None, timeou
     produced = _fit(engine, loaded, reference, record, options, call, timeout)
     _finished(job_id, 'fit', f'{engine} wrote {len(produced["terms"])} terms')
 
+    # A keep-form pin replaces the engine's own threshold decision for a selected pair. Apply it before the checks
+    # so the cross-check reads the topology the revision will store, and update both stage files for the same reason.
+    pinned = _apply_form_pins(produced['topology'], (base_item or {}).get('form_pins'), record.get('selection'))
+    if pinned != produced['topology']:
+        produced['topology'] = pinned
+        stage = Path(record['work']) / '3_initial_CG'
+        names = _names_for(loaded, record.get('molecule_root'))
+        (stage / names.final_itp).write_text(pinned)
+        fit_topology = stage / f'{Path(names.final_itp).stem}_ff_inter.itp'
+        if fit_topology.is_file():
+            fit_topology.write_text(pinned)
+
     _step(job_id, 'checks', 'dihedral-fit and bonded-cross-check')
     checks = _checks(engine, record, options)
     _finished(job_id, 'checks', ', '.join(f'{name}: {_word(report)}' for name, report in checks.items()))
@@ -375,6 +388,9 @@ def execute(job_id, *, mapping, loaded=None, reference=None, runner=None, timeou
     if record.get('base_revision') is not None:
         payload['base_revision'] = record['base_revision']
         payload['selection'] = record.get('selection')
+        for key in ('form_pins', 'term_conversions', 'pin_edits'):
+            if base_item and base_item.get(key):
+                payload[key] = base_item[key]
     revision = parameterizations.save(mapping, payload, expected_revision=record.get('expected_revision'),
                                       work=record.get('work'), overwrite=bool(record.get('overwrite')))
     _finished(job_id, 'save', f'revision {revision["revision"]}')
@@ -443,7 +459,8 @@ def execute_reference(job_id, *, mapping, loaded=None, reference=None, runner=No
                  'no term was fitted.')
     payload = {key: base_item.get(key) for key in (
         'engine', 'engine_default_source', 'options', 'engine_terms', 'builder_version', 'edited_terms',
-        'temperature_source', 'engine_command', 'refinement', 'diagnostics', 'transcription') if base_item.get(key) is not None}
+        'temperature_source', 'engine_command', 'refinement', 'diagnostics', 'transcription',
+        'form_pins', 'term_conversions', 'pin_edits') if base_item.get(key) is not None}
     frames = _frames_built(work)
     payload.update({
         'topology': base_item['topology'],
@@ -562,6 +579,53 @@ def _frames(job_id, loaded, reference, engine, record, call, base_item=None) -> 
     _finished(job_id, 'mapped frames',
               'built from the AA reference' if built else 'reusing the mapped frames already built')
     return built
+
+
+def _selected_pair_keys(selection):
+    return {frozenset(str(name) for name in (item.get('beads') or []))
+            for item in selection or []
+            if isinstance(item, dict) and item.get('kind') in topology_edit.PAIR_SECTIONS
+            and isinstance(item.get('beads'), list) and len(item['beads']) == 2}
+
+
+def _apply_form_pins(topology, pins, selection):
+    """Keep the selected pinned pairs in their pinned form, using the values the engine just fitted.
+
+    A pin is a pair-level promise: when that pair is part of the fit, the engine's own threshold does not decide its
+    form. The fitted length (and K for a spring) is kept; only the form is enforced. A pinned form the engine did not
+    produce values for is a failed fit with a sentence, never a silent switch to the other form.
+    """
+    selected = _selected_pair_keys(selection)
+    if not pins or not selected:
+        return topology
+    for pin in pins:
+        if not isinstance(pin, dict):
+            raise ValueError('This revision carries a malformed form pin')
+        beads, form = pin.get('beads'), pin.get('form')
+        if not isinstance(beads, list) or len(beads) != 2:
+            raise ValueError('This revision carries a malformed form pin')
+        if frozenset(beads) not in selected:
+            continue
+        rows, _by_index = topology_edit.pair_rows(topology, beads)
+        bonds = [row for row in rows if row['section'] == 'bonds']
+        constraints = [row for row in rows if row['section'] == 'constraints']
+        if form == 'spring':
+            if not bonds:
+                raise ValueError(f'The fit could not keep {beads[0]} – {beads[1]} as a spring: the engine wrote no '
+                                 'spring term for it')
+            parameters = bonds[0]['parameters'][:2]
+        elif form == 'rigid':
+            if constraints:
+                parameters = constraints[0]['parameters'][:1]
+            elif bonds:
+                parameters = bonds[0]['parameters'][:1]
+            else:
+                raise ValueError(f'The fit could not keep {beads[0]} – {beads[1]} as a constraint: the engine wrote '
+                                 'neither a bond nor a constraint for it')
+        else:
+            raise ValueError(f'Unknown pinned form for {beads[0]} – {beads[1]}: {form!r}')
+        topology = topology_edit.force_pair_form(topology, beads, form, parameters)
+    return topology
 
 
 def _fit(engine, loaded, reference, record, options, call, timeout) -> dict:

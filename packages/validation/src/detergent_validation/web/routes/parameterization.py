@@ -79,6 +79,10 @@ def _revision_summary(revision, mapping):
         'parameters_editable': gate['editable'],
         'save_in_place': gate['save_in_place'],
         'save_in_place_reason': gate['reason'],
+        # Pair-level choices the Optimisation panel reads back: the keep-form pins and the conversion history
+        # (the latter is how a rigid pair can recall the K it had before it was made rigid).
+        'form_pins': list(revision.get('form_pins') or []),
+        'term_conversions': list(revision.get('term_conversions') or []),
     }
     for key in ('base_revision', 'selection'):
         if key in revision:

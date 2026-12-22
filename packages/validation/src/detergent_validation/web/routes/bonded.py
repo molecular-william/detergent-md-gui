@@ -394,6 +394,10 @@ def parameterization_terms(identifier):
     terms = payload.get('terms')
     if not isinstance(terms, list) or len(terms) > 300:
         abort(400, 'terms must be a list of at most 300 edits')
+    for name in ('conversions', 'pins', 'additions'):
+        value = payload.get(name)
+        if value is not None and (not isinstance(value, list) or len(value) > 300):
+            abort(400, f'{name} must be a list of at most 300 changes')
     expected_sha256 = payload.get('expected_sha256')
     if expected_sha256 is None:
         abort(400, 'expected_sha256 is required to save a stored revision')
@@ -402,8 +406,9 @@ def parameterization_terms(identifier):
     mapping = _parameterization_mapping(identifier)
     try:
         record = parameterization.save_terms(
-            mapping, mode=mode, edits=terms, revision=revision,
-            expected_revision=expected, expected_sha256=expected_sha256)
+            mapping, mode=mode, edits=terms, conversions=payload.get('conversions'),
+            pins=payload.get('pins'), additions=payload.get('additions'),
+            revision=revision, expected_revision=expected, expected_sha256=expected_sha256)
     except parameterization.StaleRevision as exc:
         abort(409, _message(exc))
     except parameterization.Refused as exc:

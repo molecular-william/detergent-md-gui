@@ -30,7 +30,7 @@ from pathlib import Path
 
 from ... import files, run_names
 from .. import mappings
-from . import FLEXIBLE_WIDTHS, PARAMETER_RANGES, canonical_term, parse_interactions, rewrite_interactions, validate_term
+from . import FLEXIBLE_WIDTHS, PARAMETER_RANGES, canonical_term, parse_interactions, rewrite_interactions, topology_edit, validate_term
 from .parameterization_store import (
     COORDINATE_FILES,  # noqa: F401 - re-exported for existing callers
     DISTRIBUTION,  # noqa: F401 - re-exported for existing callers
@@ -387,6 +387,17 @@ def validate(payload) -> dict:
     sources = payload.get('sources')
     if sources is not None and not isinstance(sources, list):
         raise ValueError('The term sources must be a list')
+    form_pins = payload.get('form_pins')
+    if form_pins is not None:
+        if not isinstance(form_pins, list) or len(form_pins) > 300:
+            raise ValueError('form_pins must be a list of at most 300 pins')
+        seen = set()
+        for entry in form_pins:
+            pin = _validated_pin(entry)
+            key = _pair_key(pin['beads'])
+            if key in seen:
+                raise ValueError('Duplicate form pin')
+            seen.add(key)
     # `sources` is computed by `save` from the topology and the mapping, so whatever a caller sent is
     # dropped rather than trusted: the column is a reading of the terms, and a stored copy that could
     # disagree with them would be a second answer to the same question.
@@ -554,26 +565,190 @@ def _validated_edits(topology, edits):
             if kind.startswith('virtual_sites'):
                 raise ValueError("A virtual site's parents are the mapping's; they are not editable")
             raise ValueError(f'{kind} terms are not editable')
-        validated[term_id] = {'kind': kind, 'beads': list(row['beads']), 'function': str(row['function']),
+        validated[term_id] = {'kind': kind, 'beads': list(row['beads']), 'indices': list(row['indices']),
+                              'function': str(row['function']),
                               'before': [_number(value) for value in row['parameters']],
                               'parameters': validate_term(kind, row['function'], edit['parameters'])}
     return validated
 
 
-def _merge_edits(existing, validated):
-    """Fold this request's edits into a revision's edit history, keeping the values they replaced."""
-    at = files.now_iso()
+_PIN_FORMS = ('spring', 'rigid')
+
+
+def _pair_key(beads):
+    return tuple(sorted(str(name) for name in beads))
+
+
+def _validated_pin(entry):
+    if not isinstance(entry, dict) or set(entry) != {'beads', 'form'}:
+        raise ValueError('Each form pin needs beads and form')
+    beads, form = entry.get('beads'), entry.get('form')
+    if (not isinstance(beads, list) or len(beads) != 2
+            or any(not isinstance(name, str) for name in beads) or len(set(beads)) != 2):
+        raise ValueError('A form pin needs two distinct beads')
+    if form not in _PIN_FORMS:
+        raise ValueError('A pinned form must be "spring" or "rigid"')
+    return {'beads': list(beads), 'form': form}
+
+
+def _pin_operations(pins):
+    if pins is None:
+        return []
+    if not isinstance(pins, list) or len(pins) > 300:
+        raise ValueError('pins must be a list of at most 300 changes')
+    operations = []
+    for operation in pins:
+        if not isinstance(operation, dict) or 'beads' not in operation or 'keep' not in operation:
+            raise ValueError('Each pin change needs beads and keep')
+        extra = set(operation) - {'beads', 'form', 'keep'}
+        if extra:
+            raise ValueError(f'Unknown pin change field: {sorted(extra)[0]}')
+        beads, keep, form = operation['beads'], operation['keep'], operation.get('form')
+        if (not isinstance(beads, list) or len(beads) != 2
+                or any(not isinstance(name, str) for name in beads) or len(set(beads)) != 2):
+            raise ValueError('A pin change needs two distinct beads')
+        if not isinstance(keep, bool):
+            raise ValueError('keep must be true or false')
+        if keep and form not in _PIN_FORMS:
+            raise ValueError('A pinned form must be "spring" or "rigid"')
+        if not keep and form is not None and form not in _PIN_FORMS:
+            raise ValueError('A pin form must be "spring" or "rigid"')
+        operations.append((list(beads), keep, form))
+    return operations
+
+
+def _updated_pins(topology, existing, conversion_events, addition_events, operations, now):
+    """Resolve the next pin state, its history events and every pin against the resulting active forms."""
+    pins = {}
+    for entry in existing or []:
+        pin = _validated_pin(entry)
+        key = _pair_key(pin['beads'])
+        if key in pins:
+            raise ValueError('This revision carries duplicate form pins')
+        pins[key] = {'beads': sorted(pin['beads']), 'form': pin['form']}
+    events = []
+    for conversion in conversion_events:
+        key = _pair_key(conversion['beads'])
+        if key in pins and pins[key]['form'] != conversion['to']:
+            pins[key] = {'beads': pins[key]['beads'], 'form': conversion['to']}
+            events.append({'beads': pins[key]['beads'], 'form': conversion['to'], 'keep': True, 'at': now})
+    for spec in addition_events:
+        if spec.get('kind') != 'bond' or not spec.get('keep_form'):
+            continue
+        key = _pair_key(spec['beads'])
+        pins[key] = {'beads': sorted(spec['beads']), 'form': spec['form']}
+        events.append({'beads': pins[key]['beads'], 'form': spec['form'], 'keep': True, 'at': now})
+    for beads, keep, form in _pin_operations(operations):
+        key = _pair_key(beads)
+        active = topology_edit.active_pair_form(topology, beads)
+        if keep:
+            if active != form:
+                raise ValueError(f'{beads[0]} – {beads[1]} is currently {active}, not {form}; switch its form '
+                                 'before pinning it')
+            previous = pins.get(key)
+            if previous is None or previous['form'] != form:
+                pins[key] = {'beads': sorted(beads), 'form': form}
+                events.append({'beads': pins[key]['beads'], 'form': form, 'keep': True, 'at': now})
+        else:
+            previous = pins.pop(key, None)
+            if previous is not None:
+                events.append({'beads': sorted(beads), 'form': previous['form'], 'keep': False, 'at': now})
+    for percent in pins.values():
+        active = topology_edit.active_pair_form(topology, percent['beads'])
+        if active != percent['form']:
+            raise ValueError(f'The pin for {percent["beads"][0]} – {percent["beads"][1]} says {percent["form"]}, '
+                             f'but the pair is {active}')
+    return [pins[key] for key in sorted(pins)], events
+
+
+def _indices_match(kind, stored, wanted):
+    if kind in topology_edit.PAIR_SECTIONS:
+        return frozenset(stored) == frozenset(wanted)
+    return tuple(stored) == tuple(wanted)
+
+
+def _row_id_for(topology, kind, indices):
+    found = [row['id'] for row in parse_interactions(topology)
+             if row['kind'] == kind and _indices_match(kind, row['indices'], indices)]
+    if len(found) != 1:
+        raise ValueError('The rewritten topology did not identify the changed row uniquely')
+    return found[0]
+
+
+def _resolved_edit_id(topology, term_id, kind, indices):
+    rows = parse_interactions(topology)
+    by_id = {row['id']: row for row in rows}
+    row = by_id.get(term_id)
+    if row is not None and row['kind'] == kind and _indices_match(kind, row['indices'], indices):
+        return term_id
+    if kind == 'dihedrals':
+        # Adding a dihedral appends at the end of its section, so an existing dihedral's id has not moved; a
+        # duplicate row would make an id lookup ambiguous, which is why no other dihedral is ever renumbered here.
+        found = [row['id'] for row in rows
+                 if row['kind'] == kind and tuple(row['indices']) == tuple(indices)]
+        if len(found) == 1:
+            return found[0]
+    return _row_id_for(topology, kind, indices)
+
+
+def _merge_history(existing, entries):
     merged = {term['id']: term for term in existing or []
               if isinstance(term, dict) and isinstance(term.get('id'), str)}
-    for term_id, edit in validated.items():
-        merged[term_id] = {'id': term_id, 'kind': edit['kind'], 'beads': list(edit['beads']),
-                           'function': edit['function'], 'before': list(edit['before']),
-                           'after': list(edit['parameters']), 'at': at}
+    for entry in entries:
+        merged[entry['id']] = entry
     return list(merged.values())
 
 
-def save_terms(mapping, *, mode, edits, revision=None, expected_revision=None, expected_sha256=None) -> dict:
-    """Write edited terms into the mapping's parameterization record.
+def _history_entries(topology, now, validated_edits, conversion_events, addition_events):
+    entries = []
+    for term_id, edit in validated_edits.items():
+        target = _resolved_edit_id(topology, term_id, edit['kind'], edit['indices'])
+        entries.append({'id': target, 'kind': edit['kind'], 'beads': list(edit['beads']),
+                        'function': edit['function'], 'before': list(edit['before']),
+                        'after': list(edit['parameters']), 'at': now})
+    for event in conversion_events:
+        target = _row_id_for(topology, event['section'], event['indices'])
+        entries.append({'id': target, 'kind': event['section'], 'beads': list(event['beads']),
+                        'function': '1', 'before': list(event['before']),
+                        'after': list(event['parameters']), 'at': now})
+    for spec in addition_events:
+        target = _row_id_for(topology, spec['section'], spec['indices'])
+        entries.append({'id': target, 'kind': spec['section'], 'beads': list(spec['beads']),
+                        'function': str(spec.get('function', '1')), 'before': [],
+                        'after': list(spec['parameters']), 'at': now})
+    return entries
+
+
+def _checked_pair_edit(validated_edits, conversion_events):
+    converted = {frozenset(event['indices']) for event in conversion_events}
+    for term_id, edit in validated_edits.items():
+        if edit['kind'] in topology_edit.PAIR_SECTIONS and frozenset(edit['indices']) in converted:
+            raise ValueError(f'Term {term_id} belongs to a pair being converted; put the final values in the '
+                             'conversion instead')
+
+
+def _changed_payload(topology, item, validated_edits, conversion_events, addition_events,
+                     pins_operations, now):
+    pins, pin_events = _updated_pins(topology, item.get('form_pins'), conversion_events, addition_events,
+                                     pins_operations, now)
+    entries = _history_entries(topology, now, validated_edits, conversion_events, addition_events)
+    if not validated_edits and not conversion_events and not addition_events and not pin_events:
+        raise ValueError('No parameter edits were given')
+    histories = list(item.get('term_conversions') or [])
+    for event in conversion_events:
+        histories.append({'beads': list(event['beads']), 'from': event['from'], 'to': event['to'],
+                          'before': list(event['before']), 'after': list(event['parameters']), 'at': now})
+    return {
+        'edited_terms': _merge_history(item.get('edited_terms'), entries),
+        'form_pins': pins,
+        'term_conversions': histories,
+        'pin_edits': list(item.get('pin_edits') or []) + pin_events,
+    }
+
+
+def save_terms(mapping, *, mode, edits, conversions=None, pins=None, additions=None,
+               revision=None, expected_revision=None, expected_sha256=None) -> dict:
+    """Write edited terms, form switches, keep-form pins and added terms into a revision.
 
     ``mode='in_place'`` rewrites the *current* revision's topology and only that; the revision number and its fit
     provenance stay, its ``checks`` are cleared (they described the pre-edit terms), and ``edited_terms`` keeps the
@@ -606,13 +781,24 @@ def save_terms(mapping, *, mode, edits, revision=None, expected_revision=None, e
                           'run consumes')
         if not gate['save_in_place']:
             raise Refused(gate['reason'])
-        validated = _validated_edits(item['topology'], edits)
-        if not validated:
-            raise ValueError('No parameter edits were given')
-        rewritten = rewrite_interactions(item['topology'], {term_id: edit['parameters']
-                                                            for term_id, edit in validated.items()})
+    elif not gate['editable']:
+        raise Refused(gate['reason'])
+    edits = [] if edits is None else edits
+    validated = _validated_edits(item['topology'], edits) if edits else {}
+    rewritable = (rewrite_interactions(item['topology'], {term_id: edit['parameters']
+                                                         for term_id, edit in validated.items()})
+                  if validated else item['topology'])
+    rewritten, conversion_events, addition_events = topology_edit.apply_changes(
+        rewritable, conversions=conversions or [], additions=additions or [])
+    _checked_pair_edit(validated, conversion_events)
+    now = files.now_iso()
+    changed = _changed_payload(rewritten, item, validated, conversion_events, addition_events, pins, now)
+    if mode == 'in_place':
         updated = validate({**item, 'topology': rewritten, 'terms': term_counts({'topology': rewritten}),
-                            'checks': {}, 'edited_terms': _merge_edits(item.get('edited_terms'), validated)})
+                            'checks': {}, **changed})
+        for key in ('form_pins', 'term_conversions', 'pin_edits'):
+            if not updated.get(key):
+                updated.pop(key, None)
         updated['sources'] = term_sources(updated, mapping)
         record['revisions'] = [updated if candidate.get('revision') == revision else candidate
                                for candidate in record['revisions']]
@@ -621,21 +807,18 @@ def save_terms(mapping, *, mode, edits, revision=None, expected_revision=None, e
         record['updated_at'] = files.now_iso()
         files.atomic_json(_record_path(address(mapping)), record)
         return record
-    if not gate['editable']:
-        raise Refused(gate['reason'])
-    validated = _validated_edits(item['topology'], edits)
-    rewritten = (rewrite_interactions(item['topology'], {term_id: edit['parameters']
-                                                        for term_id, edit in validated.items()})
-                 if validated else item['topology'])
     payload = {key: item.get(key) for key in ('engine', 'engine_default_source', 'ensemble', 'aa_reference',
                                               'options', 'temperature_source', 'engine_terms', 'engine_command',
                                               'refinement', 'diagnostics', 'transcription',
                                               'reference_measurement') if key in item}
     payload.update(topology=rewritten, terms=term_counts({'topology': rewritten}), checks={},
                    base_revision=revision,
-                   edited_terms=_merge_edits(item.get('edited_terms'), validated),
                    notes=list(item.get('notes') or []) + [f'cloned from revision {revision}; '
-                                                          'its checks were not re-run'])
+                                                          'its checks were not re-run'],
+                   **changed)
+    for key in ('form_pins', 'term_conversions', 'pin_edits'):
+        if not payload.get(key):
+            payload.pop(key, None)
     _append_revision(record, mapping, validate(payload), source=item)
     return record
 
@@ -831,7 +1014,7 @@ def edit_gate(revision) -> dict:
     if revision.get('engine') == MANUAL_SOURCE:
         return {'editable': True, 'save_in_place': False,
                 'reason': 'a manual parameterization is saved as a new revision'}
-    if revision.get('edited_terms'):
+    if revision.get('edited_terms') or revision.get('pin_edits'):
         return {'editable': True, 'save_in_place': True, 'reason': ''}
     return {'editable': True, 'save_in_place': False,
             'reason': f'fitted by {revision.get("engine")}; Save as new to edit it'}

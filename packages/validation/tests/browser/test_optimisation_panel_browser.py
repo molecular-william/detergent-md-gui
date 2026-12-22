@@ -184,9 +184,9 @@ def model_detail():
     }
 
 
-def install(page, *, rounds=None, presets=None):
+def install(page, *, rounds=None, presets=None, detail=None, guess=None):
     captured = {'requests': [], 'fit': None, 'clone': None, 'first': None, 'analysis': [], 'terms': None,
-                'preset_save': None, 'preset_delete': None}
+                'preset_save': None, 'preset_delete': None, 'guesses': []}
     rounds_data = rounds if rounds is not None else rounds_payload()
     preset_store = copy.deepcopy(presets) if presets is not None else []
 
@@ -197,8 +197,26 @@ def install(page, *, rounds=None, presets=None):
                                                          'engine_label': 'Fast-Forward fit (ff_inter)'},
             'revision_count': 3}]})
 
+    def starting_guess(route):
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(route.request.url).query)
+        captured['guesses'].append(query)
+        if guess is not None:
+            return guess(route, query)
+        kind = (query.get('kind') or ['bond'])[0]
+        beads = (query.get('beads') or [''])[0].split(',')
+        if kind == 'bond':
+            route.fulfill(json={'available': True, 'kind': 'bond', 'beads': beads,
+                                'frames': 4000, 'frames_total': 20001, 'temperature_k': 300.0,
+                                'source': 'mapped AA trajectory', 'length_nm': 0.315,
+                                'sigma_nm': 0.020, 'force_constant_kj_mol_nm2': 6236.0})
+        else:
+            route.fulfill(json={'available': True, 'kind': 'dihedral', 'beads': beads,
+                                'frames': 4000, 'frames_total': 20001, 'temperature_k': 300.0,
+                                'source': 'mapped AA trajectory', 'phase_deg': -65.0,
+                                'force_constant_kj_mol': 8.4, 'multiplicity': 2})
+
     def model(route):
-        route.fulfill(json=model_detail())
+        route.fulfill(json=copy.deepcopy(detail if detail is not None else model_detail()))
 
     def context(route):
         route.fulfill(json=plotting_context())
@@ -278,6 +296,7 @@ def install(page, *, rounds=None, presets=None):
     page.route(re.compile(r'/api/parameterization/models$'), models)
     page.route(re.compile(r'/api/parameterization/model/[^/]+$'), model)
     page.route(re.compile(r'/api/mappings/context'), context)
+    page.route(re.compile(r'/api/parameterization/optimisation/[^/]+/starting-guess(?:\?.*)?$'), starting_guess)
     page.route(re.compile(r'/api/parameterization/optimisation/[^/]+$'), optimise)
     page.route(re.compile(r'/api/bonded-parameterizations/engines$'), engines)
     page.route(re.compile(r'/api/bonded-parameterizations/jobs(?:\?.*)?$'), jobs)
@@ -312,7 +331,7 @@ def test_the_panel_lists_rounds_and_terms_and_shows_the_selected_dihedral_distri
     expect(page.locator('#optimisation-rounds button[data-revision="4"]')).to_contain_text('Maltose-CG-verification-rev4')
     expect(page.locator('#optimisation-round-summary')).to_contain_text(ROUND)
     expect(page.locator('#optimisation-round-summary')).to_contain_text(AA_RUN)
-    expect(page.locator('#optimisation-terms-summary')).to_contain_text('6 terms')
+    expect(page.locator('#optimisation-terms-summary')).to_contain_text('5 terms')
     page.wait_for_function(
         "() => document.querySelector('#optimisation-molecule-plot')?.classList.contains('js-plotly-plot')",
         timeout=30000)
@@ -329,7 +348,7 @@ def test_the_panel_lists_rounds_and_terms_and_shows_the_selected_dihedral_distri
     }""") == 'constraints · B01 · B02'
     expect(page.locator('#optimisation-engine')).to_have_value('fast-forward')
     expect(page.locator('#optimisation-fit-options')).to_contain_text('Options follow revision 4')
-    expect(page.locator('#optimisation-terms tbody tr')).to_have_count(6)
+    expect(page.locator('#optimisation-terms tbody tr')).to_have_count(5)
     expect(page.locator('#optimisation-terms')).to_contain_text('centre shifted')
     expect(page.locator('#optimisation-terms')).to_contain_text('wider')
     expect(page.locator('#optimisation-terms')).to_contain_text('peaks shifted')
@@ -395,7 +414,7 @@ def test_ticked_terms_start_a_fit_from_the_evaluated_revision_with_its_own_optio
     captured = install(page)
     open_panel(page, live_page.base_url)
 
-    page.locator('#optimisation-terms input[data-fit-term="bonds:B02|B05"]').check()
+    page.locator('#optimisation-terms input[data-fit-term="constraints:B02|B05"]').check()
     page.locator('#optimisation-terms input[data-fit-term="dihedrals:B01|B02|B05|B04"]').check()
 
     expect(page.locator('#optimisation-start-fit')).to_be_enabled()
@@ -410,7 +429,7 @@ def test_ticked_terms_start_a_fit_from_the_evaluated_revision_with_its_own_optio
     assert body['aa_reference'] == AA_RUN
     assert body['options']['temperature_k'] == 300.0
     assert body['selection'] == [
-        {'kind': 'bonds', 'beads': ['B02', 'B05']},
+        {'kind': 'constraints', 'beads': ['B02', 'B05']},
         {'kind': 'dihedrals', 'beads': ['B01', 'B02', 'B05', 'B04']},
     ]
     assert body['mapping']['name'] == 'Maltose model'
@@ -662,16 +681,15 @@ def test_a_hand_edit_of_an_angle_saves_a_new_revision_from_the_fitted_one(dashbo
     assert errors == []
 
 
-def test_a_fitted_bond_notes_its_constraint_and_the_constraint_row_edits_that_length(dashboard, live_page):
+def test_a_fast_forward_twin_is_one_row_and_the_constraint_row_edits_that_length(dashboard, live_page):
     """Fast-Forward's bond above the threshold is a dormant spring; the active row is its constraint."""
     page, errors = live_page
     captured = install(page)
     open_panel(page, live_page.base_url)
 
-    bond = page.locator('#optimisation-terms tr[data-term-key="bonds:B02|B05"]')
-    expect(bond).to_contain_text('simulated as a rigid constraint; edit its constraint row')
-    expect(bond.locator('input.optimisation-edit-input')).to_have_count(0)
+    expect(page.locator('#optimisation-terms tr[data-term-key="bonds:B02|B05"]')).to_have_count(0)
     constraint = page.locator('#optimisation-terms tr[data-term-key="constraints:B02|B05"]')
+    expect(constraint).to_contain_text('Spring twin available')
     expect(constraint.locator('input.optimisation-edit-input')).to_have_count(1)
     constraint.locator('input.optimisation-edit-input').fill('0.250')
 
@@ -700,4 +718,180 @@ def test_a_hand_edit_of_an_initial_revision_is_saved_as_a_new_revision(dashboard
         'expected_sha256': 'a' * 63 + '3',
         'terms': [{'id': 'angles:1', 'parameters': [105, 30]}],
     }
+    assert errors == []
+
+
+def test_a_pair_switch_to_spring_uses_the_aa_guess_pins_the_form_and_saves_it(dashboard, live_page):
+    page, errors = live_page
+    captured = install(page)
+    open_panel(page, live_page.base_url)
+
+    row = page.locator('#optimisation-terms tr[data-term-key="constraints:B01|B02"]')
+    row.locator('.optimisation-seg label').filter(has_text='Spring').click()
+
+    spring = page.locator('#optimisation-terms tr[data-term-key="bonds:B01|B02"]')
+    expect(spring).to_be_visible()
+    expect(spring.locator('input[data-form-pair="B01|B02"][value="spring"]')).to_be_checked()
+    expect(spring.locator('input.optimisation-pin-check')).to_be_checked()
+    expect(spring.locator('.optimisation-use-form-guess')).to_be_visible(timeout=30000)
+    expect(page.locator('#optimisation-save-manual')).to_be_disabled()
+
+    spring.locator('.optimisation-use-form-guess').click()
+    expect(page.locator('#optimisation-save-manual')).to_be_enabled()
+    expect(page.locator('#optimisation-save-manual')).to_have_text('Save new revision (1 change)')
+    page.locator('#optimisation-save-manual').click()
+    expect(page.locator('#optimisation-manual-status')).to_contain_text('Saved revision 6', timeout=30000)
+
+    body = captured['terms']
+    assert body['terms'] == []
+    assert body['conversions'] == [{'beads': ['B01', 'B02'], 'from': 'rigid', 'to': 'spring',
+                                    'parameters': [0.3, 6236]}]
+    assert body['pins'] == [{'beads': ['B01', 'B02'], 'form': 'spring', 'keep': True}]
+    assert 'additions' not in body
+    assert captured['guesses'][0]['kind'] == ['bond']
+    assert captured['guesses'][0]['beads'] == ['B01,B02']
+    assert captured['guesses'][0]['revision'] == ['4']
+    assert errors == []
+
+
+def test_a_twin_to_spring_reuses_the_stored_spring_without_an_aa_request(dashboard, live_page):
+    page, errors = live_page
+    captured = install(page)
+    open_panel(page, live_page.base_url)
+
+    row = page.locator('#optimisation-terms tr[data-term-key="constraints:B02|B05"]')
+    row.locator('.optimisation-seg label').filter(has_text='Spring').click()
+
+    spring = page.locator('#optimisation-terms tr[data-term-key="bonds:B02|B05"]')
+    expect(spring).to_be_visible()
+    expect(spring.locator('input.optimisation-form-input').nth(1)).to_have_value('10000')
+    expect(spring).to_contain_text('Using the stored spring twin')
+    expect(page.locator('#optimisation-save-manual')).to_be_enabled()
+    assert captured['guesses'] == [], 'a stored spring twin is used before asking the AA trajectory'
+    assert errors == []
+
+
+def test_a_pin_only_save_posts_no_term_change(dashboard, live_page):
+    page, errors = live_page
+    captured = install(page)
+    open_panel(page, live_page.base_url)
+
+    row = page.locator('#optimisation-terms tr[data-term-key="constraints:B01|B02"]')
+    row.locator('input.optimisation-pin-check').check()
+
+    expect(page.locator('#optimisation-save-manual')).to_be_enabled()
+    expect(page.locator('#optimisation-save-manual')).to_have_text('Save new revision (1 change)')
+    page.locator('#optimisation-save-manual').click()
+    expect(page.locator('#optimisation-manual-status')).to_contain_text('Saved revision 6', timeout=30000)
+
+    assert captured['terms'] == {
+        'mode': 'new', 'revision': 4, 'expected_revision': 4,
+        'expected_sha256': 'a' * 63 + '4', 'terms': [],
+        'pins': [{'beads': ['B01', 'B02'], 'form': 'rigid', 'keep': True}],
+    }
+    assert errors == []
+
+
+def _preview_bead(page, mapping_name):
+    page.evaluate(
+        """(name) => {
+          const host = document.querySelector('#optimisation-add-preview');
+          host.emit('plotly_click', {points: [{data: {meta: 'bead'}, customdata: [name]}]});
+        }""", mapping_name)
+    page.wait_for_function(
+        "() => document.querySelector('#optimisation-add-preview')?.dataset.clickReady === 'true'",
+        timeout=30000)
+
+
+def test_adding_a_bond_uses_the_local_preview_and_stages_it_for_save(dashboard, live_page):
+    page, errors = live_page
+    captured = install(page)
+    open_panel(page, live_page.base_url)
+
+    page.locator('#optimisation-open-bond').click()
+    expect(page.locator('#optimisation-add-term')).to_be_visible()
+    page.wait_for_function(
+        "() => document.querySelector('#optimisation-add-preview')?.classList.contains('js-plotly-plot')",
+        timeout=30000)
+    expect(page.locator('#optimisation-add-term #optimisation-add-preview')).to_be_visible()
+
+    _preview_bead(page, 'M3')
+    expect(page.locator('#optimisation-add-bond-a')).to_have_value('B03')
+    _preview_bead(page, 'M5')
+    expect(page.locator('#optimisation-add-bond-a')).to_have_value('B03')
+    expect(page.locator('#optimisation-add-bond-b')).to_have_value('B05')
+    assert page.evaluate("""() => {
+      const host = document.querySelector('#optimisation-add-preview');
+      return host.data.some(trace => trace.meta === 'term' && trace.name.includes('B03'));
+    }""")
+    expect(page.locator('#optimisation-add-preview-caption')).to_contain_text('Enter a positive length')
+
+    page.locator('#optimisation-add-bond-guess').click()
+    expect(page.locator('#optimisation-add-bond-guess-box')).to_be_visible(timeout=30000)
+    page.locator('#optimisation-add-bond-use-guess').click()
+    expect(page.locator('#optimisation-add-bond-length')).to_have_value('0.315')
+    expect(page.locator('#optimisation-add-bond-k')).to_have_value('6236')
+    expect(page.locator('#optimisation-add-bond-pin')).to_be_checked()
+    expect(page.locator('#optimisation-add-bond-stage')).to_be_enabled()
+    page.locator('#optimisation-add-bond-stage').click()
+
+    expect(page.locator('#optimisation-terms-summary')).to_contain_text('1 pending addition')
+    expect(page.locator('#optimisation-terms')).to_contain_text('B03 – B05')
+    expect(page.locator('#optimisation-save-manual')).to_have_text('Save new revision (1 change)')
+    page.locator('#optimisation-save-manual').click()
+    expect(page.locator('#optimisation-manual-status')).to_contain_text('Saved revision 6', timeout=30000)
+
+    assert captured['terms'] == {
+        'mode': 'new', 'revision': 4, 'expected_revision': 4,
+        'expected_sha256': 'a' * 63 + '4', 'terms': [],
+        'additions': [{'kind': 'bond', 'beads': ['B03', 'B05'], 'form': 'spring',
+                       'parameters': [0.315, 6236], 'keep_form': True}],
+    }
+    assert captured['guesses'][-1]['kind'] == ['bond']
+    assert captured['guesses'][-1]['beads'] == ['B03,B05']
+    assert errors == []
+
+
+def test_adding_a_dihedral_uses_the_aa_guess_and_allows_a_non_chain_quadruple(dashboard, live_page):
+    page, errors = live_page
+    captured = install(page)
+    open_panel(page, live_page.base_url)
+
+    page.locator('#optimisation-open-dihedral').click()
+    expect(page.locator('#optimisation-add-term')).to_be_visible()
+    page.wait_for_function(
+        "() => document.querySelector('#optimisation-add-preview')?.classList.contains('js-plotly-plot')",
+        timeout=30000)
+    page.locator('#optimisation-add-dih-a').select_option('B01')
+    page.locator('#optimisation-add-dih-b').select_option('B02')
+    page.locator('#optimisation-add-dih-c').select_option('B05')
+    page.locator('#optimisation-add-dih-d').select_option('B03')
+    expect(page.locator('#optimisation-add-dih-guess-box')).to_be_hidden()
+    page.locator('#optimisation-add-dih-guess').click()
+    expect(page.locator('#optimisation-add-dih-guess-box')).to_be_visible(timeout=30000)
+    page.locator('#optimisation-add-dih-use-guess').click()
+    expect(page.locator('#optimisation-add-dih-phase')).to_have_value('-65')
+    expect(page.locator('#optimisation-add-dih-k')).to_have_value('8.4')
+    expect(page.locator('#optimisation-add-dih-multiplicity')).to_have_value('2')
+    expect(page.locator('#optimisation-add-preview-caption')).to_contain_text('Not a bonded chain; allowed')
+    expect(page.locator('#optimisation-add-dih-stage')).to_be_enabled()
+    assert page.evaluate("""() => {
+      const host = document.querySelector('#optimisation-add-preview');
+      return host.data.some(trace => trace.meta === 'term' && trace.name.includes('dihedrals'));
+    }""")
+    page.locator('#optimisation-add-dih-stage').click()
+
+    expect(page.locator('#optimisation-terms-summary')).to_contain_text('1 pending addition')
+    expect(page.locator('#optimisation-terms')).to_contain_text('B01 – B02 – B05 – B03')
+    page.locator('#optimisation-save-manual').click()
+    expect(page.locator('#optimisation-manual-status')).to_contain_text('Saved revision 6', timeout=30000)
+
+    assert captured['terms'] == {
+        'mode': 'new', 'revision': 4, 'expected_revision': 4,
+        'expected_sha256': 'a' * 63 + '4', 'terms': [],
+        'additions': [{'kind': 'dihedral', 'beads': ['B01', 'B02', 'B05', 'B03'],
+                       'function': 1, 'parameters': [-65, 8.4, 2]}],
+    }
+    assert captured['guesses'][-1]['kind'] == ['dihedral']
+    assert captured['guesses'][-1]['beads'] == ['B01,B02,B05,B03']
     assert errors == []

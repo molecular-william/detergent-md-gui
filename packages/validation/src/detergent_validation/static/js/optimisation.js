@@ -68,8 +68,69 @@ function blankTerm(term, note) {
   };
 }
 
+const pairKeyForBeads = beads => (Array.isArray(beads) && beads.length === 2
+  ? [...beads].sort().join('|') : null);
+
+const pairKeyFor = term => {
+  if (!term || (term.kind !== 'bonds' && term.kind !== 'constraints')) return null;
+  return pairKeyForBeads(term.beads);
+};
+
+const formLabel = form => form === 'rigid' ? 'Rigid' : 'Spring';
+
+// One logical row per bead pair. Fast-Forward writes a fitted bond above the threshold as a spring in one
+// preprocessor branch and a constraint in the other; the CG runs use the constraint branch. The merged row
+// carries the active form and keeps the dormant spring only as context for a later switch.
+function mergePairTerms(terms, detail) {
+  const pins = new Map((detail?.form_pins || []).map(pin => [pairKeyForBeads(pin.beads), pin.form]));
+  const remembered = new Map();
+  for (const event of detail?.term_conversions || []) {
+    const key = pairKeyForBeads(event.beads);
+    if (key && event.from === 'spring' && Array.isArray(event.before) && event.before.length >= 2) {
+      remembered.set(key, event.before[1]);
+    }
+  }
+  const groups = new Map();
+  for (const term of terms || []) {
+    const key = pairKeyFor(term);
+    if (!key) continue;
+    const group = groups.get(key) || {};
+    if (term.kind === 'constraints') group.rigid = term;
+    else group.spring = term;
+    groups.set(key, group);
+  }
+  const emitted = new Set();
+  const merged = [];
+  for (const term of terms || []) {
+    const key = pairKeyFor(term);
+    if (!key) {
+      merged.push(term);
+      continue;
+    }
+    if (emitted.has(key)) continue;
+    emitted.add(key);
+    const group = groups.get(key) || {};
+    const active = group.rigid || group.spring;
+    if (!active) continue;
+    const entry = {
+      ...active,
+      pairKey: key,
+      form: active.kind === 'constraints' ? 'rigid' : 'spring',
+      springTwin: group.spring && active !== group.spring
+        ? {id: group.spring.id, parameters: [...(group.spring.parameters || [])], function: group.spring.function}
+        : null,
+      pinned: pins.get(key) || null,
+      rememberedK: remembered.has(key) ? remembered.get(key) : null,
+    };
+    delete entry.constraint;
+    merged.push(entry);
+  }
+  return merged;
+}
+
 export function createOptimisation() {
   const el = id => document.getElementById(id);
+  const all = (selector, root = document) => [...root.querySelectorAll(selector)];
   const state = {
     wired: false, models: [], model: null, modelFile: null, parameterization: null, rounds: null,
     engines: [], engine: null, engineRevision: undefined,
@@ -78,6 +139,9 @@ export function createOptimisation() {
     fitJob: null, fitTimer: null, refreshTimer: null, chartToken: 0, sasaToken: 0,
     autoRequested: new Set(), busyFit: false, queueing: false,
     manualEdits: new Map(), savingManual: false,
+    formEdits: new Map(), pinEdits: new Map(), pinTouched: new Set(), guesses: new Map(), additions: [], additionSeq: 1,
+    composer: {open: false, mode: 'bond', picks: [], bondGuess: null, dihGuess: null, candidates: []},
+    previewPlot: null,
     defaults: null, devices: [], settingsSource: null, settingsError: '',
     presets: [], activePreset: null, presetsGeneration: 0,
     status: '', fitMessage: '', queueMessage: '', manualMessage: '',
@@ -98,20 +162,64 @@ export function createOptimisation() {
   };
   const modelRevision = number => (state.model?.record?.revisions || [])
     .find(item => item.revision === number) || null;
+  function resetDraftState() {
+    state.formEdits.clear();
+    state.pinEdits.clear();
+    state.pinTouched.clear();
+    state.guesses.clear();
+    state.additions = [];
+    state.additionSeq = 1;
+    state.composer = {open: false, mode: 'bond', picks: [], bondGuess: null, dihGuess: null, candidates: []};
+    const composer = el('optimisation-add-term');
+    if (composer) composer.hidden = true;
+  }
   const fallbackTerms = revision => (modelRevision(revision)?.terms || [])
     .filter(term => KINDS.has(term.kind))
     .map(term => blankTerm(term, 'No verification run has compared this revision yet.'));
-  const currentTerms = () => {
+  const rawTerms = () => {
     const run = currentRun();
-    if (run) return run.terms || [];
-    return fallbackTerms(state.selectedRevision);
+    return run ? (run.terms || []) : fallbackTerms(state.selectedRevision);
   };
-  const effectiveTarget = term => term.id || null;
+  const currentTerms = () => mergePairTerms(rawTerms(), modelRevision(state.selectedRevision));
+  const stagedParameters = (term, detail) => {
+    const edit = term.pairKey ? state.formEdits.get(term.pairKey) : null;
+    return edit ? edit.parameters : null;
+  };
+  const desiredPin = (term, edit) => {
+    if (!term.pairKey) return false;
+    if (state.pinEdits.has(term.pairKey)) return Boolean(state.pinEdits.get(term.pairKey));
+    if (edit) return true;
+    return Boolean(term.pinned);
+  };
+  const displayTerms = () => currentTerms().map(term => {
+    if (!term.pairKey) return term;
+    const edit = state.formEdits.get(term.pairKey);
+    const pinned = desiredPin(term, edit);
+    if (!edit) {
+      return {...term, pendingForm: false, originalForm: term.form, pinned, originalPinned: Boolean(term.pinned)};
+    }
+    const kind = edit.to === 'rigid' ? 'constraints' : 'bonds';
+    const staged = blankTerm({
+      id: null, kind, beads: [...term.beads], function: '1', parameters: [...edit.parameters],
+    }, `This pair is staged as ${edit.to === 'rigid' ? 'Rigid' : 'Spring'}; save the revision and run it to compare the new form.`);
+    return {
+      ...staged,
+      pairKey: term.pairKey,
+      form: edit.to,
+      originalForm: edit.from,
+      originalPinned: Boolean(term.pinned),
+      springTwin: term.springTwin,
+      rememberedK: term.rememberedK,
+      pinned,
+      pendingForm: true,
+      stagedEdit: edit,
+    };
+  });
+  const effectiveTarget = term => term.pendingForm ? null : (term.id || null);
   const effectiveParameters = term => term.parameters || [];
-  const shadowedBond = term => term.kind === 'bonds' && Boolean(term.constraint);
   const manualEditable = (term, detail) => Boolean(effectiveTarget(term) && detail
-    && detail.parameters_editable && !shadowedBond(term));
-  const selectedTerms = () => currentTerms()
+    && detail.parameters_editable && !term.pendingForm);
+  const selectedTerms = () => displayTerms()
     .filter(term => state.selectedTerms.has(termKey(term)))
     .map(term => ({kind: term.kind, beads: [...term.beads]}));
   const beadTypes = () => {
@@ -279,6 +387,7 @@ export function createOptimisation() {
       state.selectedTermKey = null;
       state.manualEdits.clear();
       state.manualMessage = '';
+      resetDraftState();
     }
     state.selectedRevision = revision.revision;
     state.preferredRevision = null;
@@ -321,7 +430,7 @@ export function createOptimisation() {
       state.structure = structure;
       if (changedModel) {
         state.selectedRevision = null; state.selectedRunId = null; state.selectedTermKey = null;
-        state.selectedTerms.clear(); state.manualEdits.clear();
+        state.selectedTerms.clear(); state.manualEdits.clear(); resetDraftState();
         state.engine = null; state.engineRevision = undefined;
         state.fitJob = null; state.busyFit = false; state.queueing = false; state.savingManual = false;
         state.fitMessage = ''; state.queueMessage = ''; state.manualMessage = '';
@@ -501,7 +610,7 @@ export function createOptimisation() {
     state.plot = mountBondedPlot(host, {
       uirevision: 'optimisation-panel',
       onTermSelection: id => {
-        const term = currentTerms().find(item => item.id === id);
+        const term = displayTerms().find(item => item.id === id);
         if (term) selectTerm(termKey(term));
       },
       onPlotError: text => setText(el('optimisation-molecule-plot-status'), text),
@@ -520,7 +629,7 @@ export function createOptimisation() {
       if (statusHost) setText(statusHost, 'Select a saved model and revision to draw its 3D parameterization.');
       return;
     }
-    const terms = (detail.terms || [])
+    const terms = displayTerms()
       .filter(term => PLOT_KINDS.has(term.kind))
       .map(term => ({id: term.id, kind: term.kind, beads: term.beads,
                      function: term.function, parameters: term.parameters}));
@@ -540,7 +649,7 @@ export function createOptimisation() {
       if (statusHost) setText(statusHost, 'The saved mapping has no bead centres to draw.');
       return;
     }
-    const selected = currentTerms().find(term => termKey(term) === state.selectedTermKey);
+    const selected = displayTerms().find(term => termKey(term) === state.selectedTermKey);
     const selectedTermId = selected
       ? (terms.find(term => term.id === selected.id)?.id
          || terms.find(term => termKey(term) === state.selectedTermKey)?.id || '')
@@ -557,50 +666,127 @@ export function createOptimisation() {
   function updateTermsSummary() {
     const host = el('optimisation-terms-summary');
     if (!host) return;
-    const terms = currentTerms();
+    const terms = displayTerms();
     const run = currentRun();
     const selected = terms.find(term => termKey(term) === state.selectedTermKey);
     const parts = [];
     if (terms.length) parts.push(`${terms.length} term${terms.length === 1 ? '' : 's'} · ${state.selectedTerms.size} ticked`);
+    if (state.formEdits.size) parts.push(`${state.formEdits.size} form change${state.formEdits.size === 1 ? '' : 's'}`);
     if (state.manualEdits.size) parts.push(`${state.manualEdits.size} edited by hand`);
+    if (state.additions.length) parts.push(`${state.additions.length} pending addition${state.additions.length === 1 ? '' : 's'}`);
     if (selected) parts.push(`selected term: ${KIND_LABEL[selected.kind] || selected.kind} ${selected.beads.join(' – ')}`);
     if (run) parts.push(analysisLine(run.analysis_states));
     else parts.push('no verification run yet');
     setText(host, parts.join(' · '));
   }
 
-  function parameterCellHtml(term, detail, types) {
-    const editable = manualEditable(term, detail);
-    if (!editable) {
-      const text = cell(formatParameters(term));
-      return term.constraint
-        ? `${text}<span class="optimisation-param-note">simulated as a rigid constraint; edit its constraint row</span>`
-        : text;
+  function bondGuessHtml(term) {
+    const guess = state.guesses.get(term.pairKey);
+    if (!guess) return '';
+    if (guess.status === 'loading') {
+      return '<div class="optimisation-row-guess">Reading the stored mapped AA trajectory for a starting guess…</div>';
     }
+    if (guess.status === 'error') {
+      return `<div class="optimisation-row-guess"><b>No AA starting guess</b>${cell(guess.reason)}</div>`;
+    }
+    const data = guess.data;
+    if (!data || !data.available) {
+      return `<div class="optimisation-row-guess"><b>No AA starting guess</b>${cell(data?.reason || 'No AA samples are available for this pair.')}</div>`;
+    }
+    const K = Number(data.force_constant_kj_mol_nm2);
+    const length = Number(data.length_nm);
+    const sigma = Number(data.sigma_nm);
+    const temperature = Number(data.temperature_k);
+    return `<div class="optimisation-row-guess"><b>Starting guess from AA width · not a fit</b>
+      mean ${Number.isFinite(length) ? fixed(length, 3) : '—'} nm · width σ ${Number.isFinite(sigma) ? fixed(sigma, 3) : '—'} nm ·
+      ${Number(data.frames) || 0} frames at ${Number.isFinite(temperature) ? fixed(temperature, 1) : '—'} K →
+      K ≈ ${Number.isFinite(K) ? fixed(K, 0) : '—'} kJ/mol/nm²
+      <button type="button" class="optimisation-use-form-guess" data-use-form-guess="${cell(term.pairKey)}" data-guess-k="${cell(K)}">Use K guess</button></div>`;
+  }
+
+  function formCellHtml(term, detail) {
+    if (!term.pairKey) return '<span class="hint">—</span>';
+    const editable = Boolean(detail?.parameters_editable);
+    const key = term.pairKey;
+    const name = 'optimisation-pair-form-' + key.replace(/[^A-Za-z0-9]+/g, '-');
+    const form = term.form;
+    const changed = Boolean(term.pendingForm) || Boolean(term.pinned) !== Boolean(term.originalPinned);
+    return `<div class="optimisation-seg" role="radiogroup" aria-label="${cell(`Simulation form for ${term.beads.join(' – ')}`)}">
+        <label><input type="radio" name="${name}" value="spring" data-form-pair="${cell(key)}"${form === 'spring' ? ' checked' : ''}${editable ? '' : ' disabled'}><span>Spring</span></label>
+        <label><input type="radio" name="${name}" value="rigid" data-form-pair="${cell(key)}"${form === 'rigid' ? ' checked' : ''}${editable ? '' : ' disabled'}><span>Rigid</span></label>
+      </div>
+      <label class="optimisation-pin"><input type="checkbox" class="optimisation-pin-check" data-pin-pair="${cell(key)}"${term.pinned ? ' checked' : ''}${editable ? '' : ' disabled'}> Keep form on refit</label>
+      ${term.pinned ? `<span class="optimisation-pin-state">Pinned: ${cell(formLabel(term.form))}</span>` : ''}
+      ${changed ? '<span class="optimisation-form-note">changed in this draft</span>' : ''}`;
+  }
+
+  function parameterCellHtml(term, detail, types) {
+    if (term.pendingForm) {
+      const edit = term.stagedEdit || (term.pairKey ? state.formEdits.get(term.pairKey) : null);
+      if (!edit) return '';
+      const editable = Boolean(detail?.parameters_editable);
+      const spring = edit.to === 'spring';
+      const values = edit.parameters.map(value => (value === null || value === undefined) ? '' : String(value));
+      const inputs = values.map((value, index) => `<input type="number" step="any"
+        class="optimisation-edit-input optimisation-form-input${spring && index === 1 && value === '' ? ' is-invalid' : ''}"
+        data-form-pair="${cell(term.pairKey)}" data-param-index="${index}" value="${cell(value)}"
+        aria-label="${cell(`${beadLine(term.beads || [], types)} ${spring ? (index === 0 ? 'length' : 'force constant K') : 'length'}`)}"
+        ${editable ? '' : ' disabled'}>`).join('');
+      const missingK = spring && (values[1] === '' || !Number.isFinite(Number(values[1])));
+      const twin = spring && term.springTwin?.parameters?.length >= 2 && !missingK
+        ? `<span class="optimisation-param-note">Using the stored spring twin: ${cell(term.springTwin.parameters[0])} nm · K ${cell(term.springTwin.parameters[1])}.</span>` : '';
+      return `<span class="optimisation-param-inputs">${inputs}</span>${twin}${missingK ? bondGuessHtml(term) : ''}`;
+    }
+    const editable = manualEditable(term, detail);
+    const twinNote = term.kind === 'constraints'
+      ? (term.springTwin?.parameters?.length >= 2
+          ? `<span class="optimisation-param-note">Rigid. Spring twin available: ${cell(term.springTwin.parameters[0])} nm, K ${cell(term.springTwin.parameters[1])}.</span>`
+          : (term.rememberedK !== null && term.rememberedK !== undefined
+              ? `<span class="optimisation-param-note">Rigid. Last spring K: ${cell(term.rememberedK)}.</span>`
+              : '<span class="optimisation-param-note">Rigid distances are not sampled by the comparison analyses.</span>'))
+      : '';
+    if (!editable) return `${cell(formatParameters(term))}${twinNote}`;
     const original = effectiveParameters(term).map(value => String(value));
     const edit = state.manualEdits.get(termKey(term));
     const values = edit?.raw || original;
-    const label = term.constraint ? 'constraint' : (term.kind || 'term');
+    const label = term.kind === 'constraints' ? 'constraint' : (term.kind || 'term');
     const inputs = values.map((value, index) => `<input type="number" step="any"
       class="optimisation-edit-input${edit?.invalid ? ' is-invalid' : ''}"
       data-param-index="${index}" data-term-key="${cell(termKey(term))}" value="${cell(value)}"
       aria-label="${cell(`${beadLine(term.beads || [], types)} ${label} parameter ${index + 1}`)}"
       aria-invalid="${edit?.invalid ? 'true' : 'false'}">`).join('');
-    const note = '';
-    return `<span class="optimisation-param-inputs">${inputs}</span>${note}`;
+    return `<span class="optimisation-param-inputs">${inputs}</span>${twinNote}`;
+  }
+
+  function additionRowHtml(item) {
+    const shape = item.kind === 'bond'
+      ? (item.form === 'spring' ? 'new spring' : 'new rigid constraint')
+      : 'new proper torsion';
+    const params = item.kind === 'bond'
+      ? (item.form === 'spring' ? `${cell(item.length)} nm · K ${cell(item.k)}` : `${cell(item.length)} nm`)
+      : `φ ${cell(item.phase)}° · K ${cell(item.k)} · n ${cell(item.multiplicity)}`;
+    const pin = item.kind === 'bond' ? ` · ${item.keepForm ? 'keep form on refit' : 'no pin'}` : '';
+    return `<tr class="optimisation-addition-row"><td colspan="12"><div class="optimisation-addition-line">
+      <span class="badge">new</span><b>${cell(item.beads.join(' – '))}</b><span>${cell(shape)} · ${params}${pin}</span>
+      <button type="button" class="optimisation-remove-addition" data-addition-id="${cell(item.id)}">Remove</button>
+    </div></td></tr>`;
   }
 
   function renderTerms() {
     const host = el('optimisation-terms');
     if (!host) return;
-    const terms = currentTerms();
-    if (!terms.length) {
+    const terms = displayTerms();
+    const additions = state.additions || [];
+    if (!terms.length && !additions.length) {
       host.innerHTML = `<p class="hint">${currentRun() ? 'This revision has no constraint, bond, angle or dihedral terms to compare.' : 'No constraint, bond, angle or dihedral terms are stored in this revision.'}</p>`;
       updateTermsSummary();
       return;
     }
     const keys = new Set(terms.map(term => termKey(term)));
-    if (!state.selectedTermKey || !keys.has(state.selectedTermKey)) state.selectedTermKey = termKey(terms[0]);
+    if (terms.length && (!state.selectedTermKey || !keys.has(state.selectedTermKey))) {
+      state.selectedTermKey = termKey(terms[0]);
+    }
+    if (!terms.length) state.selectedTermKey = null;
     const types = beadTypes();
     const revision = currentRevision();
     const detail = revision ? modelRevision(revision.revision) : null;
@@ -611,11 +797,16 @@ export function createOptimisation() {
       const kinds = typeLine(beads, types);
       const sub = [KIND_LABEL[term.kind] || term.kind, kinds].filter(Boolean).join(' · ');
       const checked = state.selectedTerms.has(key) ? ' checked' : '';
-      const fitDisabled = term.kind === 'constraints' && state.engine !== 'fast-forward';
+      const nonFFConstraint = term.kind === 'constraints' && state.engine !== 'fast-forward';
+      const fitDisabled = nonFFConstraint || Boolean(term.pendingForm);
+      const fitTitle = term.pendingForm
+        ? 'Save the new revision before fitting the changed form'
+        : 'Constraints can only be fit with Fast-Forward';
       return `<tr class="optimisation-term-row${selected ? ' is-selected' : ''}" data-term-key="${cell(key)}" tabindex="0">
         <td class="optimisation-fit-cell"><input type="checkbox" class="optimisation-fit" data-fit-term="${cell(key)}"${checked}${fitDisabled ? ' disabled' : ''}
-          aria-label="Fit ${cell(beadLine(beads, types) || key)}"${fitDisabled ? ' title="Constraints can only be fit with Fast-Forward"' : ''}></td>
+          aria-label="Fit ${cell(beadLine(beads, types) || key)}"${fitDisabled ? ` title="${fitTitle}"` : ''}></td>
         <td class="optimisation-term-cell"><b>${cell(beads.join(' – '))}</b><span>${cell(sub)}</span></td>
+        <td class="optimisation-form-cell">${formCellHtml(term, detail)}</td>
         <td class="optimisation-params-cell">${parameterCellHtml(term, detail, types)}</td>
         <td class="optimisation-num">${cell(centre(term.centre_aa, term.unit))}</td>
         <td class="optimisation-num">${cell(centre(term.centre_cg, term.unit))}</td>
@@ -627,10 +818,11 @@ export function createOptimisation() {
         <td>${chipHtml(term.hints)}</td>
       </tr>`;
     }).join('');
-    host.innerHTML = `<div class="table-scroll"><table class="optimisation-terms-table" aria-label="Constraints, flexible terms and their distributions">
-      <thead><tr><th><span class="sr-only">Fit</span></th><th>Term</th><th class="optimisation-params-cell">Parameters</th><th>AA centre</th><th>CG centre</th>
+    const additionRows = additions.map(additionRowHtml).join('');
+    host.innerHTML = `<div class="table-scroll"><table class="optimisation-terms-table" aria-label="Constraints, flexible terms, their forms and their distributions">
+      <thead><tr><th><span class="sr-only">Fit</span></th><th>Term</th><th>Simulation form</th><th class="optimisation-params-cell">Parameters</th><th>AA centre</th><th>CG centre</th>
       <th>Δ centre</th><th>Width CG / AA</th><th>Overlap</th><th>Wasserstein</th><th>Hellinger</th><th>Reading</th></tr></thead>
-      <tbody>${rows}</tbody></table></div>`;
+      <tbody>${rows}${additionRows}</tbody></table></div>`;
     updateTermsSummary();
   }
 
@@ -647,7 +839,7 @@ export function createOptimisation() {
     const card = el('optimisation-term-detail');
     const host = el('optimisation-term-body');
     if (!card || !host) return;
-    const term = currentTerms().find(item => termKey(item) === state.selectedTermKey);
+    const term = displayTerms().find(item => termKey(item) === state.selectedTermKey);
     if (!term) {
       card.hidden = true;
       host.innerHTML = '';
@@ -662,11 +854,14 @@ export function createOptimisation() {
       : (term.hints?.length
         ? `The recorded numbers read: ${term.hints.map(hint => hint.text).join(', ')}.`
         : 'No centre, width or peak chip is set from the recorded numbers.');
-    const constraintNote = term.constraint
-      ? `<p class="hint"><b>Simulated as a constraint.</b> CG runs use ${cell(beadLine(term.beads, types))}
-         as a rigid constraint (${cell((term.constraint.parameters || []).join(' '))} nm), not the fitted spring
-         (${cell(formatParameters(term))}); edit the constraint row to change the length the simulation uses.</p>`
-      : '';
+    const constraintNote = term.pendingForm
+      ? `<p class="hint"><b>Staged form.</b> Save the new revision and queue a verification run to compare the new
+         form; the curves above belong to the saved revision, not the staged one.</p>`
+      : (term.springTwin?.parameters?.length >= 2
+        ? `<p class="hint"><b>Spring twin available.</b> The revision also stores a spring for this pair
+           (${cell(term.springTwin.parameters[0])} nm, K ${cell(term.springTwin.parameters[1])}). Switch the form to
+           Spring to simulate it.</p>`
+        : '');
     const chart = hasChart
       ? `<div id="optimisation-term-chart" class="optimisation-chart" role="img" aria-label="AA and CG distributions for ${cell(beadLine(term.beads, types))}"></div>
          <div class="optimisation-chart-legend"><span><i class="aa"></i>AA reference</span><span><i class="cg"></i>CG simulated</span></div>`
@@ -960,6 +1155,78 @@ export function createOptimisation() {
             starting: detail.has_coordinates ? 'stored' : 'remap'};
   }
 
+  function validConversion(edit) {
+    const length = Number(edit.parameters[0]);
+    if (!Number.isFinite(length) || length <= 0) return false;
+    if (edit.to === 'spring') {
+      const k = Number(edit.parameters[1]);
+      if (edit.parameters[1] === '' || edit.parameters[1] === null || !Number.isFinite(k) || k < 0) return false;
+    }
+    return true;
+  }
+
+  function conversionPayloads() {
+    const conversions = [];
+    for (const term of displayTerms()) {
+      if (!term.pendingForm) continue;
+      const edit = term.pairKey ? state.formEdits.get(term.pairKey) : null;
+      if (!edit) continue;
+      conversions.push({beads: [...edit.beads], from: edit.from, to: edit.to,
+                        parameters: edit.parameters.map(value => Number(value))});
+    }
+    return conversions;
+  }
+
+  function pinOperations() {
+    const detail = modelRevision(state.selectedRevision);
+    const original = new Map((detail?.form_pins || [])
+      .map(pin => [pairKeyForBeads(pin.beads), pin.form]));
+    const operations = [];
+    for (const term of displayTerms()) {
+      if (!term.pairKey) continue;
+      const before = original.get(term.pairKey);
+      const desired = Boolean(term.pinned);
+      if (desired && !before) {
+        operations.push({beads: [...term.beads], form: term.form, keep: true});
+      } else if (!desired && before) {
+        operations.push({beads: [...term.beads], keep: false});
+      }
+    }
+    return operations;
+  }
+
+  function additionValid(item) {
+    if (item.kind === 'bond') {
+      const length = Number(item.length);
+      if (!Number.isFinite(length) || length <= 0) return false;
+      if (item.form === 'spring') {
+        const k = Number(item.k);
+        if (item.k === '' || item.k === null || !Number.isFinite(k) || k < 0) return false;
+      }
+      return true;
+    }
+    const phase = Number(item.phase);
+    const k = Number(item.k);
+    const multiplicity = Number(item.multiplicity);
+    return Number.isFinite(phase) && phase >= -180 && phase <= 180
+      && Number.isFinite(k) && k >= 0
+      && Number.isInteger(multiplicity) && multiplicity >= 1 && multiplicity <= 6;
+  }
+
+  function additionPayloads() {
+    return (state.additions || []).map(item => item.kind === 'bond'
+      ? {kind: 'bond', beads: [...item.beads], form: item.form,
+         parameters: item.form === 'spring'
+           ? [Number(item.length), Number(item.k)] : [Number(item.length)],
+         keep_form: Boolean(item.keepForm)}
+      : {kind: 'dihedral', beads: [...item.beads], function: 1,
+         parameters: [Number(item.phase), Number(item.k), Number(item.multiplicity)]});
+  }
+
+  function pendingStructure() {
+    return state.formEdits.size > 0 || state.additions.length > 0 || pinOperations().length > 0;
+  }
+
   function manualTarget() {
     const revision = currentRevision();
     if (!revision) return {enabled: false, reason: 'Select a revision first.', edits: [], count: 0};
@@ -970,21 +1237,47 @@ export function createOptimisation() {
               edits: [], count: 0, revision, detail};
     }
     const edits = [...state.manualEdits.values()];
-    const count = edits.length;
-    if (edits.some(edit => edit.invalid)) {
+    const conversions = conversionPayloads();
+    const pins = pinOperations();
+    const additions = additionPayloads();
+    const invalidEdit = edits.some(edit => edit.invalid);
+    const invalidConversion = [...state.formEdits.values()].some(edit => !validConversion(edit));
+    const invalidAddition = (state.additions || []).some(item => !additionValid(item));
+    const conversionKeys = new Set(state.formEdits.keys());
+    const pinOnlyCount = pins.filter(operation => {
+      const key = pairKeyForBeads(operation.beads);
+      return !conversionKeys.has(key);
+    }).length;
+    const count = edits.length + conversions.length + pinOnlyCount + additions.length;
+    if (invalidEdit) {
       return {enabled: false, reason: 'Enter a number for every edited parameter.',
-              edits: [], count, revision, detail};
+              edits: [], count, revision, detail, conversions, pins, additions};
+    }
+    if (invalidConversion) {
+      return {enabled: false, reason: 'Enter a positive length and K (or use the AA guess) for every changed form.',
+              edits: [], count, revision, detail, conversions, pins, additions};
+    }
+    if (invalidAddition) {
+      return {enabled: false, reason: 'Check the values of every staged added term before saving.',
+              edits: [], count, revision, detail, conversions, pins, additions};
     }
     if (!count) {
-      return {enabled: false, reason: 'Change a value in the Parameters column to save a new revision.',
-              edits: [], count, revision, detail};
+      return {enabled: false, reason: 'Change a value, form or pin, or add a term, to save a new revision.',
+              edits: [], count, revision, detail, conversions, pins, additions};
     }
     if (!detail.revision_sha256) {
       return {enabled: false, reason: 'This revision does not publish its digest; refresh the panel.',
-              edits: [], count, revision, detail};
+              edits: [], count, revision, detail, conversions, pins, additions};
     }
-    return {enabled: true, reason: '', revision, detail, count,
-            edits: edits.map(({id, parameters}) => ({id, parameters}))};
+    const onlyValue = !conversions.length && !pins.length && !additions.length;
+    const label = onlyValue
+      ? `Save new revision (${edits.length} term${edits.length === 1 ? '' : 's'})`
+      : `Save new revision (${count} change${count === 1 ? '' : 's'})`;
+    return {enabled: true, reason: '', revision, detail, count, label,
+            valueCount: edits.length, conversionCount: conversions.length,
+            pinCount: pins.length, pinOnlyCount, additionCount: additions.length,
+            edits: edits.map(({id, parameters}) => ({id, parameters})),
+            conversions, pins, additions};
   }
 
   function updateActions() {
@@ -1004,17 +1297,19 @@ export function createOptimisation() {
     const manualCopy = el('optimisation-manual-copy');
     const manualStatus = el('optimisation-manual-status');
     const manual = manualTarget();
+    const pending = pendingStructure();
 
     const reference = detail?.aa_reference?.run_id || '';
     let copy;
     if (!revision) copy = 'Select a revision and tick the terms to fit.';
+    else if (pending) copy = `Save the new revision before starting a fit; the staged form, pin or added-term changes are not in revision ${revision.revision} yet.`;
     else if (!reference) copy = `Revision ${revision.revision} records no AA reference; fit it from Auto Param. or choose a revision that has one.`;
     else if (!count) copy = `Tick at least one term from revision ${revision.revision} to fit.`;
     else copy = `Fits the ${count} ticked term${count === 1 ? '' : 's'} from revision ${revision.revision} against ${reference}. All other terms are carried from revision ${revision.revision}. The fit makes a new revision; it starts no simulation.`;
     if (fitCopy) setText(fitCopy, copy);
     if (fitButton) {
       fitButton.textContent = count ? `Start next fit (${count} term${count === 1 ? '' : 's'})` : 'Start next fit';
-      fitButton.disabled = !revision || !reference || !count || !state.engine || state.loading || fitActive();
+      fitButton.disabled = !revision || pending || !reference || !count || !state.engine || state.loading || fitActive();
     }
     if (fitSelect) fitSelect.disabled = state.loading || fitActive() || !state.engines.length;
     if (fitOptions) setText(fitOptions, revision ? `Options follow revision ${revision.revision}.` : '');
@@ -1044,15 +1339,26 @@ export function createOptimisation() {
       manualText = detail?.save_in_place_reason || 'This revision is read-only; its values cannot be edited.';
     } else if (!manual.enabled) manualText = manual.reason;
     else {
-      manualText = `Saves ${manual.count} changed term${manual.count === 1 ? '' : 's'} from revision ${revision.revision}
+      const pieces = [];
+      if (manual.valueCount) pieces.push(`${manual.valueCount} changed term${manual.valueCount === 1 ? '' : 's'}`);
+      if (manual.conversionCount) pieces.push(`${manual.conversionCount} form change${manual.conversionCount === 1 ? '' : 's'}`);
+      if (manual.pinOnlyCount) pieces.push(`${manual.pinOnlyCount} pin change${manual.pinOnlyCount === 1 ? '' : 's'}`);
+      if (manual.additionCount) pieces.push(`${manual.additionCount} added term${manual.additionCount === 1 ? '' : 's'}`);
+      manualText = `Saves ${pieces.join(' + ')} from revision ${revision.revision}
         as a new revision; revision ${revision.revision} stays unchanged. No fit engine is needed for the edit.`;
     }
     if (manualCopy) setText(manualCopy, manualText);
     if (manualButton) {
-      manualButton.textContent = manual.count
-        ? `Save new revision (${manual.count} term${manual.count === 1 ? '' : 's'})`
-        : 'Save new revision';
+      manualButton.textContent = manual.enabled ? manual.label : 'Save new revision';
       manualButton.disabled = !manual.enabled || state.loading || state.savingManual;
+    }
+    const canEdit = Boolean(revision && detail?.parameters_editable && !state.loading);
+    for (const id of ['optimisation-open-bond', 'optimisation-open-dihedral']) {
+      const button = el(id);
+      if (button) {
+        button.disabled = !canEdit;
+        button.title = canEdit ? '' : 'This revision is read-only';
+      }
     }
     if (manualStatus) setText(manualStatus, state.manualMessage || '');
   }
@@ -1199,11 +1505,12 @@ export function createOptimisation() {
 
   function onManualInput(event) {
     const input = event.target.closest?.('input.optimisation-edit-input');
-    if (!input) return;
+    if (!input || input.classList.contains('optimisation-form-input')) return;
+    if (input.closest?.('#optimisation-add-term')) return;
     const row = input.closest?.('tr[data-term-key]');
     if (!row) return;
     const key = row.dataset.termKey;
-    const term = currentTerms().find(item => termKey(item) === key);
+    const term = displayTerms().find(item => termKey(item) === key);
     if (!term) return;
     const target = effectiveTarget(term);
     if (!target) return;
@@ -1230,6 +1537,122 @@ export function createOptimisation() {
     updateActions();
   }
 
+  function clearPairFit(pairKey) {
+    for (const selected of [...state.selectedTerms]) {
+      const [kind, rest] = selected.split(':');
+      if ((kind === 'bonds' || kind === 'constraints')
+          && pairKeyForBeads((rest || '').split('|')) === pairKey) {
+        state.selectedTerms.delete(selected);
+      }
+    }
+  }
+
+  async function fetchBondGuess(term) {
+    if (!term?.pairKey || !state.parameterization) return;
+    const key = term.pairKey;
+    const revision = state.selectedRevision;
+    const generation = state.generation;
+    state.guesses.set(key, {status: 'loading'});
+    try {
+      const query = new URLSearchParams({revision: String(revision), kind: 'bond', beads: term.beads.join(',')});
+      const data = await api('/api/parameterization/optimisation/'
+        + encodeURIComponent(state.parameterization) + '/starting-guess?' + query);
+      if (state.selectedRevision !== revision || state.generation !== generation || !state.formEdits.has(key)) return;
+      state.guesses.set(key, {status: 'ready', data});
+    } catch (error) {
+      if (state.selectedRevision !== revision || state.generation !== generation || !state.formEdits.has(key)) return;
+      state.guesses.set(key, {status: 'error', reason: error.message});
+    }
+    renderTerms();
+    updateActions();
+  }
+
+  function onFormChoice(event) {
+    const radio = event.target.closest?.('input[data-form-pair]');
+    if (!radio || !radio.checked) return;
+    const key = radio.dataset.formPair;
+    const base = currentTerms().find(term => term.pairKey === key);
+    if (!base) return;
+    const target = radio.value;
+    const existing = state.formEdits.get(key);
+    const original = existing ? existing.from : base.form;
+    if (target === original) {
+      if (existing) state.formEdits.delete(key);
+      if (!state.pinTouched.has(key)) state.pinEdits.delete(key);
+      state.guesses.delete(key);
+    } else {
+      const manual = state.manualEdits.get(termKey(base));
+      const source = existing
+        ? [...existing.parameters]
+        : (manual && !manual.invalid ? [...manual.parameters] : [...(base.parameters || [])].map(Number));
+      let parameters;
+      if (target === 'rigid') {
+        parameters = [Number(source[0])];
+      } else {
+        let k = null;
+        if (base.springTwin?.parameters?.length >= 2) k = Number(base.springTwin.parameters[1]);
+        else if (base.rememberedK !== null && base.rememberedK !== undefined) k = Number(base.rememberedK);
+        parameters = [Number(source[0]), k === null ? '' : k];
+      }
+      state.formEdits.set(key, {beads: [...base.beads], from: original, to: target, parameters});
+      if (!state.pinTouched.has(key)) state.pinEdits.set(key, true);
+      state.manualEdits.delete(termKey(base));
+      if (target === 'spring'
+          && (parameters[1] === '' || !Number.isFinite(Number(parameters[1])))
+          && !state.guesses.has(key)) {
+        void fetchBondGuess({...base, beads: [...base.beads]});
+      }
+    }
+    const targetKind = target === 'rigid' ? 'constraints' : 'bonds';
+    const wasSelected = Boolean(state.selectedTermKey)
+      && pairKeyForBeads((state.selectedTermKey.split(':')[1] || '').split('|')) === key;
+    clearPairFit(key);
+    if (wasSelected) state.selectedTermKey = `${targetKind}:${base.beads.join('|')}`;
+    state.manualMessage = '';
+    renderTerms(); renderMoleculePlot(); renderTermDetail(); updateActions();
+  }
+
+  function onPinChange(event) {
+    const box = event.target.closest?.('input.optimisation-pin-check');
+    if (!box) return;
+    state.pinTouched.add(box.dataset.pinPair);
+    state.pinEdits.set(box.dataset.pinPair, box.checked);
+    state.manualMessage = '';
+    renderTerms(); updateActions();
+  }
+
+  function onFormInput(event) {
+    const input = event.target.closest?.('input.optimisation-form-input');
+    if (!input) return;
+    const row = input.closest?.('tr[data-term-key]');
+    const key = input.dataset.formPair;
+    const edit = key ? state.formEdits.get(key) : null;
+    if (!row || !edit) return;
+    const inputs = [...row.querySelectorAll('input.optimisation-form-input')];
+    edit.parameters = inputs.map(box => box.value === '' ? '' : Number(box.value));
+    for (const box of inputs) {
+      const invalid = box.value === '' || !Number.isFinite(Number(box.value));
+      box.classList.toggle('is-invalid', invalid);
+      box.setAttribute('aria-invalid', invalid ? 'true' : 'false');
+    }
+    state.manualMessage = '';
+    updateTermsSummary();
+    updateActions();
+  }
+
+  function applyFormGuess(event) {
+    const button = event.target.closest?.('.optimisation-use-form-guess');
+    if (!button) return;
+    const key = button.dataset.useFormGuess;
+    const edit = key ? state.formEdits.get(key) : null;
+    if (!edit || edit.to !== 'spring') return;
+    const k = Number(button.dataset.guessK);
+    if (!Number.isFinite(k)) return;
+    edit.parameters = [edit.parameters[0], k];
+    state.manualMessage = '';
+    renderTerms(); updateActions();
+  }
+
   async function saveManual() {
     const target = manualTarget();
     const revision = currentRevision();
@@ -1243,6 +1666,9 @@ export function createOptimisation() {
         mode: 'new', revision: revision.revision, expected_revision: current,
         expected_sha256: target.detail.revision_sha256, terms: target.edits,
       };
+      if (target.conversions.length) body.conversions = target.conversions;
+      if (target.pins.length) body.pins = target.pins;
+      if (target.additions.length) body.additions = target.additions;
       const answer = await api('/api/bonded-parameterizations/' + encodeURIComponent(state.parameterization) + '/terms', {
         method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body), timeoutMs: 120000,
       });
@@ -1251,6 +1677,7 @@ export function createOptimisation() {
       state.preferredRevision = newRevision;
       state.selectedRevision = null; state.selectedRunId = null; state.selectedTermKey = null;
       state.selectedTerms.clear();
+      resetDraftState();
       await loadModel(state.modelFile);
       state.manualMessage = `Saved revision ${newRevision ?? ''}; it is now current.`;
       updateActions();
@@ -1366,6 +1793,596 @@ export function createOptimisation() {
     }
   }
 
+  // ---- Add bond / Add dihedral composer with a local CG preview ---------------------------------------------
+
+  const composerStatus = which => (which === 'bond'
+    ? $('#optimisation-add-bond-status') : $('#optimisation-add-dih-status'));
+  const composerGuessLine = kind => (kind === 'bond'
+    ? $('#optimisation-add-bond-guess-line') : $('#optimisation-add-dih-guess-line'));
+
+  const exportNameMap = () => exportNames(state.model?.mapping || {});
+  const mappingToExportName = () => new Map([...exportNameMap()].map(([exportName, mappingName]) => [mappingName, exportName]));
+
+  function physicalExports() {
+    const mapping = state.model?.mapping || {};
+    const virtual = new Set((mapping.beads || []).filter(bead => bead.virtual_site).map(bead => bead.name));
+    return [...exportNameMap()].filter(([, mappingName]) => mappingName && !virtual.has(mappingName))
+      .map(([exportName]) => exportName);
+  }
+
+  function physicalMappingNames() {
+    return ((state.model?.mapping || {}).beads || [])
+      .filter(bead => !bead.virtual_site && bead.name).map(bead => bead.name);
+  }
+
+  function fillComposerSelect(id, value = '') {
+    const select = el(id);
+    if (!select) return;
+    select.replaceChildren(new Option('—', ''), ...physicalExports().map(name => new Option(name, name)));
+    select.value = value || '';
+  }
+
+  function populateComposerSelects() {
+    const picks = state.composer.picks || [];
+    [['optimisation-add-bond-a', 0], ['optimisation-add-bond-b', 1],
+     ['optimisation-add-dih-a', 0], ['optimisation-add-dih-b', 1],
+     ['optimisation-add-dih-c', 2], ['optimisation-add-dih-d', 3]].forEach(([id, index]) => {
+      fillComposerSelect(id, picks[index] || '');
+    });
+  }
+
+  function composerPicks() {
+    return state.composer.picks || [];
+  }
+
+  function setComposerPicks(picks) {
+    const limit = state.composer.mode === 'bond' ? 2 : 4;
+    const allowed = new Set(physicalExports());
+    const unique = [];
+    for (const name of picks) {
+      if (allowed.has(name) && !unique.includes(name)) unique.push(name);
+    }
+    state.composer.picks = unique.slice(0, limit);
+  }
+
+  function resetComposerValues() {
+    const mode = state.composer.mode;
+    state.composer.bondGuess = null;
+    state.composer.dihGuess = null;
+    const status = composerStatus(mode);
+    if (status) status.textContent = '';
+    const previewStatus = $('#optimisation-add-preview-status');
+    if (previewStatus) previewStatus.textContent = '';
+    if (mode === 'bond') {
+      el('optimisation-add-bond-length').value = '';
+      el('optimisation-add-bond-k').value = '';
+      const box = el('optimisation-add-bond-guess-box');
+      if (box) box.hidden = true;
+    } else {
+      el('optimisation-add-dih-phase').value = '';
+      el('optimisation-add-dih-k').value = '';
+      el('optimisation-add-dih-multiplicity').value = '1';
+      const box = el('optimisation-add-dih-guess-box');
+      if (box) box.hidden = true;
+    }
+  }
+
+  function bondFormValue() {
+    return document.querySelector('input[name="optimisation-add-bond-form"]:checked')?.value || 'spring';
+  }
+
+  function composerBondValuesValid() {
+    const lengthRaw = String(el('optimisation-add-bond-length')?.value || '').trim();
+    if (lengthRaw === '' || !Number.isFinite(Number(lengthRaw)) || Number(lengthRaw) <= 0) return false;
+    if (bondFormValue() === 'spring') {
+      const kRaw = String(el('optimisation-add-bond-k')?.value || '').trim();
+      if (kRaw === '' || !Number.isFinite(Number(kRaw)) || Number(kRaw) < 0) return false;
+    }
+    return true;
+  }
+
+  function composerDihedralValuesValid() {
+    const phaseRaw = String(el('optimisation-add-dih-phase')?.value || '').trim();
+    const kRaw = String(el('optimisation-add-dih-k')?.value || '').trim();
+    const multiplicityRaw = String(el('optimisation-add-dih-multiplicity')?.value || '').trim();
+    const phase = Number(phaseRaw);
+    const k = Number(kRaw);
+    const multiplicity = Number(multiplicityRaw);
+    return phaseRaw !== '' && Number.isFinite(phase) && phase >= -180 && phase <= 180
+      && kRaw !== '' && Number.isFinite(k) && k >= 0
+      && Number.isInteger(multiplicity) && multiplicity >= 1 && multiplicity <= 6;
+  }
+
+  function composerConnections() {
+    const connections = new Set();
+    for (const term of currentTerms()) if (term.pairKey) connections.add(term.pairKey);
+    for (const item of state.additions || []) {
+      if (item.kind === 'bond') connections.add(pairKeyForBeads(item.beads));
+    }
+    return connections;
+  }
+
+  function composerPairExists(picks) {
+    return picks.length === 2 && composerConnections().has(pairKeyForBeads(picks));
+  }
+
+  function composerDihedralKeys() {
+    const keys = new Set();
+    const add = beads => {
+      if (!Array.isArray(beads) || beads.length !== 4) return;
+      keys.add(beads.join('|'));
+      keys.add([...beads].reverse().join('|'));
+    };
+    for (const term of currentTerms()) if (term.kind === 'dihedrals') add(term.beads);
+    for (const item of state.additions || []) if (item.kind === 'dihedral') add(item.beads);
+    return keys;
+  }
+
+  function composerDihedralExists(picks) {
+    return picks.length === 4 && composerDihedralKeys().has(picks.join('|'));
+  }
+
+  function composerChain(picks) {
+    if (picks.length !== 4) return false;
+    const connections = composerConnections();
+    return [0, 1, 2].every(index => connections.has(pairKeyForBeads([picks[index], picks[index + 1]])));
+  }
+
+  function composerBondState() {
+    const picks = composerPicks();
+    const exists = composerPairExists(picks);
+    const values = composerBondValuesValid();
+    const spring = bondFormValue() === 'spring';
+    let text;
+    let tone = '';
+    if (!picks.length) text = 'Pick two beads in the preview, or use the selects.';
+    else if (picks.length < 2) text = `One bead picked (${picks[0]}). Pick one more.`;
+    else if (exists && values) {
+      tone = 'stop';
+      text = `${picks[0]} – ${picks[1]} already has a bond or constraint. Switch its form or edit it in the table.`;
+    } else if (!values) {
+      tone = 'warn';
+      text = `Enter a positive length${spring ? ' and a non-negative K' : ''} before staging.`;
+    } else {
+      tone = 'ok';
+      text = `Proposed ${spring ? 'spring' : 'rigid constraint'} ${picks[0]} – ${picks[1]} · ${el('optimisation-add-bond-length').value} nm${spring ? ` · K ${el('optimisation-add-bond-k').value}` : ''}.`;
+    }
+    return {tone, text, valid: picks.length === 2 && !exists && values};
+  }
+
+  function composerDihedralState() {
+    const picks = composerPicks();
+    const exists = composerDihedralExists(picks);
+    const values = composerDihedralValuesValid();
+    const chain = composerChain(picks);
+    let text;
+    let tone = '';
+    if (!picks.length) text = 'Pick four beads in order (A – B – C – D), or choose a missing torsion above.';
+    else if (picks.length < 4) text = `${picks.length} of 4 beads picked: ${picks.join(' – ')}.`;
+    else if (exists) {
+      tone = 'stop';
+      text = `${picks.join(' – ')} already has a dihedral. Edit or fit that row instead.`;
+    } else if (!values) {
+      tone = 'warn';
+      text = 'Check phase (between −180° and 180°), K (non-negative) and multiplicity (1–6).';
+    } else if (!chain) {
+      tone = 'warn';
+      text = `Proposed torsion ${picks.join(' – ')} around ${picks[1]} – ${picks[2]}. Not a bonded chain; allowed but unusual.`;
+    } else {
+      tone = 'ok';
+      text = `Proposed proper torsion ${picks.join(' – ')} around ${picks[1]} – ${picks[2]}.`;
+    }
+    return {tone, text, valid: picks.length === 4 && !exists && values};
+  }
+
+  function toneInk(tone) {
+    if (tone === 'stop') return '179,38,30';
+    if (tone === 'warn') return '180,106,0';
+    return '11,107,203';
+  }
+
+  function renderComposerPreview() {
+    if (!state.composer.open) return;
+    const mode = state.composer.mode;
+    const stateForMode = mode === 'bond' ? composerBondState() : composerDihedralState();
+    const caption = el('optimisation-add-preview-caption');
+    if (caption) {
+      caption.textContent = stateForMode.text;
+      caption.className = 'hint optimisation-preview-caption'
+        + (stateForMode.tone === 'stop' ? ' is-stop' : stateForMode.tone === 'warn' ? ' is-warn'
+          : stateForMode.tone === 'ok' ? ' is-ok' : '');
+    }
+    const status = $('#optimisation-add-preview-status');
+    if (!state.model || !state.structure) {
+      if (status) setText(status, 'The molecule structure is not available, so the CG preview cannot be drawn.');
+      return;
+    }
+    if (!ensurePreviewPlot()) return;
+    const geometry = beadGeometry(state.model.mapping, state.structure);
+    if (!geometry.beads.length) {
+      if (status) setText(status, 'The saved mapping has no bead centres to draw.');
+      return;
+    }
+    const picks = composerPicks();
+    const exportToMapping = exportNameMap();
+    const mappingToExport = mappingToExportName();
+    const selectedMapping = picks.map(name => exportToMapping.get(name)).filter(Boolean);
+    const labels = new Map();
+    for (const bead of geometry.beads) {
+      const exportName = mappingToExport.get(bead.name) || bead.name;
+      const index = picks.indexOf(exportName);
+      labels.set(bead.name, index >= 0 ? `${index + 1} ${exportName}` : exportName);
+    }
+    const form = bondFormValue();
+    const terms = [];
+    if (mode === 'bond' && picks.length === 2) {
+      const exists = composerPairExists(picks);
+      const tone = exists ? 'stop' : (composerBondValuesValid() ? 'ok' : 'warn');
+      terms.push({id: 'proposed-add-bond', kind: form === 'rigid' ? 'constraints' : 'bonds',
+                  beads: [...picks], function: '1', parameters: [], ink: toneInk(tone), width: 10});
+    }
+    if (mode === 'dihedral' && picks.length === 4) {
+      const exists = composerDihedralExists(picks);
+      const tone = exists ? 'stop' : (!composerDihedralValuesValid() || !composerChain(picks) ? 'warn' : 'ok');
+      terms.push({id: 'proposed-add-dihedral', kind: 'dihedrals', beads: [...picks], function: '1',
+                  parameters: [], ink: toneInk(tone), width: 8});
+    }
+    const selectionColor = stateForMode.tone === 'stop' ? '#b3261e'
+      : stateForMode.tone === 'warn' ? '#b46a00' : '#0b6bcb';
+    state.previewPlot.render({
+      beads: geometry.beads, edges: geometry.edges, terms, selectedBeads: selectedMapping,
+      selectedTermId: '', beadAliases: exportToMapping, height: 360,
+      beadPickLimit: mode === 'bond' ? 2 : 4, pickableBeads: physicalMappingNames(),
+      beadLabels: labels, selectionColor,
+    });
+    if (status && status.textContent && /could not|not available|no bead/i.test(status.textContent)) {
+      setText(status, '');
+    }
+  }
+
+  function ensurePreviewPlot() {
+    if (state.previewPlot) return true;
+    const host = el('optimisation-add-preview');
+    if (!host) return false;
+    state.previewPlot = mountBondedPlot(host, {
+      uirevision: 'optimisation-add-preview',
+      onBeadSelection: names => {
+        if (!state.composer.open) return;
+        const inverse = mappingToExportName();
+        state.composer.picks = names.map(name => inverse.get(name)).filter(Boolean)
+          .slice(0, state.composer.mode === 'bond' ? 2 : 4);
+        resetComposerValues();
+        renderComposer();
+      },
+      onPlotError: text => setText($('#optimisation-add-preview-status'), text),
+    });
+    return true;
+  }
+
+  function renderComposerGuess(kind) {
+    const box = el(kind === 'bond' ? 'optimisation-add-bond-guess-box' : 'optimisation-add-dih-guess-box');
+    const line = composerGuessLine(kind);
+    const use = el(kind === 'bond' ? 'optimisation-add-bond-use-guess' : 'optimisation-add-dih-use-guess');
+    if (!box || !line || !use) return;
+    const data = kind === 'bond' ? state.composer.bondGuess : state.composer.dihGuess;
+    if (!data) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    if (!data.available) {
+      line.textContent = data.reason || 'No AA starting guess is available for this selection.';
+      use.hidden = true;
+      return;
+    }
+    use.hidden = false;
+    const frames = data.frames_total && data.frames_total !== data.frames
+      ? `${data.frames} of ${data.frames_total}` : `${data.frames}`;
+    if (kind === 'bond') {
+      line.textContent = `mean ${fixed(Number(data.length_nm), 3)} nm · width σ ${fixed(Number(data.sigma_nm), 3)} nm · ${frames} frames at ${fixed(Number(data.temperature_k), 1)} K → length ${fixed(Number(data.length_nm), 3)} nm, K ≈ ${fixed(Number(data.force_constant_kj_mol_nm2), 0)} kJ/mol/nm². Starting guess, not a fit.`;
+      use.textContent = bondFormValue() === 'spring' ? 'Use this guess' : 'Use mean length';
+    } else {
+      line.textContent = `phase ${fixed(Number(data.phase_deg), 1)}°, K ≈ ${fixed(Number(data.force_constant_kj_mol), 1)} kJ/mol, multiplicity ${data.multiplicity} · ${frames} frames at ${fixed(Number(data.temperature_k), 1)} K. Starting guess, not a fit.`;
+      use.textContent = 'Use this guess';
+    }
+  }
+
+  function renderComposerCandidates() {
+    const host = $('#optimisation-add-dihedral-candidates');
+    if (!host) return;
+    const connections = composerConnections();
+    const existing = composerDihedralKeys();
+    const adjacency = new Map();
+    for (const key of connections) {
+      const [a, b] = key.split('|');
+      if (!a || !b) continue;
+      if (!adjacency.has(a)) adjacency.set(a, []);
+      if (!adjacency.has(b)) adjacency.set(b, []);
+      adjacency.get(a).push(b);
+      adjacency.get(b).push(a);
+    }
+    const seen = new Set();
+    const candidates = [];
+    for (const a of physicalExports()) {
+      for (const b of adjacency.get(a) || []) {
+        for (const c of adjacency.get(b) || []) {
+          if (c === a || c === b) continue;
+          for (const d of adjacency.get(c) || []) {
+            if (d === a || d === b || d === c) continue;
+            const picks = [a, b, c, d];
+            const forward = picks.join('|');
+            const reverse = [...picks].reverse().join('|');
+            if (existing.has(forward) || existing.has(reverse)) continue;
+            const canonical = forward < reverse ? forward : reverse;
+            if (seen.has(canonical)) continue;
+            seen.add(canonical);
+            candidates.push(picks);
+          }
+        }
+      }
+    }
+    candidates.sort((left, right) => left.join(' – ').localeCompare(right.join(' – ')));
+    state.composer.candidates = candidates.slice(0, 6);
+    host.replaceChildren();
+    if (!state.composer.candidates.length) {
+      const note = document.createElement('span');
+      note.className = 'hint';
+      note.textContent = 'No missing torsion on the current chain; pick four beads below.';
+      host.appendChild(note);
+      return;
+    }
+    for (const picks of state.composer.candidates) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'optimisation-torsion-candidate';
+      button.dataset.beads = picks.join(' ');
+      button.textContent = picks.join(' – ');
+      host.appendChild(button);
+    }
+  }
+
+  function renderComposer() {
+    if (!state.composer.open) return;
+    const mode = state.composer.mode;
+    const picks = composerPicks();
+    const title = $('#optimisation-add-title');
+    if (title) title.textContent = mode === 'bond' ? 'Add a bond or constraint' : 'Add a dihedral';
+    const bondPanel = $('#optimisation-add-bond-panel');
+    const dihPanel = $('#optimisation-add-dihedral-panel');
+    if (bondPanel) bondPanel.hidden = mode !== 'bond';
+    if (dihPanel) dihPanel.hidden = mode !== 'dihedral';
+    if (mode === 'bond') {
+      el('optimisation-add-bond-a').value = picks[0] || '';
+      el('optimisation-add-bond-b').value = picks[1] || '';
+      const spring = bondFormValue() === 'spring';
+      $('#optimisation-add-bond-k-label').hidden = !spring;
+      $('#optimisation-add-bond-form-note').textContent = spring
+        ? 'A Spring gets a length and K. Rigid adds a constraint with only the length.'
+        : 'Rigid adds a constraint: only the length is used, and no K is stored.';
+      el('optimisation-add-bond-stage').disabled = !composerBondState().valid;
+      renderComposerGuess('bond');
+    } else {
+      ['a', 'b', 'c', 'd'].forEach((suffix, index) => {
+        el(`optimisation-add-dih-${suffix}`).value = picks[index] || '';
+      });
+      el('optimisation-add-dih-stage').disabled = !composerDihedralState().valid;
+      renderComposerGuess('dihedral');
+      const candidates = $('#optimisation-add-dihedral-candidates');
+      if (candidates) {
+        for (const button of all('button[data-beads]', candidates)) {
+          button.setAttribute('aria-pressed', String(button.dataset.beads === picks.join(' ')));
+        }
+      }
+    }
+    renderComposerPreview();
+  }
+
+  function openComposer(mode) {
+    const revision = currentRevision();
+    const detail = revision ? modelRevision(revision.revision) : null;
+    if (!revision || !detail?.parameters_editable) {
+      say('Choose an editable revision before adding a term.');
+      return;
+    }
+    state.composer.open = true;
+    state.composer.mode = mode;
+    state.composer.picks = [];
+    state.composer.bondGuess = null;
+    state.composer.dihGuess = null;
+    state.composer.candidates = [];
+    const section = el('optimisation-add-term');
+    if (section) section.hidden = false;
+    populateComposerSelects();
+    if (mode === 'bond') {
+      const spring = document.querySelector('input[name="optimisation-add-bond-form"][value="spring"]');
+      if (spring) spring.checked = true;
+      el('optimisation-add-bond-pin').checked = true;
+      el('optimisation-add-bond-length').value = '';
+      el('optimisation-add-bond-k').value = '';
+    } else {
+      renderComposerCandidates();
+      el('optimisation-add-dih-phase').value = '';
+      el('optimisation-add-dih-k').value = '';
+      el('optimisation-add-dih-multiplicity').value = '1';
+    }
+    state.composer.bondGuess = null;
+    state.composer.dihGuess = null;
+    const bondBox = el('optimisation-add-bond-guess-box');
+    const dihBox = el('optimisation-add-dih-guess-box');
+    if (bondBox) bondBox.hidden = true;
+    if (dihBox) dihBox.hidden = true;
+    const status = composerStatus(mode);
+    if (status) status.textContent = '';
+    const other = composerStatus(mode === 'bond' ? 'dihedral' : 'bond');
+    if (other) other.textContent = '';
+    renderComposer();
+    requestAnimationFrame(() => {
+      if (state.composer.open) {
+        renderComposerPreview();
+        state.previewPlot?.resize();
+      }
+    });
+  }
+
+  function closeComposer() {
+    state.composer.open = false;
+    state.composer.picks = [];
+    state.composer.bondGuess = null;
+    state.composer.dihGuess = null;
+    const section = el('optimisation-add-term');
+    if (section) section.hidden = true;
+  }
+
+  async function requestComposerGuess(kind) {
+    const picks = composerPicks();
+    const need = kind === 'bond' ? 2 : 4;
+    const status = composerStatus(kind);
+    if (picks.length !== need) {
+      if (status) setText(status, kind === 'bond' ? 'Pick two beads first, then ask for a starting guess.' : 'Pick four beads first, then ask for a starting guess.');
+      return;
+    }
+    if (!state.parameterization || state.selectedRevision === null) return;
+    const button = el(kind === 'bond' ? 'optimisation-add-bond-guess' : 'optimisation-add-dih-guess');
+    const revision = state.selectedRevision;
+    const generation = state.generation;
+    const expected = picks.join(',');
+    if (button) button.disabled = true;
+    if (status) setText(status, 'Reading the stored mapped AA trajectory for a starting guess…');
+    try {
+      const query = new URLSearchParams({revision: String(revision),
+        kind: kind === 'bond' ? 'bond' : 'dihedral', beads: expected});
+      const data = await api('/api/parameterization/optimisation/'
+        + encodeURIComponent(state.parameterization) + '/starting-guess?' + query);
+      if (!state.composer.open || state.composer.mode !== kind || composerPicks().join(',') !== expected
+          || state.selectedRevision !== revision || state.generation !== generation) return;
+      if (kind === 'bond') state.composer.bondGuess = data;
+      else state.composer.dihGuess = data;
+      renderComposer();
+      if (status) setText(status, data.available
+        ? 'Starting guess ready. Use it or type your own values.'
+        : (data.reason || 'No AA starting guess is available.'));
+    } catch (error) {
+      if (!state.composer.open || state.composer.mode !== kind || composerPicks().join(',') !== expected
+          || state.selectedRevision !== revision || state.generation !== generation) return;
+      const data = {available: false, reason: `No AA starting guess: ${error.message}`};
+      if (kind === 'bond') state.composer.bondGuess = data;
+      else state.composer.dihGuess = data;
+      renderComposer();
+      if (status) setText(status, data.reason);
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  function useComposerGuess(kind) {
+    const data = kind === 'bond' ? state.composer.bondGuess : state.composer.dihGuess;
+    if (!data?.available) return;
+    const status = composerStatus(kind);
+    if (kind === 'bond') {
+      const length = Number(data.length_nm);
+      el('optimisation-add-bond-length').value = String(Number(length.toFixed(3)));
+      if (bondFormValue() === 'spring') {
+        el('optimisation-add-bond-k').value = String(Number(Number(data.force_constant_kj_mol_nm2).toFixed(2)));
+      }
+      if (status) setText(status, 'Filled the AA starting guess (not a fit).');
+    } else {
+      el('optimisation-add-dih-phase').value = String(Number(Number(data.phase_deg).toFixed(2)));
+      el('optimisation-add-dih-k').value = String(Number(Number(data.force_constant_kj_mol).toFixed(2)));
+      el('optimisation-add-dih-multiplicity').value = String(Number(data.multiplicity));
+      if (status) setText(status, 'Filled the AA starting guess (not a fit).');
+    }
+    renderComposer();
+  }
+
+  function stageComposerAddition() {
+    if (!state.composer.open) return;
+    const mode = state.composer.mode;
+    const picks = composerPicks();
+    const status = composerStatus(mode);
+    if (mode === 'bond') {
+      const stateBond = composerBondState();
+      if (!stateBond.valid) {
+        if (status) setText(status, stateBond.text);
+        return;
+      }
+      state.additions.push({
+        id: state.additionSeq++, kind: 'bond', beads: [...picks], form: bondFormValue(),
+        length: Number(el('optimisation-add-bond-length').value),
+        k: bondFormValue() === 'spring' ? Number(el('optimisation-add-bond-k').value) : null,
+        keepForm: Boolean(el('optimisation-add-bond-pin').checked),
+      });
+      state.composer.picks = [];
+      resetComposerValues();
+      renderComposer();
+      if (status) setText(status, `${picks[0]} – ${picks[1]} added to the draft. Save the new revision to write it.`);
+    } else {
+      const stateDih = composerDihedralState();
+      if (!stateDih.valid) {
+        if (status) setText(status, stateDih.text);
+        return;
+      }
+      state.additions.push({
+        id: state.additionSeq++, kind: 'dihedral', beads: [...picks],
+        phase: Number(el('optimisation-add-dih-phase').value),
+        k: Number(el('optimisation-add-dih-k').value),
+        multiplicity: Number(el('optimisation-add-dih-multiplicity').value),
+      });
+      state.composer.picks = [];
+      resetComposerValues();
+      renderComposerCandidates();
+      renderComposer();
+      if (status) setText(status, `${picks.join(' – ')} added to the draft. Save the new revision to write it.`);
+    }
+    renderTerms();
+    updateActions();
+  }
+
+  function onComposerSelectChange() {
+    if (!state.composer.open) return;
+    const mode = state.composer.mode;
+    const ids = mode === 'bond'
+      ? ['optimisation-add-bond-a', 'optimisation-add-bond-b']
+      : ['optimisation-add-dih-a', 'optimisation-add-dih-b', 'optimisation-add-dih-c', 'optimisation-add-dih-d'];
+    setComposerPicks(ids.map(id => el(id)?.value || '').filter(Boolean));
+    resetComposerValues();
+    renderComposer();
+  }
+
+  function onComposerCandidate(event) {
+    const button = event.target.closest?.('button[data-beads]');
+    if (!button || !state.composer.open || state.composer.mode !== 'dihedral') return;
+    state.composer.picks = button.dataset.beads.split(' ').slice(0, 4);
+    resetComposerValues();
+    renderComposer();
+  }
+
+  function wireComposer() {
+    el('optimisation-open-bond')?.addEventListener('click', () => openComposer('bond'));
+    el('optimisation-open-dihedral')?.addEventListener('click', () => openComposer('dihedral'));
+    $('#optimisation-add-close')?.addEventListener('click', closeComposer);
+    $('#optimisation-add-clear')?.addEventListener('click', () => {
+      if (!state.composer.open) return;
+      state.composer.picks = [];
+      resetComposerValues();
+      renderComposer();
+    });
+    for (const id of ['optimisation-add-bond-a', 'optimisation-add-bond-b',
+                      'optimisation-add-dih-a', 'optimisation-add-dih-b',
+                      'optimisation-add-dih-c', 'optimisation-add-dih-d']) {
+      el(id)?.addEventListener('change', onComposerSelectChange);
+    }
+    $('#optimisation-add-dihedral-candidates')?.addEventListener('click', onComposerCandidate);
+    for (const input of all('input[name="optimisation-add-bond-form"]')) {
+      input.addEventListener('change', () => { if (state.composer.open) renderComposer(); });
+    }
+    el('optimisation-add-bond-guess')?.addEventListener('click', () => void requestComposerGuess('bond'));
+    el('optimisation-add-dih-guess')?.addEventListener('click', () => void requestComposerGuess('dihedral'));
+    el('optimisation-add-bond-use-guess')?.addEventListener('click', () => useComposerGuess('bond'));
+    el('optimisation-add-dih-use-guess')?.addEventListener('click', () => useComposerGuess('dihedral'));
+    el('optimisation-add-bond-stage')?.addEventListener('click', stageComposerAddition);
+    el('optimisation-add-dih-stage')?.addEventListener('click', stageComposerAddition);
+  }
+
   // ---- wiring -----------------------------------------------------------------------------------------------
 
   function selectTerm(key) {
@@ -1385,6 +2402,7 @@ export function createOptimisation() {
     state.manualEdits.clear();
     state.manualMessage = '';
     state.preferredRevision = null;
+    resetDraftState();
     const revision = revisions().find(item => item.revision === number);
     const runs = revision?.runs || [];
     const run = runs.find(item => item.status === 'completed') || runs[0] || null;
@@ -1418,14 +2436,43 @@ export function createOptimisation() {
     });
     el('optimisation-terms')?.addEventListener('change', event => {
       const box = event.target.closest?.('input[data-fit-term]');
-      if (!box) return;
-      if (box.checked) state.selectedTerms.add(box.dataset.fitTerm);
-      else state.selectedTerms.delete(box.dataset.fitTerm);
-      updateTermsSummary();
-      updateActions();
+      if (box) {
+        if (box.checked) state.selectedTerms.add(box.dataset.fitTerm);
+        else state.selectedTerms.delete(box.dataset.fitTerm);
+        updateTermsSummary();
+        updateActions();
+        return;
+      }
+      if (event.target.closest?.('input[data-form-pair]')) {
+        onFormChoice(event);
+        return;
+      }
+      if (event.target.closest?.('input.optimisation-pin-check')) {
+        onPinChange(event);
+        return;
+      }
+      if (event.target.closest?.('input.optimisation-form-input')) {
+        renderTerms();
+        updateActions();
+      }
     });
-    el('optimisation-terms')?.addEventListener('input', onManualInput);
+    el('optimisation-terms')?.addEventListener('input', event => {
+      if (event.target.closest?.('input.optimisation-form-input')) onFormInput(event);
+      else onManualInput(event);
+    });
     el('optimisation-terms')?.addEventListener('click', event => {
+      if (event.target.closest?.('.optimisation-use-form-guess')) {
+        applyFormGuess(event);
+        return;
+      }
+      const remove = event.target.closest?.('.optimisation-remove-addition');
+      if (remove) {
+        state.additions = state.additions.filter(item => String(item.id) !== remove.dataset.additionId);
+        state.manualMessage = '';
+        renderTerms();
+        updateActions();
+        return;
+      }
       if (event.target.closest?.('input, label, select, a, button')) return;
       const row = event.target.closest?.('tr[data-term-key]');
       if (row) selectTerm(row.dataset.termKey);
@@ -1454,6 +2501,7 @@ export function createOptimisation() {
     $('.optimisation-preset-load')?.addEventListener('click', loadChosenPreset);
     $('.optimisation-preset-save')?.addEventListener('click', () => void savePreset());
     $('.optimisation-preset-delete')?.addEventListener('click', () => void deletePreset());
+    wireComposer();
   }
 
   async function mount() {

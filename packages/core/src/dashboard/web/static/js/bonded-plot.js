@@ -198,6 +198,8 @@ export function mountBondedPlot(host, {onBeadSelection, onTermSelection, onPairS
                                     uirevision = 'bonded-workspace'} = {}) {
   let selectedBeads = [];
   let clickHandler = null;
+  let pickLimit = 2;
+  let pickableBeads = null;
   //: Which render is the current one. Plotly arrives asynchronously, and the reader re-renders this module on
   //: every bead selection, so a resolve that lands after a newer render must not paint the older scene.
   let generation = 0;
@@ -216,8 +218,16 @@ export function mountBondedPlot(host, {onBeadSelection, onTermSelection, onPairS
   function render({beads = [], edges = [], terms = [], pairs = [], selectedBeads: selected = [],
                    selectedTermId = '', selectedPairId = '', beadAliases = new Map(),
                    beadColor = null, selection = '', height = 620,
-                   uirevision: sceneRevision = uirevision} = {}) {
+                   beadPickLimit = 2, pickableBeads: pickable = null, beadLabels = null,
+                   selectionColor = '#df203d', uirevision: sceneRevision = uirevision} = {}) {
     selectedBeads = [...selected];
+    pickLimit = Math.max(1, Number(beadPickLimit) || 2);
+    pickableBeads = pickable ? new Set(pickable) : null;
+    const labelFor = name => {
+      if (!beadLabels) return name;
+      if (beadLabels instanceof Map) return beadLabels.get(name) || name;
+      return beadLabels[name] || name;
+    };
     if (!host) {
       // A missing host is a missing host: the bundle is not even asked for on this path, so blaming it
       // would send a reader after the wrong thing.
@@ -251,7 +261,7 @@ export function mountBondedPlot(host, {onBeadSelection, onTermSelection, onPairS
       traces = physical.length ? [{
         type: 'scatter3d', mode: 'markers+text', name: metric.label || 'Beads', showlegend: false,
         x: physical.map(bead => bead.position[0]), y: physical.map(bead => bead.position[1]),
-        z: physical.map(bead => bead.position[2]), text: physical.map(bead => bead.name),
+        z: physical.map(bead => bead.position[2]), text: physical.map(bead => labelFor(bead.name)),
         textposition: 'top center', customdata: physical.map(bead => [bead.name, bead.size || 'R', reading(bead)]),
         marker: {size: physical.map(bead => (beadRadiusNm(bead.size || 'R') ?? beadRadiusNm('R')) * MARKER_PIXELS_PER_NM + (selectedBeads.includes(bead.name) ? 4 : 0)),
                  color: physical.map(fill),
@@ -273,10 +283,10 @@ export function mountBondedPlot(host, {onBeadSelection, onTermSelection, onPairS
         return {
           type: 'scatter3d', mode: 'markers+text', name: type, legendgroup: `bead-type-${type}`,
           x: group.map(bead => bead.position[0]), y: group.map(bead => bead.position[1]),
-          z: group.map(bead => bead.position[2]), text: group.map(bead => bead.name),
+          z: group.map(bead => bead.position[2]), text: group.map(bead => labelFor(bead.name)),
           textposition: 'top center', customdata: group.map(bead => [bead.name, bead.size || 'R']),
           marker: {size: group.map(bead => (beadRadiusNm(bead.size || 'R') ?? beadRadiusNm('R')) * MARKER_PIXELS_PER_NM + (selectedBeads.includes(bead.name) ? 4 : 0)),
-                   color: group.map(bead => selectedBeads.includes(bead.name) ? '#df203d' : typeColors.get(type)),
+                   color: group.map(bead => selectedBeads.includes(bead.name) ? selectionColor : typeColors.get(type)),
                    line: {width: 1, color: '#ffffff'}},
           hovertemplate: `<b>%{text}</b><br>type ${type}<br>size class %{customdata[1]}<br>x %{x:.3f} nm<br>y %{y:.3f} nm<br>z %{z:.3f} nm<extra></extra>`,
           meta: 'bead',
@@ -289,11 +299,11 @@ export function mountBondedPlot(host, {onBeadSelection, onTermSelection, onPairS
     if (virtualSites.length) {
       traces.push({type: 'scatter3d', mode: 'markers+text', name: 'Virtual sites', legendgroup: 'virtual-sites',
         x: virtualSites.map(bead => bead.position[0]), y: virtualSites.map(bead => bead.position[1]),
-        z: virtualSites.map(bead => bead.position[2]), text: virtualSites.map(bead => bead.name),
+        z: virtualSites.map(bead => bead.position[2]), text: virtualSites.map(bead => labelFor(bead.name)),
         textposition: 'bottom right', textfont: {size: 9, color: '#6c4bb2'},
         customdata: virtualSites.map(bead => [bead.name, (bead.virtual_site?.parents || []).join(' · ')]),
         marker: {symbol: 'diamond-open', size: 12,
-                 color: virtualSites.map(bead => selectedBeads.includes(bead.name) ? '#df203d' : '#6c4bb2'),
+                 color: virtualSites.map(bead => selectedBeads.includes(bead.name) ? selectionColor : '#6c4bb2'),
                  line: {width: 2, color: '#ffffff'}},
         hovertemplate: '<b>%{text}</b><br>virtual site, built from %{customdata[1]}<br>x %{x:.3f} nm<br>y %{y:.3f} nm<br>z %{z:.3f} nm<extra></extra>',
         meta: 'bead'});
@@ -335,7 +345,7 @@ export function mountBondedPlot(host, {onBeadSelection, onTermSelection, onPairS
       // ink and gains a wide underlay instead, so red stays reserved for "weak" in the metric scale.
       const termInk = term.ink ? termColour(term.ink, style.alpha) : ink(style.ink, style.alpha);
       const line = {color: selectedTerm && selection !== 'halo' ? ink(TERM_SELECTED_INK, style.alpha) : termInk,
-                    width: selectedTerm ? 10 : 6, dash: style.dash};
+                    width: selectedTerm ? 10 : (Number(term.width) || 6), dash: style.dash};
       const draw = trace => {
         if (selectedTerm && selection === 'halo') {
           // The scene's paper is white, so the halo is white and solid: it cuts a gap out of the lines
@@ -410,9 +420,12 @@ export function mountBondedPlot(host, {onBeadSelection, onTermSelection, onPairS
         if (!point) return;
         if (point.data?.meta === 'bead') {
           const name = Array.isArray(point.customdata) ? point.customdata[0] : point.customdata;
+          if (pickableBeads && !pickableBeads.has(name)) return;
           const next = selectedBeads.includes(name)
             ? selectedBeads.filter(item => item !== name)
-            : [...selectedBeads.slice(-1), name];
+            : selectedBeads.length < pickLimit
+              ? [...selectedBeads, name]
+              : [...selectedBeads.slice(1), name];
           selectedBeads = next;
           onBeadSelection?.(next);
         } else if (point.data?.meta === 'term') {

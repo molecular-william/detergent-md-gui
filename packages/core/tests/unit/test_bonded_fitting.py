@@ -26,9 +26,9 @@ import pytest
 from dashboard import martini3
 from dashboard.execution.adapters import cg
 from dashboard.models import mappings
-from dashboard.models.bonded import fit_jobs, fitting, parameterization
+from dashboard.models.bonded import fit_jobs, fitting, parameterization, topology_edit
 
-from tests.harness.support import PROJECT_ROOT, saved_mapping
+from tests.harness.support import PROJECT_ROOT, parameterization_revision, saved_mapping
 
 MOLECULES = PROJECT_ROOT / 'molecules'
 REFERENCE = {'run_id': 'a' * 12, 'directory': '/nonexistent/reference', 'reference_sha256': 'ab' * 32,
@@ -133,6 +133,45 @@ def test_a_fit_stores_a_revision_with_the_provenance_a_run_side_reading_needs(ca
     assert 'source' in revision['topology'] or '[ moleculetype ]' in revision['topology']
     assert revision['scientifically_validated'] is False
     assert record['revision_sha256'] == parameterization.revision_sha256(revision)
+
+
+def test_a_pinned_form_survives_a_fit_and_the_pin_is_carried(candidate):
+    """The engine writes a spring; the pinned rigid form is what gets stored, and the pin remains."""
+    base_topology = (
+        '[ moleculetype ]\nDDM 1\n\n[ atoms ]\n'
+        '1 C1 1 DDM B01 1 0 72\n2 C1 1 DDM B02 2 0 72\n\n'
+        '[ constraints ]\n1 2 1 0.31\n'
+    )
+    fitted_topology = (
+        '[ moleculetype ]\nDDM 1\n\n[ atoms ]\n'
+        '1 C1 1 DDM B01 1 0 72\n2 C1 1 DDM B02 2 0 72\n\n'
+        '[ bonds ]\n1 2 1 0.32 6000\n'
+    )
+    base = parameterization.save(candidate, parameterization_revision(
+        topology=base_topology, terms={'bonds': 0, 'angles': 0, 'dihedrals': 0},
+        form_pins=[{'beads': ['B01', 'B02'], 'form': 'rigid'}]))
+    recorder = Recorder(topology=fitted_topology)
+    record = run_job(candidate, recorder, base_revision=1,
+                     selection=[{'kind': 'constraints', 'beads': ['B01', 'B02']}])
+
+    assert record['status'] == 'completed', record
+    stored = parameterization.get(candidate, 2)
+    assert stored['form_pins'] == [{'beads': ['B01', 'B02'], 'form': 'rigid'}]
+    assert topology_edit.active_pair_form(stored['topology'], ['B01', 'B02']) == 'rigid'
+    assert '1 2 1 0.32 6000' not in stored['topology'], 'the fitted spring was normalized to a constraint'
+    assert '1 2 1 0.32' in stored['topology']
+    assert parameterization.get(candidate, 1)['topology'] == base['topology']
+
+
+def test_a_pinned_spring_is_refused_when_the_engine_wrote_only_a_constraint():
+    topology = (
+        '[ moleculetype ]\nDDM 1\n\n[ atoms ]\n'
+        '1 C1 1 DDM B01 1 0 72\n2 C1 1 DDM B02 2 0 72\n\n'
+        '[ constraints ]\n1 2 1 0.31\n'
+    )
+    with pytest.raises(ValueError, match='could not keep B01 – B02 as a spring'):
+        fitting._apply_form_pins(topology, [{'beads': ['B01', 'B02'], 'form': 'spring'}],
+                                 [{'kind': 'bonds', 'beads': ['B01', 'B02']}])
 
 
 def test_a_fit_stores_the_mapped_starting_coordinates_with_the_revision(candidate):

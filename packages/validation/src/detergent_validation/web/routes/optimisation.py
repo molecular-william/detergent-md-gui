@@ -16,7 +16,8 @@ from dashboard.web.routes.analyses import newest_published
 from dashboard.web.routes.common import coordinator
 from detergent_validation.analysis.runs import ff_interactions
 from detergent_validation.models import optimisation as rounds_model
-from flask import Blueprint, abort, jsonify
+from detergent_validation.models import starting_guess
+from flask import Blueprint, abort, jsonify, request
 
 blueprint = Blueprint('validation_optimisation', __name__)
 
@@ -153,6 +154,41 @@ def _run_entry(c, job, manifest, revision):
         'terms': terms,
         'sasa': _sasa(c, job),
     }
+
+
+@blueprint.get('/api/parameterization/optimisation/<identifier>/starting-guess')
+def parameterization_starting_guess(identifier):
+    """A labelled AA starting guess for a proposed bond or dihedral, read from the revision's mapped trajectory.
+
+    The route is read-only and writes nothing. A missing AA reference or mapped trajectory answers `available:
+    false` with a sentence, because that is a state of the revision, not a malformed request.
+    """
+    record = parameterization.one(identifier)
+    revisions = record.get('revisions') or []
+    if not revisions:
+        abort(404, f'No parameterization record named {identifier!r} has revisions')
+    raw = request.args.get('revision')
+    if raw is None or raw == '':
+        item = record.get('current')
+        if not isinstance(item, dict):
+            abort(404, 'This parameterization has no current revision')
+    else:
+        if not raw.isdigit() or int(raw) < 1:
+            abort(400, 'revision must be a positive integer')
+        item = next((candidate for candidate in revisions
+                     if isinstance(candidate, dict) and candidate.get('revision') == int(raw)), None)
+        if item is None:
+            abort(404, f'Unknown parameterization revision: {raw}')
+    kind = request.args.get('kind')
+    if kind not in ('bond', 'dihedral'):
+        abort(400, 'kind must be "bond" or "dihedral"')
+    beads = [part.strip() for part in (request.args.get('beads') or '').split(',') if part.strip()]
+    try:
+        answer = starting_guess.guess_for_revision(
+            record.get('name') or identifier, item, kind, beads)
+    except ValueError as exc:
+        abort(400, str(exc))
+    return jsonify(answer)
 
 
 @blueprint.get('/api/parameterization/optimisation/<identifier>')
