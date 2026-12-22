@@ -37,12 +37,13 @@ The engine (`packages/core/src/dashboard/`):
 section order, the `DASHBOARD_TABS` filter and the engine's own fallback workspace.
 A feature distribution advertises itself with the `detergent_md.features` entry point, so installing a wheel is
 how a dashboard gains a workspace; the engine never imports one.
-* execution/ owns coordination and stage execution: adapters/cg.py (generic CG stage pipeline), aa.py (AA-only),
-  cg_names.py, composition.py, cg_import.py (imported ITP + GRO), stages.py,
-  workflow.py, environment.py, and coordination/ (coordinator, worker, admission, analysis_coordinator, resources,
-  temporary, manifest).
+* execution/ owns coordination and stage execution: adapters/cg.py (generic CG stage pipeline) with
+  cg_settings.py, aa.py (AA-only) with aa_settings.py, cg_names.py, composition.py, cg_import.py (imported ITP + GRO),
+  stages.py, workflow.py with workflow_resume.py, environment.py, and coordination/ (coordinator, worker, admission,
+  analysis_coordinator, resources, temporary, manifest).
 * models/ owns molecular definitions: mappings/ (candidate schema, storage, context, graph, exports, suggestions,
-  references, depiction over a public facade), bonded/, sugars/, compositions/, cg_imports.py (imported CG models),
+  references, depiction over a public facade), bonded/ (generation.py with its reference_index.py reader), sugars/,
+  compositions/, cg_imports.py (imported CG models),
   molecules/ (AA input discovery, model
   registry, evidence gates, draft models, packaged DDM source), repository.py (JSON record storage) and catalog.py.
 * analysis/runs/ owns the readers every run type shares: layout.py (registered stage directories, roles, review order,
@@ -52,11 +53,11 @@ how a dashboard gains a workspace; the engine never imports one.
   bartender_fit.py, references.py and figures.py. analysis/validation/carbohydrate_targets.py is the target registry
   that the mapping route and the validation analyses both read. kinds.py keeps the engine's own vocabulary
   (bartender-fit, bonded-cross-check, dihedral-fit); a feature adds its rows.
-* web/ owns the shell: the routes every run type shares (runs, mappings, catalog, cg_imports, maintenance, the
-  analyses queue), templates/dashboard.html and the shell's static JS. cli/ owns the `detergent-dashboard` and
+* web/ owns the shell: the routes every run type shares (runs, runs_viewer, mappings, catalog, cg_imports,
+  maintenance, the analyses queue), templates/dashboard.html and the shell's static JS. cli/ owns the `detergent-dashboard` and
   `detergent-import-run` console scripts.
 
-detergent-validation (`packages/validation/src/detergent_validation/`): web/routes/ (bonded, parameterization, optimisation, osmotic, targets, the analyses payload and the comparison/diagnostics endpoints), models/parameterization_builder.py (builder v0.1 automatic mapping and initial parameterization) and models/optimisation.py (the Optimisation panel's read-only joins and readings), templates/panels/{parameterization,optimisation,database}.html with static/js/{parameterization,optimisation,database}.js and static/{parameterization,optimisation,database}.css (Auto Param., Optimisation and the Database deletion home), execution/adapters/osmotic.py with
+detergent-validation (`packages/validation/src/detergent_validation/`): web/routes/ (bonded, parameterization, optimisation, osmotic, osmotic_catalogue, targets, the analyses payload and the comparison/diagnostics endpoints), models/parameterization_builder.py (builder v0.1 automatic mapping and initial parameterization) and models/optimisation.py (the Optimisation panel's read-only joins and readings), templates/panels/{parameterization,optimisation,database}.html with static/js/{parameterization,optimisation,database}.js and static/{parameterization,optimisation,database}.css (Auto Param., Optimisation and the Database deletion home), execution/adapters/osmotic.py with
 osmotic_solute/osmotic_box/osmotic_mdp/osmotic_initial and the series runner,
 analysis/runs/ (mapping_consistency, transferability, overlap, surfaces, refinement, osmotic_pressure, consistency),
 analysis/validation/ (report, targets, osmotic, geometry), analysis/sugar_ensemble.py, evidence.py (the
@@ -70,7 +71,8 @@ conformations/ (the detergent conformation library: source validation, extractio
 resolver), analysis/runs/encapsulation.py, layout.py (stage directories, roles, review order, detergent topology),
 segments.py
 (the pdc segmenter and its markers), topologies.py (the protein's moleculetypes), view.py (the queued-run skip
-preview), web/routes/pdc.py (setup, system), and its browser surface: `templates/panels/` and
+preview), web/routes/pdc.py (compare, preview and system) with web/routes/pdc_catalogue.py (runs, models and
+libraries), and its browser surface: `templates/panels/` and
 `templates/fragments/`, `static/pdc.css`, `static/js/{pdc,new-run-pdc,run-view-pdc}.js`.
 
 ### Adding a distribution
@@ -912,7 +914,8 @@ leg, frames, cutoff, attempt id), the RDF curves, the interaction-energy pairs f
 `pdc-interaction-energy`, and the recorded SASA, shape and aggregation summaries; never a per-frame series. A run
 measured differently (another cutoff, or a contact unit the others do not use) is hatched and flagged with its
 reason in the rail, the conditions row and the bar tooltip; it is not ranked. The page never recomputes anything.
-Charts are server-rendered matplotlib PNGs (`web/compare_figures.py`, `POST /api/pdc/compare/figure.png`) with a
+Charts are server-rendered matplotlib PNGs (`web/compare_chart.py` with `web/compare_dynamics.py`; `compare_figures.py`
+re-exports them, `POST /api/pdc/compare/figure.png`) with a
 **Download PNG** button: contacts, radial distribution, energy vs measured (a typed value per run plus a
 least-squares line and R²), shape and surface (Rg, relative shape anisotropy, protein SASA with SEM whiskers), and
 distributions. The radial figure is one panel per ensemble, each drawing the receptor→head (solid) and
@@ -921,7 +924,7 @@ mean ± SD band and the furthest radius, with 5% headroom) rather than to whiche
 axes. The summary's **Tail − head peak** is the raw horizontal distance between the two curves' strongest-shell
 peaks (protein→tail peak r minus protein→head peak r, in nm) -- the same number a pinned record states as
 `tail_minus_head_nm`; a member that lacks either peak is skipped, never drawn as zero. The chart kind and the
-selection re-request the image. Nothing is selected on the first paint. The PNG is drawn at `compare_figures.DPI`
+selection re-request the image. Nothing is selected on the first paint. The PNG is drawn at `compare_chart.DPI`
 (160) with black axis text, and a legend entry, an x tick and a radial panel's title name the detergent only -- a
 run's own name overlaps its neighbour under a bar -- with same-detergent ensembles told apart by line style, marker
 or hatch. The conditions table below the figures keeps five of its rows in view and scrolls the rest under a sticky
