@@ -16,6 +16,7 @@ from .analysis.runs import structure as structure_analysis
 from .conformations import cleanup as conformation_cleanup
 from .execution.adapters import pdc
 from .web.routes import pdc as pdc_routes
+from .web.routes import pdc_catalogue
 
 PACKAGE = Path(__file__).resolve().parent
 
@@ -174,7 +175,7 @@ def structure_measurement(c, jid, body):
 
 FEATURE = features.Feature(
     name='pdc',
-    blueprints=(pdc_routes.blueprint,),
+    blueprints=(pdc_routes.blueprint, pdc_catalogue.blueprint),
     protocols={'pdc': lambda: pdc.PROTOCOL},
     # The analyses this feature owns: the run view's Structure and interactions section queues and reads them.
     kinds=pdc_kinds.KINDS,
