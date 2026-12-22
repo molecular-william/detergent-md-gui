@@ -13,7 +13,7 @@ import math
 import numpy as np
 import pytest
 from detergent_pdc import palettes
-from detergent_pdc.web import compare, compare_figures
+from detergent_pdc.web import compare, compare_dynamics, compare_figures
 
 SEED_LABELS = {'seed-1': '20261201', 'seed-2': '20261203'}
 
@@ -719,7 +719,7 @@ def test_mobility_caps_families_and_replicas(monkeypatch):
     long_dynamics = {row['run']: dynamics_record(pca=pca_block(seed=0)) for row in long_rows}
     long_rows, long_dynamics = long_rows, attached(long_rows, long_dynamics)
 
-    monkeypatch.setattr(compare_figures, 'MOBILITY_MAX_FAMILIES', 1)
+    monkeypatch.setattr(compare_dynamics, 'MOBILITY_MAX_FAMILIES', 1)
     capped = compare_figures.mobility_families(rows, compare.groups(rows), dynamics)
     assert len(capped['families']) == 1 and len(capped['skipped_families']) == 1
 
