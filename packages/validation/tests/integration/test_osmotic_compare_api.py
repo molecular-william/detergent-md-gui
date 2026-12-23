@@ -1,9 +1,11 @@
 """The comparison routes: per-run series rows, the figure, and parameterized mappings at the door."""
 import json
+from dataclasses import replace
 
 from dashboard.models.bonded import parameterization
 from dashboard.models.mappings import context as mapping_context
 from dashboard.models.mappings import store as mapping_store
+from detergent_validation.execution.adapters import osmotic as osmotic_adapter
 
 from tests.harness.validation_fixtures import save_mapping
 
@@ -117,3 +119,31 @@ def test_a_raw_mapping_is_refused_as_a_generated_solute(dashboard, monkeypatch):
                                        'mapping_candidate': saved['file'], 'molalities': [1.0]})
     assert response.status_code == 400
     assert 'no parameterization revision' in response.get_data(as_text=True)
+
+
+def test_the_workers_readiness_check_sees_the_parameterized_mapping(dashboard, monkeypatch):
+    """The saved mapping survives the worker's pre-flight; only a running probe stops the job before prepare."""
+    from dashboard.execution.coordination.coordinator import Coordinator
+
+    monkeypatch.setattr(Coordinator, 'run_job', lambda self, jid, worker=None: None)
+    saved = _saved_parameterized(dashboard)
+    with dashboard.client as c:
+        response = c.post(QUEUE, json={'molecule_id': 'Maltose', 'solute_model_kind': 'parameterized_mapping',
+                                       'mapping_candidate': saved['file'], 'molalities': [1.0]})
+    assert response.status_code == 201, response.get_data(as_text=True)
+    job_id = response.get_json()['run_id']
+
+    reached = []
+
+    def probe_prepare(run_dir, metadata):
+        reached.append(metadata)
+        raise RuntimeError('probe: prepare reached')
+
+    monkeypatch.setattr(osmotic_adapter, 'PROTOCOL',
+                        replace(osmotic_adapter.PROTOCOL, prepare=probe_prepare))
+    dashboard.coordinator._run_job(job_id, dashboard.coordinator.WORKERS[job_id])
+
+    row = dashboard.coordinator.lookup(job_id)
+    assert reached, 'the worker stopped at readiness before prepare: ' + str(row.get('error'))
+    assert 'no saved mapping was selected' not in (row.get('error') or '')
+    assert row.get('error') == 'probe: prepare reached'

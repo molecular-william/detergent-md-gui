@@ -741,6 +741,7 @@ class Coordinator:
                         'molecule_id': job.get('molecule_id') or job.get('detergent'),
                         'molecule_root': self.ROOT / 'molecules', 'method': job.get('method'),
                         'profile': job.get('profile', 'standard'), 'mapping_candidate': job.get('mapping_snapshot'),
+                        'mapping_snapshot': job.get('mapping_snapshot'),
                         'composition_id': job.get('composition_id'), 'root': self.ROOT,
                         'protein': job.get('protein'), 'template': job.get('template'),
                         'settings': job.get('settings') or {},
@@ -959,6 +960,7 @@ class Coordinator:
             # build is how a pdc job used to be refused.
             ready = question({'protein': protein, 'template': template, 'molecule_id': molecule_id or detergent,
                               'method': method, 'profile': profile, 'mapping_snapshot': mapping_snapshot,
+                              'mapping_candidate': mapping_snapshot,
                               'parameterization': parameterization,
                               'settings': settings or {}, 'molecule_root': self.ROOT / 'molecules',
                               'solute_root': (settings or {}).get('solute_root')}, self.ROOT)
