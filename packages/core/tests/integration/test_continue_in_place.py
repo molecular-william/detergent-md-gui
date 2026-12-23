@@ -6,6 +6,7 @@ coordinator queues is executed explicitly, which is how the queued state and the
 asserted.
 """
 import json
+import shutil
 from types import SimpleNamespace
 
 import pytest
@@ -190,6 +191,25 @@ def test_auto_resume_skips_a_run_with_no_checkpoint(continue_service):
 
     row = owner.lookup(job['id'])
     assert row['status'] == 'failed'
+    assert not row.get('auto_resume_count')
+    assert job['id'] not in owner.WORKERS
+
+
+def test_auto_resume_skips_a_self_resuming_stage_that_never_prepared(continue_service, monkeypatch):
+    """A failed prepare leaves no stage directory; resuming in place would only hide its real error."""
+    client, owner, root, job, checkpoint = continue_service
+    shutil.rmtree(root / 'stages')
+    plan = (SimpleNamespace(name='Osmotic series', relative='01_simulate/run.sh', checkpoint=None,
+                            resumes_in_place=True),)
+    monkeypatch.setattr(workflow, 'plan_for', lambda metadata: plan)
+    monkeypatch.setattr(workflow, 'stage_definitions',
+                        lambda metadata: ((('Osmotic series', '01_simulate/run.sh'),), {}, {}))
+
+    owner._auto_resume(job['id'], {'status': 'failed'})
+
+    row = owner.lookup(job['id'])
+    assert row['status'] == 'failed'
+    assert row.get('error') == 'interrupted'
     assert not row.get('auto_resume_count')
     assert job['id'] not in owner.WORKERS
 

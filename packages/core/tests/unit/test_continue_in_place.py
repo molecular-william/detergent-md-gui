@@ -5,6 +5,7 @@ contract, and these tests are about what the coordination layer does with a decl
 checkpoint it finds, and what preparation leaves on disk.
 """
 import json
+import shutil
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -82,6 +83,16 @@ def test_a_stage_that_resumes_itself_is_continued_without_a_checkpoint(tmp_path,
     assert plan['name'] == 'series'
     assert plan['checkpoint'] is None and plan['checkpoint_relative'] is None
     assert plan['resumes_in_place'] is True
+
+
+def test_a_self_resuming_stage_that_never_prepared_is_not_offered(tmp_path, declarations):
+    """A prepare that failed before creating the stage directory leaves nothing to re-enter."""
+    stages = [stage('first'), stage('series', resumes_in_place=True)]
+    declarations(stages)
+    tree(tmp_path, stages, [('first', 'completed'), ('series', 'failed')])
+    shutil.rmtree(tmp_path / 'stages/series')
+
+    assert workflow.continue_plan(tmp_path) is None
 
 
 def test_a_run_with_no_unfinished_stage_has_nothing_to_continue(tmp_path, declarations):
@@ -166,6 +177,21 @@ def test_the_worker_hands_the_checkpoint_to_the_continued_stage_only(tmp_path, d
     assert continued['environment']['MDRUN_CONTINUE'] == str(checkpoint.absolute())
     # Once the stage completes, the run owes nothing more from a checkpoint -- and a later stage could not inherit it.
     assert 'continue_stage' not in manifest and 'continue_checkpoint' not in manifest
+
+
+def test_the_view_does_not_offer_restart_without_a_stages_tree(tmp_path, declarations):
+    """A prepare that failed before creating stages/ has no stage to restart; offering it repeats the error."""
+    stages = [stage('first', 'run.cpt'), stage('second', 'run.cpt')]
+    declarations(stages)
+    tree(tmp_path, stages, [('first', 'completed'), ('second', 'failed')])
+    shutil.rmtree(tmp_path / 'stages')
+    record = {'id': '123456abcdef', 'status': 'failed', 'run_type': 'aa_only', 'created': None}
+    manifest = json.loads((tmp_path / 'manifest.json').read_text())
+
+    failed = views.run_view(record, run_dir=tmp_path, manifest=manifest)
+
+    assert failed['resume_stages'] == []
+    assert failed['can_continue'] is False
 
 
 def test_the_view_offers_continue_only_to_a_failed_run_that_has_a_checkpoint(tmp_path, declarations):

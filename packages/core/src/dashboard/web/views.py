@@ -475,8 +475,11 @@ def run_view(job, *, run_dir=None, manifest=None, ownership=None, busy=False, co
     result['stages'] = stages
     result['workflow_stages'] = workflow_stages
     result['workflow_skips'] = features.planned_skips(job, manifest)
+    # Restart from stage re-enters a prepared stage tree; a run whose prepare stopped before creating `stages/`
+    # has no stage to restart, so do not offer a control that the executor would refuse.
     result['resume_stages'] = (workflow.resumable_stages(run_dir, metadata=manifest)
-                              if job.get('status') in ('failed','cancelled','completed') else [])
+                              if (run_dir / 'stages').is_dir()
+                              and job.get('status') in ('failed','cancelled','completed') else [])
     # Resume continues the stopped stage from its own checkpoint; Restart from stage is the picker above. Both are
     # read from the run's own record, so a run that declared nothing to continue from offers no button rather than
     # one that would fail when pressed.

@@ -80,7 +80,8 @@ def continue_plan(run_dir, metadata=None):
     The checkpoint is the first existing one the stage's declaration names, spelled relative to the stage directory
     for the record and absolute for the stage that runs it. A stage that resumes itself (`resumes_in_place`) is
     continued with no checkpoint at all, because re-entry is the whole of its resume. None means Resume is not
-    offered: no stage is left, or the stopped stage declares no checkpoint that exists.
+    offered: no stage is left, its stage directory is missing (a prepare that failed before creating it), or the
+    stopped stage declares no checkpoint that exists.
     """
     run_dir = Path(run_dir)
     if metadata is None:
@@ -94,6 +95,14 @@ def continue_plan(run_dir, metadata=None):
     if stage is None:
         return None
     if getattr(stage, 'resumes_in_place', False):
+        # A stage that resumes itself still has to exist: a run whose prepare failed before making the stage
+        # directory has nothing to re-enter, and offering Resume would start a run the executor refuses.
+        try:
+            directory = stage_root(run_dir) / Path(stage.relative).parent
+        except (OSError, ValueError):
+            return None
+        if not directory.is_dir():
+            return None
         return {'name': stage.name, 'relative': stage.relative, 'checkpoint': None,
                 'checkpoint_relative': None, 'resumes_in_place': True}
     declared = getattr(stage, 'checkpoint', None)
