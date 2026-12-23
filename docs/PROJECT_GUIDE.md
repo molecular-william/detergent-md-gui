@@ -505,7 +505,11 @@ engine's own. A family with one replica is left alone.
 The Runs row's **Diagnostics** disclosure opens with LINCS warnings read by `analysis/runs/lincs.py` from the stage
 log and the `stepN[b|c].pdb` frames (`GET /api/jobs/<jid>/lincs-warnings`, `runs-lincs.js`): a warning table, the
 constrained-bond table, the neighbourhood of the worst pair, and **Show initial frame**/**Show after constraining**
-in one shared dialog. Not every warning has a written frame, and the card offers no nearest-frame fallback.
+in one shared dialog. An osmotic stage writes those frames inside `conditions/<condition>/` rather than beside the
+series log; the reader searches the condition directories, uses a lone condition's frame, and when several share a
+step chooses the one whose frame matches the warning's recorded bond lengths. An unresolved tie reports no frame.
+Bond matching and the neighbourhood are minimum-image in the frame's `CRYST1` cell. Not every warning has a written
+frame, and the card offers no nearest-frame fallback.
 
 ### Run view
 One run, its structures and its CG chain segments, registered in **both** workspaces and scoped per
