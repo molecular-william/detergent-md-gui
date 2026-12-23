@@ -112,11 +112,15 @@ CATALOGUE = {
     'molality_range': [0.0, 2.5],
     'ns_per_day': 2400.0,
     'defaults': {'duration_ns': 500, 'temperature_k': 308.15, 'production_ps': 500000.0,
-                 'equilibration_ps': 10000.0, 'output_interval_ps': 10.0,
+                 'equilibration_ps': 10000.0, 'output_interval_ps': 10.0, 'restraint_target': 'com',
                  'mdrun_ntomp': 4, 'mdrun_ranks': 1, 'mdrun_cpt': 10, 'attempts_max': 3},
     'setup': {'box_nm': [5.04156, 5.04156, 10.08312], 'box_volume_nm3': 256.286,
               'dividing_area_nm2': 25.41733, 'confinement_nm': 2.52078,
-              'confinement_kj_mol_nm2': 1000.0, 'kappa': 500.0,
+              'confinement_kj_mol_nm2': 1000.0, 'restraint_target': 'com',
+              'restraint_targets': [
+                  {'value': 'com', 'label': 'COM — one flat-bottom wall pair per molecule (native pull)'},
+                  {'value': 'bead', 'label': 'Per bead — one flat-bottom z layer per physical solute bead '
+                                              '(native position restraints)'}],
               'restraint_kj_mol_nm2': 10000.0, 'mdrun_ntomp': 4, 'mdrun_ranks': 1,
               'placement': 'polyply', 'polyply': '/scratch/tools/polyply',
               'gpus': [{'index': 0, 'name': 'GPU zero'}, {'index': 1, 'name': 'GPU one'}],
@@ -226,8 +230,9 @@ def test_the_panel_offers_the_sugar_the_concentrations_the_duration_and_the_revi
 
     # The standing values are shown rather than offered, each with the number the pipeline reads.
     setup = page.locator('.osmotic-setup-table').inner_text()
-    assert '5.04156' in setup and '25.41733' in setup and '2.52078' in setup and '500' in setup
+    assert '5.04156' in setup and '25.41733' in setup and '2.52078' in setup and '1000' in setup
     assert 'polyply' in setup and '10000' in setup
+    assert 'COM' in setup and 'per bead' in setup and 'funct 2, g 5' in setup
     assert errors == []
 
 
@@ -411,6 +416,7 @@ def test_the_panel_queues_the_payload_the_osmotic_route_reads(dashboard, live_pa
         'mdrun_cpt': 10,
         'osmotic_attempts_max': 3,
         'temperature_k': 308.15,
+        'restraint_target': 'com',
         'solute_root': '/scratch/workspace/osmotic/maltose',
         'mdrun_gpus': [0, 1],
     }, posted
@@ -440,11 +446,13 @@ def test_the_run_settings_are_editable_and_the_review_and_payload_follow_them(da
     page.locator('[name=osmotic_attempts_max]').fill('5')
     page.locator('[name=osmotic_equilibration_ns]').fill('4')
     page.locator('[name=osmotic_output_interval_ps]').fill('5')
+    page.locator('[name=osmotic_restraint_target]').select_option('bead')
     expect(page.locator('.osmotic-summary-cpu')).to_have_text('2 CPU cores per condition (threads 2 × ranks 1)')
     expect(page.locator('.osmotic-summary-checkpoint')).to_have_text('15 min')
     expect(page.locator('.osmotic-summary-equilibration')).to_have_text('4 ns')
     expect(page.locator('.osmotic-summary-output')).to_have_text('5 ps')
     expect(page.locator('.osmotic-summary-onfail')).to_contain_text('up to 5 attempts')
+    expect(page.locator('.osmotic-summary-walls')).to_contain_text('Per bead')
 
     page.locator('.osmotic-start').click()
     expect(page.locator('#notice')).to_contain_text('settings0001', timeout=30000)
@@ -454,6 +462,7 @@ def test_the_run_settings_are_editable_and_the_review_and_payload_follow_them(da
     assert posted['osmotic_attempts_max'] == 5, posted
     assert posted['osmotic_equilibration_ps'] == 4000, posted
     assert posted['osmotic_output_interval_ps'] == 5, posted
+    assert posted['restraint_target'] == 'bead', posted
     assert errors == []
 
 

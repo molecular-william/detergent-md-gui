@@ -583,7 +583,50 @@ PDC_RESTART_PROFILES = (
 # --------------------------------------------------------------------------------------------------------------------
 
 _OSMOTIC_SOURCE = ('detergent_validation/execution/adapters/osmotic_mdp.py:osmotic_mdps(), derived from '
-                   f'{_CG_TEMPLATE}/4_CG_sim/inputs and the paper\'s method (z-only coupling, PLUMED confinement)')
+                   f'{_CG_TEMPLATE}/4_CG_sim/inputs and the paper\'s method (z-only coupling, native GROMACS '
+                   'COM pull; the per-bead target writes the same profile without the pull block)')
+def _osmotic_pull(molecules=2, half=2.52078, force_constant=1000.0):
+    """The native COM pull block for `molecules` solute molecules.
+
+    **The two-molecule form is the reviewed profile.** The real MDP scales its group and coordinate blocks with the
+    number of molecules, so `osmotic_mdps` is the one implementation; this helper only gives the parity table a
+    literal, inspectable copy of that block. The per-bead target writes no pull settings.
+    """
+    settings = {'pull': 'yes', 'pull-ngroups': molecules + 1, 'pull-ncoords': 2 * molecules,
+                'pull-nstxout': 0, 'pull-nstfout': 0}
+    comments = {
+        'pull': 'native COM confinement: GROMACS pull; the per-bead target writes no pull block',
+        'pull-ngroups': 'one group per solute molecule, plus the restrained REFERENCE bead',
+        'pull-ncoords': 'two one-sided flat-bottom coordinates per molecule: upper and lower',
+        'pull-nstxout': 'no pull-coordinate output: the analysis recomputes the coordinate from the trajectory',
+        'pull-nstfout': 'no pull-force output: the analysis recomputes the force from the trajectory',
+    }
+    for molecule in range(1, molecules + 1):
+        settings[f'pull-group{molecule}-name'] = f'MOL{molecule}'
+        comments[f'pull-group{molecule}-name'] = 'the molecule group the pull acts on'
+    settings[f'pull-group{molecules + 1}-name'] = 'REFERENCE'
+    comments[f'pull-group{molecules + 1}-name'] = 'the reference bead at the moving box centre'
+    for molecule in range(1, molecules + 1):
+        upper, lower = 2 * (molecule - 1) + 1, 2 * (molecule - 1) + 2
+        for coordinate, kind, target in ((upper, 'flat-bottom', half), (lower, 'flat-bottom-high', -half)):
+            settings[f'pull-coord{coordinate}-groups'] = f'{molecule} {molecules + 1}'
+            settings[f'pull-coord{coordinate}-geometry'] = 'direction'
+            settings[f'pull-coord{coordinate}-vec'] = '0 0 1'
+            settings[f'pull-coord{coordinate}-type'] = kind
+            settings[f'pull-coord{coordinate}-init'] = target
+            settings[f'pull-coord{coordinate}-rate'] = 0
+            settings[f'pull-coord{coordinate}-k'] = force_constant
+            comments[f'pull-coord{coordinate}-groups'] = 'this molecule against the reference bead'
+            comments[f'pull-coord{coordinate}-geometry'] = 'a z projection (not direction-periodic, which refuses a dynamic box)'
+            comments[f'pull-coord{coordinate}-vec'] = 'along z'
+            comments[f'pull-coord{coordinate}-type'] = 'one side of the flat bottom'
+            comments[f'pull-coord{coordinate}-init'] = 'the wall position relative to the reference bead'
+            comments[f'pull-coord{coordinate}-rate'] = 'no moving wall'
+            comments[f'pull-coord{coordinate}-k'] = "the paper's force constant itself: 1/2 k (x-init)^2"
+    return settings, comments
+
+
+_OSMOTIC_PULL, _OSMOTIC_PULL_COMMENTS = _osmotic_pull()
 _OSMOTIC_COMMENTS = {
     'nsteps': "the run's own duration in steps, at this file's dt",
     'emtol': 'the convergence target this series minimises to (kJ/mol/nm)',
@@ -619,13 +662,16 @@ _OSMOTIC_COMMENTS = {
     'lincs-order': "Martini 3's suggested 8; inert with constraints = none",
     'lincs-warnangle': "Martini 3's suggested 90 deg; inert with constraints = none",
     'lincs-iter': "Martini 3's suggested 2; inert with constraints = none",
-    'refcoord-scaling': 'the restrained reference bead follows the box, so the walls stay at the box centre',
+    'refcoord-scaling': 'every reference position follows the box, so the walls stay at the moving box centre',
     'gen-temp': "the run's temperature (K), the velocity draw's target",
     'gen-seed': '-1: GROMACS draws its own, as osmotic_mdps writes it',
 }
 
+_OSMOTIC_COMMENTS.update(_OSMOTIC_PULL_COMMENTS)
+
 _OSMOTIC_NOTES = ('the method: the solute is confined to the centre, and the walls sit at the quarter box',
-                  'the confinement is PLUMED (plumed_walls writes plumed.dat): mdrun -plumed plumed.dat')
+                  'COM uses the native GROMACS pull (two one-sided flat-bottom coordinates per molecule against '
+                  'the reference bead); per bead uses flat-bottom position restraints from solute_restraint.itp')
 
 _OSMOTIC_MINIMIZATION_COMMENTS = {
     **_OSMOTIC_COMMENTS,
@@ -639,9 +685,9 @@ OSMOTIC_PROFILES = (
                       'pbc': 'xyz', 'verlet-buffer-tolerance': -1, 'rlist': 1.35, 'coulombtype': 'reaction-field',
                       'rcoulomb': 1.1, 'epsilon-r': 15, 'epsilon-rf': 0, 'vdw-type': 'cutoff',
                       'vdw-modifier': 'potential-shift-verlet', 'rvdw': 1.1, 'constraints': 'none',
-                      'constraint-algorithm': 'Lincs', 'refcoord-scaling': 'all'},
+                      'constraint-algorithm': 'Lincs', **_OSMOTIC_PULL, 'refcoord-scaling': 'all'},
             comments=_OSMOTIC_MINIMIZATION_COMMENTS, source=_OSMOTIC_SOURCE,
-            version='osmotic-minimization-v1', notes=_OSMOTIC_NOTES),
+            version='osmotic-minimization-v2', notes=_OSMOTIC_NOTES),
     Profile(settings={'title': 'Martini, osmotic pressure series', 'integrator': 'md', 'dt': 0.005, 'nsteps': None,
                       'nstcomm': 100, 'comm-grps': 'System', 'comm-mode': 'Linear', 'nstxout': 0, 'nstvout': 0,
                       'nstfout': 0, 'nstlog': 10000, 'nstenergy': 10000, 'nstxtcout': None, 'xtc-precision': 100,
@@ -651,13 +697,14 @@ OSMOTIC_PROFILES = (
                       'tcoupl': 'v-rescale', 'tc-grps': 'System', 'tau-t': 1.0, 'ref-t': None, 'pcoupl': 'berendsen',
                       'pcoupltype': 'semiisotropic', 'compressibility': '0 4.5e-05', 'tau-p': 4.0,
                       'ref-p': '1.0 1.0', 'constraints': 'none', 'constraint-algorithm': 'Lincs',
-                      'lincs-iter': 2, 'lincs-order': 8, 'lincs-warnangle': 90, 'refcoord-scaling': 'all', 'gen-vel': 'yes',
+                      'lincs-iter': 2, 'lincs-order': 8, 'lincs-warnangle': 90, **_OSMOTIC_PULL,
+                      'refcoord-scaling': 'all', 'gen-vel': 'yes',
                       'gen-temp': None, 'gen-seed': -1, 'continuation': 'no'},
             comments={**_OSMOTIC_COMMENTS, 'pcoupl': "berendsen: the paper's equilibration barostat",
                       'tau-p': "4 ps: the paper's equilibration time constant",
                       'gen-vel': 'this leg draws its own velocities',
                       'continuation': 'no: this leg starts the dynamics'},
-            source=_OSMOTIC_SOURCE, version='osmotic-equilibration-v1', notes=_OSMOTIC_NOTES),
+            source=_OSMOTIC_SOURCE, version='osmotic-equilibration-v2', notes=_OSMOTIC_NOTES),
     Profile(settings={'title': 'Martini, osmotic pressure series', 'integrator': 'md', 'dt': 0.02, 'nsteps': None,
                       'nstcomm': 100, 'comm-grps': 'System', 'comm-mode': 'Linear', 'nstxout': 0, 'nstvout': 0,
                       'nstfout': 0, 'nstlog': 10000, 'nstenergy': 10000, 'nstxtcout': None, 'xtc-precision': 100,
@@ -667,14 +714,15 @@ OSMOTIC_PROFILES = (
                       'tcoupl': 'v-rescale', 'tc-grps': 'System', 'tau-t': 1.0, 'ref-t': None,
                       'pcoupl': 'parrinello-rahman', 'pcoupltype': 'semiisotropic', 'compressibility': '0 4.5e-05',
                       'tau-p': 12.0, 'ref-p': '1.0 1.0', 'constraints': 'none', 'constraint-algorithm': 'Lincs',
-                      'lincs-iter': 2, 'lincs-order': 8, 'lincs-warnangle': 90, 'refcoord-scaling': 'all', 'gen-vel': 'no',
+                      'lincs-iter': 2, 'lincs-order': 8, 'lincs-warnangle': 90, **_OSMOTIC_PULL,
+                      'refcoord-scaling': 'all', 'gen-vel': 'no',
                       'gen-temp': None, 'gen-seed': -1, 'continuation': 'yes'},
             comments={**_OSMOTIC_COMMENTS,
                       'pcoupl': 'parrinello-rahman in production, at the same 1 bar as the CG half',
                       'tau-p': '12 ps: production, where Parrinello-Rahman is more stable with a larger tau-p',
                       'gen-vel': 'production continues the equilibrated velocities',
                       'continuation': 'yes: this leg continues the equilibrated state'},
-            source=_OSMOTIC_SOURCE, version='osmotic-production-v1', notes=_OSMOTIC_NOTES),
+            source=_OSMOTIC_SOURCE, version='osmotic-production-v2', notes=_OSMOTIC_NOTES),
 )
 
 # --------------------------------------------------------------------------------------------------------------------

@@ -48,12 +48,15 @@ KINDS = (
         (
             "01_simulate/osmotic_condition.json",
             "01_simulate/plumed.dat",
+            "01_simulate/index.ndx",
+            "01_simulate/md.mdp",
+            "01_simulate/solute_restraint.itp",
             "01_simulate/solvated.gro",
             "01_simulate/prod/md_whole.xtc",
         ),
         osmotic_pressure.publish,
         "Osmotic pressure \u00b7 one condition",
-        "The wall force the confined solute exerts, recomputed from the run's own trajectory at the paper's 1000 kJ/mol/nm2 and divided by the dividing area. Both walls are reported: their mean is the pressure, and their ratio says whether the average has converged -- a one-sided load halves the mean, which is the failure the ratio exists to catch.",
+        "The wall force the confined solute exerts, recomputed from the run's own trajectory at the paper's 1000 kJ/mol/nm2 and divided by the dividing area. The mechanism is the one the condition record names: native pull on each molecule's COM, native flat-bottom position restraints on each physical solute bead, or the legacy PLUMED walls. Both walls are reported: their mean is the pressure, and their ratio says whether the average has converged -- a one-sided load halves the mean, which is the failure the ratio exists to catch.",
         "bar, and each wall's force in kJ/mol/nm"),
 
     Kind(

@@ -441,6 +441,11 @@ export function createOsmoticSeries() {
     setText($('.osmotic-summary-checkpoint', root()), checkpoint + ' min');
     setText($('.osmotic-summary-equilibration', root()), equilibration + ' ns');
     setText($('.osmotic-summary-output', root()), output + ' ps');
+    const wallTarget = (controls().osmotic_restraint_target || {}).value || 'com';
+    setText($('.osmotic-summary-walls', root()),
+            wallTarget === 'bead'
+              ? 'Per bead — each physical solute bead, native flat-bottom position restraints'
+              : 'COM — each molecule\'s centre of mass, native pull');
     setText($('.osmotic-summary-onfail', root()),
             'Resume from the last checkpoint, up to ' + attemptsMax()
             + ' attempts · then carry on past a failed condition');
@@ -491,10 +496,13 @@ export function createOsmoticSeries() {
       ['Molality basis', 'the confinement slab\'s water, not the whole box\'s — the basis the build solves against'],
       ['Placement', '<code>' + (setup.placement || 'polyply') + '</code> — solute starts in the central slab, water '
         + 'fills the rest of the box'],
-      ['Walls', 'PLUMED, one <code>UPPER_WALLS</code>/<code>LOWER_WALLS</code> pair per molecule at <code>KAPPA = '
-        + setup.kappa + '</code> — half the paper\'s constant because PLUMED writes <code>V = KAPPA·(x−AT)²</code>'],
-      ['Restraint', 'the reference bead <code>REF</code>, restrained to the box centre in z at '
-        + setup.restraint_kj_mol_nm2 + ' kJ/mol/nm² with <code>refcoord-scaling = all</code>'],
+      ['Walls', 'GROMACS-native, selected above: <code>COM</code> — two flat-bottom pull coordinates per molecule '
+        + 'against the reference bead at <code>k = ' + setup.confinement_kj_mol_nm2 + '</code>; <code>per bead</code> — '
+        + 'a flat-bottom z layer (<code>funct 2, g 5</code>) on every physical solute bead at <code>r = '
+        + setup.confinement_nm + '</code> and the same <code>k</code>. The legacy PLUMED walls remain readable for old runs.'],
+      ['Restraint', 'the reference bead <code>REF</code>, restrained to the moving box centre in z at '
+        + setup.restraint_kj_mol_nm2 + ' kJ/mol/nm² with <code>refcoord-scaling = all</code>; the per-bead method '
+        + 'uses that box centre as its layer reference'],
       ['Salt / seed', 'no salt (the osmometry is salt-free) · the mdps fix <code>gen-seed = -1</code>'],
     ];
     body.replaceChildren(...rows.map(([label, text]) => {
@@ -879,6 +887,7 @@ export function createOsmoticSeries() {
       mdrun_cpt: settingNumber('osmotic_mdrun_cpt', 10),
       osmotic_attempts_max: attemptsMax(),
       temperature_k: Number(controls().osmotic_temperature_k.value),
+      restraint_target: (controls().osmotic_restraint_target || {}).value || 'com',
     };
     if (model.kind === 'imported') {
       body.solute_model_kind = 'imported';
@@ -954,6 +963,7 @@ export function createOsmoticSeries() {
       }
       if (event.target.name === 'osmotic_mapping_candidate') recount();
       if (event.target.name === 'osmotic_gpu') recount();
+      if (event.target.name === 'osmotic_restraint_target') review();
     });
     layout.addEventListener('input', event => {
       if (event.target.name === 'osmotic_temperature_k') {
@@ -1029,6 +1039,7 @@ export function createOsmoticSeries() {
       osmotic_equilibration_ns: defaults.equilibration_ps === undefined
         ? undefined : defaults.equilibration_ps / 1000,
       osmotic_output_interval_ps: defaults.output_interval_ps,
+      osmotic_restraint_target: defaults.restraint_target,
     };
     for (const [name, value] of Object.entries(settingDefaults)) {
       if (value !== undefined && value !== null && controls()[name]) controls()[name].value = value;

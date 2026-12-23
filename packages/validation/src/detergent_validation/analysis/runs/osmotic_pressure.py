@@ -17,16 +17,27 @@ agree, and it is what makes the two independent.
   * **A molecule inside the flat region contributes nothing.** The mean is therefore an average over the rare
     excursions that reach a wall, which is what gives it a sample size rather than a constant.
 
-The molecule grouping is not re-derived here: it is **read out of the run's own `plumed.dat`**, the same file the
-walls were built from. A second definition of "molecule" is a second thing to keep in step, and the analysis and the
+The molecule grouping is not re-derived here: it is **read out of the run's own files**, the same ones the walls
+were built from. A second definition of "molecule" is a second thing to keep in step, and the analysis and the
 simulation disagreeing about that would be invisible in the output.
 
-**Two wall layouts are read.** The old layout places the walls on the absolute z of the box centre; the current
-layout places them on a `CUSTOM` difference between each molecule's z and the restrained reference bead's z, because
-the box centre moves. For the relative layout the reference bead's z is subtracted from the trajectory coordinate
-before the same flat-bottom arithmetic is applied. Both layouts are validated against `osmotic_condition.json`: every
-molecule needs both walls, their positions must be the condition's confinement, and their `KAPPA` must be half the
-condition's force constant.
+**Three mechanisms are read, selected by `restraint.target` in the condition record.**
+
+  * **Native COM pull (`target = "com"`)** reads the pull groups from `index.ndx` and the pull coordinates from
+    `md.mdp`. Each molecule's COM is its true-mass COM minus the actual reference bead's z. The pull's `k` is the
+    paper's force constant itself (the potential is `1/2 k (x - init)^2`), so 1000, not PLUMED's half-value.
+  * **Native per-bead position restraints (`target = "bead"`)** reads the restrained physical atoms from
+    `solute_restraint.itp` (every positive-mass solute atom, a flat-bottom z layer at `funct 2`, `g 5`) and the
+    atom groups from `index.ndx`. The layer reference is the moving box centre (`box_z / 2`), so each atom's wall
+    force is computed from its z minus that centre; the sum over atoms is the wall force.
+  * **Legacy PLUMED (no target)** reads `plumed.dat`, as before: the old absolute layout or the reference-relative
+    `CUSTOM` difference. The reference bead's z is subtracted for the relative layout, and `KAPPA` is half the
+    force constant.
+
+Each mechanism is validated against `osmotic_condition.json`: the confinement distance and force constant must
+match, the recorded reference atom must match where one is recorded, and the grouping must be consistent with the
+solute count. A mismatch is refused rather than averaged over. The per-bead method deliberately excludes virtual
+sites (mass 0): they are constructed from physical beads and the COM method ignores them too.
 
 **The masses are the topology's, not atom-name guesses.** A `.gro` structure carries names and no masses, so
 MDAnalysis invents masses from the atom names. Those guesses can move a molecule's centre of mass across a wall. The
@@ -43,6 +54,7 @@ import re
 from pathlib import Path
 
 import numpy as np
+from dashboard import itp as topology_itp
 from dashboard.analysis.runs.statistics import series_summary
 
 AVOGADRO = 6.02214076e23
@@ -55,6 +67,9 @@ REPORT = 'osmotic-pressure.json'
 #: Every frame by default. A caller may pass an explicit stride as a speed choice; the stride used is recorded.
 DEFAULT_SAMPLE_STRIDE = 1
 WALLS = 'plumed.dat'
+INDEX = 'index.ndx'
+MDP = 'md.mdp'
+RESTRAINT_TOPOLOGY = 'solute_restraint.itp'
 TRAJECTORY = ('prod/md_whole.xtc', 'md.xtc')
 STRUCTURE = ('solvated.gro', 'system.gro')
 #: Production topology, used for masses when the condition manifest has no readable `solute.itp`.
@@ -251,6 +266,341 @@ def validate_walls(walls, condition, path='<walls>'):
                                  f'{box_z:g}')
 
 
+def _mdp_settings(path):
+    """The key/value map GROMACS reads from an mdp, with folded names and comments dropped."""
+    settings = {}
+    for raw in Path(path).read_text().splitlines():
+        line = raw.split(';', 1)[0].strip()
+        if not line or '=' not in line:
+            continue
+        key, value = line.split('=', 1)
+        settings[key.strip().lower().replace('_', '-')] = ' '.join(value.split())
+    return settings
+
+
+def _first_moleculetype(text):
+    """The first `[ moleculetype ]` block of a topology, as text."""
+    lines = text.splitlines()
+    start = next((index for index, line in enumerate(lines)
+                  if line.split(';', 1)[0].strip().startswith('[')
+                  and line.split(';', 1)[0].strip().strip('[] ').lower() == 'moleculetype'), None)
+    if start is None:
+        raise ValueError('the topology declares no [ moleculetype ] to read')
+    end = next((index for index in range(start + 1, len(lines))
+                if line_is_moleculetype(lines[index])), len(lines))
+    return '\n'.join(lines[start:end])
+
+
+def line_is_moleculetype(line):
+    """Whether a topology line is a `[ moleculetype ]` heading."""
+    head = line.split(';', 1)[0].strip()
+    return head.startswith('[') and head.endswith(']') and head[1:-1].strip().lower() == 'moleculetype'
+
+
+def read_index(path):
+    """A GROMACS `.ndx` as `{group name: [1-based atom indices]}`, preserving file order."""
+    path = Path(path)
+    groups = {}
+    current = None
+    for lineno, raw in enumerate(path.read_text().splitlines(), 1):
+        line = raw.split(';', 1)[0].strip()
+        if not line:
+            continue
+        if line.startswith('['):
+            if not line.endswith(']'):
+                raise ValueError(f'{path}:{lineno}: malformed index group heading')
+            name = line[1:-1].strip()
+            if not name:
+                raise ValueError(f'{path}:{lineno}: index group heading has no name')
+            if name in groups:
+                raise ValueError(f'{path}:{lineno}: index group {name!r} is defined more than once')
+            groups[name] = []
+            current = groups[name]
+            continue
+        if current is None:
+            raise ValueError(f'{path}:{lineno}: atom indices before the first group heading')
+        try:
+            atoms = [int(token) for token in line.split()]
+        except ValueError:
+            raise ValueError(f'{path}:{lineno}: an index entry is not an integer') from None
+        if any(atom <= 0 for atom in atoms):
+            raise ValueError(f'{path}:{lineno}: index entries are 1-based positive atom numbers')
+        current.extend(atoms)
+    if not groups:
+        raise ValueError(f'{path}: no index group is defined')
+    for name, atoms in groups.items():
+        if len(set(atoms)) != len(atoms):
+            raise ValueError(f'{path}: index group {name!r} repeats an atom')
+    return groups
+
+
+def _condition_parameters(condition, path):
+    """The confinement distance and force constant, validated as finite positives."""
+    if 'confinement_nm' not in condition:
+        raise ValueError(f'{path}: the condition record has no confinement_nm for the walls')
+    half = float(condition['confinement_nm'])
+    if not math.isfinite(half) or half <= 0.0:
+        raise ValueError(f'{path}: confinement_nm must be finite and positive')
+    if 'confinement_kj_mol_nm2' not in condition:
+        raise ValueError(f'{path}: the condition record has no confinement_kj_mol_nm2 for the walls')
+    force_constant = float(condition['confinement_kj_mol_nm2'])
+    if not math.isfinite(force_constant) or force_constant <= 0.0:
+        raise ValueError(f'{path}: confinement_kj_mol_nm2 must be finite and positive')
+    return half, force_constant
+
+
+def _condition_reference(condition):
+    restraint = condition.get('restraint') if isinstance(condition.get('restraint'), dict) else {}
+    recorded = restraint.get('reference_atom')
+    return int(recorded) if recorded is not None else None
+
+
+def _molecule_groups(index, molecules, path, *, all_atoms=None):
+    """The per-molecule index groups, validated as consecutive full molecules in file order."""
+    expected = [f'MOL{number}' for number in range(1, molecules + 1)]
+    missing = [name for name in expected if name not in index]
+    if missing:
+        raise ValueError(f'{path}: the index has no {", ".join(missing)} group')
+    groups = [index[name] for name in expected]
+    if not groups[0]:
+        raise ValueError(f'{path}: the solute molecule groups are empty')
+    width = len(groups[0])
+    if any(len(group) != width for group in groups):
+        raise ValueError(f'{path}: the solute molecule groups do not all have the same atom count')
+    for number, group in enumerate(groups, 1):
+        first = (number - 1) * width + 1
+        if group != list(range(first, first + width)):
+            raise ValueError(f'{path}: MOL{number} is not the contiguous atom block {first}-{first + width - 1} '
+                             'the mass and force grouping needs')
+    if all_atoms is not None and list(all_atoms) != [atom for group in groups for atom in group]:
+        raise ValueError(f'{path}: the SOLUTE group does not equal the concatenated MOL groups')
+    return groups
+
+
+def read_pull(run_dir, condition):
+    """The native COM pull grouping and constants, read from the run's own index and production mdp.
+
+    The MDP is checked, not trusted: two one-sided coordinates per molecule, both against the reference group,
+    `direction` along z, `flat-bottom` at `+half` and `flat-bottom-high` at `-half`, force constant `k = 1000`.
+    The index's `MOL<i>` groups must be the consecutive full molecules the mass mapping uses, and `REFERENCE` one
+    atom. A disagreement with the condition record is refused.
+    """
+    run_dir = Path(run_dir)
+    index_path = run_dir / INDEX
+    mdp_path = run_dir / MDP
+    if not index_path.is_file():
+        raise ValueError(f'{run_dir}: native COM pull analysis needs {INDEX}')
+    if not mdp_path.is_file():
+        raise ValueError(f'{run_dir}: native COM pull analysis needs {MDP}')
+    index = read_index(index_path)
+    settings = _mdp_settings(mdp_path)
+    molecules = int(condition.get('solute_molecules') or 0)
+    if molecules < 1:
+        raise ValueError(f'{run_dir}: the condition names no solute molecule for the pull to confine')
+    half, force_constant = _condition_parameters(condition, run_dir)
+    if settings.get('pull') not in ('yes', 'true', '1'):
+        raise ValueError(f'{mdp_path}: the control mdp does not switch the pull on (pull = {settings.get("pull")!r})')
+    try:
+        ngroups = int(settings['pull-ngroups'])
+        ncoords = int(settings['pull-ncoords'])
+    except (KeyError, ValueError):
+        raise ValueError(f'{mdp_path}: the pull has no readable pull-ngroups/pull-ncoords') from None
+    if ngroups != molecules + 1:
+        raise ValueError(f'{mdp_path}: pull-ngroups {ngroups} is not {molecules} molecules plus the reference group')
+    if ncoords != 2 * molecules:
+        raise ValueError(f'{mdp_path}: pull-ncoords {ncoords} is not two walls for each of {molecules} molecules')
+    names = []
+    for group in range(1, ngroups + 1):
+        name = settings.get(f'pull-group{group}-name')
+        if not name:
+            raise ValueError(f'{mdp_path}: pull group {group} has no name')
+        names.append(name)
+    expected_names = [f'MOL{number}' for number in range(1, molecules + 1)] + ['REFERENCE']
+    if names != expected_names:
+        raise ValueError(f'{mdp_path}: pull groups are {names}, not the index groups {expected_names}')
+    missing = [name for name in expected_names if name not in index]
+    if missing:
+        raise ValueError(f'{index_path}: the pull names {", ".join(missing)}, which the index does not define')
+    reference = index['REFERENCE']
+    if len(reference) != 1:
+        raise ValueError(f'{index_path}: REFERENCE must name exactly one atom, not {len(reference)}')
+    reference_atom = int(reference[0])
+    recorded = _condition_reference(condition)
+    if recorded is not None and recorded != reference_atom:
+        raise ValueError(f'{index_path}: reference atom {reference_atom} does not match the condition record '
+                         f'reference_atom {recorded}')
+    groups = _molecule_groups(index, molecules, index_path,
+                              all_atoms=index.get('SOLUTE') if 'SOLUTE' in index else None)
+    solute_beads = condition.get('solute_beads')
+    if solute_beads is not None and sum(len(group) for group in groups) != int(solute_beads):
+        raise ValueError(f'{index_path}: the pull groups hold {sum(len(group) for group in groups)} solute atoms, '
+                         f'not the condition record solute_beads {solute_beads}')
+    for molecule in range(1, molecules + 1):
+        for coordinate, kind, target in ((2 * (molecule - 1) + 1, 'flat-bottom', half),
+                                         (2 * (molecule - 1) + 2, 'flat-bottom-high', -half)):
+            prefix = f'pull-coord{coordinate}-'
+            try:
+                pair = [int(value) for value in settings[prefix + 'groups'].split()]
+                vector = [float(value) for value in settings[prefix + 'vec'].split()]
+                initial = float(settings[prefix + 'init'])
+                constant = float(settings[prefix + 'k'])
+            except (KeyError, ValueError):
+                raise ValueError(f'{mdp_path}: pull coordinate {coordinate} lacks readable groups, vec, init or k') from None
+            if pair != [molecule, molecules + 1]:
+                raise ValueError(f'{mdp_path}: pull coordinate {coordinate} uses groups {pair}, not molecule '
+                                 f'{molecule} against {molecules + 1}')
+            if settings.get(prefix + 'geometry') != 'direction':
+                raise ValueError(f'{mdp_path}: pull coordinate {coordinate} is not geometry = direction')
+            if vector != [0.0, 0.0, 1.0]:
+                raise ValueError(f'{mdp_path}: pull coordinate {coordinate} is not along z')
+            if settings.get(prefix + 'type') != kind:
+                raise ValueError(f'{mdp_path}: pull coordinate {coordinate} is not {kind}')
+            if not _close(initial, target):
+                raise ValueError(f'{mdp_path}: pull coordinate {coordinate} starts at {initial:g}, not {target:g}')
+            if not math.isclose(constant, force_constant, rel_tol=1e-6, abs_tol=1e-6):
+                raise ValueError(f'{mdp_path}: pull coordinate {coordinate} k={constant:g} does not match the '
+                                 f'condition record {force_constant:g}')
+            rate = settings.get(prefix + 'rate')
+            try:
+                rate = float(rate) if rate is not None else 0.0
+            except ValueError:
+                raise ValueError(f'{mdp_path}: pull coordinate {coordinate} has a non-numeric rate') from None
+            if rate != 0.0:
+                raise ValueError(f'{mdp_path}: pull coordinate {coordinate} has a non-zero rate')
+    return {'target': 'com', 'mechanism': 'gromacs-pull', 'layout': 'pull',
+            'molecules': groups, 'reference_atom': reference_atom,
+            'centre_nm': 0.0, 'upper_nm': half, 'lower_nm': -half,
+            'force_constant_kj_mol_nm2': force_constant}
+
+
+def read_bead(run_dir, condition):
+    """The per-bead flat-bottom layer grouping and constants, read from the generated topology and index.
+
+    The topology is the run's own `solute_restraint.itp`, not the prepared model: it is what grompp actually read.
+    Every positive-mass atom must carry exactly one flat-bottom z layer at the condition's distance and constant,
+    and virtual sites (mass 0) must carry none. The reference is the moving box centre, so the groups are the
+    restrained physical atoms of each molecule and no mass weighting is used.
+    """
+    run_dir = Path(run_dir)
+    index_path = run_dir / INDEX
+    topology_path = run_dir / RESTRAINT_TOPOLOGY
+    if not index_path.is_file():
+        raise ValueError(f'{run_dir}: per-bead analysis needs {INDEX}')
+    if not topology_path.is_file():
+        raise ValueError(f'{run_dir}: per-bead analysis needs {RESTRAINT_TOPOLOGY}')
+    half, force_constant = _condition_parameters(condition, run_dir)
+    index = read_index(index_path)
+    molecules = int(condition.get('solute_molecules') or 0)
+    if molecules < 1:
+        raise ValueError(f'{run_dir}: the condition names no solute molecule for the layer to confine')
+    reference = index.get('REFERENCE')
+    reference_atom = int(reference[0]) if reference else None
+    recorded = _condition_reference(condition)
+    if recorded is not None and reference_atom is not None and recorded != reference_atom:
+        raise ValueError(f'{index_path}: reference atom {reference_atom} does not match the condition record '
+                         f'reference_atom {recorded}')
+    groups = _molecule_groups(index, molecules, index_path,
+                              all_atoms=index.get('SOLUTE') if 'SOLUTE' in index else None)
+    first = _first_moleculetype(topology_path.read_text())
+    atom_rows = topology_itp.rows(first, 'atoms')
+    if not atom_rows:
+        raise ValueError(f'{topology_path}: no [ atoms ] rows in the solute moleculetype')
+    physical = set()
+    count = len(atom_rows)
+    numbers = []
+    for _lineno, fields in atom_rows:
+        if len(fields) < 8:
+            raise ValueError(f'{topology_path}: an [ atoms ] row has no mass column')
+        try:
+            atom = int(fields[0])
+            mass = float(fields[7])
+        except ValueError:
+            raise ValueError(f'{topology_path}: an [ atoms ] atom number or mass is not numeric') from None
+        numbers.append(atom)
+        if mass > 0.0:
+            physical.add(atom)
+    if numbers != list(range(1, count + 1)):
+        raise ValueError(f'{topology_path}: the [ atoms ] numbers are not 1..{count} in order')
+    if not physical:
+        raise ValueError(f'{topology_path}: the topology has no positive-mass solute bead to confine')
+    flat = {}
+    for _lineno, fields in topology_itp.rows(first, 'position_restraints'):
+        if len(fields) < 2:
+            continue
+        try:
+            funct = int(fields[1])
+        except ValueError:
+            raise ValueError(f'{topology_path}: a position_restraints row has a non-numeric function') from None
+        if funct != 2:
+            continue
+        if len(fields) != 5:
+            raise ValueError(f'{topology_path}: a flat-bottom position_restraints row needs 5 fields '
+                             '(atom funct g r k)')
+        try:
+            atom, geometry = int(fields[0]), int(fields[2])
+            radius, constant = float(fields[3]), float(fields[4])
+        except ValueError:
+            raise ValueError(f'{topology_path}: a flat-bottom position_restraints row is not numeric') from None
+        if atom <= 0 or atom > count:
+            raise ValueError(f'{topology_path}: flat-bottom restraint names atom {atom}, outside 1..{count}')
+        if geometry != 5:
+            raise ValueError(f'{topology_path}: flat-bottom restraint on atom {atom} has g={geometry}, not the z '
+                             'layer g=5 the per-bead method uses')
+        if atom in flat:
+            raise ValueError(f'{topology_path}: atom {atom} has more than one flat-bottom restraint')
+        if not _close(radius, half):
+            raise ValueError(f'{topology_path}: flat-bottom restraint on atom {atom} has r={radius:g}, not the '
+                             f'condition confinement_nm {half:g}')
+        if not math.isclose(constant, force_constant, rel_tol=1e-6, abs_tol=1e-6):
+            raise ValueError(f'{topology_path}: flat-bottom restraint on atom {atom} has k={constant:g}, not the '
+                             f'condition confinement_kj_mol_nm2 {force_constant:g}')
+        flat[atom] = (radius, constant)
+    if set(flat) != physical:
+        missing = sorted(physical - set(flat))
+        extra = sorted(set(flat) - physical)
+        detail = []
+        if missing:
+            detail.append(f'unrestrained physical atoms {missing[:5]}')
+        if extra:
+            detail.append(f'restrained virtual or unknown atoms {extra[:5]}')
+        raise ValueError(f'{topology_path}: flat-bottom restraints do not cover exactly the physical solute atoms '
+                         f'({"; ".join(detail)})')
+    if any(len(group) != count for group in groups):
+        raise ValueError(f'{index_path}: the MOL groups do not hold the topology {count} atoms each')
+    solute_beads = condition.get('solute_beads')
+    if solute_beads is not None and sum(len(group) for group in groups) != int(solute_beads):
+        raise ValueError(f'{index_path}: the MOL groups hold {sum(len(group) for group in groups)} solute atoms, '
+                         f'not the condition record solute_beads {solute_beads}')
+    restrained_groups = []
+    for group in groups:
+        restrained_groups.append([int(group[atom - 1]) for atom in sorted(flat)])
+    return {'target': 'bead', 'mechanism': 'gromacs-position-restraints', 'layout': 'layer',
+            'molecules': restrained_groups, 'reference_atom': reference_atom,
+            'local_atoms': sorted(flat), 'atom_count': count,
+            'centre_nm': None, 'upper_nm': half, 'lower_nm': -half,
+            'force_constant_kj_mol_nm2': force_constant}
+
+
+def read_confinement(run_dir, condition):
+    """The condition's wall mechanism, selected by `restraint.target`, validated against the record.
+
+    A record with no target is a prepared condition from before the native methods; it keeps the PLUMED reader.
+    """
+    run_dir = Path(run_dir)
+    restraint = condition.get('restraint') if isinstance(condition.get('restraint'), dict) else {}
+    target = restraint.get('target')
+    if target == 'com':
+        return read_pull(run_dir, condition)
+    if target == 'bead':
+        return read_bead(run_dir, condition)
+    if target not in (None, 'plumed'):
+        raise ValueError(f'{run_dir}: unknown restraint target {target!r}')
+    walls = read_walls(run_dir / WALLS, condition=condition)
+    walls['target'] = 'plumed'
+    walls['mechanism'] = 'plumed'
+    return walls
+
+
 def wall_force_kj_nm(dz_nm, *, centre_nm, half_width_nm, force_constant_kj_mol_nm2):
     """One molecule's outward push on each wall, from its z relative to the box centre.
 
@@ -408,18 +758,26 @@ def measure(run_dir, *, force_constant_kj_mol_nm2=None, frames=None):
     `pressure_error_bar` is its block standard error (`block_sem`), the honest error for correlated MD frames. The full
     summary is returned as `pressure_summary` (and `summary`); `error_method` names the estimator.
 
-    `force_constant_kj_mol_nm2` defaults to the one the run's walls were built with, doubled: PLUMED's `KAPPA` is a
-    potential constant and the force it applies is `2*kappa*(x-AT)`, so the force constant is `2*kappa`.
+    `restraint.target` selects the mechanism. For COM the force constant is the pull's `k` (1000 kJ/mol/nm²) and
+    the coordinate is the true-mass COM minus the actual reference bead z. For per-bead it is the position
+    restraint's `k`, and each restrained physical atom's z minus the moving box centre contributes its own force.
+    For a legacy PLUMED record the constant is `2*KAPPA` and the layout is the file's. Passing
+    `force_constant_kj_mol_nm2` overrides the recorded constant for a diagnostic; the default is the recorded one.
     """
     import MDAnalysis as mda
 
     run_dir = Path(run_dir)
     condition = json.loads((run_dir / MANIFEST).read_text())
-    walls = read_walls(run_dir / WALLS, condition=condition)
+    walls = read_confinement(run_dir, condition)
+    target = walls['target']
     area = float(condition['dividing_area_nm2'])
     half = float(condition['confinement_nm'])
-    force_constant = (float(force_constant_kj_mol_nm2) if force_constant_kj_mol_nm2 is not None
-                      else 2.0 * walls['kappa_kj_mol_nm2'])
+    if force_constant_kj_mol_nm2 is not None:
+        force_constant = float(force_constant_kj_mol_nm2)
+    elif target == 'plumed':
+        force_constant = 2.0 * walls['kappa_kj_mol_nm2']
+    else:
+        force_constant = float(walls['force_constant_kj_mol_nm2'])
     trajectory = _trajectory(run_dir)
     structure = _structure(run_dir)
     mass_kind, mass_path = _mass_topology(run_dir, condition)
@@ -434,22 +792,28 @@ def measure(run_dir, *, force_constant_kj_mol_nm2=None, frames=None):
         universe = mda.Universe(str(structure), str(trajectory))
     else:
         universe = mda.Universe(str(mass_path), str(trajectory))
-    groups = [[index - 1 for index in group] for group in walls['molecules']]
     maximum = max(max(group) for group in walls['molecules'])
     if len(universe.atoms) < maximum:
         raise ValueError(f'{run_dir}: the trajectory has {len(universe.atoms)} atoms and the walls name atom '
                          f'{maximum}')
-    if walls['layout'] == 'relative':
+    relative = target == 'com' or walls['layout'] == 'relative'
+    if relative:
         reference = int(walls['reference_atom'])
         if reference > len(universe.atoms):
             raise ValueError(f'{run_dir}: the trajectory has {len(universe.atoms)} atoms and the walls reference '
                              f'atom {reference}')
-    if mass_kind == 'itp':
-        columns, masses, total_mass = _group_masses(
-            groups, itp_masses=_solute_itp_masses(mass_path))
+    if target != 'bead':
+        groups = [[index - 1 for index in group] for group in walls['molecules']]
+        if mass_kind == 'itp':
+            columns, masses, total_mass = _group_masses(
+                groups, itp_masses=_solute_itp_masses(mass_path))
+        else:
+            atom_masses = np.asarray(universe.atoms.masses, dtype=float)
+            columns, masses, total_mass = _group_masses(groups, atom_masses=atom_masses)
     else:
-        atom_masses = np.asarray(universe.atoms.masses, dtype=float)
-        columns, masses, total_mass = _group_masses(groups, atom_masses=atom_masses)
+        atom_indices = np.asarray([atom - 1 for group in walls['molecules'] for atom in group], dtype=np.intp)
+        if not len(atom_indices):
+            raise ValueError(f'{run_dir}: the per-bead layer names no restrained atom')
     step = int(frames or 1)
     if step <= 0:
         raise ValueError('frame stride must be positive')
@@ -459,16 +823,32 @@ def measure(run_dir, *, force_constant_kj_mol_nm2=None, frames=None):
         if number % step:
             continue
         counted += 1
-        centres = np.einsum('mij,mi->mj', timestep.positions[columns], masses) / total_mass[:, None]
-        coordinates = centres[:, 2] / 10.0
-        if walls['layout'] == 'relative':
-            coordinates = coordinates - float(timestep.positions[walls['reference_atom'] - 1, 2]) / 10.0
-        frame_upper = frame_lower = 0.0
-        for coordinate in coordinates:
-            up, down = wall_force_kj_nm(float(coordinate), centre_nm=walls['centre_nm'], half_width_nm=half,
-                                        force_constant_kj_mol_nm2=force_constant)
-            frame_upper += up
-            frame_lower += down
+        if target == 'bead':
+            dimensions = getattr(timestep, 'dimensions', None)
+            if dimensions is None or len(dimensions) < 3:
+                raise ValueError(f'{run_dir}: the trajectory has no box dimensions for the per-bead wall centre')
+            box_z_nm = float(dimensions[2]) / 10.0
+            if not math.isfinite(box_z_nm) or box_z_nm <= 0.0:
+                raise ValueError(f'{run_dir}: the trajectory box z {box_z_nm:g} is not positive')
+            centre = box_z_nm / 2.0
+            z = np.asarray(timestep.positions[atom_indices, 2], dtype=float) / 10.0
+            offsets = z - centre
+            beyond = np.abs(offsets) - half
+            pushed = beyond > 0.0
+            frame_upper = float(np.where(pushed & (offsets > 0.0), force_constant * beyond, 0.0).sum())
+            frame_lower = float(np.where(pushed & (offsets < 0.0), force_constant * beyond, 0.0).sum())
+        else:
+            centres = np.einsum('mij,mi->mj', timestep.positions[columns], masses) / total_mass[:, None]
+            coordinates = centres[:, 2] / 10.0
+            if relative:
+                coordinates = coordinates - float(timestep.positions[reference - 1, 2]) / 10.0
+            centre_to_use = 0.0 if relative else walls['centre_nm']
+            frame_upper = frame_lower = 0.0
+            for coordinate in coordinates:
+                up, down = wall_force_kj_nm(float(coordinate), centre_nm=centre_to_use, half_width_nm=half,
+                                            force_constant_kj_mol_nm2=force_constant)
+                frame_upper += up
+                frame_lower += down
         upper_series.append(frame_upper)
         lower_series.append(frame_lower)
         pressure_series.append(pressure_bar((frame_upper + frame_lower) / 2.0, area))
@@ -491,6 +871,8 @@ def measure(run_dir, *, force_constant_kj_mol_nm2=None, frames=None):
             'error_method': 'block_sem',
             'pressure_summary': summary,
             'summary': summary,
+            'restraint_target': target,
+            'mechanism': walls['mechanism'],
             'wall_layout': walls['layout'],
             'reference_atom': walls['reference_atom'],
             'mass_source': str(mass_path)}

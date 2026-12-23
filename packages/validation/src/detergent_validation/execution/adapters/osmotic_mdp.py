@@ -6,20 +6,25 @@ that everything not named below is the same physics as every other CG run here. 
 | the paper's method | what this changes from the CG half |
 | --- | --- |
 | pressure coupled only in z | `pcoupltype = semiisotropic` with `compressibility = 0 <water>`; the CG half is isotropic |
-| the solute confined by a flat-bottomed potential | a `pull` coordinate, flat within 2.52078 nm of the centre and harmonic at 1000 kJ/mol/nm2 beyond it |
+| the solute confined by a flat-bottomed potential | two native GROMACS choices, selected by `restraint_target`: native pull (`com`) or native flat-bottom position restraints (`bead`), both flat within 2.52078 nm of the centre and harmonic at 1000 kJ/mol/nm2 beyond it |
 | a 10 ns equilibration with a Berendsen barostat | `pcoupl = berendsen` there, where the CG equilibration uses c-rescale |
 | the temperature of the experimental dataset | `ref_t`, `gen-temp` and `ref_p` are **parameters with no default** |
 
 **No default temperature, deliberately.** 308.15 K is maltose's, from Ebrahimi & Sadeghi 2016. A default would apply
 one dataset's temperature to another molecule's series and nothing in the output would say so.
 
-**Two pull groups are mandatory, and one of them is a reference.** Verified by probe on 2026-10-06 against
-`/usr/local/gromacs/2026.3/bin/gmx`: `geometry = direction` with `vec = 0 0 1` is accepted with two groups and refused
-with one -- *"pull-coord1-groups should contain 2 pull group indices with geometry"*. The second group must be
-something whose centre of mass **is** the box centre: a frozen, interaction-excluded bead placed there by the builder.
-The solvent is the obvious choice and the wrong one -- its centre of mass moves the opposite way as the solute moves,
-which amplifies the coordinate rather than measuring it. `reference_group` is therefore a parameter and the builder's
-job is to make that name true.
+**Two mechanisms, one potential.** `restraint_target = 'com'` writes native GROMACS pull coordinates: two
+one-sided flat-bottom coordinates per solute molecule (`flat-bottom` at `+half` and `flat-bottom-high` at `-half`),
+between that molecule's group and the restrained `REFERENCE` bead at the box centre. `geometry = direction` with
+`vec = 0 0 1` is used; `direction-periodic` is refused by grompp while the box is dynamic. The pull is relative to
+the reference bead, so its centre moves with the box through `refcoord-scaling = all`. A probe on 2026-12-23
+confirmed 2.5 ns of dynamic-box motion without a half-box abort, and force at t=0 equal to `1000 * (x - 2.52078)`.
+
+`restraint_target = 'bead'` writes no mdp switch: the confinement is a flat-bottom position restraint (`funct 2`,
+`g 5`, the z layer) on every physical solute bead, inserted into the condition's run-local topology by the stage.
+The potential is the same paper's flat-bottom harmonic; only the target differs (each bead's own coordinate rather
+than the molecule's centre of mass). The reference z is the box centre, from the `-r` reference file the stage
+generates.
 
 **The restraint is in every stage, including minimization.** A stage without it is a stage where the solute is free to
 drift out of the slab, and a minimization is where a bad initial configuration would do exactly that.
@@ -27,6 +32,9 @@ drift out of the slab, and a minimization is where a bad initial configuration w
 import math
 
 STAGES = ('minimization', 'equilibration', 'production')
+#: Where the flat-bottom walls act. `com` is native GROMACS pull; `bead` is native flat-bottom position
+#: restraints on every physical solute bead. Both are selectable and comparable; PLUMED is only read for old runs.
+RESTRAINT_TARGETS = ('com', 'bead')
 DEFAULT_CONFINEMENT_NM = 2.52078
 DEFAULT_CONFINEMENT_KJ_MOL_NM2 = 1000.0
 DEFAULT_EQUILIBRATION_PS = 10000.0     # 10 ns, the paper's
@@ -199,37 +207,71 @@ def plumed_walls(*, solute_molecules, solute_atoms, box_centre_nm=None,
     return '\n'.join(lines) + '\n'
 
 
-def restraint_block(*, solute_molecules):
-    """What the confinement contributes to the *mdp*: nothing but a note saying where it went.
+def restraint_block(*, solute_molecules, restraint_target='com',
+                    confinement_nm=DEFAULT_CONFINEMENT_NM,
+                    force_constant=DEFAULT_CONFINEMENT_KJ_MOL_NM2):
+    """What the confinement contributes to the *mdp*: a native pull block, a note for the bead topology, or nothing.
 
-    **PLUMED, not `pull`, and the runs say why.** The paper's flat-bottom is an *external* potential -- Luo and
-    Roux's, "to the center of the box" -- while `pull` is a spring between two groups. Three runs died on that
-    difference. The last one's numbers, from its own output: the coordinate `pull` reports is the *unwrapped*
-    z-difference and it grew to 4.91 nm, nearly half the box, until mdrun's half-box check aborted the run -- while
-    the trajectory shows the solute's centre of mass 1.64 nm from the origin, comfortably inside the 2.52078 nm wall,
-    and the origin itself within 0.026 nm of the box centre. So the wall was holding the solute and the *readout* is
-    what failed. A coordinate free to pass half the box is also a potential free to act on the wrong side of it: once
-    the minimum image flips, the flat-bottom pushes away rather than back. PLUMED evaluates each wall on an absolute
-    coordinate, so there is no image to flip and no half-box readout to trip.
+    **COM (`restraint_target = 'com'`) is the native pull code.** Two one-sided pull coordinates per molecule give
+    the symmetric flat bottom: `flat-bottom` from above at `+half` and `flat-bottom-high` from below at `-half`,
+    both measured between that molecule's `MOL<i>` group and the single restrained `REFERENCE` bead. GROMACS
+    refuses `direction-periodic` with a dynamic box; `direction` is accepted and the walls keep the coordinate
+    inside the slab, far from half the box. `pull-coord-k` is the paper's force constant (the potential is
+    `1/2 k (x - init)^2`), so it is 1000, not PLUMED's half-value `KAPPA = 500`.
 
-    **This build reaches PLUMED through `mdrun -plumed plumed.dat`, not through the mdp.** `gmx mdrun -h` lists
-    `-plumed [<.dat>] (plumed.dat)` with `plumed.dat` as its own default; `gmx grompp -h` mentions PLUMED nowhere,
-    and naming `plumed` or `plumed-file` in an mdp is answered with "Unknown left-hand 'plumed' in parameter file" --
-    two warnings, and `-maxwarn 1` stops the run before it starts. So the confinement is switched on at the mdrun
-    call, and all this function has to say is where to look.
+    **Per bead (`restraint_target = 'bead'`) adds nothing to the mdp.** The stage writes `solute_restraint.itp`,
+    the solute topology with a `[ position_restraints ]` flat-bottom layer (`funct 2`, `g 5` = z) on every physical
+    bead, and uses a `-r` reference whose z is the box centre.
+
+    **Pure solvent (`solute_molecules = 0`) has nothing to confine**, so it writes no pull switch: a `pull = yes`
+    with no coordinates would be an empty pull, and the control's pressure is zero by construction.
     """
     molecules = int(solute_molecules)
     if molecules < 0:
         raise ValueError('a solute molecule count cannot be negative')
+    if restraint_target not in RESTRAINT_TARGETS:
+        raise ValueError(f'unknown restraint target {restraint_target!r}; choose one of {", ".join(RESTRAINT_TARGETS)}')
     if molecules == 0:
-        # The pure-solvent control. There is nothing to confine, and its osmotic pressure is zero by construction --
-        # refusing it would delete the one condition in a series that shows where the measurement floor is.
-        return ['; the pure-solvent control: nothing is confined, so mdrun takes no -plumed']
-    return ['; the confinement is PLUMED (plumed_walls writes plumed.dat): mdrun -plumed plumed.dat']
+        return ['; the pure-solvent control: nothing is confined, so no pull or position restraint is added']
+    half = float(confinement_nm)
+    force_constant = float(force_constant)
+    if not math.isfinite(half) or half <= 0.0:
+        raise ValueError('the confinement distance must be finite and positive')
+    if not math.isfinite(force_constant) or force_constant <= 0.0:
+        raise ValueError('the confinement force constant must be finite and positive')
+    if restraint_target == 'bead':
+        return ['; the confinement is native GROMACS flat-bottom position restraints on every physical solute bead',
+                '; (solute_restraint.itp is generated beside the run; see the stage for the reference z)']
+    lines = [
+        '; the confinement is the native GROMACS pull code: two one-sided flat-bottom coordinates per molecule',
+        '; relative to the restrained REFERENCE bead, at +/-half and the paper force constant',
+        'pull                     = yes',
+        f'pull-ngroups             = {molecules + 1}',
+        f'pull-ncoords             = {2 * molecules}',
+    ]
+    for molecule in range(1, molecules + 1):
+        lines.append(f'pull-group{molecule}-name         = MOL{molecule}')
+    lines.append(f'pull-group{molecules + 1}-name         = REFERENCE')
+    lines += ['pull-nstxout             = 0', 'pull-nstfout             = 0']
+    reference_group = molecules + 1
+    for molecule in range(1, molecules + 1):
+        upper = 2 * (molecule - 1) + 1
+        lower = upper + 1
+        for coordinate, kind, target in ((upper, 'flat-bottom', half), (lower, 'flat-bottom-high', -half)):
+            lines += [
+                f'pull-coord{coordinate}-groups   = {molecule} {reference_group}',
+                f'pull-coord{coordinate}-geometry = direction',
+                f'pull-coord{coordinate}-vec      = 0 0 1',
+                f'pull-coord{coordinate}-type     = {kind}',
+                f'pull-coord{coordinate}-init     = {target:g}',
+                f'pull-coord{coordinate}-rate     = 0',
+                f'pull-coord{coordinate}-k        = {force_constant:g}',
+            ]
+    return lines
 
 
 def _lines(*, dt, nsteps, nstxtcout, thermostat, barostat, tau_p, temperature,
-           compressibility, gen_vel, continuation, restraint, pull_nstfout=0):
+           compressibility, gen_vel, continuation, restraint):
     return [
         'title                    = Martini, osmotic pressure series',
         '',
@@ -278,11 +320,9 @@ def _lines(*, dt, nsteps, nstxtcout, thermostat, barostat, tau_p, temperature,
         'lincs_iter               = 2',
         'lincs_order              = 8',
         'lincs_warnangle          = 90',
-        # The reference bead defines the coordinate's origin. It is **restrained to the box centre rather than
-        # frozen**, and `refcoord-scaling = all` is what makes the target follow the box: a frozen atom is not scaled
-        # by the barostat, so at 1 bar in z the original centre stops being the centre. With the reference coordinates
-        # scaled, the restraint target moves with the box and the bead is at the centre for every box size -- which is
-        # what the paper's "flat-bottomed potential to the center of the box" means.
+        # Every reference coordinate follows the box (`all`): the REFERENCE bead's target for the pull, and each
+        # solute bead's flat-bottom layer target for the per-bead method. The walls therefore stay at the moving box
+        # centre instead of a coordinate frozen at prepare time.
         'refcoord-scaling         = all',
         # No `define = -DPOSRES`: this project's `[ position_restraints ]` is not wrapped in that macro, so the
         # section applies on its own -- and defining an unused macro is a warning grompp counts, which pushed the
@@ -294,24 +334,25 @@ def _lines(*, dt, nsteps, nstxtcout, thermostat, barostat, tau_p, temperature,
         f'continuation             = {continuation}',
         '',
         '; the method: the solute is confined to the centre, and the walls sit at the quarter box',
-        # The engine's own force on the restraint, written every `pull_nstfout` steps. The analysis recomputes the
-        # force from the trajectory; this is the independent measurement it is checked against, and it costs one
-        # number per frame.
-    ] + ([f'pull-nstfout            = {int(pull_nstfout)}'] if pull_nstfout else []) + restraint
+    ] + restraint
 
 
 def osmotic_mdps(*, temperature, solute_molecules, production_ps=DEFAULT_PRODUCTION_PS,
                  equilibration_ps=DEFAULT_EQUILIBRATION_PS,
-                 output_interval_ps=DEFAULT_OUTPUT_INTERVAL_PS):
+                 output_interval_ps=DEFAULT_OUTPUT_INTERVAL_PS,
+                 restraint_target='com', confinement_nm=DEFAULT_CONFINEMENT_NM,
+                 force_constant=DEFAULT_CONFINEMENT_KJ_MOL_NM2):
     """The three mdp files for one condition, as `{'minimization'|'equilibration'|'production': text}`.
 
     Durations are in picoseconds and the step counts are derived from each file's own `dt` -- 5 fs where the paper's
     equilibration runs and 20 fs in production, the same split as every other CG run here.
 
-    The confinement's own numbers are spent by `plumed_walls`, which writes the potential itself; the mdp only
-    switches it on.
+    `restraint_target` selects the native mechanism: `com` writes the pull block, `bead` writes a note and the
+    stage writes the flat-bottom topology. The paper's confinement distance and force constant are passed in so
+    the mdp, the condition record and the analysis cannot disagree.
     """
-    restraint = restraint_block(solute_molecules=solute_molecules)
+    restraint = restraint_block(solute_molecules=solute_molecules, restraint_target=restraint_target,
+                                confinement_nm=confinement_nm, force_constant=force_constant)
     equilibration_ps, output_interval_ps = _check_duration(equilibration_ps, output_interval_ps, 'equilibration')
     production_ps, _ = _check_duration(production_ps, output_interval_ps, 'production')
 
@@ -350,8 +391,7 @@ def osmotic_mdps(*, temperature, solute_molecules, production_ps=DEFAULT_PRODUCT
         'constraint_algorithm     = Lincs',
         '',
         # The same restraint as the other two stages, and most needed here: minimization is where a badly placed
-        # configuration moves furthest. `refcoord-scaling` keeps the reference at the box centre -- see the note in
-        # restraint_block.
+        # configuration moves furthest. `refcoord-scaling` keeps every reference at the moving box centre.
         'refcoord-scaling         = all',
         '',
         '; the method: the solute is confined to the centre, from the first step',

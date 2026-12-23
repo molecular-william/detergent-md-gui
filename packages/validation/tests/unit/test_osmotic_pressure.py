@@ -14,6 +14,7 @@ import pytest
 from dashboard.analysis.runs.statistics import series_summary
 from detergent_validation.analysis.runs import osmotic_pressure as op
 from detergent_validation.analysis.validation.osmotic import pressure_from_force, validate_series
+from detergent_validation.execution.adapters import osmotic, osmotic_mdp
 
 #: Ebrahimi & Sadeghi 2016, the paper's own box: 5.04156 x 5.04156 x 10.08312 nm, so the dividing area is the xy face.
 BOX_NM = (5.04156, 5.04156, 10.08312)
@@ -508,7 +509,9 @@ def test_the_kind_is_registered_in_all_four_places():
     row = TABLE['osmotic-pressure']
     assert kinds.known('osmotic-pressure') and row.name == 'osmotic-pressure'
     assert list(row.sources) == ['01_simulate/osmotic_condition.json', '01_simulate/plumed.dat',
-                                 '01_simulate/solvated.gro', '01_simulate/prod/md_whole.xtc']
+                                 '01_simulate/index.ndx', '01_simulate/md.mdp',
+                                 '01_simulate/solute_restraint.itp', '01_simulate/solvated.gro',
+                                 '01_simulate/prod/md_whole.xtc']
     note, units = row.ideal_result, row.units_or_direction
     assert 'bar' in units
     assert 'converged' in note
@@ -516,3 +519,144 @@ def test_the_kind_is_registered_in_all_four_places():
     # module the worker cannot import is the failure this catches, and comparing the callable catches it exactly.
     from detergent_validation.analysis.runs import osmotic_pressure
     assert row.run is osmotic_pressure.publish
+
+
+def _native_run(tmp_path, names, masses, molecules, frames_nm, *, target,
+                topology='[ moleculetype ]\nLIG1 1\n\n[ atoms ]\n'
+                         '1 SP1r 1 LIG1 B01 1 0.0 36.0\n2 SP1r 1 LIG1 B02 2 0.0 36.0\n'):
+    """A complete native-mechanism condition: structure, trajectory, index, mdp, and (for bead) topology."""
+    frames_nm = np.asarray(frames_nm, dtype=float)
+    total = len(names)
+    reference = total
+    (tmp_path / 'prod').mkdir(parents=True, exist_ok=True)
+    lines = ['a synthetic osmotic system\n', f'{total:5d}\n']
+    for index, name in enumerate(names, 1):
+        x, y, z = frames_nm[0, index - 1]
+        lines.append(f'{1:5d}{"MOL":<5s}{name:>5s}{index:5d}{x:8.3f}{y:8.3f}{z:8.3f}\n')
+    lines.append(f'{BOX_NM[0]:9.5f}{BOX_NM[1]:9.5f}{BOX_NM[2]:9.5f}\n')
+    structure = tmp_path / op.STRUCTURE[0]
+    structure.write_text(''.join(lines))
+    universe = mda.Universe(str(structure))
+    with mda.Writer(str(tmp_path / op.TRAJECTORY[0]), universe.atoms.n_atoms) as writer:
+        for frame in frames_nm:
+            universe.atoms.positions = (frame * 10.0).astype(np.float32)
+            writer.write(universe.atoms)
+    itp = tmp_path / 'solute.itp'
+    itp.write_text(topology)
+    (tmp_path / op.INDEX).write_text(osmotic.index_groups(
+        solute_atoms=range(1, reference), reference_atom=reference,
+        solute_molecules=len(molecules)))
+    mdps = osmotic_mdp.osmotic_mdps(temperature=308.15, solute_molecules=len(molecules),
+                                    restraint_target=target)
+    (tmp_path / op.MDP).write_text(mdps['production'])
+    if target == 'bead':
+        (tmp_path / op.RESTRAINT_TOPOLOGY).write_text(osmotic.solute_restraint_itp(
+            topology, confinement_nm=HALF_NM, force_constant=PAPER_FORCE_CONSTANT))
+    (tmp_path / op.MANIFEST).write_text(json.dumps({
+        'dividing_area_nm2': AREA_NM2, 'confinement_nm': HALF_NM,
+        'confinement_kj_mol_nm2': PAPER_FORCE_CONSTANT, 'box_nm': list(BOX_NM),
+        'solute_molecules': len(molecules), 'solute_beads': len(names) - 1,
+        'paths': {'solute.itp': str(itp)},
+        'restraint': {'target': target, 'reference_atom': reference}}))
+    return itp
+
+
+def _masses(template, frames, reference_z=CENTRE_NM):
+    """Extend per-atom frames from the solute-only tuple shape with a reference bead at `reference_z`."""
+    values = np.asarray(frames, dtype=float)
+    total = values.shape[1] + 1
+    full = np.empty((values.shape[0], total, 3), dtype=float)
+    full[:, :values.shape[1], :] = values
+    full[:, :, 0] = 2.0
+    full[:, :, 1] = 2.0
+    full[:, -1, 2] = reference_z
+    return full
+
+
+def test_native_com_pull_force_uses_true_masses_and_the_reference_bead(tmp_path):
+    """Two molecules beyond opposite walls and a reference bead at the box centre: the pull measures each COM
+    minus the reference z, and the constant is the native 1000 (not PLUMED's half-value)."""
+    excursion = 0.4
+    high = CENTRE_NM + HALF_NM + excursion
+    deep = CENTRE_NM - HALF_NM - excursion
+    # Two beads per molecule with equal mass, so the COM is their mean; the reference is atom 5.
+    frames = np.zeros((2, 4, 3), dtype=float)
+    frames[:, 0, 2] = high
+    frames[:, 1, 2] = high
+    frames[:, 2, 2] = deep
+    frames[:, 3, 2] = deep
+    full = _masses(None, frames)
+    _native_run(tmp_path, ['B01', 'B02', 'B01', 'B02', 'REF'], [36.0, 36.0, 36.0, 36.0, 72.0],
+                [[1, 2], [3, 4]], full, target='com')
+    measured = op.measure(tmp_path)
+
+    assert measured['restraint_target'] == 'com'
+    assert measured['wall_layout'] == 'pull'
+    assert measured['force_constant_kj_mol_nm2'] == pytest.approx(PAPER_FORCE_CONSTANT)
+    assert measured['upper_force_kj_nm'] == pytest.approx(PAPER_FORCE_CONSTANT * excursion, rel=1e-5)
+    assert measured['lower_force_kj_nm'] == pytest.approx(PAPER_FORCE_CONSTANT * excursion, rel=1e-5)
+    assert measured['symmetry'] == pytest.approx(1.0, rel=1e-4)
+    assert measured['reference_atom'] == 5
+    assert measured['mass_source'].endswith('solute.itp')
+
+
+def test_native_com_pull_refuses_a_condition_whose_mdp_constant_disagrees(tmp_path):
+    excursion = 0.4
+    high = CENTRE_NM + HALF_NM + excursion
+    frames = np.zeros((1, 4, 3), dtype=float)
+    frames[:, 0:2, 2] = high
+    frames[:, 2:4, 2] = CENTRE_NM
+    full = _masses(None, frames)
+    _native_run(tmp_path, ['B01', 'B02', 'B01', 'B02', 'REF'], [36.0, 36.0, 36.0, 36.0, 72.0],
+                [[1, 2], [3, 4]], full, target='com')
+    mdp = tmp_path / op.MDP
+    mdp.write_text(mdp.read_text().replace('pull-coord1-k        = 1000', 'pull-coord1-k        = 600'))
+    with pytest.raises(ValueError, match='condition record'):
+        op.measure(tmp_path)
+
+
+def test_per_bead_wall_force_sums_physical_beads_and_ignores_virtual_sites(tmp_path):
+    """A virtual site far outside the slab must not add a wall force; each physical bead contributes its own."""
+    excursion = 0.4
+    high = CENTRE_NM + HALF_NM + excursion
+    deep = CENTRE_NM - HALF_NM - excursion
+    # Molecule 1: physical atom 1 beyond the upper wall, atom 2 inside, virtual atom 3 far outside.
+    # Molecule 2: physical atom 1 beyond the lower wall, atom 2 inside, virtual atom 3 inside.
+    frames = np.zeros((2, 6, 3), dtype=float)
+    frames[:, 0, 2] = high
+    frames[:, 1, 2] = CENTRE_NM
+    frames[:, 2, 2] = 9.0
+    frames[:, 3, 2] = deep
+    frames[:, 4, 2] = CENTRE_NM
+    frames[:, 5, 2] = CENTRE_NM
+    full = _masses(None, frames)
+    topology = ('[ moleculetype ]\nLIG1 1\n\n[ atoms ]\n'
+                '1 SP1r 1 LIG1 B01 1 0.0 36.0\n'
+                '2 SP1r 1 LIG1 B02 2 0.0 36.0\n'
+                '3 TC4  1 LIG1 B03 3 0.0 0.0\n')
+    _native_run(tmp_path, ['B01', 'B02', 'B03', 'B01', 'B02', 'B03', 'REF'],
+                [36.0, 36.0, 0.0, 36.0, 36.0, 0.0, 72.0],
+                [[1, 2, 3], [4, 5, 6]], full, target='bead', topology=topology)
+    measured = op.measure(tmp_path)
+
+    assert measured['restraint_target'] == 'bead'
+    assert measured['wall_layout'] == 'layer'
+    assert measured['force_constant_kj_mol_nm2'] == pytest.approx(PAPER_FORCE_CONSTANT)
+    assert measured['upper_force_kj_nm'] == pytest.approx(PAPER_FORCE_CONSTANT * excursion, rel=1e-5)
+    assert measured['lower_force_kj_nm'] == pytest.approx(PAPER_FORCE_CONSTANT * excursion, rel=1e-5)
+    assert measured['symmetry'] == pytest.approx(1.0, rel=1e-4)
+    # The virtual site would have added ~3.46 kJ/mol/nm (thousands of bar) if counted.
+    assert measured['force_kj_nm'] == pytest.approx(PAPER_FORCE_CONSTANT * excursion, rel=1e-5)
+
+
+def test_per_bead_refuses_a_generated_topology_without_a_physical_beads_restraint(tmp_path):
+    frames = np.zeros((1, 4, 3), dtype=float)
+    frames[:, :, 2] = CENTRE_NM
+    full = _masses(None, frames)
+    _native_run(tmp_path, ['B01', 'B02', 'B01', 'B02', 'REF'], [36.0, 36.0, 36.0, 36.0, 72.0],
+                [[1, 2], [3, 4]], full, target='bead')
+    path = tmp_path / op.RESTRAINT_TOPOLOGY
+    lines = path.read_text().splitlines()
+    path.write_text('\n'.join(line for line in lines if not line.startswith('1 2 5 ')) + '\n')
+    with pytest.raises(ValueError, match='do not cover exactly'):
+        op.measure(tmp_path)

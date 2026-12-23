@@ -276,8 +276,11 @@ def static_setup():
             'confinement_nm': osmotic_box.CONFINEMENT_NM,
             'confinement_kj_mol_nm2': osmotic_box.CONFINEMENT_KJ_MOL_NM2,
             'molality_range': list(osmotic_box.MOLALITY_RANGE),
-            # PLUMED writes the wall as V = KAPPA*(x-AT)^2, so the constant it is given is half the paper's.
-            'kappa': osmotic_mdp.DEFAULT_CONFINEMENT_KJ_MOL_NM2 / 2,
+            'restraint_target': osmotic.DEFAULTS['restraint_target'],
+            'restraint_targets': [
+                {'value': 'com', 'label': 'COM — one flat-bottom wall pair per molecule (native pull)'},
+                {'value': 'bead', 'label': 'Per bead — one flat-bottom z layer per physical solute bead '
+                                          '(native position restraints)'}],
             'restraint_kj_mol_nm2': osmotic.REFERENCE_RESTRAINT,
             'salt': False,
             'seed': 20261006,
@@ -328,6 +331,7 @@ def catalogue_api():
                      'output_interval_ps': float(defaults.get('osmotic_output_interval_ps',
                                                               osmotic_mdp.DEFAULT_OUTPUT_INTERVAL_PS)),
                      'temperature_k': float(defaults.get('temperature_k', osmotic.DEFAULTS['temperature_k'])),
+                     'restraint_target': defaults.get('restraint_target', osmotic.DEFAULTS['restraint_target']),
                      'mdrun_ntomp': int(defaults.get('mdrun_ntomp', osmotic.DEFAULTS['mdrun_ntomp'])),
                      'mdrun_ranks': int(defaults.get('mdrun_ranks', osmotic.DEFAULTS['mdrun_ranks'])),
                      'mdrun_cpt': int(defaults.get('mdrun_cpt', osmotic.DEFAULTS['mdrun_cpt'])),

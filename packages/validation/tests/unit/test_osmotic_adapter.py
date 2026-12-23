@@ -172,4 +172,68 @@ def test_the_record_and_the_plan_agree_about_the_counts(tmp_path):
     assert record['restraint']['reference_type'] == osmotic.REFERENCE_TYPE
     # The mechanism the record names is the one the mdp and the runner actually use. This assertion is why the
     # record's own account of *how* the solute is confined is not allowed to drift.
-    assert record['restraint']['mechanism'].startswith('plumed, flat-bottom')
+    assert record['restraint']['target'] == 'com'
+    assert record['restraint']['mechanism'].startswith('gromacs pull, flat-bottom')
+
+
+def test_the_restraint_target_is_recorded_and_selects_the_mdp(tmp_path):
+    """One setting changes both halves the analysis reads: the record's target and the generated mdp."""
+    plan = a_plan(0.5)
+    com = osmotic.build(tmp_path / 'com', plan=plan, temperature=308.15, restraint_target='com')
+    bead = osmotic.build(tmp_path / 'bead', plan=plan, temperature=308.15, restraint_target='bead')
+
+    assert com['restraint']['target'] == 'com'
+    assert bead['restraint']['target'] == 'bead'
+    assert 'pull                     = yes' in (tmp_path / 'com' / 'md.mdp').read_text()
+    assert 'pull                     = yes' not in (tmp_path / 'bead' / 'md.mdp').read_text()
+    assert 'pull-coord1-groups' not in (tmp_path / 'bead' / 'md.mdp').read_text()
+    assert 'solute_restraint.itp' in (tmp_path / 'bead' / 'md.mdp').read_text()
+    with pytest.raises(ValueError, match='unknown restraint target'):
+        osmotic.build(tmp_path / 'bad', plan=plan, temperature=308.15, restraint_target='wall')
+
+
+def test_the_per_bead_topology_restrains_only_physical_beads():
+    """Virtual sites are constructed, not integrated; the COM method ignores them by mass, so the bead method
+    must too. The block goes inside the first moleculetype, before a second one."""
+    topology = (
+        '[ moleculetype ]\nLIG1 1\n\n'
+        '[ atoms ]\n'
+        '1 SP1r 1 LIG1 B01 1 0.0 54.0\n'
+        '2 SP1r 1 LIG1 B02 2 0.0 54.0\n'
+        '3 TC4  1 LIG1 B03 3 0.0 0.0\n\n'
+        '[ bonds ]\n1 2 1 0.3 1250\n\n'
+        '[ moleculetype ]\nOTHER 1\n[ atoms ]\n1 SP1r 1 OTHER X 1 0.0 54.0\n')
+    text = osmotic.solute_restraint_itp(topology, confinement_nm=2.52078, force_constant=1000.0)
+
+    block = text.split('[ position_restraints ]', 1)[1].split('[ moleculetype ]', 1)[0]
+    rows = [line.strip() for line in block.splitlines()
+            if line.strip() and not line.strip().startswith(';') and line.strip()[0].isdigit()]
+    assert rows == ['1 2 5 2.52078 1000', '2 2 5 2.52078 1000']
+    assert '3 2 5' not in text
+    # The second moleculetype's atoms are untouched and the section sits before it.
+    assert text.index('[ position_restraints ]') < text.index('[ moleculetype ]\nOTHER 1')
+    assert text.count('[ moleculetype ]') == 2
+    with pytest.raises(ValueError, match='no physical bead'):
+        osmotic.solute_restraint_itp(
+            '[ moleculetype ]\nLIG1 1\n[ atoms ]\n1 TC4 1 LIG1 B01 1 0.0 0.0\n')
+
+
+def test_the_reference_g96_puts_the_named_atoms_at_the_exact_box_centre():
+    """A .gro reference rounds the centre to 3 decimals; .g96 keeps the exact half-box z."""
+    gro = (
+        'test\n'
+        '    3\n'
+        '    1LIG1   B01    1   1.000   2.000   3.000\n'
+        '    1LIG1   B02    2   1.000   2.000   4.000\n'
+        '    1LIG1   B03    3   1.000   2.000   5.000\n'
+        '   5.04156   5.04156  10.08312\n')
+    text = osmotic.reference_g96(gro, atoms=[2, 3])
+
+    positions = [line for line in text.splitlines() if line.strip()
+                 and line.split()[0].isdigit() and len(line.split()) == 7]
+    assert len(positions) == 3
+    zs = [float(line.split()[-1]) for line in positions]
+    assert zs == [pytest.approx(3.0), pytest.approx(5.04156), pytest.approx(5.04156)]
+    assert '10.083120000' in text
+    with pytest.raises(ValueError, match='reference atoms'):
+        osmotic.reference_g96(gro, atoms=[4])

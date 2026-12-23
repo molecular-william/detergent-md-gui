@@ -57,7 +57,10 @@ CODE_VERSIONS: dict[str, dict] = {
     # Version 3: each completed condition publishes its own `osmotic-pressure.json` beside its outputs (and a resume
     # backfills a missing one), and `built.json` reports molality against the confinement slab's water rather than the
     # whole box's, so the osmotic panel reads the simulated pressures instead of an empty column.
-    'osmotic_simulation': {'path': 'dashboard/execution/scripts/osmotic_simulation.sh', 'version': 3},
+    # Version 4: native GROMACS confinement. `com` writes pull coordinates into the mdp; `bead` writes
+    # `solute_restraint.itp` and both native methods use a generated high-precision `.g96` reference at the box
+    # centre. A prepared PLUMED condition (no `restraint.target`) is still run by the legacy branch.
+    'osmotic_simulation': {'path': 'dashboard/execution/scripts/osmotic_simulation.sh', 'version': 4},
     # Version 2: every grompp now receives the `-r` reference frame the anchored solute's position restraint
     # needs; version 1 would build a tpr whose restraint cannot use the box's centred solute.
     'transfer_simulation': {'path': 'dashboard/execution/scripts/transfer_simulation.sh', 'version': 2},
@@ -100,10 +103,14 @@ CODE_VERSIONS: dict[str, dict] = {
     'bonded_models': {'path': 'dashboard/models/bonded/__init__.py', 'version': 2},
     # Version 2: the run type carries the mdrun_gpus pool and requires polyply. Version 1's prepared run has no
     # pool and no polyply tool record.
-    'osmotic_adapter': {'path': 'dashboard/execution/adapters/osmotic.py', 'version': 2},
+    # Version 3: `restraint_target` selects native COM pull (`com`) or native flat-bottom position restraints
+    # (`bead`); the record carries `restraint.target`. Version 2's prepared runs have the legacy PLUMED record.
+    'osmotic_adapter': {'path': 'dashboard/execution/adapters/osmotic.py', 'version': 3},
     # Version 2: the wall layout is relative to the restrained reference bead. Version 1's prepared plumed.dat would
     # put walls on an absolute z that no longer follows the box centre after the barostat moves it.
-    'osmotic_mdp': {'path': 'dashboard/execution/adapters/osmotic_mdp.py', 'version': 2},
+    # Version 3: native mechanisms replace the PLUMED file for new runs. `com` writes the pull block and `bead`
+    # a note, with the same confinement numbers the condition record carries.
+    'osmotic_mdp': {'path': 'dashboard/execution/adapters/osmotic_mdp.py', 'version': 3},
     'osmotic_initial': {'path': 'dashboard/execution/adapters/osmotic_initial.py', 'version': 1},
     # Version 2: the run's solute topology is anchored with a flat-bottom position restraint, and the plan records
     # the anchor. Version 1's prepared runs have no anchor and must not be re-executed under this code.

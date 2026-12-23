@@ -62,6 +62,16 @@
               <span class="setting-tip" id="osmotic-tip-duration" role="tooltip">Production length of every condition. 500 ns is the paper's value and the default; shorter runs are allowed and recorded with the duration actually used. It is series-wide on purpose: conditions with different durations are not directly comparable and are flagged. Per-row inputs beyond molality (replicates) were considered and deferred for now because they would lengthen each series.</span></span>
           </span>
         </label>
+        <label>Wall method
+          <span class="field-label">
+            <select name="osmotic_restraint_target">
+              <option value="com">COM — one wall pair per molecule (native pull)</option>
+              <option value="bead">Per bead — one wall on each physical solute bead (native position restraints)</option>
+            </select>
+            <span class="field-help tip-left"><button type="button" class="info-btn" aria-label="About the wall method" aria-describedby="osmotic-tip-walls">i</button>
+              <span class="setting-tip" id="osmotic-tip-walls" role="tooltip">How the paper's flat-bottom wall is applied in native GROMACS. COM confines each molecule by its centre of mass using two flat-bottom pull coordinates against the restrained reference bead. Per bead confines every physical solute bead with a flat-bottom z-layer position restraint, referenced to the moving box centre. Both use the same 2.52078 nm distance and 1000 kJ/mol/nm²; the choice is recorded with the run so the series can be compared.</span></span>
+          </span>
+        </label>
         <div class="osmotic-gpus" role="group" aria-label="GPU devices for the conditions">
           <span class="osmotic-gpus-label">GPUs
             <span class="field-help"><button type="button" class="info-btn" aria-label="About GPUs" aria-describedby="osmotic-tip-gpus">i</button>
@@ -150,6 +160,7 @@
           <dt>Checkpoint</dt><dd class="osmotic-summary-checkpoint">—</dd>
           <dt>Equilibration</dt><dd class="osmotic-summary-equilibration">—</dd>
           <dt>Output interval</dt><dd class="osmotic-summary-output">—</dd>
+          <dt>Walls</dt><dd class="osmotic-summary-walls">—</dd>
           <dt>On failure</dt><dd class="osmotic-summary-onfail">—</dd>
           <dt>Temperature</dt><dd class="osmotic-summary-temp">308.15 K</dd>
           <dt>Series id</dt><dd><code>assigned at queue time</code></dd>

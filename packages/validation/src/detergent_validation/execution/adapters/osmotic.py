@@ -11,6 +11,12 @@ on, and writes the three things the paper's method needs that no other stage her
    mass because GROMACS will not integrate a massless bead, and it is excluded from nothing because it interacts with
    nothing -- which is the whole point of giving it that type.
 
+**Two wall mechanisms are selectable.** `restraint_target = 'com'` writes the native GROMACS pull (two one-sided
+flat-bottom coordinates per molecule against the restrained `REFERENCE` bead); `'bead'` writes no mdp interaction and
+the stage generates `solute_restraint.itp`, a run-local copy of the solute topology with a flat-bottom z-layer
+position restraint on every physical solute bead. The record names the chosen mechanism so the analysis cannot
+measure one method's force as the other's.
+
 **And the manifest carries the numbers the analysis divides with.** The dividing area, the water and solute counts,
 the requested *and* achieved molality, the confinement and its constant, and the temperature with where it came from.
 An analysis that recomputed the area from a trajectory would be dividing a force by a number the build never agreed
@@ -22,6 +28,7 @@ import math
 import shutil
 from pathlib import Path
 
+from dashboard import itp as topology_itp
 from dashboard import martini3, paths
 from dashboard.execution import devices, protocol, run_inputs, tools
 from dashboard.execution.environment import ROOT, recorded_environment
@@ -143,10 +150,129 @@ def index_groups(*, solute_atoms, reference_atom, solute_molecules, solvent_atom
     return '\n'.join(lines)
 
 
+def _section_name(line):
+    """The lower-case section name of a topology line, or None outside a `[ section ]` heading."""
+    head = line.split(';', 1)[0].strip()
+    if head.startswith('[') and head.endswith(']'):
+        return head[1:-1].strip().lower()
+    return None
+
+
+def solute_restraint_itp(topology_text, *, confinement_nm=osmotic_mdp.DEFAULT_CONFINEMENT_NM,
+                         force_constant=osmotic_mdp.DEFAULT_CONFINEMENT_KJ_MOL_NM2):
+    """The solute topology with a flat-bottom z-layer restraint on every physical bead of its first moleculetype.
+
+    **Physical beads only.** A virtual site has zero mass and no independent degree of freedom; the COM method
+    already ignores it (zero mass), so restraining it would compare two different sets of degrees of freedom. The
+    rows are `atom funct g r k` with `funct 2` (flat-bottom), `g 5` (layer normal along z), `r = confinement` and
+    `k = force constant`. The reference z is supplied by the stage's `-r` file (the box centre), not here.
+    """
+    lines = topology_text.splitlines()
+    start = next((index for index, line in enumerate(lines)
+                  if _section_name(line) == 'moleculetype'), None)
+    if start is None:
+        raise ValueError('the solute topology declares no [ moleculetype ] to restrain')
+    end = next((index for index in range(start + 1, len(lines))
+                if _section_name(lines[index]) == 'moleculetype'), len(lines))
+    first = '\n'.join(lines[start:end])
+    atoms = topology_itp.rows(first, 'atoms')
+    if not atoms:
+        raise ValueError('the solute topology has no [ atoms ] section to restrain')
+    for _number, fields in topology_itp.rows(first, 'position_restraints'):
+        if len(fields) >= 2:
+            try:
+                if int(fields[1]) == 2:
+                    raise ValueError('the solute topology already has a flat-bottom position restraint; '
+                                     'per-bead confinement would duplicate it')
+            except ValueError as exc:
+                if 'already has' in str(exc):
+                    raise
+                raise ValueError('a solute position_restraints row has a non-numeric function') from None
+    physical = []
+    seen = set()
+    for _number, fields in atoms:
+        if len(fields) < 8:
+            raise ValueError('a solute [ atoms ] row needs a mass column (8 fields): '
+                             + ' '.join(fields))
+        try:
+            atom = int(fields[0])
+            mass = float(fields[7])
+        except ValueError:
+            raise ValueError(f'a solute [ atoms ] atom number or mass is not numeric: {" ".join(fields)}') from None
+        if atom <= 0 or atom in seen:
+            raise ValueError(f'the solute topology has an invalid or repeated atom number {fields[0]}')
+        seen.add(atom)
+        if math.isfinite(mass) and mass > 0.0:
+            physical.append(atom)
+    if not physical:
+        raise ValueError('the solute topology has no physical bead (positive mass) to restrain')
+    half = float(confinement_nm)
+    force_constant = float(force_constant)
+    if not math.isfinite(half) or half <= 0.0:
+        raise ValueError('the confinement distance must be finite and positive')
+    if not math.isfinite(force_constant) or force_constant <= 0.0:
+        raise ValueError('the confinement force constant must be finite and positive')
+    block = ['', '[ position_restraints ]',
+             f'; flat-bottom z layer on every physical solute bead: |z - z_ref| < {half:g} nm is free,',
+             f'; beyond it the force is {force_constant:g} kJ/mol/nm2 toward the box centre',
+             '; atom  funct  g  r  k']
+    block += [f'{atom} 2 5 {half:g} {force_constant:g}' for atom in physical]
+    return '\n'.join(lines[:end] + block + lines[end:]) + '\n'
+
+
+def reference_g96(gro_text, *, atoms):
+    """A reference-coordinate `.g96` file with `atoms` placed at z = half the source box's z.
+
+    GROMACS gives a `.gro` coordinate only three decimals, so a reference z written as a `.gro` would round
+    5.04156 nm to 5.042 nm -- a 0.00044 nm wall-centre offset, about 0.3 bar at the paper's force constant. The
+    `.g96` format GROMACS reads for `-r` carries nine decimals. Only the named atoms' z is changed; x and y are
+    copied, and the box is the source file's own. `refcoord-scaling = all` then scales the reference z with the
+    box, so the wall centre follows the moving box.
+    """
+    lines = gro_text.splitlines()
+    if len(lines) < 4:
+        raise ValueError('the source coordinate file is too short to read as a .gro')
+    try:
+        total = int(lines[1].strip())
+        box_fields = lines[-1].split()
+        box = [float(value) for value in box_fields[:3]]
+    except (ValueError, IndexError) as exc:
+        raise ValueError('the source coordinate file has no readable atom count or box') from exc
+    if total <= 0 or len(lines) < total + 3:
+        raise ValueError(f'the source coordinate file says {total} atoms but does not hold them')
+    if len(box) != 3 or any(not math.isfinite(value) or value <= 0.0 for value in box):
+        raise ValueError('the source coordinate file has no finite positive box')
+    wanted = {int(atom) for atom in atoms}
+    if not wanted or any(atom <= 0 or atom > total for atom in wanted):
+        raise ValueError('reference atoms must be 1-based indices inside the coordinate file')
+    centre = box[2] / 2.0
+    out = ['TITLE', 'osmotic reference positions at the box centre', 'END', 'POSITION']
+    for number in range(1, total + 1):
+        line = lines[1 + number]
+        if len(line) < 44:
+            raise ValueError(f'atom line {number} of the coordinate file is shorter than a .gro row')
+        try:
+            resnr = int(line[0:5])
+            atomnum = int(line[15:20])
+            x = float(line[20:28])
+            y = float(line[28:36])
+            z = float(line[36:44])
+        except ValueError:
+            raise ValueError(f'atom line {number} of the coordinate file is not a readable .gro row') from None
+        if number in wanted:
+            z = centre
+        out.append(f'{resnr:5d} {line[5:10].strip():<5s}{line[10:15].strip():>5s}{atomnum:6d}'
+                   f'{x:16.9f}{y:16.9f}{z:16.9f}')
+    out += ['END', 'BOX', f'{box[0]:16.9f}{box[1]:16.9f}{box[2]:16.9f}', 'END']
+    return '\n'.join(out) + '\n'
+
+
+
 def build(destination, *, plan, temperature, production_ps=osmotic_mdp.DEFAULT_PRODUCTION_PS,
           equilibration_ps=osmotic_mdp.DEFAULT_EQUILIBRATION_PS,
           output_interval_ps=osmotic_mdp.DEFAULT_OUTPUT_INTERVAL_PS,
-          solute_atoms=(), reference_atom=None, solvent_atoms=(), input_paths=None):
+          solute_atoms=(), reference_atom=None, solvent_atoms=(), input_paths=None,
+          restraint_target='com'):
     """Write one condition's mdp set, reference bead and index file, and return the record to manifest.
 
     `plan` is `osmotic_box.plan_condition`'s result -- the counts this build is for. The record returned is what the
@@ -157,10 +283,15 @@ def build(destination, *, plan, temperature, production_ps=osmotic_mdp.DEFAULT_P
     """
     destination = Path(destination)
     destination.mkdir(parents=True, exist_ok=True)
+    if restraint_target not in osmotic_mdp.RESTRAINT_TARGETS:
+        raise ValueError(f'unknown restraint target {restraint_target!r}')
     mdps = osmotic_mdp.osmotic_mdps(temperature=temperature, solute_molecules=plan['solute_molecules'],
                                     production_ps=production_ps,
                                     equilibration_ps=equilibration_ps,
-                                    output_interval_ps=output_interval_ps)
+                                    output_interval_ps=output_interval_ps,
+                                    restraint_target=restraint_target,
+                                    confinement_nm=plan['confinement_nm'],
+                                    force_constant=plan['confinement_kj_mol_nm2'])
     written = {}
     for stage, text in mdps.items():
         name = {'minimization': 'minimization.mdp', 'equilibration': 'eq.mdp', 'production': 'md.mdp'}[stage]
@@ -202,7 +333,10 @@ def build(destination, *, plan, temperature, production_ps=osmotic_mdp.DEFAULT_P
         'production_ps': float(production_ps),
         'equilibration_ps': float(equilibration_ps),
         'output_interval_ps': float(output_interval_ps),
-        'restraint': {'mechanism': 'plumed, flat-bottom, on molecule COM relative to the reference bead',
+        'restraint': {'target': restraint_target,
+                      'mechanism': ('gromacs pull, flat-bottom, on molecule COM relative to the reference bead'
+                                    if restraint_target == 'com' else
+                                    'gromacs position restraints, flat-bottom layer, on every physical solute bead'),
                       'reference_type': REFERENCE_TYPE,
                       'reference_atom': int(reference_atom) if reference_atom is not None else None},
         'groups': {'solute': len(list(solute_atoms)), 'solvent': len(list(solvent_atoms))},
@@ -274,6 +408,7 @@ STAGES, REQUIRED_INPUTS, REQUIRED_OUTPUTS = stage_tables(STAGE_DEFS)
 #: *these* settings, so the fallback is never reached. That cost a cycle: the fallback was edited first and the
 #: running mdrun came back with `-ntomp 8` anyway.
 DEFAULTS = dict(temperature_k=308.15,
+                restraint_target='com',
                 osmotic_production_ps=osmotic_mdp.DEFAULT_PRODUCTION_PS,
                 osmotic_equilibration_ps=osmotic_mdp.DEFAULT_EQUILIBRATION_PS,
                 osmotic_output_interval_ps=osmotic_mdp.DEFAULT_OUTPUT_INTERVAL_PS,
@@ -306,6 +441,9 @@ SETTING_SPECS = {
 #: here for the same reason and one more: it is what `prepare` reads to find the molecule's files, and a run whose
 #: files could not be found afterwards would be a run type that cannot be resumed.
 CHOICE_SPECS = {'series_id': ('The series this condition belongs to', ()),
+                'restraint_target': ("Where the flat-bottom walls act: each molecule's centre of mass (native "
+                                     'GROMACS pull) or every physical solute bead (native flat-bottom position '
+                                     'restraints)', osmotic_mdp.RESTRAINT_TARGETS),
                 'solute_model_kind': ('Where the solute model comes from: prepared files, an imported CG model, '
                                       'or a parameterized CG mapping', SOLUTE_MODEL_KINDS),
                 'solute_root': ('Directory holding the solute, its topology and the water tile', ()),
@@ -796,7 +934,8 @@ def prepare(run_dir, metadata):
         record = build(destination, plan=plan, temperature=settings['temperature_k'],
                        production_ps=settings['osmotic_production_ps'],
                        equilibration_ps=settings['osmotic_equilibration_ps'],
-                       output_interval_ps=settings['osmotic_output_interval_ps'], input_paths=input_paths)
+                       output_interval_ps=settings['osmotic_output_interval_ps'], input_paths=input_paths,
+                       restraint_target=settings['restraint_target'])
         records.append(dict(record, directory=directory, molality=condition['molality']))
         if record['solute_molecules'] == 0:
             # A zero-molality condition is a legitimate control and is stated as one, per condition, rather than

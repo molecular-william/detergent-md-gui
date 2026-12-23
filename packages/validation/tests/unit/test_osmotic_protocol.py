@@ -262,7 +262,7 @@ def test_prepare_builds_a_run_the_executor_could_start(tmp_path):
     # The shared prepared-run record: layout 4, the referenced inputs by name and path, and the repository script the
     # one stage runs, named with its version -- not a copy of it and not a digest.
     assert document['layout_version'] == 4
-    assert document['stage_scripts']['Osmotic series'] == {'name': 'osmotic_simulation', 'version': 3}
+    assert document['stage_scripts']['Osmotic series'] == {'name': 'osmotic_simulation', 'version': 4}
     assert document['tools']['polyply']['version_output'].startswith('polyply version 1.')
     kinds = {entry['label']: entry for entry in document['inputs']}
     assert set(osmotic.SOLUTE_FILES) <= set(kinds)
@@ -318,13 +318,11 @@ def test_the_paper_scale_production_writes_the_frames_it_was_asked_for():
     assert int(md['nsteps']) == 25_000_000                 # 500 ns at 20 fs
     assert int(md['nstxtcout']) == 500                     # 500 steps x 0.02 ps = 10 ps
     assert int(md['nsteps']) / int(md['nstxtcout']) == 50_000
-    # The engine's own measurement of the confinement is PLUMED's now -- `plumed_walls` writes the wall's bias at
-    # its own stride -- so the mdp declares no pull output interval, and asserting that it does not is what would
-    # catch a stale `pull-*` line coming back with it.
-    assert 'pull-nstfout' not in md
-    assert 'pull' not in md
-    # The confinement is PLUMED's, switched on at the mdrun call rather than from the mdp: `gmx grompp -h` mentions
-    # PLUMED nowhere, and an mdp entry named `plumed` is two warnings against `-maxwarn 1`.
+    # The default is the native COM pull: two flat-bottom coordinates per molecule, no pull output files (the
+    # analysis recomputes the force from the trajectory), and no PLUMED entry.
+    assert md['pull'] == 'yes'
+    assert int(md['pull-ncoords']) == 4
+    assert md['pull-nstfout'] == '0' and md['pull-nstxout'] == '0'
     assert not [key for key in md if key.startswith('plumed')]
 
     eq = settings(mdps['equilibration'])

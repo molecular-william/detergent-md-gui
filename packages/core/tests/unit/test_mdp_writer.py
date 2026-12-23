@@ -422,12 +422,12 @@ TEMPERATURE = 308.15
 def test_osmotic_profiles_match_osmotic_mdps(production_ps, equilibration_ps, interval_ps):
     mdps = osmotic_mdp.osmotic_mdps(temperature=TEMPERATURE, solute_molecules=2, production_ps=production_ps,
                                     equilibration_ps=equilibration_ps, output_interval_ps=interval_ps)
-    assert_same('osmotic-minimization-v1', mdps['minimization'])
+    assert_same('osmotic-minimization-v2', mdps['minimization'])
     for stage, dt, steps, profile in (
             ('equilibration', osmotic_mdp.EQUILIBRATION_DT, math.ceil(equilibration_ps / osmotic_mdp.EQUILIBRATION_DT),
-             'osmotic-equilibration-v1'),
+             'osmotic-equilibration-v2'),
             ('production', osmotic_mdp.PRODUCTION_DT, round(production_ps / osmotic_mdp.PRODUCTION_DT),
-             'osmotic-production-v1')):
+             'osmotic-production-v2')):
         stride = round(interval_ps / dt)
         values = {'nsteps': steps, 'nstxtcout': stride, 'ref-t': TEMPERATURE, 'gen-temp': TEMPERATURE}
         assert_same(profile, mdps[stage], values)
@@ -441,7 +441,7 @@ def test_every_profile_is_registered_under_its_versioned_name():
     for name, profile in PROFILES.items():
         assert profile.version == name
         assert re.search(r'-v\d+$', name), f'{name} carries no version'
-    assert {'aa-nvt-v1', 'cg-equilibration-v1', 'pdc-assessment-v1', 'osmotic-production-v1'} <= set(PROFILES)
+    assert {'aa-nvt-v1', 'cg-equilibration-v1', 'pdc-assessment-v1', 'osmotic-production-v2'} <= set(PROFILES)
 
 
 def test_write_mdp_writes_the_rendered_file(tmp_path):

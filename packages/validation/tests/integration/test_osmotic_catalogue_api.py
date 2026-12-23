@@ -133,7 +133,8 @@ def test_the_standing_setup_is_the_pipelines_own_numbers(dashboard):
     assert setup['dividing_area_nm2'] == osmotic_box.dividing_area_nm2()
     assert setup['confinement_nm'] == osmotic_box.CONFINEMENT_NM
     assert setup['confinement_kj_mol_nm2'] == osmotic_box.CONFINEMENT_KJ_MOL_NM2
-    assert setup['kappa'] == osmotic_mdp.DEFAULT_CONFINEMENT_KJ_MOL_NM2 / 2, 'PLUMED writes V = KAPPA*(x-AT)^2'
+    assert setup['restraint_target'] == osmotic_mdp.RESTRAINT_TARGETS[0] == 'com'
+    assert [item['value'] for item in setup['restraint_targets']] == list(osmotic_mdp.RESTRAINT_TARGETS)
     assert setup['restraint_kj_mol_nm2'] == osmotic.REFERENCE_RESTRAINT
     assert setup['mdrun_ntomp'] == osmotic.DEFAULTS['mdrun_ntomp']
     assert setup['mdrun_ranks'] == osmotic.DEFAULTS['mdrun_ranks']

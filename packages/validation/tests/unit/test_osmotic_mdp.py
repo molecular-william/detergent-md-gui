@@ -67,15 +67,65 @@ def test_the_equilibration_uses_a_berendsen_barostat_because_the_paper_says_so()
 
 def test_the_solute_is_confined_in_every_stage_including_minimization():
     """A stage without the confinement is a stage where the solute can drift out of the slab, and minimization is
-    exactly where a bad initial configuration would. The mdp switches the potential on; `plumed_walls` writes it."""
+    exactly where a bad initial configuration would. The default is the native COM pull, so every stage carries it."""
     built = mdps()
 
     for stage, text in built.items():
-        # The mdp carries a note, not a switch: this build reaches PLUMED at the mdrun call (`-plumed plumed.dat`).
-        # An mdp entry named `plumed` is answered with "Unknown left-hand 'plumed' in parameter file" -- two
-        # warnings against `-maxwarn 1`, which is what stopped the first run that carried them.
-        assert 'the confinement is PLUMED' in text, stage
-        assert not [key for key in settings(text) if key.startswith('plumed')], stage
+        read = settings(text)
+        assert read['pull'] == 'yes', stage
+        assert int(read['pull-ngroups']) == MOLECULES + 1, stage
+        assert int(read['pull-ncoords']) == 2 * MOLECULES, stage
+        for molecule in range(1, MOLECULES + 1):
+            assert read[f'pull-group{molecule}-name'] == f'MOL{molecule}', stage
+        assert read[f'pull-group{MOLECULES + 1}-name'] == 'REFERENCE', stage
+        # The reference-relative coordinate: each molecule against the reference group, along z, two one-sided
+        # walls. The upper is `flat-bottom` at +half and the lower `flat-bottom-high` at -half.
+        for molecule in range(1, MOLECULES + 1):
+            upper = 2 * (molecule - 1) + 1
+            lower = upper + 1
+            assert read[f'pull-coord{upper}-groups'] == f'{molecule} {MOLECULES + 1}'
+            assert read[f'pull-coord{upper}-geometry'] == 'direction'
+            assert read[f'pull-coord{upper}-vec'] == '0 0 1'
+            assert read[f'pull-coord{upper}-type'] == 'flat-bottom'
+            assert float(read[f'pull-coord{upper}-init']) == pytest.approx(OsmoticHalf)
+            assert read[f'pull-coord{lower}-type'] == 'flat-bottom-high'
+            assert float(read[f'pull-coord{lower}-init']) == pytest.approx(-OsmoticHalf)
+            assert float(read[f'pull-coord{upper}-k']) == pytest.approx(1000.0)
+            assert float(read[f'pull-coord{lower}-k']) == pytest.approx(1000.0)
+        assert not [key for key in read if key.startswith('plumed')], stage
+
+
+OsmoticHalf = 2.52078
+
+
+def test_per_bead_writes_no_pull_and_leaves_the_restraint_to_the_generated_topology():
+    """The per-bead method is the same flat-bottom potential on each physical bead, so the mdp only notes it; the
+    stage writes `solute_restraint.itp` and a reference at the box centre. `refcoord-scaling` still follows the box."""
+    built = mdps(restraint_target='bead')
+
+    for stage, text in built.items():
+        read = settings(text)
+        assert 'pull' not in read, stage
+        assert 'solute_restraint.itp' in text, stage
+        assert read['refcoord-scaling'] == 'all', stage
+        assert not [key for key in read if key.startswith('plumed')], stage
+
+
+def test_the_native_pull_k_is_the_force_constant_not_half_of_it():
+    """PLUMED's KAPPA was half the paper's constant because its potential is KAPPA*(x-AT)^2. GROMACS' pull
+    potential is 1/2 k (x - init)^2, so the native k is the paper's 1000 itself -- and the walls sit at +/-half."""
+    read = settings(mdps(confinement_nm=1.0, force_constant=5.0)['production'])
+
+    assert read['pull-coord1-init'] == '1'
+    assert read['pull-coord2-init'] == '-1'
+    assert read['pull-coord1-k'] == '5' and read['pull-coord2-k'] == '5'
+
+
+def test_an_unknown_restraint_target_is_refused():
+    with pytest.raises(ValueError, match='unknown restraint target'):
+        osmotic_mdp.osmotic_mdps(temperature=308.15, solute_molecules=1, restraint_target='wall')
+    with pytest.raises(ValueError, match='unknown restraint target'):
+        osmotic_mdp.restraint_block(solute_molecules=1, restraint_target='wall')
 
 
 def test_every_molecule_gets_its_own_wall_pair():
@@ -190,6 +240,7 @@ def test_a_pure_solvent_control_has_nothing_to_confine_and_says_so():
     built = osmotic_mdp.osmotic_mdps(temperature=308.15, solute_molecules=0)
     for stage in ('equilibration', 'production'):
         assert not [key for key in settings(built[stage]) if key.startswith('plumed')], stage
+        assert 'pull' not in settings(built[stage]), stage
 
 
 def test_a_negative_molecule_count_is_refused():

@@ -66,6 +66,9 @@ PY
     stage="$3"                       # $2 is -deffnm, $3 the stage
     echo "$condition:$stage" >> "$STUB_DIR/mdrun_calls"
     echo "$condition:$stage:$*" >> "$STUB_DIR/mdrun_args"
+    # A real mdrun writes the stage's final coordinates, which the next stage uses as its starting point and
+    # from which the native mechanism builds its reference file.
+    cp solvated.gro "$stage.gro"
     if [ "$stage" = eq ] && echo ",$STUB_FAIL," | grep -q ",$condition,"; then : > eq.cpt; exit 1; fi
     exit 0
     ;;
@@ -375,9 +378,23 @@ def test_a_condition_that_already_finished_is_not_run_again_and_a_failed_one_res
     assert [_status(tmp_path, name) for name in ('00_0.5molal', '01_1molal')] == ['complete', 'complete']
 
 
-def test_the_runner_builds_with_polyply_and_writes_the_reference_relative_walls(tmp_path):
+def _g96_z(condition, stage, atom):
+    """The z coordinate of one atom (1-based) in a generated reference `.g96`."""
+    text = (condition / f'reference_{stage}.g96').read_text().splitlines()
+    start = text.index('POSITION') + 1
+    atom_lines = []
+    for line in text[start:]:
+        if line.strip() == 'END':
+            break
+        atom_lines.append(line)
+    fields = atom_lines[atom - 1].split()
+    return float(fields[-1])
+
+
+def test_the_runner_builds_with_polyply_and_writes_the_native_com_walls(tmp_path):
     """The whole condition flow: polyply builds solute then solvent, the reference bead is placed at the box
-    centre, the stage condition record learns its index, and plumed.dat measures against it."""
+    centre, the stage condition record learns its index, and the default COM method writes pull coordinates into
+    the mdps and a high-precision reference at the box centre."""
     _prepare(tmp_path, [0.5])
     result = _run(tmp_path)
 
@@ -405,13 +422,19 @@ def test_the_runner_builds_with_polyply_and_writes_the_reference_relative_walls(
     assert [float(reference[20:28]), float(reference[28:36]), float(reference[36:44])] == pytest.approx(
         [2.521, 2.521, 5.042], abs=1e-3)
 
-    plumed = (condition / 'plumed.dat').read_text()
-    assert f"ref: COM ATOMS={placement['reference_atom']}" in plumed
-    assert 'd1: CUSTOM ARG=m1.z,ref.z FUNC=x-y PERIODIC=NO' in plumed
-    assert 'upper1: UPPER_WALLS ARG=d1 AT=2.52078 KAPPA=500 EXP=2 EPS=1 OFFSET=0' in plumed
-    assert 'lower1: LOWER_WALLS ARG=d1 AT=-2.52078 KAPPA=500 EXP=2 EPS=1 OFFSET=0' in plumed
+    # No PLUMED file for a native mechanism. The mdp carries the pull, and the reference files put the reference
+    # bead at the exact box centre (5.04156 nm, not the .gro's rounded 5.042).
+    assert not (condition / 'plumed.dat').exists()
+    mdp = (condition / 'md.mdp').read_text()
+    assert 'pull                     = yes' in mdp
+    assert 'pull-ncoords' in mdp and 'REFERENCE' in mdp
+    for stage in ('min', 'eq', 'prod'):
+        assert (condition / f'reference_{stage}.g96').is_file()
+        assert _g96_z(condition, stage, placement['reference_atom']) == pytest.approx(5.04156, abs=1e-7)
+    assert 'solute_restraint.itp' not in (condition / 'system.top').read_text()
 
     record = json.loads((condition / 'osmotic_condition.json').read_text())
+    assert record['restraint']['target'] == 'com'
     assert record['restraint']['reference_atom'] == placement['reference_atom']
     # The immutable generated copy under inputs/ is not edited by the runner.
     generated = json.loads(
@@ -425,8 +448,43 @@ def test_the_runner_builds_with_polyply_and_writes_the_reference_relative_walls(
     assert built['actual']['molality_from_what_was_built'] == pytest.approx(record['molality_achieved'], rel=1e-6)
     pressure = json.loads((condition / 'osmotic-pressure.json').read_text())
     assert pressure['frames'] == 3 and pressure['molecules'] > 0
+    assert pressure['restraint_target'] == 'com'
     assert pressure['pressure_bar'] == pytest.approx(pressure['summary']['mean'])
     assert pressure['error_method'] == 'block_sem'
+
+
+def test_the_per_bead_runner_writes_a_local_topology_with_physical_bead_restraints(tmp_path):
+    """The per-bead choice restricts the run-local topology to flat-bottom z layers on the solute's physical
+    beads, leaves the prepared solute model untouched, and puts every solute atom's reference z at the box centre."""
+    _prepare(tmp_path, [0.5], restraint_target='bead')
+    original = (tmp_path / 'solute' / 'solute.itp').read_text()
+    result = _run(tmp_path)
+
+    assert result.returncode == 0, result.stderr[-3000:]
+    condition = _condition(tmp_path, '00_0.5molal')
+    placement = json.loads((condition / 'placement.json').read_text())
+    assert placement['solute_molecules_placed'] > 0
+    # The store file is unchanged and the generated one restrains its two physical atoms, not the reference bead.
+    assert 'position_restraints' not in (tmp_path / 'solute' / 'solute.itp').read_text()
+    assert (tmp_path / 'solute' / 'solute.itp').read_text() == original
+    restraint = (condition / 'solute_restraint.itp').read_text()
+    assert '[ position_restraints ]' in restraint
+    assert '1 2 5 2.52078 1000' in restraint and '2 2 5 2.52078 1000' in restraint
+    assert '3 2 5' not in restraint
+    assert 'solute_restraint.itp' in (condition / 'system.top').read_text()
+    assert not (condition / 'plumed.dat').exists()
+    mdp = (condition / 'md.mdp').read_text()
+    assert 'pull                     = yes' not in mdp
+    assert 'solute_restraint.itp' in mdp
+    for stage in ('min', 'eq', 'prod'):
+        for atom in (1, 2):
+            assert _g96_z(condition, stage, atom) == pytest.approx(5.04156, abs=1e-7)
+    record = json.loads((condition / 'osmotic_condition.json').read_text())
+    assert record['restraint']['target'] == 'bead'
+    pressure = json.loads((condition / 'osmotic-pressure.json').read_text())
+    assert pressure['frames'] == 3 and pressure['molecules'] == placement['solute_molecules_placed']
+    assert pressure['restraint_target'] == 'bead'
+    assert pressure['wall_layout'] == 'layer'
 
 
 def test_the_script_has_no_insert_molecules_fallback():
@@ -490,6 +548,22 @@ def test_the_pure_solvent_control_uses_polyply_for_water_and_places_the_referenc
     lines = (condition / 'solvated.gro').read_text().splitlines()
     assert int(lines[1].strip()) == 1 + placement['water_atoms']
     assert lines[2][5:10].strip() == 'REFC'
+
+
+def test_the_pure_solvent_control_runs_with_the_per_bead_reference_at_the_box_centre(tmp_path):
+    """Zero solute means no layer but still one reference bead to place. The stage must not hand the reference
+    writer an empty atom list, and there is no wall force and therefore no pressure report to publish."""
+    _prepare(tmp_path, [0.0], restraint_target='bead')
+    result = _run(tmp_path)
+
+    assert result.returncode == 0, result.stderr[-3000:]
+    condition = _condition(tmp_path, '00_0molal')
+    assert _status(tmp_path, '00_0molal') == 'complete'
+    assert not (condition / 'osmotic-pressure.json').exists()
+    assert not (condition / 'plumed.dat').exists()
+    assert 'solute_restraint.itp' not in (condition / 'system.top').read_text()
+    assert 'pull                     = yes' not in (condition / 'md.mdp').read_text()
+    assert _g96_z(condition, 'min', 1) == pytest.approx(10.08312 / 2, abs=1e-7)
 
 
 def test_a_multi_gpu_hardware_file_assigns_each_condition_its_gpu_flags(tmp_path):

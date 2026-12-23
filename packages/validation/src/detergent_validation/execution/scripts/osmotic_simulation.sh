@@ -249,15 +249,31 @@ import os
 import sys
 from pathlib import Path
 
+from detergent_validation.execution.adapters import osmotic
+
 workdir = Path(sys.argv[1])
 placement = json.loads((workdir / 'placement.json').read_text())
 count = placement['solute_molecules_placed']
 water = placement['water_atoms']
 name = (workdir / 'solute_molecule.txt').read_text().strip()
-input_paths = json.loads((workdir / 'osmotic_condition.json').read_text())['paths']
+condition = json.loads((workdir / 'osmotic_condition.json').read_text())
+input_paths = condition['paths']
+target = (condition.get('restraint') or {}).get('target')
 # GROMACS resolves `#include` from the working directory, so the shared files are named relative to it: the record
 # holds absolute paths because it is verified where the files live, and this is the one place they become an include.
 include = {key: os.path.relpath(value, workdir) for key, value in input_paths.items()}
+# **The per-bead method restrains a run-local copy of the solute topology, never the prepared store file.** The
+# flat-bottom rows go on every physical bead (positive mass; a virtual site is constructed, not integrated), at the
+# mechanism's own confinement and force constant. COM uses the original solute.itp. The pure-solvent control has
+# no solute molecule to confine, so it keeps the original include and writes no unused restrained topology.
+if target == 'bead' and count:
+    topology = Path(input_paths['solute.itp']).read_text()
+    (workdir / 'solute_restraint.itp').write_text(osmotic.solute_restraint_itp(
+        topology, confinement_nm=condition['confinement_nm'],
+        force_constant=condition['confinement_kj_mol_nm2']))
+    solute_include = 'solute_restraint.itp'
+else:
+    solute_include = include['solute.itp']
 # **A zero count is not written, and this is not tidiness.** `LIG1  0` in [ molecules ] makes grompp *segfault* --
 # not refuse, crash -- because a moleculetype with bonded interactions and no copies has no edges to build. The
 # pure-solvent control is exactly that case, so the entry is omitted and the file says why it is absent. The water
@@ -268,11 +284,11 @@ if water:
     entries.append(f'W  {water}')
 (workdir / 'system.top').write_text('\n'.join([
     # The force field, the solvents and the solute's own include are named relative to this working directory, so the
-    # topology resolves them where the run references them and stays relocatable; only the reference bead, which
-    # prepare generated, is beside the topology.
+    # topology resolves them where the run references them and stays relocatable; only the reference bead and, for
+    # per-bead, the generated restrained solute are beside the topology.
     f'#include "{include["force_field"]}"',
     '#include "reference.itp"',
-    f'#include "{include["solute.itp"]}"',
+    f'#include "{solute_include}"',
     f'#include "{include["martini_v3.0.0_solvents_v1.itp"]}"',
     '',
     '[ system ]',
@@ -281,7 +297,8 @@ if water:
     '[ molecules ]',
     *entries,
 ]) + '\n')
-print('topology: %s; %d water beads' % (entries[0] if count else 'no solute in this condition', water))
+print('topology: %s; %d water beads; walls %s' % (entries[0] if count else 'no solute in this condition',
+                                                water, target or 'plumed'))
 PY
 
 # 3. The index, now that the system is complete. **`System` must cover the solvated atoms**, and passing `-n` replaces
@@ -327,11 +344,22 @@ path.write_text(json.dumps(condition, indent=2, sort_keys=True) + '\n')
 print('condition record: restraint.reference_atom = %d' % placement['reference_atom'])
 PY
 
-# 4c. The confinement, as PLUMED. The paper's potential is *external* -- a flat-bottom at 2.52078 nm from the box
-#     centre, k = 1000 kJ/mol/nm2, per solute molecule -- and GROMACS's `pull` is not: it is a spring between two
-#     groups. The coordinate is the *reference-relative* z: each solute molecule's COM minus the one restrained REF
-#     bead's z, with `refcoord-scaling = all` keeping that bead at the moving box centre. PLUMED evaluates the wall
-#     on that difference, at +/-2.52078 nm, so the walls follow the box centre and there is no half-box image flip.
+# The wall mechanism: `com` (native pull), `bead` (native flat-bottom position restraints), or, for a record
+# prepared before the native methods, no `target` -- the legacy PLUMED layout. The record is the one source; the
+# runner does not infer the method from which files happen to exist.
+TARGET="$("$PYTHON" -c 'import json; print((json.load(open("osmotic_condition.json")).get("restraint") or {}).get("target") or "plumed")')"
+
+# 4c. The confinement. Native GROMACS methods write no PLUMED file and load no kernel: the pull coordinates are in
+#     the mdp for `com`, and `solute_restraint.itp` plus the reference file carry `bead`. Old records keep the
+#     reference-relative PLUMED walls they were prepared with.
+if [ "$TARGET" = "com" ] || [ "$TARGET" = "bead" ]; then
+    rm -f plumed.dat plumed_env.sh
+    PLUMED=""
+    echo "confinement: native GROMACS $TARGET"
+else
+#     The legacy PLUMED path: the paper's potential external to GROMACS. The coordinate is the *reference-relative*
+#     z: each solute molecule's COM minus the one restrained REF bead's z, with `refcoord-scaling = all` keeping
+#     that bead at the moving box centre. PLUMED evaluates the wall on that difference.
 "$PYTHON" - "$PWD" <<'PY'
 import json
 import sys
@@ -376,6 +404,37 @@ Path('plumed_env.sh').write_text(''.join(
 print('plumed: ' + (Path('plumed_env.sh').read_text().strip() or 'no declaration, so no kernel is loaded'))
 PY
 . ./plumed_env.sh
+fi
+
+# The native mechanisms' reference coordinates: a high-precision .g96 whose named atoms sit at the stage box centre.
+# `refcoord-scaling = all` then scales those reference positions with the box, so the wall reference follows it. For
+# COM only the reference bead's z is reset (the pull measures against it); for per-bead every solute atom's z is reset
+# so the layer is centred on the box centre rather than on that atom's starting position. `-c` stays the actual
+# starting coordinates; only `-r` is this file.
+make_reference() {
+    local source="$1" output="$2"
+    "$PYTHON" - "$source" "$output" "$TARGET" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+from detergent_validation.execution.adapters import osmotic
+
+source = Path(sys.argv[1])
+target = sys.argv[3]
+placement = json.loads(Path('placement.json').read_text())
+reference = int(placement['reference_atom'])
+if target == 'com':
+    atoms = [reference]
+elif target == 'bead':
+    # Every solute atom, plus the reference bead: for the pure-solvent control there is no solute, and the
+    # reference bead is still the one position-restraint target the reference file must place at the box centre.
+    atoms = range(1, reference + 1)
+else:
+    raise SystemExit(f'no native reference is defined for wall target {target!r}')
+Path(sys.argv[2]).write_text(osmotic.reference_g96(source.read_text(), atoms=atoms))
+PY
+}
 
 # 5. The stages. `-n` names the one group the mdps refer to by name: `System`, for the thermostat and the barostat.
 #    **Concurrency is what the pinning question was really about, and the answer is that it does not pay here.**
@@ -399,14 +458,16 @@ PY
 #    Absolute rates from a 0.1-0.5 ns window are optimistic -- a short window is startup-dominated, and the same
 #    system's 0.2 ns probe read 4577 against 2400 measured over a real 500 ns. The matrix ranks the options; only a
 #    long run prices them.
-#    **The index still carries MOL<i> and REFERENCE, but nothing names them any more** -- the confinement is PLUMED's,
-#    and it takes its atoms from plumed.dat rather than from an index group. The equilibration takes no `-t`: a steep
+#    **The index carries MOL<i> and REFERENCE, and the COM pull names them in the mdp**; the per-bead method restrains
+#    the solute atoms directly in the topology and uses the box-centre reference, not the index groups. The legacy
+#    PLUMED path reads its atoms from plumed.dat. The equilibration takes no `-t`: a steep
 #    minimization writes no checkpoint -- it has no velocities to carry -- and passing min.cpt is "No such file or
 #    directory" one step after the first mdrun this pipeline ever completed. Production *does* continue from the
 #    equilibration's checkpoint, because that is where gen_vel went.
-#    `-r` names the file the position restraints' reference coordinates come from: the same coordinates the stage
-#    starts from, which is where the reference bead sits at the box centre. The relative walls depend on that bead:
-#    `refcoord-scaling = all` keeps it at the moving centre and the analysis subtracts its z. `-maxwarn 1` is for the
+#    `-r` names the position restraints' reference coordinates. The native methods use a `.g96` generated from the
+#    stage's starting structure with the named atoms' z set to the stage box centre (the reference bead for COM, all
+#    solute atoms for per-bead); `refcoord-scaling = all` keeps those targets following the moving box. The legacy
+#    PLUMED path keeps the starting structure as its reference. `-maxwarn 1` is for the
 #    Berendsen barostat the paper's method
 #    names -- GROMACS warns it is not a strictly correct ensemble, and here that warning is the method rather than a
 #    mistake. More than one warning means something else is wrong, so the count stays at one.
@@ -430,11 +491,29 @@ PY
 #        minimization has no velocities to carry.
 #    Every attempt is recorded in `attempts.json` -- the stage, the attempt number, the checkpoint, whether it
 #    resumed and the outcome -- the shape `pdc_extension.py` writes.
-gmx grompp -f minimization.mdp -p system.top -c solvated.gro -r solvated.gro -n index.ndx -o min.tpr -maxwarn 1
+if [ "$TARGET" = "com" ] || [ "$TARGET" = "bead" ]; then
+    make_reference solvated.gro reference_min.g96
+    REF_MIN=reference_min.g96
+else
+    REF_MIN=solvated.gro
+fi
+gmx grompp -f minimization.mdp -p system.top -c solvated.gro -r "$REF_MIN" -n index.ndx -o min.tpr -maxwarn 1
 run_stage min
-gmx grompp -f eq.mdp -p system.top -c min.gro -r min.gro -n index.ndx -o eq.tpr -maxwarn 1
+if [ "$TARGET" = "com" ] || [ "$TARGET" = "bead" ]; then
+    make_reference min.gro reference_eq.g96
+    REF_EQ=reference_eq.g96
+else
+    REF_EQ=min.gro
+fi
+gmx grompp -f eq.mdp -p system.top -c min.gro -r "$REF_EQ" -n index.ndx -o eq.tpr -maxwarn 1
 run_stage eq
-gmx grompp -f md.mdp -p system.top -c eq.gro -r eq.gro -n index.ndx -t eq.cpt -o md.tpr -maxwarn 1
+if [ "$TARGET" = "com" ] || [ "$TARGET" = "bead" ]; then
+    make_reference eq.gro reference_prod.g96
+    REF_PROD=reference_prod.g96
+else
+    REF_PROD=eq.gro
+fi
+gmx grompp -f md.mdp -p system.top -c eq.gro -r "$REF_PROD" -n index.ndx -t eq.cpt -o md.tpr -maxwarn 1
 run_stage md
 
 # 6. The trajectory the analysis reads, and the counts it should be told were actually built. The build predicted

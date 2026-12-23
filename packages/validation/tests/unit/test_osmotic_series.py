@@ -78,6 +78,17 @@ def test_a_lone_molality_in_the_series_list_is_a_one_condition_series():
     assert osmotic.normalize_settings({'molalities': [0.5]})['molalities'] == [0.5]
 
 
+def test_the_wall_target_is_a_published_choice_that_defaults_to_the_native_com_pull():
+    """COM is the default; per bead is one setting away. An unadvertised setting would be dropped silently."""
+    assert osmotic.DEFAULTS['restraint_target'] == 'com'
+    assert osmotic.CHOICE_SPECS['restraint_target'][1] == ('com', 'bead')
+    assert osmotic.normalize_settings({'molalities': [0.5]})['restraint_target'] == 'com'
+    assert osmotic.normalize_settings(
+        {'molalities': [0.5], 'restraint_target': 'bead'})['restraint_target'] == 'bead'
+    with pytest.raises(ValueError, match='restraint_target'):
+        osmotic.normalize_settings({'molalities': [0.5], 'restraint_target': 'wall'})
+
+
 def test_the_run_type_publishes_no_single_molality_setting():
     """The old shape's own field is gone, which is what makes the reader's marker one-sided.
 
@@ -267,7 +278,7 @@ def test_the_checkpoint_ceiling_travels_in_the_series_record_not_a_stamped_scrip
     assert series['attempts_max'] == 5
     assert not (stage / 'run.sh').exists(), 'the driver is the repository script, not a copy in the run'
     manifest = json.loads((tmp_path / 'manifest.json').read_text())
-    assert manifest['stage_scripts']['Osmotic series'] == {'name': 'osmotic_simulation', 'version': 3}
+    assert manifest['stage_scripts']['Osmotic series'] == {'name': 'osmotic_simulation', 'version': 4}
 
 
 # --- the declaration: what the driver is GIVEN, not what it works in ------------------------------------------
