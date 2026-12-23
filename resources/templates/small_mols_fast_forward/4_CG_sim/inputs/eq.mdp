@@ -51,6 +51,6 @@ continuation             = no
 constraints              = none 
 constraint_algorithm     = Lincs
 
-lincs-iter = 1
-lincs_order              = 4
-lincs_warnangle          = 30
+lincs-iter = 2
+lincs_order              = 8
+lincs_warnangle          = 90

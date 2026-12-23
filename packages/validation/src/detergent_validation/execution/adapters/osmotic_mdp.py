@@ -275,8 +275,9 @@ def _lines(*, dt, nsteps, nstxtcout, thermostat, barostat, tau_p, temperature,
         '',
         'constraints              = none',
         'constraint_algorithm     = Lincs',
-        'lincs_order              = 4',
-        'lincs_warnangle          = 30',
+        'lincs_iter               = 2',
+        'lincs_order              = 8',
+        'lincs_warnangle          = 90',
         # The reference bead defines the coordinate's origin. It is **restrained to the box centre rather than
         # frozen**, and `refcoord-scaling = all` is what makes the target follow the box: a frozen atom is not scaled
         # by the barostat, so at 1 bar in z the original centre stops being the centre. With the reference coordinates

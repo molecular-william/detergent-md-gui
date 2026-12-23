@@ -34,7 +34,7 @@ CG_VALUES = {'cg_equil_ps': 5000, 'cg_production_ps': 10000, 'temperature_k': 30
                # The shared section's reviewed prefills.
                'rcoulomb': 1.1, 'rvdw': 1.1, 'vdwtype': 'cutoff', 'vdw_modifier': 'potential-shift-verlet',
                'coulombtype': 'reaction-field', 'epsilon_r': 15, 'epsilon_rf': 0,
-               'lincs_order': 4, 'lincs_warnangle': 30}
+               'lincs_order': 8, 'lincs_warnangle': 90}
 
 
 def values(run_type='aa_only', **overrides):

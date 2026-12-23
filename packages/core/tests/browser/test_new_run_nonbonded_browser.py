@@ -177,7 +177,7 @@ def test_the_cg_form_shows_the_reaction_field_controls_and_hides_the_aa_lincs_on
     # rlist is the one shared control the CG profile leaves to GROMACS: the box is blank, not a pinned number.
     expect(page.locator('[name=rlist]')).to_have_value('')
     # LINCS is inert for a CG model (its profiles state constraints = none); the AA-only iteration count is out.
-    expect(page.locator('[name=lincs_order]')).to_have_value('4')
+    expect(page.locator('[name=lincs_order]')).to_have_value('8')
     expect(page.locator('[name=lincs_iter]')).to_be_hidden()
     page.set_viewport_size({'width': 390, 'height': 844})
     browser.assert_dashboard_minimum_width(page)
