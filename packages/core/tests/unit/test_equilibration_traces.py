@@ -113,15 +113,15 @@ def test_a_leg_with_no_energy_file_is_absent(tmp_path, monkeypatch):
 
 
 def test_one_file_answering_two_legs_is_recorded_once(tmp_path, monkeypatch):
-    """A CG run's `4_CG_sim/eq.edr` answers the nvt and npt keys; it is one equilibration leg, not two."""
-    for relative in ('4_CG_sim/min.edr', '4_CG_sim/eq.edr'):
+    """A CG run's `4_CG_sim/CG_equil.edr` answers the nvt and npt keys; it is one equilibration leg, not two."""
+    for relative in ('4_CG_sim/CG_min.edr', '4_CG_sim/CG_equil.edr'):
         path = tmp_path / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text('not really an edr')
     write_manifest(tmp_path)
     edrs = {
-        str(tmp_path / '4_CG_sim/min.edr'): table([0.0, 1.0], Potential=[-190000.0, -189999.0]),
-        str(tmp_path / '4_CG_sim/eq.edr'): table([0.0, 1000.0], Potential=[-189000.0, -188999.0],
+        str(tmp_path / '4_CG_sim/CG_min.edr'): table([0.0, 1.0], Potential=[-190000.0, -189999.0]),
+        str(tmp_path / '4_CG_sim/CG_equil.edr'): table([0.0, 1000.0], Potential=[-189000.0, -188999.0],
                                                    Temperature=[300.0, 301.0], Pressure=[1.0, 1.5]),
     }
     fake_gmx_energy(monkeypatch, edrs=edrs)
@@ -131,7 +131,7 @@ def test_one_file_answering_two_legs_is_recorded_once(tmp_path, monkeypatch):
     legs = read_record(tmp_path)['legs']
     assert set(legs) == {'minimisation', 'npt'}, 'the shared equilibration file was claimed as one leg'
     assert set(legs['npt']['terms']) == set(TERMS)
-    assert legs['npt']['source'] == '4_CG_sim/eq.edr'
+    assert legs['npt']['source'] == '4_CG_sim/CG_equil.edr'
 
 
 def test_the_targets_and_build_come_from_the_run_manifest(tmp_path, monkeypatch):
@@ -162,7 +162,7 @@ def test_the_kind_row_names_the_leg_energy_files_and_records_the_build():
     assert row.records_gmx_version is True
     assert row.default_for_run_types == ()
     assert all(source.endswith('.edr') for source in row.sources), 'the record reads only energy files'
-    assert '4_CG_sim/eq.edr' in row.sources
+    assert '4_CG_sim/CG_equil.edr' in row.sources
     assert len(row.sources) == len(set(row.sources)), 'a shared leg file is named once'
 
 

@@ -39,7 +39,9 @@ CODE_VERSIONS: dict[str, dict] = {
     'fit_topology': {'path': 'dashboard/execution/scripts/fit_topology.sh', 'version': 1},
     # Version 2: a resumed stage now also runs the post-processing commands that write `prod/lig_CG.*`; version 1's
     # resume exit skipped them, so a resumed simulation completed but failed its required outputs.
-    'cg_simulation': {'path': 'dashboard/execution/scripts/cg_simulation.sh', 'version': 2},
+    # Version 3: the three legs are named CG_min/CG_equil/CG_prod (MDPs and outputs), so a run prepared under
+    # version 2 would look for its inputs and checkpoint under the old min/eq/md names.
+    'cg_simulation': {'path': 'dashboard/execution/scripts/cg_simulation.sh', 'version': 3},
     'use_parameterization': {'path': 'dashboard/execution/scripts/use_parameterization.sh', 'version': 1},
     'stage_coordinates': {'path': 'dashboard/execution/scripts/stage_coordinates.sh', 'version': 1},
     'assess': {'path': 'dashboard/execution/scripts/assess.sh', 'version': 1},
@@ -51,7 +53,8 @@ CODE_VERSIONS: dict[str, dict] = {
     'composition_assessment': {'path': 'dashboard/execution/scripts/composition_assessment.sh', 'version': 1},
     # Version 2: a resumed stage now also runs the post-processing commands that write `prod/lig_CG.*`; version 1's
     # resume exit skipped them, so a resumed simulation completed but failed its required outputs.
-    'sugar_cg_simulation': {'path': 'dashboard/execution/scripts/sugar_cg_simulation.sh', 'version': 2},
+    # Version 3: the three legs are named CG_min/CG_equil/CG_prod (MDPs and outputs).
+    'sugar_cg_simulation': {'path': 'dashboard/execution/scripts/sugar_cg_simulation.sh', 'version': 3},
     # Version 2: initial configuration comes from polyply, the walls are reference-relative, and conditions may run
     # concurrently across a selected GPU pool. Version 1 would prepare the old absolute walls and custom placement.
     # Version 3: each completed condition publishes its own `osmotic-pressure.json` beside its outputs (and a resume

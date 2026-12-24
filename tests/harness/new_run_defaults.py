@@ -26,10 +26,10 @@ CG_VALUES = {'cg_equil_ps': 5000, 'cg_production_ps': 10000, 'temperature_k': 30
                'mdrun_gpu': 0, 'mdrun_cpt': 10, 'mdrun_stepout': 100, 'mdrun_nb': 'auto',
                'cg_minimization_steps': 20000, 'cg_minimization_nstlist': 20,
                'cg_minimization_verlet_buffer_tolerance': 0.005,
-               'cg_equil_dt_fs': 5, 'cg_equil_nstlist': 40, 'cg_equil_verlet_buffer_tolerance': 0.005,
+               'cg_equil_dt_fs': 5, 'cg_equil_nstlist': 20, 'cg_equil_verlet_buffer_tolerance': 0.005,
                'cg_equil_tau_t': 1, 'cg_equil_tau_p': 4, 'cg_equil_compressibility': 4.5e-5,
                'cg_equil_pcoupl': 'c-rescale', 'cg_equil_pcoupltype': 'isotropic', 'cg_equil_ref_p': 1,
-               'cg_production_dt_fs': 20, 'nstlist': 40, 'verlet_buffer_tolerance': 0.005,
+               'cg_production_dt_fs': 20, 'nstlist': 20, 'verlet_buffer_tolerance': 0.005,
                'tau_t': 1, 'tau_p': 12, 'compressibility': 4.5e-5,
                # The shared section's reviewed prefills.
                'rcoulomb': 1.1, 'rvdw': 1.1, 'vdwtype': 'cutoff', 'vdw_modifier': 'potential-shift-verlet',

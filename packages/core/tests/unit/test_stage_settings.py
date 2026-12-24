@@ -86,9 +86,9 @@ def test_concise_labels_cover_the_verbose_names_and_raw_fallback_keys():
 def test_a_pdc_run_shortens_stage_prefixes_and_keeps_units():
     settings = {
         'minimisation_steps': 200000, 'pdc_minimisation_emtol': 100.0,
-        'nvt_ps': 500, 'pdc_nvt_dt_fs': 5, 'pdc_nvt_nstlist': 40,
+        'nvt_ps': 500, 'pdc_nvt_dt_fs': 5, 'pdc_nvt_nstlist': 20,
         'pdc_nvt_ref_t': 300, 'pdc_npt_tau_p': 4.0,
-        'pdc_production_nstlist': 40, 'pdc_production_ref_t': 300,
+        'pdc_production_nstlist': 20, 'pdc_production_ref_t': 300,
         'nstlog': 2000, 'verlet_buffer_tolerance': 0.005, 'rlist': 1.35,
         'protein_elastic_force_constant': 1000, 'protein_elastic_cutoff_nm': 1.0,
         'protein_elastic_residue_separation': 3,
@@ -121,7 +121,7 @@ def test_values_keep_their_recorded_type_and_arrays_stay_arrays():
 
 def test_cg_groups_split_the_two_legs_and_productions_own_options():
     settings = {'cg_minimization_steps': 500, 'cg_equil_ps': 10, 'cg_production_ps': 200,
-                'nstlist': 40, 'verlet_buffer_tolerance': 0.005, 'nstxtcout': 100,
+                'nstlist': 20, 'verlet_buffer_tolerance': 0.005, 'nstxtcout': 100,
                 'aa_production_ps': 100, 'mdrun_gpu': 0}
     groups = stage_settings.groups({'run_type': 'cg', 'settings': settings}, {})
 
@@ -159,7 +159,7 @@ PDC_SETTINGS = {
     'placement_mode': 'lattice', 'aggregation_number': 144, 'seed': 20261119,
     'belt_gap_nm': 0.0, 'min_body_gap_nm': 0.3,
     'minimisation_steps': 200000, 'pdc_minimisation_emtol': 100.0,
-    'nvt_ps': 500, 'pdc_nvt_dt_fs': 5, 'pdc_nvt_nstlist': 40,
+    'nvt_ps': 500, 'pdc_nvt_dt_fs': 5, 'pdc_nvt_nstlist': 20,
     'npt_ps': 4500, 'pdc_npt_tau_p': 4.0,
     'assessment_ns': 100, 'extension_ns': 900, 'nstlog': 2000, 'rlist': 1.35,
     'remove_out_of_micelle': True, 'tail_beads': ['TAIL1', 'TAIL2'],

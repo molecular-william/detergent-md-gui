@@ -184,12 +184,16 @@ record naming the old and new version, the commit and which stages ran on which 
 reuse its finished stages is cloned or retried into a new run instead. MDPs are rendered from the reviewed profiles in `dashboard/execution/mdp/profiles.py`, and the
 manifest's `mdp_profiles` names the profile behind each file written. Output cadences are the run's own:
 `nstlog`, `nstenergy` and `nstxtcout` reach the file from the panel (or the profile's default), and there is no
-long-run widening rule. The New run inputs therefore control the file size and the sampling cadence directly. The CG dynamics files use the Martini 3 paper's Verlet list with two deliberate departures: `nstlist = 40`
-(measured 8% faster per step than the paper's 20 on a 100 ns DDM micelle at the same tolerance and with the
-same thermostat/barostat/volume statistics) and no `rlist` -- GROMACS sizes it at `grompp` from
-`verlet-buffer-tolerance = 0.005` for the system at hand (1.554 nm for that micelle; the old pinned 1.35 nm
-was the 20-step value and is wrong for a 40-step list). Minimisation profiles keep their pinned list because
-nothing is integrated. The osmotic series builds its MDPs in `osmotic_mdp` and takes neither rule.
+long-run widening rule. The New run inputs therefore control the file size and the sampling cadence directly. The CG dynamics files use the Martini 3 paper's Verlet list with `nstlist = 20` and no `rlist` -- GROMACS
+sizes the cut-off at `grompp` from `verlet-buffer-tolerance = 0.005` for the system at hand. Minimisation profiles
+keep their pinned list because nothing is integrated. The osmotic series builds its MDPs in `osmotic_mdp` and takes
+neither rule.
+
+A CG simulation stage writes its three legs under `4_CG_sim/`: the MDPs are `inputs/CG_min.mdp`,
+`inputs/CG_equil.mdp` and `inputs/CG_prod.mdp`, and the leg files carry the same `CG_min`, `CG_equil`, `CG_prod`
+prefixes (`CG_min.tpr`, `CG_equil.gro`, `CG_prod.xtc`, `CG_prod.cpt`, ...). The extracted solute outputs
+(`prod/lig_CG.*`) are unchanged. The analysis readers accept the older `min`/`eq`/`md` prefixes too, because
+existing runs keep their files.
 
 `stages/` belongs to every type: `aa_only` has `common/` plus `01_solvation` … `07_reference`; a `cg` run's
 revision kind has `1_AA-reference`, `2_mapping`, `3_initial_CG`, `4_CG_sim`, `5_assessment`, `6_SASA` (stage 1 is
@@ -621,7 +625,7 @@ Temperature, pressure and potential come from the trajectory leg's own EDR, and 
 `07_reference/lig.xtc` takes them from the production leg (`06_production/run.edr`) that wrote the source trajectory.
 A third row draws the equilibration legs' own traces: **Minimisation potential** against step, **Equilibration
 temperature** and **Equilibration pressure** against time (the NVT and NPT legs where the run has them). `sources()` stages one EDR per leg explicitly -- AA `03_minimization/run.edr`,
-`04_nvt/run.edr`, `05_npt/run.edr`; CG `4_CG_sim/min.edr` and `4_CG_sim/eq.edr` (the CG equilibration is the
+`04_nvt/run.edr`, `05_npt/run.edr`; CG `4_CG_sim/CG_min.edr` and `4_CG_sim/CG_equil.edr` (the CG equilibration is the
 pressure-coupled leg); pdc `03_minimisation/system.edr`,
 `04_nvt/system.edr`, `05_npt/system.edr` -- and the producer reads only the one term each panel needs, bounded to
 `ENERGY_POINTS`; a leg whose file or term is absent is omitted rather than drawn empty. The record keeps those series

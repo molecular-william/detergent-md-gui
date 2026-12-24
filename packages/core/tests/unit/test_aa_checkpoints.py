@@ -31,7 +31,7 @@ pytestmark = pytest.mark.usefixtures('gpu_host')
 MDRUN_CHECKPOINTS = {
     'aa': {'AA NVT equilibration': 'run.cpt', 'AA NPT equilibration': 'run.cpt',
            'AA NPT production': 'run.cpt'},
-    'cg': {'AA reference': '3-run.cpt', 'CG simulation': 'md.cpt'},
+    'cg': {'AA reference': '3-run.cpt', 'CG simulation': 'CG_prod.cpt'},
     'pdc': {'NVT equilibration': 'system.cpt', 'NPT equilibration': 'system.cpt',
             'CG assessment MD': 'prod/run.cpt', 'CG extension MD': ('prod/run.cpt', 'run.cpt')},
 }

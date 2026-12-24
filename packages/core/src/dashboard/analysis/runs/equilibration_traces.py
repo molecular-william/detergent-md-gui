@@ -26,7 +26,7 @@ _VERSION_LINE = re.compile(r'^GROMACS version:\s*(\S+)', re.MULTILINE)
 #: leg's `terms` rather than drawn empty.
 TRACE_TERMS = ('Potential', 'Temperature', 'Pressure')
 
-#: The source paths this kind stages: every explicit EDR candidate from `STAGE_ENERGY`, each once. `4_CG_sim/eq.edr`
+#: The source paths this kind stages: every explicit EDR candidate from `STAGE_ENERGY`, each once. `4_CG_sim/CG_equil.edr`
 #: answers both the nvt and npt keys, so the flat list would otherwise name it twice.
 SOURCES = tuple(dict.fromkeys(relative for spec in STAGE_ENERGY.values() for relative in spec['candidates']))
 
@@ -85,7 +85,7 @@ def _targets(work):
 def _resolved(work):
     """Each leg that has an energy file: `{leg: (path, spec)}`, first existing candidate winning.
 
-    One file can answer several keys: `4_CG_sim/eq.edr` is a CG run's single equilibration and is named by both the
+    One file can answer several keys: `4_CG_sim/CG_equil.edr` is a CG run's single equilibration and is named by both the
     nvt and npt candidates. Such a file is the *later* key's leg -- the equilibration table runs minimisation, NVT,
     NPT, and a combined equilibration is the one with pressure coupling -- so it is recorded once and not claimed as
     two legs.

@@ -98,8 +98,8 @@ def test_each_leg_runs_its_own_mdp_template_from_the_resources(tmp_path):
             # Nothing is integrated, so this leg keeps the template's pinned list.
             assert prepared_numbers.get('rlist') == template_numbers.get('rlist')
         else:
-            # The reviewed departure in `profiles.py`: 40 steps, and a buffer GROMACS sizes from the tolerance.
-            assert prepared_numbers['nstlist'] == '40', mdp
+            # The Martini 3 cadence in `profiles.py`: 20 steps, and a buffer GROMACS sizes from the tolerance.
+            assert prepared_numbers['nstlist'] == '20', mdp
             assert prepared_numbers['verlet-buffer-tolerance'] == '0.005', mdp
             assert 'rlist' not in prepared_numbers, mdp
     # Every leg's file names the reviewed profile it was written from, in the run's own record.

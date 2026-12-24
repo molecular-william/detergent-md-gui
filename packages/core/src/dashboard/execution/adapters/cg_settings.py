@@ -207,9 +207,9 @@ def mirror_aa_settings(aa_settings):
 #: The reviewed profile each MDP this run writes uses, keyed by its path relative to `stages/` -- the path the stage
 #: scripts already read.
 MDP_PROFILES = {'3_initial_CG/initial.mdp': 'cg-initial-v1',
-                '4_CG_sim/inputs/minimization.mdp': 'cg-minimization-v1',
-                '4_CG_sim/inputs/eq.mdp': 'cg-equilibration-v1',
-                '4_CG_sim/inputs/md.mdp': 'cg-production-v1'}
+                '4_CG_sim/inputs/CG_min.mdp': 'cg-minimization-v1',
+                '4_CG_sim/inputs/CG_equil.mdp': 'cg-equilibration-v1',
+                '4_CG_sim/inputs/CG_prod.mdp': 'cg-production-v1'}
 
 
 def mdp_values(settings, profile):

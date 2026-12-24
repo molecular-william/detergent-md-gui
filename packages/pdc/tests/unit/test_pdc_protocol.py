@@ -126,13 +126,13 @@ def test_the_per_leg_physics_settings_are_advertised_with_reviewed_defaults():
     defaults = adapter.stage_defaults()
 
     expected = {
-        'pdc_nvt_nstlist': ('CG NVT neighbour-list rebuild', 1, 10000, 40),
+        'pdc_nvt_nstlist': ('CG NVT neighbour-list rebuild', 1, 10000, 20),
         'pdc_nvt_ref_t': ('CG NVT temperature (K)', 200, 500, 300),
         'pdc_nvt_tau_t': ('CG NVT thermostat coupling (ps)', 0.01, 100, 1.0),
-        'pdc_npt_nstlist': ('CG NPT neighbour-list rebuild', 1, 10000, 40),
+        'pdc_npt_nstlist': ('CG NPT neighbour-list rebuild', 1, 10000, 20),
         'pdc_npt_ref_t': ('CG NPT temperature (K)', 200, 500, 300),
         'pdc_npt_tau_t': ('CG NPT thermostat coupling (ps)', 0.01, 100, 1.0),
-        'pdc_production_nstlist': ('CG production neighbour-list rebuild', 1, 10000, 40),
+        'pdc_production_nstlist': ('CG production neighbour-list rebuild', 1, 10000, 20),
         'pdc_production_ref_t': ('CG production temperature (K)', 200, 500, 300),
         'pdc_production_tau_t': ('CG production thermostat coupling (ps)', 0.01, 100, 1.0),
         'pdc_production_ref_p': ('CG production pressure (bar)', 0.1, 100, 1.0),

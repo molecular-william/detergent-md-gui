@@ -14,13 +14,13 @@ import pytest
 from dashboard.web import views
 
 STAGE_LOG = '\n'.join([
-    '+ gmx grompp -f inputs/min.mdp -o min.tpr',
-    '+ gmx mdrun -deffnm min -ntomp 8',
+    '+ gmx grompp -f inputs/CG_min.mdp -o CG_min.tpr',
+    '+ gmx mdrun -deffnm CG_min -ntomp 8',
     'Steepest Descents converged to Fmax < 1000',
-    '+ gmx grompp -f inputs/eq.mdp -o eq.tpr',
-    '+ gmx mdrun -deffnm eq -ntomp 8',
-    '+ gmx grompp -f inputs/md.mdp -o md.tpr',
-    '+ gmx mdrun -deffnm md -ntomp 8',
+    '+ gmx grompp -f inputs/CG_equil.mdp -o CG_equil.tpr',
+    '+ gmx mdrun -deffnm CG_equil -ntomp 8',
+    '+ gmx grompp -f inputs/CG_prod.mdp -o CG_prod.tpr',
+    '+ gmx mdrun -deffnm CG_prod -ntomp 8',
     'starting mdrun',
     'step 500',
     'remaining wall clock time: 94.2 s',
@@ -36,7 +36,7 @@ def run_dir(tmp_path):
     (run / 'logs').mkdir(parents=True)
     stage = run / 'stages' / '4_CG_sim' / 'inputs'
     stage.mkdir(parents=True)
-    (stage / 'md.mdp').write_text('integrator = md\nnsteps = 1000\n')
+    (stage / 'CG_prod.mdp').write_text('integrator = md\nnsteps = 1000\n')
     (run / 'logs' / 'console.log').write_text(CONSOLE_LOG)
     (run / 'logs' / '4_CG_sim.log').write_text(STAGE_LOG)
     return run
@@ -51,7 +51,7 @@ def stage_records(run, log_name='console.log'):
 def test_progress_reads_the_stage_log_when_the_recorded_one_is_the_console_log(run_dir):
     job, stages = stage_records(run_dir)
     reading = views.progress(job, stages, run_dir=run_dir)
-    assert reading['legs'] == 3 and reading['leg'] == 'md'
+    assert reading['legs'] == 3 and reading['leg'] == 'CG_prod'
     assert reading['measured'] is True
     # two legs done of three, and half of the third leg's 1000 steps
     assert reading['percent'] == 83

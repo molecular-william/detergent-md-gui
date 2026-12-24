@@ -588,8 +588,8 @@ def test_the_equilibration_energy_files_are_staged(tmp_path):
     paths = write_stage_edrs(tmp_path)
     # Earlier candidates that exist but lose to the one above them, and a file that must not be guessed at.
     (tmp_path / '4_CG_sim').mkdir()
-    (tmp_path / '4_CG_sim' / 'min.edr').write_text('not this one')
-    (tmp_path / '4_CG_sim' / 'eq.edr').write_text('nor this one')
+    (tmp_path / '4_CG_sim' / 'CG_min.edr').write_text('not this one')
+    (tmp_path / '4_CG_sim' / 'CG_equil.edr').write_text('nor this one')
 
     entries = trajectory_overview.sources(tmp_path)
 
@@ -597,8 +597,8 @@ def test_the_equilibration_energy_files_are_staged(tmp_path):
     assert entries['03_minimization/run.edr'] == paths['03_minimization/run.edr']
     assert entries['stages/04_nvt/run.edr'] == paths['stages/04_nvt/run.edr']
     # The CG equilibration file is the NPT leg's own EDR and outranks the pdc candidate in this mixed tree.
-    assert entries['4_CG_sim/eq.edr'] == tmp_path / '4_CG_sim/eq.edr'
-    assert '4_CG_sim/min.edr' not in entries, 'the first existing candidate won the minimisation leg'
+    assert entries['4_CG_sim/CG_equil.edr'] == tmp_path / '4_CG_sim/CG_equil.edr'
+    assert '4_CG_sim/CG_min.edr' not in entries, 'the first existing candidate won the minimisation leg'
 
 
 def test_the_stage_traces_are_read_and_recorded(tmp_path, monkeypatch):

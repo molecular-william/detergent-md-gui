@@ -84,5 +84,5 @@ def test_the_kind_is_registered_as_a_cg_default_and_reads_an_edr():
     assert 'energy-conservation' not in kinds.default_for('aa_only')
     row = kinds.TABLE['energy-conservation']
     assert row.records_gmx_version is True
-    assert '4_CG_sim/md.edr' in row.sources and '06_production/run.edr' in row.sources
+    assert '4_CG_sim/CG_prod.edr' in row.sources and '06_production/run.edr' in row.sources
     assert row.run is energy_conservation.run

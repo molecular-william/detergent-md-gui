@@ -195,7 +195,7 @@ def test_prepare_stages_the_imported_model_and_records_its_source(dashboard, pre
     system = (stages / '4_CG_sim/system_EMPTY.top').read_text()
     assert 'martini_v3.0.0.itp' in system and '#include "OG.itp"' in system
     assert '[ molecules ]\nOG 1' in system
-    for name in ('minimization', 'eq', 'md'):
+    for name in ('CG_min', 'CG_equil', 'CG_prod'):
         assert (stages / f'4_CG_sim/inputs/{name}.mdp').is_file()
     assert not list(run.rglob('*.sh')) and not list(run.rglob('*.py'))
     input_record = json.loads((run / 'inputs/inputs.json').read_text())

@@ -81,12 +81,12 @@ def test_prepare_writes_the_cg_build_the_script_reads(tmp_path, saved):
     assert 'martini_v3.0.0.itp' in system and 'martini_v3.0.0_solvents_v1.itp' in system
     assert '#include "GLC.itp"' in system
     assert '[ molecules ]\nGLC 1' in system
-    for name in ('minimization', 'eq', 'md'):
+    for name in ('CG_min', 'CG_equil', 'CG_prod'):
         assert (stages / f'4_CG_sim/inputs/{name}.mdp').is_file(), name
 
     # The run's numbers are real: the reviewed CG profiles at the run's own durations, temperature and seed.
-    eq = stages / '4_CG_sim/inputs/eq.mdp'
-    md = stages / '4_CG_sim/inputs/md.mdp'
+    eq = stages / '4_CG_sim/inputs/CG_equil.mdp'
+    md = stages / '4_CG_sim/inputs/CG_prod.mdp'
     assert _mdp_value(eq, 'nsteps') == str(round(settings['cg_equil_ps'] / 0.005))
     assert _mdp_value(md, 'nsteps') == str(round(settings['cg_production_ps'] / 0.02))
     assert float(_mdp_value(md, 'ref-t')) == settings['temperature_k']
@@ -127,12 +127,12 @@ def test_prepare_writes_the_cg_stage_settings_into_its_mdps(tmp_path, saved):
                                    'cg_equil_dt_fs': 10, 'cg_equil_tau_t': 2, 'cg_production_dt_fs': 10})
     inputs = run / 'stages/4_CG_sim/inputs'
 
-    assert _mdp_value(inputs / 'minimization.mdp', 'nsteps') == '5000'
-    assert _mdp_value(inputs / 'minimization.mdp', 'nstlist') == '10'
-    eq = inputs / 'eq.mdp'
+    assert _mdp_value(inputs / 'CG_min.mdp', 'nsteps') == '5000'
+    assert _mdp_value(inputs / 'CG_min.mdp', 'nstlist') == '10'
+    eq = inputs / 'CG_equil.mdp'
     assert float(_mdp_value(eq, 'dt')) == pytest.approx(0.01)
     assert _mdp_value(eq, 'tau-t') == '2'
-    assert float(_mdp_value(inputs / 'md.mdp', 'dt')) == pytest.approx(0.01)
+    assert float(_mdp_value(inputs / 'CG_prod.mdp', 'dt')) == pytest.approx(0.01)
     # The counts stay counts by name, whichever kind prepares the run.
     with pytest.raises(ValueError, match='CG equilibration nstlist must be an integer'):
         composition.normalize_settings({'cg_equil_nstlist': 10.5})
@@ -160,13 +160,13 @@ def test_the_simulation_script_constructs_the_real_gromacs_commands(tmp_path, sa
     commands = log.read_text().splitlines()
     assert commands[0] == 'editconf -f ../2_mapping/mapped.gro -c -d 1.5 -bt dodecahedron -o boxed.gro'
     assert 'insane_solvate' in completed.stderr and not any(line.startswith('solvate ') for line in commands)
-    assert 'grompp -f inputs/minimization.mdp -p system.top -c solvated.gro -o min.tpr' in commands
-    assert 'mdrun -deffnm min -ntomp 4 -v' in commands
-    assert 'grompp -f inputs/eq.mdp -p system.top -c min.gro -o eq.tpr -maxwarn 1' in commands
-    assert 'grompp -f inputs/md.mdp -p system.top -c eq.gro -t eq.cpt -o md.tpr -maxwarn 1' in commands
-    assert 'mdrun -deffnm md -ntomp 4 -v' in commands
+    assert 'grompp -f inputs/CG_min.mdp -p system.top -c solvated.gro -o CG_min.tpr' in commands
+    assert 'mdrun -deffnm CG_min -ntomp 4 -v' in commands
+    assert 'grompp -f inputs/CG_equil.mdp -p system.top -c CG_min.gro -o CG_equil.tpr -maxwarn 1' in commands
+    assert 'grompp -f inputs/CG_prod.mdp -p system.top -c CG_equil.gro -t CG_equil.cpt -o CG_prod.tpr -maxwarn 1' in commands
+    assert 'mdrun -deffnm CG_prod -ntomp 4 -v' in commands
     assert any(line.startswith('trjconv ') and 'prod/lig_CG.xtc' in line for line in commands)
-    assert 'convert-tpr -s md.tpr -o prod/lig_CG.tpr' in commands
+    assert 'convert-tpr -s CG_prod.tpr -o prod/lig_CG.tpr' in commands
 
 
 def test_the_assessment_stage_skips_with_its_reason(tmp_path, saved):

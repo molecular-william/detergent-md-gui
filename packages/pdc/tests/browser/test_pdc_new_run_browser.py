@@ -38,9 +38,9 @@ CATALOG = {
                  'selection_threshold_fraction': 0.1,
                  'nstlog': 100, 'nstenergy': 100, 'nstxtcout': 100, 'xtc_precision': 1000, 'nstcomm': 100,
                  'verlet_buffer_tolerance': 0.005, 'rlist': 1.35, 'rcoulomb': 1.1, 'rvdw': 1.1,
-                 'pdc_nvt_nstlist': 40, 'pdc_nvt_ref_t': 300, 'pdc_nvt_tau_t': 1.0,
-                 'pdc_npt_nstlist': 40, 'pdc_npt_ref_t': 300, 'pdc_npt_tau_t': 1.0,
-                 'pdc_production_nstlist': 40, 'pdc_production_ref_t': 300, 'pdc_production_tau_t': 1.0,
+                 'pdc_nvt_nstlist': 20, 'pdc_nvt_ref_t': 300, 'pdc_nvt_tau_t': 1.0,
+                 'pdc_npt_nstlist': 20, 'pdc_npt_ref_t': 300, 'pdc_npt_tau_t': 1.0,
+                 'pdc_production_nstlist': 20, 'pdc_production_ref_t': 300, 'pdc_production_tau_t': 1.0,
                  'pdc_production_ref_p': 1.0, 'pdc_production_tau_p': 12.0,
                  'pdc_production_compressibility': 4.5e-5,
                  'minimisation_steps': 200000, 'nvt_ps': 500, 'npt_ps': 4500,
@@ -435,10 +435,10 @@ def test_the_stage_settings_start_on_the_catalogues_own_numbers(dashboard, live_
                  ('pdc_npt_ref_p', 'pdc_npt_tau_p', 'pdc_npt_compressibility')) == (1.0, 4.0, 4.5e-5)
     # Each leg states its own neighbour list, temperature and couplings; the run-wide group that used to carry them
     # is gone, so these are the only controls that hold those numbers.
-    assert tuple(values[name] for name in ('pdc_nvt_nstlist', 'pdc_nvt_ref_t', 'pdc_nvt_tau_t')) == ('40', '300', '1')
-    assert tuple(values[name] for name in ('pdc_npt_nstlist', 'pdc_npt_ref_t', 'pdc_npt_tau_t')) == ('40', '300', '1')
+    assert tuple(values[name] for name in ('pdc_nvt_nstlist', 'pdc_nvt_ref_t', 'pdc_nvt_tau_t')) == ('20', '300', '1')
+    assert tuple(values[name] for name in ('pdc_npt_nstlist', 'pdc_npt_ref_t', 'pdc_npt_tau_t')) == ('20', '300', '1')
     assert tuple(values[name] for name in
-                 ('pdc_production_nstlist', 'pdc_production_ref_t', 'pdc_production_tau_t')) == ('40', '300', '1')
+                 ('pdc_production_nstlist', 'pdc_production_ref_t', 'pdc_production_tau_t')) == ('20', '300', '1')
     assert tuple(float(values[name]) for name in
                  ('pdc_production_ref_p', 'pdc_production_tau_p', 'pdc_production_compressibility')) == \
         (1.0, 12.0, 4.5e-5)
@@ -962,9 +962,9 @@ def test_the_panel_queues_the_payload_the_pdc_adapter_reads(dashboard, live_page
         'pdc_npt_ref_p': 2.5, 'pdc_npt_tau_p': 8, 'pdc_npt_compressibility': 0.0001,
         'verlet_buffer_tolerance': 0.005, 'rlist': 1.35, 'rcoulomb': 1.1, 'rvdw': 1.1,
         # The physics each leg states for itself: the retired run-wide names are not on the payload at all.
-        'pdc_nvt_nstlist': 40, 'pdc_nvt_ref_t': 300, 'pdc_nvt_tau_t': 1,
-        'pdc_npt_nstlist': 40, 'pdc_npt_ref_t': 300, 'pdc_npt_tau_t': 1,
-        'pdc_production_nstlist': 40, 'pdc_production_ref_t': 300, 'pdc_production_tau_t': 1,
+        'pdc_nvt_nstlist': 20, 'pdc_nvt_ref_t': 300, 'pdc_nvt_tau_t': 1,
+        'pdc_npt_nstlist': 20, 'pdc_npt_ref_t': 300, 'pdc_npt_tau_t': 1,
+        'pdc_production_nstlist': 20, 'pdc_production_ref_t': 300, 'pdc_production_tau_t': 1,
         'pdc_production_tau_p': 12, 'pdc_production_ref_p': 1, 'pdc_production_compressibility': 4.5e-5,
         'mdrun_ntomp': 8, 'mdrun_ranks': 1, 'mdrun_nb': 'auto',
         # The update scheme is stated always, so a run that asked for one is not readable as one that took the

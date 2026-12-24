@@ -324,26 +324,40 @@ def test_cg_profiles_match_prepare_patches(tmp_path, overrides):
 
 
 def test_cg_dynamics_states_the_reviewed_neighbour_list():
-    """`nstlist = 40` with a computed buffer, and no pinned `rlist`, in every CG file that integrates.
+    """`nstlist = 20` with a computed buffer, and no pinned `rlist`, in every CG file that integrates.
 
-    The decision and the measurement behind it are in `profiles.py`; this pins that no profile drifts back to the
-    template's 20 steps, and that a pinned `rlist` cannot come back with it -- 1.35 nm was the 20-step buffer.
+    The Martini 3 paper's 20-step list is the reviewed cadence; this pins that no profile drifts away from it, and
+    that a pinned `rlist` cannot come back with it -- the old 1.35 nm was the 20-step buffer.
     """
     dynamics = ('cg-equilibration-v1', 'cg-production-v1', 'pdc-nvt-v1', 'pdc-npt-v1',
                 'pdc-restart-equilibration-v1')
     for profile in dynamics:
         settings = PROFILES[profile].settings
-        assert settings['nstlist'] == 40, profile
+        assert settings['nstlist'] == 20, profile
         assert settings['verlet-buffer-tolerance'] == 0.005, profile
         assert 'rlist' not in settings, profile
-    # The two CG production profiles leave the neighbour list to the run; its defaults are the same 40 / 0.005 /
+    # The two CG production profiles leave the neighbour list to the run; its defaults are the same 20 / 0.005 /
     # 1.35, so an untouched run is still the reviewed list rather than a pinned one.
     for profile in ('pdc-assessment-v1', 'pdc-extension-v1'):
         numbers = pdc._mdp_run_values(profile, pdc.settings_from({}))
-        assert numbers['nstlist'] == 40 and numbers['verlet-buffer-tolerance'] == 0.005
+        assert numbers['nstlist'] == 20 and numbers['verlet-buffer-tolerance'] == 0.005
         assert 'rlist' not in numbers, 'the profile does not own a pinned neighbour cut-off'
     # A minimisation integrates nothing, so the pdc one keeps the pinned list it always had.
     assert PROFILES['pdc-minimisation-v1'].settings['rlist'] == 1.35
+
+
+def test_every_martini_dynamics_profile_keeps_the_martini_lincs_defaults():
+    """The Martini 3 LINCS suggestions (order 8, iterations 2, warnangle 90) apply to every Martini dynamics leg.
+
+    AA profiles stay on GROMACS' own 4/1/30 (their force field owns those); minimisations write none.
+    """
+    dynamics = ('cg-equilibration-v1', 'cg-production-v1', 'pdc-nvt-v1', 'pdc-npt-v1',
+                'pdc-assessment-v1', 'pdc-extension-v1', 'pdc-replica-v1',
+                'pdc-restart-equilibration-v1', 'osmotic-equilibration-v2', 'osmotic-production-v2',
+                'transfer-equilibration-v3', 'transfer-production-v3')
+    for profile in dynamics:
+        settings = PROFILES[profile].settings
+        assert (settings['lincs-order'], settings['lincs-iter'], settings['lincs-warnangle']) == (8, 2, 90), profile
 
 
 def test_a_run_value_the_profile_fixes_is_refused():

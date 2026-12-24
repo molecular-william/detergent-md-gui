@@ -63,15 +63,15 @@ DEFAULTS = {'salt_molar': 0.15, 'aggregation_number': 150, 'assessment_ns': 100,
             'nstlog': 100, 'nstenergy': 100, 'nstxtcout': 100, 'xtc_precision': 1000, 'nstcomm': 100,
             'verlet_buffer_tolerance': 0.005, 'rlist': 1.35, 'rcoulomb': 1.1, 'rvdw': 1.1,
             # The production legs' physics, shared by assessment and extension. The reviewed production profile
-            # leaves exactly these to the run (40 steps, 300 K, 1.0 ps, 1 bar, 12 ps, 4.5e-5), so naming the
+            # leaves exactly these to the run (20 steps, 300 K, 1.0 ps, 1 bar, 12 ps, 4.5e-5), so naming the
             # defaults renders the reviewed file byte for byte.
-            'pdc_production_nstlist': 40, 'pdc_production_ref_t': 300, 'pdc_production_tau_t': 1.0,
+            'pdc_production_nstlist': 20, 'pdc_production_ref_t': 300, 'pdc_production_tau_t': 1.0,
             'pdc_production_ref_p': 1.0, 'pdc_production_tau_p': 12.0, 'pdc_production_compressibility': 4.5e-5,
             # The two equilibration legs' own physics: each reviewed profile states these same values, so an
             # untouched run still renders its reviewed file. The minimisation has no entry because it is not
             # integrated and keeps the reviewed neighbour-list floor of its own file.
-            'pdc_nvt_nstlist': 40, 'pdc_nvt_ref_t': 300, 'pdc_nvt_tau_t': 1.0,
-            'pdc_npt_nstlist': 40, 'pdc_npt_ref_t': 300, 'pdc_npt_tau_t': 1.0,
+            'pdc_nvt_nstlist': 20, 'pdc_nvt_ref_t': 300, 'pdc_nvt_tau_t': 1.0,
+            'pdc_npt_nstlist': 20, 'pdc_npt_ref_t': 300, 'pdc_npt_tau_t': 1.0,
             'mdrun_ntomp': 8, 'mdrun_ranks': 1, 'mdrun_nb': 'auto', 'mdrun_update': 'auto',
             # Which generator places the detergents. A string, not a number, so it has no SETTING_SPECS bound and is
             # validated in `validate_payload` instead; its presence here is what lets a caller's choice survive the

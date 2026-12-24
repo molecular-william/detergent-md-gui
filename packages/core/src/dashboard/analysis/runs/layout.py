@@ -82,10 +82,10 @@ CANDIDATES = {
     #: The CG simulation stage's own output, before the pipeline extracted the solute: the whole box, solvent
     #: included. A current run holds these *and* `cg_trajectory`, which is why a review picks between them by
     #: preference rather than by `resolve`'s exactly-one rule.
-    'cg_stage_trajectory': ('4_CG_sim/md.xtc',),
-    'cg_stage_structure': ('4_CG_sim/md.gro',),
-    'cg_equilibrium_trajectory': ('4_CG_sim/eq.xtc',),
-    'cg_equilibrium_structure': ('4_CG_sim/eq.gro',),
+    'cg_stage_trajectory': ('4_CG_sim/CG_prod.xtc', '4_CG_sim/md.xtc'),
+    'cg_stage_structure': ('4_CG_sim/CG_prod.gro', '4_CG_sim/md.gro'),
+    'cg_equilibrium_trajectory': ('4_CG_sim/CG_equil.xtc', '4_CG_sim/eq.xtc'),
+    'cg_equilibrium_structure': ('4_CG_sim/CG_equil.gro', '4_CG_sim/eq.gro'),
     #: Where a consumer run wrote its atomistic half before the reference/consumer split.
     'legacy_aa_trajectory': ('1_AA-reference/3-run.xtc',),
     'legacy_aa_structure': ('1_AA-reference/3-run.tpr',),

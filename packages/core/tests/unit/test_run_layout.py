@@ -214,12 +214,12 @@ def test_the_pdc_stage_table_names_the_adapters_own_directories():
 
 
 def test_the_frame_source_prefers_the_extracted_solute_over_the_stage_output(tmp_path):
-    """A current CG run holds both: the stage's raw `md.xtc` and the solute `trjconv` extracted from it.
+    """A current CG run holds both: the stage's raw `CG_prod.xtc` and the solute `trjconv` extracted from it.
 
     They are two generations of one artifact, not two spellings of one, so `resolve`'s exactly-one rule would
     refuse such a run -- the preference is stated instead of being an ambiguity.
     """
-    write(tmp_path, 'stages/4_CG_sim/md.xtc', 'stages/4_CG_sim/md.gro',
+    write(tmp_path, 'stages/4_CG_sim/CG_prod.xtc', 'stages/4_CG_sim/CG_prod.gro',
           'stages/4_CG_sim/prod/lig_CG.xtc', 'stages/4_CG_sim/prod/lig_CG.gro')
 
     trajectory, structure, role = layout.frame_source(tmp_path)
@@ -264,7 +264,7 @@ def test_a_run_with_no_trajectory_to_review_names_what_it_looked_for(tmp_path):
 
     message = str(error.value)
     assert 'no trajectory to review' in message
-    assert '07_reference/lig.xtc' in message and '4_CG_sim/md.xtc' in message
+    assert '07_reference/lig.xtc' in message and '4_CG_sim/CG_prod.xtc' in message
 
 
 def test_an_ambiguous_role_is_refused_rather_than_stepped_over(tmp_path):

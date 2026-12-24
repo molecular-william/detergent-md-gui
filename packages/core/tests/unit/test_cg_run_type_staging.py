@@ -29,7 +29,7 @@ REFERENCE = {'source_run_id': '111111111111', 'edition': 1}
 STAGED = ('2_mapping/model.json', '2_mapping/mapping.map', '2_mapping/mapping.ndx', '2_mapping/README.txt',
           '2_mapping/draft-source.json',
           '3_initial_CG/DDM_initial.itp', '3_initial_CG/topol.top', '3_initial_CG/initial.mdp',
-          '4_CG_sim/inputs/md.mdp', '6_SASA/CG/vdwradii.dat')
+          '4_CG_sim/inputs/CG_prod.mdp', '6_SASA/CG/vdwradii.dat')
 
 #: The stage scripts' executable lines: the comments above a line name the old value and why it went, so a
 #: presence check over the executable lines is the one that cannot be fooled by the explanation.

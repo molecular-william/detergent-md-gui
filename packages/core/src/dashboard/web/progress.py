@@ -5,7 +5,8 @@ in a row (minimisation, equilibration, production), and `assess.sh` runs a tool 
 own "remaining wall clock time" is an estimate for *one* leg at a time, so on the first two legs of a three-leg stage
 the run card has nothing to say, and the third says nothing about how much of the stage is left.
 
-What a script log does carry is *structure*: each leg announces itself (`gmx mdrun -deffnm min`, then `eq`, then `md`),
+What a script log does carry is *structure*: each leg announces itself (`gmx mdrun -deffnm CG_min`, then
+`CG_equil`, then `CG_prod`),
 and each leg's length is the `nsteps` of the mdp it was grompp'd from. Counting legs plus steps within the current leg
 gives a fraction of the whole stage -- two of three legs done is 66%, and half of the third is 83% -- which is what a
 progress bar needs and what GROMACS' ETA cannot provide.

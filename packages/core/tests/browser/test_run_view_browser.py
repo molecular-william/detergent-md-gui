@@ -192,7 +192,7 @@ def seed(dashboard):
                   'stages/2_mapping/model.json': json_text(MODEL_JSON),
                   'stages/3_initial_CG/LIG1.itp': moleculetype(),
                   'stages/3_initial_CG/LIG1.pdb': bead_pdb(),
-                  'stages/4_CG_sim/md.gro': mapped_gro(),
+                  'stages/4_CG_sim/CG_prod.gro': mapped_gro(),
                   'stages/5_assessment/score_matrix_LIG1.png': 'not really a png, but the figures route lists it'}),
         PDC_RUN: (job(PDC_RUN, 'pdc', 'Complex build 1', '2026-10-04T10:00:00+00:00'),
                   {'stages/1_system/system.gro': mapped_gro()}),
@@ -766,7 +766,7 @@ def test_a_cg_run_colours_its_beads_by_family_and_only_then_shows_the_legend(das
     wait_for_component(page, atoms=8)
     mark_stage(page)
     select_row(page, 'md.gro')
-    wait_for_component(page, atoms=8, drawn='stages/4_CG_sim/md.gro', fresh=True)
+    wait_for_component(page, atoms=8, drawn='stages/4_CG_sim/CG_prod.gro', fresh=True)
 
     measured = page.locator('#run-view-viewer-A').evaluate(MEASURE_FAMILY)
     assert measured['scheme'] == 'bfactor', measured['scheme']
@@ -1081,8 +1081,8 @@ def test_a_single_molecule_run_shows_no_stage_table(dashboard, live_page):
     seed(dashboard)
     plant(dashboard, ONE_TRAJECTORY_RUN, job(ONE_TRAJECTORY_RUN, 'cg', 'Maltose CG, one trajectory',
                                              '2026-10-07T10:00:00+00:00'),
-          {'stages/4_CG_sim/md.gro': mapped_gro(),
-           'stages/4_CG_sim/md.xtc': 'the stage\'s own trajectory, never read by this endpoint\n'})
+          {'stages/4_CG_sim/CG_prod.gro': mapped_gro(),
+           'stages/4_CG_sim/CG_prod.xtc': 'the stage\'s own trajectory, never read by this endpoint\n'})
     page, errors = live_page
     open_panel(page, live_page, run=ONE_TRAJECTORY_RUN)
     wait_for_component(page, atoms=8)

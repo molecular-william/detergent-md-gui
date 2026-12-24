@@ -359,7 +359,7 @@ def topology_residue(atoms, topology: dict | None, fallback: str) -> str:
     """The residue name a moleculetype describes, as this structure spells it.
 
     The molecule a run's topology belongs to is the one whose beads are the moleculetype's `[ atoms ]`, in order --
-    not whichever residue the file happens to write first. Measured on a run's own `4_CG_sim/md.gro`: the first
+    not whichever residue the file happens to write first. Measured on a run's own `4_CG_sim/md.gro` (now `CG_prod.gro`): the first
     bead is solvent, and naming the molecule after it would leave the solute drawn with no bonds in the one picture
     a reader most wants. `fallback` is the answer when the topology describes nothing here, which is the case the
     caller reports rather than bonds for.

@@ -124,7 +124,7 @@ def test_the_manifest_is_the_reference_record_and_the_run_has_no_copies(fitted_r
     # The generated data is still written by value, in both the stage tree and the mirror. No code is: the stages
     # run the repository scripts named in the manifest.
     for relative in ('3_initial_CG/topol.top', '3_initial_CG/DDM_initial.itp', '3_initial_CG/initial.mdp',
-                     '4_CG_sim/system_EMPTY.top', '4_CG_sim/inputs/md.mdp', '6_SASA/CG/vdwradii.dat',
+                     '4_CG_sim/system_EMPTY.top', '4_CG_sim/inputs/CG_prod.mdp', '6_SASA/CG/vdwradii.dat',
                      '2_mapping/mapping.map', '5_assessment/references.txt'):
         assert (run / 'stages' / relative).is_file(), relative
         assert (run / 'inputs' / relative).is_file(), relative
@@ -284,9 +284,9 @@ def test_every_prepared_mdp_is_its_recorded_profile_at_the_run_numbers(fitted_ru
     run, manifest = fitted_run
     assert manifest['mdp_profiles'] == {
         '3_initial_CG/initial.mdp': 'cg-initial-v1',
-        '4_CG_sim/inputs/minimization.mdp': 'cg-minimization-v1',
-        '4_CG_sim/inputs/eq.mdp': 'cg-equilibration-v1',
-        '4_CG_sim/inputs/md.mdp': 'cg-production-v1'}
+        '4_CG_sim/inputs/CG_min.mdp': 'cg-minimization-v1',
+        '4_CG_sim/inputs/CG_equil.mdp': 'cg-equilibration-v1',
+        '4_CG_sim/inputs/CG_prod.mdp': 'cg-production-v1'}
     for relative, profile in manifest['mdp_profiles'].items():
         values = (cg.mdp_values(manifest['settings'], profile)
                   if profile in ('cg-minimization-v1', 'cg-equilibration-v1', 'cg-production-v1') else None)

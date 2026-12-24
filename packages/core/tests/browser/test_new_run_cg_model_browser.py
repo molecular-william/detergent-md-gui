@@ -202,12 +202,12 @@ def test_the_cg_stage_editors_state_their_numbers_and_post_while_collapsed(dashb
     assert page.locator('#stage-cg-minimization').evaluate('(el) => el.open') is False
     assert page.locator('#stage-cg-equilibration').evaluate('(el) => el.open') is True
     expect(page.locator('#stage-cg-minimization-facts')).to_have_text('20 000 steps · nstlist 20')
-    expect(page.locator('#stage-cg-equilibration-facts')).to_have_text('10 ps · 5 fs · 2 000 steps · nstlist 40')
-    expect(page.locator('#stage-cg-production-facts')).to_have_text('10 000 ps · 20 fs · 500 000 steps · nstlist 40')
+    expect(page.locator('#stage-cg-equilibration-facts')).to_have_text('10 ps · 5 fs · 2 000 steps · nstlist 20')
+    expect(page.locator('#stage-cg-production-facts')).to_have_text('10 000 ps · 20 fs · 500 000 steps · nstlist 20')
 
     # A shorter timestep is more steps over the same duration; a part whose control is empty is omitted.
     page.locator('[name=cg_equil_dt_fs]').fill('10')
-    expect(page.locator('#stage-cg-equilibration-facts')).to_have_text('10 ps · 10 fs · 1 000 steps · nstlist 40')
+    expect(page.locator('#stage-cg-equilibration-facts')).to_have_text('10 ps · 10 fs · 1 000 steps · nstlist 20')
 
     # The barostat controls start on the reviewed profile (c-rescale, isotropic, 1 bar) and are the run's to change.
     expect(page.locator('[name=cg_equil_pcoupl]')).to_have_value('c-rescale')
@@ -217,7 +217,7 @@ def test_the_cg_stage_editors_state_their_numbers_and_post_while_collapsed(dashb
     page.locator('[name=cg_equil_pcoupltype]').select_option('semiisotropic')
     page.locator('[name=cg_equil_ref_p]').fill('2.5')
     page.locator('[name=cg_equil_ps]').fill('')
-    expect(page.locator('#stage-cg-equilibration-facts')).to_have_text('10 fs · nstlist 40')
+    expect(page.locator('#stage-cg-equilibration-facts')).to_have_text('10 fs · nstlist 20')
     page.locator('[name=cg_equil_ps]').fill('10')
 
     # Open production if it is closed, change two numbers, close it again: a collapsed stage still posts.
@@ -240,7 +240,7 @@ def test_the_cg_stage_editors_state_their_numbers_and_post_while_collapsed(dashb
     expect(page.locator('#notice')).to_have_text('Run queued.')
     body = submissions[0]
     assert (body['cg_production_dt_fs'], body['nstlist']) == ('10', '50')
-    assert body['cg_equil_ps'] == '10' and body['cg_equil_nstlist'] == '40'
+    assert body['cg_equil_ps'] == '10' and body['cg_equil_nstlist'] == '20'
     assert (body['cg_equil_pcoupl'], body['cg_equil_pcoupltype'], body['cg_equil_ref_p']) == \
         ('berendsen', 'semiisotropic', '2.5')
     assert body['cg_minimization_steps'] == '20000'

@@ -188,7 +188,7 @@ def test_each_equilibration_leg_carries_its_own_neighbour_list_temperature_and_t
     assert (npt['nstlist'], npt['ref-t'], npt['tau-t']) == ('20', '320', '0.5')
     for name in ('assessment.mdp', 'extension.mdp'):
         production = parsed((inputs_dir(run) / name).read_text())
-        assert (production['nstlist'], production['ref-t'], production['tau-t']) == ('40', '300', '1'), name
+        assert (production['nstlist'], production['ref-t'], production['tau-t']) == ('20', '300', '1'), name
     # The minimisation is not integrated, so the per-leg physics cannot reach its pinned neighbour list.
     assert parsed((inputs_dir(run) / 'minimisation.mdp').read_text())['nstlist'] == '20'
 
@@ -206,7 +206,7 @@ def test_the_production_physics_set_reaches_both_production_files(tmp_path):
     # The equilibration legs keep the reviewed numbers: the production set is not run-wide.
     for name in ('nvt.mdp', 'npt.mdp'):
         written = parsed((inputs_dir(run) / name).read_text())
-        assert (written['nstlist'], written['ref-t'], written['tau-t']) == ('40', '300', '1'), name
+        assert (written['nstlist'], written['ref-t'], written['tau-t']) == ('20', '300', '1'), name
 
 
 def test_an_unset_timestep_keeps_the_reviewed_profiles_own_number(tmp_path):

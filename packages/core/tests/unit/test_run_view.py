@@ -257,9 +257,9 @@ def test_a_running_run_reports_live_throughput_from_its_step_counter(tmp_path):
     (run / 'logs').mkdir(parents=True)
     stage = run / 'stages/4_CG_sim/inputs'
     stage.mkdir(parents=True)
-    (stage / 'md.mdp').write_text('integrator = md\nnsteps = 400\ndt = 0.01\n')
+    (stage / 'CG_prod.mdp').write_text('integrator = md\nnsteps = 400\ndt = 0.01\n')
     log = run / 'logs/4_CG_sim.log'
-    log.write_text('+ gmx grompp -f inputs/md.mdp -o md.tpr\n+ gmx mdrun -deffnm md\nstep 200\n')
+    log.write_text('+ gmx grompp -f inputs/CG_prod.mdp -o CG_prod.tpr\n+ gmx mdrun -deffnm CG_prod\nstep 200\n')
     started = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
     record = job(status='running', run_type='cg', started_at=started)
     stages = [{'name': 'CG simulation', 'status': 'running', 'log': str(log), 'started_at': started}]

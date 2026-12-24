@@ -178,7 +178,7 @@ _MARTINI_COMMENTS = {
     'nstxout': 'no full-precision coordinates written',
     'nstvout': 'no velocities written',
     'nstfout': 'no forces written',
-    'nstlist': '40 steps: one list rebuild per 0.8 ps at the CG production step',
+    'nstlist': "20 steps: the Martini 3 paper's Verlet-list cadence",
     'pbc': 'periodic in all three directions',
     'verlet-buffer-tolerance': '0.005: GROMACS sizes rlist from this tolerance for this system',
     'coulombtype': 'Martini 3 electrostatics',
@@ -200,13 +200,11 @@ _MARTINI_COMMENTS = {
     'lincs-warnangle': "Martini 3's suggested 90 deg; inert with constraints = none",
 }
 
-#: The coarse-grained dynamics neighbour list: the Martini 3 paper's Verlet list with its cadence doubled and the
-#: tolerance it states kept. `nstlist = 40` was measured on a 100 ns DDM micelle against the 20-step profile: 8% faster
-#: per step at the same tolerance, with the thermostat, barostat and volume statistics within their own error bars.
-#: `rlist` is deliberately absent from these files: GROMACS sizes it from the tolerance for the system at hand (1.554
-#: nm for that micelle; the old pinned 1.35 nm was the 20-step value, and a wrong value for a 40-step list).
+#: The coarse-grained dynamics neighbour list: the Martini 3 paper's Verlet list (20 steps) with the tolerance it
+#: states kept. `rlist` is deliberately absent from these files: GROMACS sizes it from the tolerance for the system at
+#: hand, so a pinned value cannot be wrong for the list's cadence.
 _DYNAMICS_NEIGHBOUR_COMMENTS = {
-    'nstlist': '40 steps: one list rebuild per 0.8 ps at the CG production step',
+    'nstlist': "20 steps: the Martini 3 paper's Verlet-list cadence",
     'verlet-buffer-tolerance': '0.005: GROMACS sizes rlist from this tolerance for this system',
 }
 
@@ -280,7 +278,7 @@ _CG_PRODUCTION_COMMENTS.update({
     'nstenergy': "the run's own energy interval, or every 100 steps",
     'xtc-precision': "the run's own trajectory precision, or the reviewed 1000",
     'nstcomm': "the run's own centre-of-mass removal interval, or every 100 steps",
-    'nstlist': "the run's own neighbour-list rebuild interval, or 40 steps",
+    'nstlist': "the run's own neighbour-list rebuild interval, or 20 steps",
     'verlet-buffer-tolerance': "the run's own Verlet buffer tolerance, or 0.005",
     'rlist': "the run's own pinned neighbour cut-off; absent means GROMACS sizes it from the tolerance",
     'rcoulomb': "the run's own Coulomb cut-off, or 1.1 nm",
@@ -315,7 +313,7 @@ CG_PROFILES = (
     Profile(settings={'title': 'Martini', 'integrator': 'md', 'dt': 0.005, 'nsteps': None, 'nstcomm': 100,
                       'comm-grps': 'System', 'comm-mode': 'Linear', 'nstxout': 0, 'nstvout': 0, 'nstfout': 0,
                       'nstlog': 100, 'nstenergy': 100, 'nstxtcout': None, 'xtc-precision': 1000, 'xtc-grps': '',
-                      'cutoff-scheme': 'Verlet', 'nstlist': 40, 'ns-type': 'grid', 'pbc': 'xyz',
+                      'cutoff-scheme': 'Verlet', 'nstlist': 20, 'ns-type': 'grid', 'pbc': 'xyz',
                       'verlet-buffer-tolerance': 0.005, 'coulombtype': 'reaction-field',
                       'rcoulomb': 1.1, 'epsilon-r': 15, 'epsilon-rf': 0, 'vdw-type': 'cutoff',
                       'vdw-modifier': 'Potential-shift-verlet', 'rvdw': 1.1, 'tcoupl': 'v-rescale',
@@ -329,7 +327,7 @@ CG_PROFILES = (
     Profile(settings={'title': 'Martini', 'integrator': 'md', 'dt': 0.02, 'nsteps': None, 'nstcomm': 100,
                       'comm-grps': 'System', 'comm-mode': 'Linear', 'nstxout': 0, 'nstvout': 0, 'nstfout': 0,
                       'nstlog': 100, 'nstenergy': 100, 'nstxtcout': None, 'xtc-precision': 1000, 'xtc-grps': '',
-                      'cutoff-scheme': 'Verlet', 'nstlist': 40, 'ns-type': 'grid', 'pbc': 'xyz',
+                      'cutoff-scheme': 'Verlet', 'nstlist': 20, 'ns-type': 'grid', 'pbc': 'xyz',
                       'verlet-buffer-tolerance': 0.005, 'coulombtype': 'reaction-field',
                       'rcoulomb': 1.1, 'epsilon-r': 15, 'epsilon-rf': 0, 'vdw-type': 'cutoff',
                       'vdw-modifier': 'Potential-shift-verlet', 'rvdw': 1.1, 'tcoupl': 'v-rescale',
@@ -406,7 +404,7 @@ PDC_LEG_PROFILES = (
     Profile(settings={'integrator': 'md', 'dt': 0.005, 'nsteps': None, 'nstcomm': 100, 'comm-grps': 'System',
                       'comm-mode': 'Linear', 'nstxout': 0, 'nstvout': 0, 'nstfout': 0, 'nstlog': 1000,
                       'nstenergy': 100, 'nstxtcout': 100, 'xtc-precision': 100, 'cutoff-scheme': 'Verlet',
-                      'nstlist': 40, 'ns-type': 'grid', 'pbc': 'xyz', 'verlet-buffer-tolerance': 0.005,
+                      'nstlist': 20, 'ns-type': 'grid', 'pbc': 'xyz', 'verlet-buffer-tolerance': 0.005,
                       'coulombtype': 'reaction-field', 'rcoulomb': 1.1, 'epsilon-r': 15, 'epsilon-rf': 0,
                       'vdw-type': 'cutoff', 'vdw-modifier': 'Potential-shift-verlet', 'rvdw': 1.1, 'tcoupl': 'v-rescale',
                       'tc-grps': 'System', 'tau-t': 1.0, 'ref-t': 300, 'pcoupl': 'no', 'gen-vel': 'yes',
@@ -424,7 +422,7 @@ PDC_LEG_PROFILES = (
     Profile(settings={'integrator': 'md', 'dt': 0.005, 'nsteps': None, 'nstcomm': 100, 'comm-grps': 'System',
                       'comm-mode': 'Linear', 'nstxout': 0, 'nstvout': 0, 'nstfout': 0, 'nstlog': 1000,
                       'nstenergy': 100, 'nstxtcout': 100, 'xtc-precision': 100, 'cutoff-scheme': 'Verlet',
-                      'nstlist': 40, 'ns-type': 'grid', 'pbc': 'xyz', 'verlet-buffer-tolerance': 0.005,
+                      'nstlist': 20, 'ns-type': 'grid', 'pbc': 'xyz', 'verlet-buffer-tolerance': 0.005,
                       'coulombtype': 'reaction-field', 'rcoulomb': 1.1, 'epsilon-r': 15, 'epsilon-rf': 0,
                       'vdw-type': 'cutoff', 'vdw-modifier': 'Potential-shift-verlet', 'rvdw': 1.1, 'tcoupl': 'v-rescale',
                       'tc-grps': 'System', 'tau-t': 1.0, 'ref-t': 300, 'pcoupl': 'c-rescale',
@@ -565,7 +563,7 @@ PDC_RESTART_PROFILES = (
     Profile(settings={'title': 'Martini', 'integrator': 'md', 'dt': 0.005, 'nsteps': 1000000, 'nstcomm': 100,
                       'comm-grps': 'System', 'comm-mode': 'Linear', 'nstxout': 0, 'nstvout': 0, 'nstfout': 0,
                       'nstlog': 10000, 'nstenergy': 100, 'nstxtcout': 100000, 'xtc-precision': 100, 'xtc-grps': '',
-                      'cutoff-scheme': 'Verlet', 'nstlist': 40, 'ns-type': 'grid', 'pbc': 'xyz',
+                      'cutoff-scheme': 'Verlet', 'nstlist': 20, 'ns-type': 'grid', 'pbc': 'xyz',
                       'verlet-buffer-tolerance': 0.005, 'coulombtype': 'reaction-field',
                       'rcoulomb': 1.1, 'epsilon-r': 15, 'epsilon-rf': 0, 'vdw-type': 'cutoff',
                       'vdw-modifier': 'Potential-shift-verlet', 'rvdw': 1.1, 'tcoupl': 'v-rescale',

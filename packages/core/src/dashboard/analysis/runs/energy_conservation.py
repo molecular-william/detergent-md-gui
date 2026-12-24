@@ -34,11 +34,13 @@ WINDOW_NS = 0.6
 #: ratio's two members; `Conserved En.`/`Enthalpy` are the ensemble-dependent conserved quantity.
 SERIES_TERMS = ('Temperature', 'Potential', 'Total Energy', 'Conserved En.', 'Enthalpy')
 
-#: The production leg's energy file, by the paths a run records it under: a CG run's `md.edr`, an AA run's
+#: The production leg's energy file, by the paths a run records it under: a CG run's `CG_prod.edr` (legacy
+#: `md.edr`), an AA run's
 #: `06_production/run.edr`, a publication's extracted reference, and the two pdc assessment/extension legs. Explicit,
-#: never a glob: `eq.edr`/`min.edr` sit beside them and would answer a production question with another leg.
-PRODUCTION_ENERGY = ('4_CG_sim/md.edr', '06_production/run.edr', '07_reference/run.edr',
-                     '06_assessment/prod/run.edr', '08_extension/prod/run.edr')
+#: never a glob: `CG_equil.edr`/`CG_min.edr` (legacy `eq.edr`/`min.edr`) sit beside them and would answer a
+#: production question with another leg.
+PRODUCTION_ENERGY = ('4_CG_sim/CG_prod.edr', '4_CG_sim/md.edr', '06_production/run.edr',
+                     '07_reference/run.edr', '06_assessment/prod/run.edr', '08_extension/prod/run.edr')
 
 #: The conserved quantity per ensemble, in GROMACS' own XVG spelling.
 CONSERVED_TERM = {'NVE': 'Total Energy', 'NVT': 'Conserved En.', 'NpT': 'Enthalpy'}

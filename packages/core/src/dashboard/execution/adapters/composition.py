@@ -49,9 +49,9 @@ NO_REFERENCE = 'no AA reference distribution to score against'
 STAGE_DEFS = (
     Stage('CG simulation', '4_CG_sim/cg_simulation.sh',
           ('../2_mapping/mapped.gro', '../3_initial_CG/{itp}', 'system_EMPTY.top',
-           'inputs/minimization.mdp', 'inputs/eq.mdp', 'inputs/md.mdp'),
+           'inputs/CG_min.mdp', 'inputs/CG_equil.mdp', 'inputs/CG_prod.mdp'),
           ('prod/lig_CG.gro', 'prod/lig_CG.tpr', 'prod/lig_CG.xtc'),
-          script=SIMULATION_SCRIPT, checkpoint='md.cpt'),
+          script=SIMULATION_SCRIPT, checkpoint='CG_prod.cpt'),
     # The assessment stage skips before it reads anything, so it declares no input and no output of its own: the
     # one file it writes is `skip.json`, and the executor records the stage `skipped` from the exit code.
     Stage('CG assessment', '5_assessment/assess.sh', (), (), script=ASSESSMENT_SCRIPT),

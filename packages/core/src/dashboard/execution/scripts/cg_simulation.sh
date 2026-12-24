@@ -5,7 +5,7 @@ set -euxo pipefail
 # writing rather than replacing it. The post-processing after the `if` runs for both paths, because the assessment
 # and SASA stages require `prod/lig_CG.*` whether the production leg was fresh or resumed.
 if [ -n "${MDRUN_CONTINUE:-}" ]; then
-  ${MDRUN_LAUNCHER:-}gmx mdrun -deffnm md -cpi "$MDRUN_CONTINUE" -append ${MDRUN_FLAGS:--ntomp 8} -v
+  ${MDRUN_LAUNCHER:-}gmx mdrun -deffnm CG_prod -cpi "$MDRUN_CONTINUE" -append ${MDRUN_FLAGS:--ntomp 8} -v
 else
 # The interpreter the application runs under, and the checkout it imports from; the water box below is a published
 # file read where it lives, so nothing has to be linked or copied into the stage.
@@ -52,16 +52,16 @@ CG_START=../2_mapping/mapped.gro
 if [ -f ../2_mapping/mapped_scaled.gro ]; then CG_START=../2_mapping/mapped_scaled.gro; fi
 gmx editconf -f "$CG_START" -c -d 1.5 -bt dodecahedron -o boxed.gro
 "$PYTHON" -m dashboard.execution.scripts.insane_solvate --structure boxed.gro --topology system.top --output solvated.gro
-gmx grompp -f inputs/minimization.mdp -p system.top -c solvated.gro -o min.tpr
-${MDRUN_LAUNCHER:-}gmx mdrun -deffnm min ${MDRUN_FLAGS_AUTO:--ntomp 8} -v
-gmx grompp -f inputs/eq.mdp -p system.top -c min.gro -o eq.tpr -maxwarn 1
-${MDRUN_LAUNCHER:-}gmx mdrun -deffnm eq ${MDRUN_FLAGS:--ntomp 8} -v
-gmx grompp -f inputs/md.mdp -p system.top -c eq.gro -t eq.cpt -o md.tpr -maxwarn 1
-${MDRUN_LAUNCHER:-}gmx mdrun -deffnm md ${MDRUN_FLAGS:--ntomp 8} -v
+gmx grompp -f inputs/CG_min.mdp -p system.top -c solvated.gro -o CG_min.tpr
+${MDRUN_LAUNCHER:-}gmx mdrun -deffnm CG_min ${MDRUN_FLAGS_AUTO:--ntomp 8} -v
+gmx grompp -f inputs/CG_equil.mdp -p system.top -c CG_min.gro -o CG_equil.tpr -maxwarn 1
+${MDRUN_LAUNCHER:-}gmx mdrun -deffnm CG_equil ${MDRUN_FLAGS:--ntomp 8} -v
+gmx grompp -f inputs/CG_prod.mdp -p system.top -c CG_equil.gro -t CG_equil.cpt -o CG_prod.tpr -maxwarn 1
+${MDRUN_LAUNCHER:-}gmx mdrun -deffnm CG_prod ${MDRUN_FLAGS:--ntomp 8} -v
 fi
 # Both paths produce the stage outputs the assessment and SASA stages require.
 mkdir -p prod
 rm -f prod/lig_CG.gro prod/lig_CG.tpr prod/lig_CG.xtc
-printf "$MOLECULE_TYPE\n$MOLECULE_TYPE\n" | gmx trjconv -f md.xtc -s md.tpr -pbc mol -center -o prod/lig_CG.xtc
-printf "$MOLECULE_TYPE\n" | gmx convert-tpr -s md.tpr -o prod/lig_CG.tpr
+printf "$MOLECULE_TYPE\n$MOLECULE_TYPE\n" | gmx trjconv -f CG_prod.xtc -s CG_prod.tpr -pbc mol -center -o prod/lig_CG.xtc
+printf "$MOLECULE_TYPE\n" | gmx convert-tpr -s CG_prod.tpr -o prod/lig_CG.tpr
 printf 'System\n' | gmx trjconv -f prod/lig_CG.xtc -s prod/lig_CG.tpr -dump 0 -o prod/lig_CG.gro

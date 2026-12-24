@@ -190,14 +190,14 @@ def test_a_running_stage_reports_the_leg_it_is_in_and_how_far_through(dashboard,
     stage = directory / 'stages' / '4_CG_sim'
     (stage / 'inputs').mkdir(parents=True)
     (directory / 'logs').mkdir(parents=True)
-    for name, steps in (('minimization', 500), ('eq', 10000), ('md', 400)):
+    for name, steps in (('CG_min', 500), ('CG_equil', 10000), ('CG_prod', 400)):
         (stage / 'inputs' / f'{name}.mdp').write_text(f'nsteps = {steps}\n')
-    log = ('+ gmx grompp -f inputs/minimization.mdp -p system.top -c solvated.gro -o min.tpr\n'
-           '+ gmx mdrun -deffnm min -ntomp 8\nstarting mdrun \'DDM\'\nstep 0\nstep 500, done\n'
-           '+ gmx grompp -f inputs/eq.mdp -p system.top -c min.gro -o eq.tpr\n'
-           '+ gmx mdrun -deffnm eq -ntomp 8\nstarting mdrun \'DDM\'\nstep 0\nstep 10000, done\n'
-           '+ gmx grompp -f inputs/md.mdp -p system.top -c eq.gro -o md.tpr\n'
-           '+ gmx mdrun -deffnm md -ntomp 8\nstarting mdrun \'DDM\'\nstep 0\n'
+    log = ('+ gmx grompp -f inputs/CG_min.mdp -p system.top -c solvated.gro -o CG_min.tpr\n'
+           '+ gmx mdrun -deffnm CG_min -ntomp 8\nstarting mdrun \'DDM\'\nstep 0\nstep 500, done\n'
+           '+ gmx grompp -f inputs/CG_equil.mdp -p system.top -c CG_min.gro -o CG_equil.tpr\n'
+           '+ gmx mdrun -deffnm CG_equil -ntomp 8\nstarting mdrun \'DDM\'\nstep 0\nstep 10000, done\n'
+           '+ gmx grompp -f inputs/CG_prod.mdp -p system.top -c CG_equil.gro -o CG_prod.tpr\n'
+           '+ gmx mdrun -deffnm CG_prod -ntomp 8\nstarting mdrun \'DDM\'\nstep 0\n'
            'step 100\rstep 200, remaining wall clock time: 5 s\r')
     (directory / 'logs' / '4_CG_sim.log').write_text(log)
     files.atomic_json(directory / 'manifest.json', {
@@ -860,7 +860,7 @@ def test_the_diagnostics_disclosure_makes_the_traces_and_draws_them(dashboard, l
                       {'stage_plan': stages,
                        'stages': [{'name': name, 'status': 'completed'} for name in stages]})
     record = {'legs': {'npt': {'x': [0.0, 100.0, 200.0], 'x_unit': 'time_ps', 'duration_ps': 200.0,
-                                'source': '4_CG_sim/eq.edr',
+                                'source': '4_CG_sim/CG_equil.edr',
                                 'terms': {'Potential': {'values': [-410000.0, -411000.0, -411500.0],
                                                         'mean': -410833.3, 'second_half_mean': -411250.0},
                                           'Temperature': {'values': [301.0, 299.0, 300.0], 'mean': 300.0,
@@ -904,7 +904,7 @@ def test_the_diagnostics_disclosure_makes_the_traces_and_draws_them(dashboard, l
     # Three charts for the one leg the record names, and no leg switch: the record decides how many legs exist.
     expect(card.locator('.run-equilibration-chart.js-plotly-plot')).to_have_count(3, timeout=30000)
     expect(card.locator('.run-equilibration-switch')).to_have_count(0)
-    expect(card.locator('.run-equilibration-source')).to_contain_text('4_CG_sim/eq.edr')
+    expect(card.locator('.run-equilibration-source')).to_contain_text('4_CG_sim/CG_equil.edr')
     expect(card.locator('.run-equilibration-source')).to_contain_text('200.0 ps')
     # Each chart is announced with the quantity and the leg it came from, not just drawn.
     expect(card.locator('.run-equilibration-panel[data-term=Temperature] .run-equilibration-chart')).to_have_attribute(

@@ -95,17 +95,17 @@ def aa_workspace(tmp_path):
 
 
 def test_a_resumed_cg_simulation_runs_its_production_leg_and_post_processing(tmp_path):
-    checkpoint = tmp_path / 'md.cpt'
+    checkpoint = tmp_path / 'CG_prod.cpt'
 
     done = run_script(SCRIPTS / 'cg_simulation.sh', tmp_path,
                       environment={'MDRUN_CONTINUE': str(checkpoint), 'MOLECULE_TYPE': 'DDM'})
 
     assert done.returncode == 0, done.stderr
-    assert f'+ gmx mdrun -deffnm md -cpi {checkpoint} -append -ntomp 8 -v' in done.stderr
+    assert f'+ gmx mdrun -deffnm CG_prod -cpi {checkpoint} -append -ntomp 8 -v' in done.stderr
     assert 'grompp' not in done.stderr and 'editconf' not in done.stderr and 'solvate' not in done.stderr
     assert '+ mkdir -p prod' in done.stderr
-    assert '+ gmx trjconv -f md.xtc -s md.tpr -pbc mol -center -o prod/lig_CG.xtc' in done.stderr
-    assert '+ gmx convert-tpr -s md.tpr -o prod/lig_CG.tpr' in done.stderr
+    assert '+ gmx trjconv -f CG_prod.xtc -s CG_prod.tpr -pbc mol -center -o prod/lig_CG.xtc' in done.stderr
+    assert '+ gmx convert-tpr -s CG_prod.tpr -o prod/lig_CG.tpr' in done.stderr
     assert '+ gmx trjconv -f prod/lig_CG.xtc -s prod/lig_CG.tpr -dump 0 -o prod/lig_CG.gro' in done.stderr
 
 
@@ -117,13 +117,13 @@ def test_a_cg_simulation_without_a_continue_checkpoint_runs_the_commands_it_alwa
 
     assert done.returncode == 0, done.stderr
     for command in ('+ cp ../3_initial_CG/lig.itp lig.itp',
-                    '+ gmx grompp -f inputs/minimization.mdp -p system.top -c solvated.gro -o min.tpr',
-                    '+ gmx mdrun -deffnm min -ntomp 8 -v',
-                    '+ gmx grompp -f inputs/eq.mdp -p system.top -c min.gro -o eq.tpr -maxwarn 1',
-                    '+ gmx mdrun -deffnm eq -ntomp 8 -v',
-                    '+ gmx grompp -f inputs/md.mdp -p system.top -c eq.gro -t eq.cpt -o md.tpr -maxwarn 1',
-                    '+ gmx mdrun -deffnm md -ntomp 8 -v',
-                    '+ gmx trjconv -f md.xtc -s md.tpr -pbc mol -center -o prod/lig_CG.xtc'):
+                    '+ gmx grompp -f inputs/CG_min.mdp -p system.top -c solvated.gro -o CG_min.tpr',
+                    '+ gmx mdrun -deffnm CG_min -ntomp 8 -v',
+                    '+ gmx grompp -f inputs/CG_equil.mdp -p system.top -c CG_min.gro -o CG_equil.tpr -maxwarn 1',
+                    '+ gmx mdrun -deffnm CG_equil -ntomp 8 -v',
+                    '+ gmx grompp -f inputs/CG_prod.mdp -p system.top -c CG_equil.gro -t CG_equil.cpt -o CG_prod.tpr -maxwarn 1',
+                    '+ gmx mdrun -deffnm CG_prod -ntomp 8 -v',
+                    '+ gmx trjconv -f CG_prod.xtc -s CG_prod.tpr -pbc mol -center -o prod/lig_CG.xtc'):
         assert command in done.stderr, (command, done.stderr)
     assert '-cpi' not in done.stderr and '-append' not in done.stderr
 
@@ -144,17 +144,17 @@ def test_a_resumed_aa_reference_runs_its_production_leg_and_post_processing(tmp_
 
 
 def test_a_resumed_sugar_cg_simulation_runs_its_production_leg_and_post_processing(tmp_path):
-    checkpoint = tmp_path / 'md.cpt'
+    checkpoint = tmp_path / 'CG_prod.cpt'
 
     done = run_script(_script('sugar_cg_simulation.sh'), tmp_path,
                       environment={'MDRUN_CONTINUE': str(checkpoint)})
 
     assert done.returncode == 0, done.stderr
-    assert f'+ gmx mdrun -deffnm md -cpi {checkpoint} -append -ntomp 8 -v' in done.stderr
+    assert f'+ gmx mdrun -deffnm CG_prod -cpi {checkpoint} -append -ntomp 8 -v' in done.stderr
     assert 'grompp' not in done.stderr and 'editconf' not in done.stderr and 'solvate' not in done.stderr
     assert '+ mkdir -p prod' in done.stderr
-    assert '+ gmx trjconv -f md.xtc -s md.tpr -pbc mol -center -o prod/lig_CG.xtc' in done.stderr
-    assert '+ gmx convert-tpr -s md.tpr -o prod/lig_CG.tpr' in done.stderr
+    assert '+ gmx trjconv -f CG_prod.xtc -s CG_prod.tpr -pbc mol -center -o prod/lig_CG.xtc' in done.stderr
+    assert '+ gmx convert-tpr -s CG_prod.tpr -o prod/lig_CG.tpr' in done.stderr
     assert '+ gmx trjconv -f prod/lig_CG.xtc -s prod/lig_CG.tpr -dump 0 -o prod/lig_CG.gro' in done.stderr
 
 

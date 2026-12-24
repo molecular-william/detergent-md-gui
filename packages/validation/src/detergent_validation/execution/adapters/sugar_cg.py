@@ -49,9 +49,9 @@ ENTRIES = ('SUCR', 'TREH', 'LAC', 'GLC')
 STAGE_DEFS = (
     Stage('CG simulation', '4_CG_sim/cg_simulation.sh',
           ('../../inputs/sugar.gro', '../../inputs/{entry}.itp', '../../inputs/system.top',
-           '../../inputs/minimization.mdp', '../../inputs/eq.mdp', '../../inputs/md.mdp'),
+           '../../inputs/CG_min.mdp', '../../inputs/CG_equil.mdp', '../../inputs/CG_prod.mdp'),
           ('prod/lig_CG.gro', 'prod/lig_CG.tpr', 'prod/lig_CG.xtc'),
-          script=SCRIPT, checkpoint='md.cpt'),
+          script=SCRIPT, checkpoint='CG_prod.cpt'),
 )
 STAGES, REQUIRED_INPUTS, REQUIRED_OUTPUTS = stage_tables(STAGE_DEFS, {'entry': 'SUCR'})
 
@@ -104,9 +104,9 @@ CHOICE_SPECS = {
 CHOICE_SPECS.update(nonbonded.choice_specs(nonbonded.CG_FIELDS))
 
 MDP_PROFILES = {
-    'inputs/minimization.mdp': 'cg-minimization-v1',
-    'inputs/eq.mdp': 'cg-equilibration-v1',
-    'inputs/md.mdp': 'cg-production-v1',
+    'inputs/CG_min.mdp': 'cg-minimization-v1',
+    'inputs/CG_equil.mdp': 'cg-equilibration-v1',
+    'inputs/CG_prod.mdp': 'cg-production-v1',
 }
 
 
@@ -337,10 +337,10 @@ def prepare(run_dir, metadata):
         f'[ molecules ]\n{entry} 1\n'
     )
     from dashboard.execution.mdp import write_mdp
-    write_mdp('cg-minimization-v1', inputs / 'minimization.mdp',
+    write_mdp('cg-minimization-v1', inputs / 'CG_min.mdp',
               cg.mdp_values(settings, 'cg-minimization-v1'))
-    write_mdp('cg-equilibration-v1', inputs / 'eq.mdp', cg.mdp_values(settings, 'cg-equilibration-v1'))
-    write_mdp('cg-production-v1', inputs / 'md.mdp', cg.mdp_values(settings, 'cg-production-v1'))
+    write_mdp('cg-equilibration-v1', inputs / 'CG_equil.mdp', cg.mdp_values(settings, 'cg-equilibration-v1'))
+    write_mdp('cg-production-v1', inputs / 'CG_prod.mdp', cg.mdp_values(settings, 'cg-production-v1'))
     delta = reference.parameter_delta(topology, entry, layout='run')
     (inputs / 'conformance.json').write_text(json.dumps({
         'entry': entry,

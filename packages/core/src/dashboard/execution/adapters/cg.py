@@ -114,9 +114,9 @@ STAGE_DEFS = (
     # file a legacy run's own copy still is -- while `script` names the repository file this stage executes.
     Stage('CG simulation', '4_CG_sim/cg_simulation_run.sh',
           ('../2_mapping/mapped.gro', '../3_initial_CG/{final_itp}',
-           'system_EMPTY.top', 'inputs/md.mdp'),
+           'system_EMPTY.top', 'inputs/CG_prod.mdp'),
           ('prod/lig_CG.gro', 'prod/lig_CG.tpr', 'prod/lig_CG.xtc'),
-          script='dashboard/execution/scripts/cg_simulation.sh', checkpoint='md.cpt'),
+          script='dashboard/execution/scripts/cg_simulation.sh', checkpoint='CG_prod.cpt'),
     Stage('CG assessment (ff_assess)', '5_assessment/assess.sh',
           # The reference histograms are one family here too: this stage reads `*_distr.dat` and its own script
           # decides the pairwise half. A molecule that declares no bonded terms still has its pair distances to
@@ -483,9 +483,9 @@ def write_simulation_inputs(sim, *, residue_name, final_itp, settings, descripti
     (sim / 'system_EMPTY.top').write_text(
         martini3.system_topology(sim, final_itp, molecule_type or residue_name, description,
                                  force_field=MARTINI_FF, solvents=MARTINI_SOLVENTS, ions=MARTINI_IONS))
-    write_mdp('cg-minimization-v1', sim / 'inputs/minimization.mdp', mdp_values(settings, 'cg-minimization-v1'))
-    write_mdp('cg-equilibration-v1', sim / 'inputs/eq.mdp', mdp_values(settings, 'cg-equilibration-v1'))
-    write_mdp('cg-production-v1', sim / 'inputs/md.mdp', mdp_values(settings, 'cg-production-v1'))
+    write_mdp('cg-minimization-v1', sim / 'inputs/CG_min.mdp', mdp_values(settings, 'cg-minimization-v1'))
+    write_mdp('cg-equilibration-v1', sim / 'inputs/CG_equil.mdp', mdp_values(settings, 'cg-equilibration-v1'))
+    write_mdp('cg-production-v1', sim / 'inputs/CG_prod.mdp', mdp_values(settings, 'cg-production-v1'))
 
 
 def prepare(run_dir: Path, profile=AA_CG_PROFILE, settings=None, mapping_candidate=None, shared_reference=None, reference_root=None, molecule_snapshot=None, molecule_root=None, revision=None, starting_coordinates=None):

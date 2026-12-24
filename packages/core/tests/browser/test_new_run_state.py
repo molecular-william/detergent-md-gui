@@ -41,14 +41,14 @@ def test_a_changed_cg_timestep_survives_a_reload(dashboard, live_page):
     page.goto(f'{live_page.base_url}/detergent-validation/new-run')
 
     expect(page.locator('[name=cg_equil_dt_fs]')).to_have_value('5', timeout=30000)
-    expect(page.locator('#stage-cg-equilibration-facts')).to_have_text('10 ps · 5 fs · 2 000 steps · nstlist 40')
+    expect(page.locator('#stage-cg-equilibration-facts')).to_have_text('10 ps · 5 fs · 2 000 steps · nstlist 20')
     page.locator('[name=cg_equil_dt_fs]').fill('10')
-    expect(page.locator('#stage-cg-equilibration-facts')).to_have_text('10 ps · 10 fs · 1 000 steps · nstlist 40')
+    expect(page.locator('#stage-cg-equilibration-facts')).to_have_text('10 ps · 10 fs · 1 000 steps · nstlist 20')
 
     page.reload()
     page.get_by_role('tab', name='New run', exact=True).click()
     expect(page.locator('[name=cg_equil_dt_fs]')).to_have_value('10', timeout=30000)
-    expect(page.locator('#stage-cg-equilibration-facts')).to_have_text('10 ps · 10 fs · 1 000 steps · nstlist 40')
+    expect(page.locator('#stage-cg-equilibration-facts')).to_have_text('10 ps · 10 fs · 1 000 steps · nstlist 20')
     assert errors == []
 
 

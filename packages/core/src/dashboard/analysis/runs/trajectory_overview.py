@@ -92,28 +92,31 @@ def _segment(run_dir):
 
 
 #: The energy file names a GROMACS leg writes, most specific first. Explicit, never a glob: a stage also holds
-#: `eq.edr` and `min.edr`, and either would answer a production trajectory.
-ENERGY_NAMES = ('md.edr', 'run.edr')
+#: `CG_equil.edr`/`CG_min.edr` (legacy `eq.edr`/`min.edr`), and either would answer a production trajectory.
+ENERGY_NAMES = ('CG_prod.edr', 'md.edr', 'run.edr')
 
 #: Every equilibration leg a run can write, the energy file each carries, and the one term its trace draws. Explicit,
-#: never a glob: `4_CG_sim` holds `min.edr`, `eq.edr` and `md.edr` in one directory, so a glob would let a production
-#: request answer with the minimisation file. First existing candidate wins per leg, and a leg whose file or term is
+#: never a glob: `4_CG_sim` holds `CG_min.edr`, `CG_equil.edr` and `CG_prod.edr` (legacy `min.edr`, `eq.edr`, `md.edr`)
+#: in one directory, so a glob would let a production request answer with the minimisation file. First existing candidate wins per leg, and a leg whose file or term is
 #: absent is simply omitted from the record.
 STAGE_ENERGY = {
     'minimisation': {'term': 'Potential', 'x_unit': 'step',
-                     'candidates': ('03_minimization/run.edr', '4_CG_sim/min.edr', '03_minimisation/system.edr')},
+                     'candidates': ('03_minimization/run.edr', '4_CG_sim/CG_min.edr', '4_CG_sim/min.edr',
+                                    '03_minimisation/system.edr')},
     'nvt': {'term': 'Temperature', 'x_unit': 'time_ps',
-            'candidates': ('04_nvt/run.edr', '4_CG_sim/eq.edr', '04_nvt/system.edr')},
+            'candidates': ('04_nvt/run.edr', '4_CG_sim/CG_equil.edr', '4_CG_sim/eq.edr',
+                                    '04_nvt/system.edr')},
     'npt': {'term': 'Pressure', 'x_unit': 'time_ps',
-            'candidates': ('05_npt/run.edr', '4_CG_sim/eq.edr', '05_npt/system.edr')},
+            'candidates': ('05_npt/run.edr', '4_CG_sim/CG_equil.edr', '4_CG_sim/eq.edr',
+                                    '05_npt/system.edr')},
 }
 
 
 def stage_energy_files(work):
     """Each equilibration leg that has a staged energy file, in `STAGE_ENERGY` order: `{leg: (path, spec)}`.
 
-    Explicit paths, not a glob: `4_CG_sim` writes `min.edr`, `eq.edr` and `md.edr` in one directory, and a leg
-    trace must read the leg it names. The first existing candidate wins, the same rule `sources` stages by, so the
+    Explicit paths, not a glob: `4_CG_sim` writes `CG_min.edr`, `CG_equil.edr` and `CG_prod.edr` in one directory, and a
+    leg trace must read the leg it names. The first existing candidate wins, the same rule `sources` stages by, so the
     hook and the producer cannot disagree about which file a leg means. A file that answers two legs stays under
     both keys here; `equilibration_traces._resolved` is the caller that claims it for one leg.
     """
@@ -130,7 +133,7 @@ def stage_energy_files(work):
 #: The production leg's energy file, by the paths a run records it under. `_energy` falls back to these when the
 #: trajectory's own sibling search finds nothing, before the old single-staged-file guess.
 PRODUCTION_ENERGY = ('07_reference/run.edr', '06_production/run.edr',
-                     '4_CG_sim/md.edr', '06_assessment/prod/run.edr')
+                     '4_CG_sim/CG_prod.edr', '4_CG_sim/md.edr', '06_assessment/prod/run.edr')
 
 #: The third figure row, in the order the run runs the legs: the record's leg, its title and its y-axis label.
 STAGE_PANELS = (
@@ -144,9 +147,9 @@ def _energy_beside(trajectory):
     """The energy file of the leg that wrote `trajectory`, or `None`.
 
     A stage writes a trajectory and the energy file it belongs to in the same directory. One case separates them:
-    the AA-CG pipeline extracts the solute into `prod/lig_CG.xtc` while the leg's `md.edr` stays in the stage
+    the AA-CG pipeline extracts the solute into `prod/lig_CG.xtc` while the leg's `CG_prod.edr` stays in the stage
     directory above. So the search is the trajectory's own directory first, then that directory's parent. The names
-    are explicit because a glob would happily return `eq.edr` or `min.edr` for a production trajectory.
+    are explicit because a glob would happily return `CG_equil.edr` or `CG_min.edr` for a production trajectory.
     """
     trajectory = Path(trajectory)
     for directory in (trajectory.parent, trajectory.parent.parent):
@@ -694,8 +697,8 @@ def _stage_trace(work, edr, spec):
 def _stages(work):
     """Each equilibration leg's trace, keyed by leg; a leg with no staged file or no term is absent.
 
-    Explicit paths, not a glob: `4_CG_sim` writes `min.edr`, `eq.edr` and `md.edr` in one directory, and a stage
-    trace must read the leg it names. The first existing candidate wins, the same rule `sources` stages by, so the
+    Explicit paths, not a glob: `4_CG_sim` writes `CG_min.edr`, `CG_equil.edr` and `CG_prod.edr` in one directory, and a
+    stage trace must read the leg it names. The first existing candidate wins, the same rule `sources` stages by, so the
     hook and the producer cannot disagree about which file a leg means. Each leg is two independent `gmx energy`
     calls, so the legs run on a small pool (one thread per leg) and are joined in `STAGE_ENERGY` order, which is the
     order the record publishes.

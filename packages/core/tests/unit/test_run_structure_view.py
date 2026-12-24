@@ -89,13 +89,13 @@ def test_a_run_that_states_no_topology_gets_coordinates_and_no_bonds(tmp_path):
 
 
 def test_the_molecule_is_found_by_its_beads_not_by_whichever_residue_the_file_lists_first(tmp_path):
-    """A run's own `4_CG_sim/md.gro` starts with solvent. The bonds belong to the solute, not to the first bead.
+    """A run's own `4_CG_sim/CG_prod.gro` starts with solvent. The bonds belong to the solute, not to the first bead.
 
     Measured on the live stage layout: naming the molecule after `atoms[0]` leaves the solute of a whole-box stage
     drawn with no bonds at all -- in the one picture a reader most wants.
     """
     run = coarse_run(tmp_path)
-    path = run / 'stages/4_CG_sim/md.gro'
+    path = run / 'stages/4_CG_sim/CG_prod.gro'
     path.parent.mkdir(parents=True)
     lines = ['the whole box', f'{len(DDM_BEADS) + 2:5d}']
     lines.append(gro_atom_line(1, 'W', 'W', 1, (0.0, 0.0, 0.0)))

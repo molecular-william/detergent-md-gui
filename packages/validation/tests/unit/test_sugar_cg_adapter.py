@@ -50,9 +50,9 @@ def test_the_preset_is_the_lead_decided_five_and_ten_nanoseconds():
     assert values['cg_production_ps'] == pytest.approx(10000.0)
     assert sugar_cg.stage_defaults()['profile'] == 'sugar-cg-v1'
     # The reviewed MDP files are unchanged; the preset changes only the duration the renderer passes them.
-    assert sugar_cg.MDP_PROFILES == {'inputs/minimization.mdp': 'cg-minimization-v1',
-                                     'inputs/eq.mdp': 'cg-equilibration-v1',
-                                     'inputs/md.mdp': 'cg-production-v1'}
+    assert sugar_cg.MDP_PROFILES == {'inputs/CG_min.mdp': 'cg-minimization-v1',
+                                     'inputs/CG_equil.mdp': 'cg-equilibration-v1',
+                                     'inputs/CG_prod.mdp': 'cg-production-v1'}
 
 
 def test_the_conformance_rows_name_the_label_and_the_run_layout_separately(tmp_path):
@@ -141,7 +141,7 @@ def test_prepare_writes_a_cg_only_run_with_the_published_terms(tmp_path):
     assert manifest['run_type'] == 'cg'
     assert manifest['parameterization'] == {'kind': 'reference', 'sugar_entry': 'SUCR'}
     assert manifest['stage_plan'] == ['CG simulation']
-    assert manifest['stage_scripts']['CG simulation'] == {'name': 'sugar_cg_simulation', 'version': 2}
+    assert manifest['stage_scripts']['CG simulation'] == {'name': 'sugar_cg_simulation', 'version': 3}
     assert manifest['cg_names'] == {'residue_name': 'SUCR', 'initial_itp': 'SUCR.itp', 'final_itp': 'SUCR.itp'}
     roles = {entry['role'] for entry in manifest['inputs']}
     assert {'martini_force_field', 'martini_solvents', 'martini_ions', 'sugar_reference',
@@ -228,11 +228,11 @@ def test_a_cg_stage_setting_and_a_production_override_reach_their_mdps(tmp_path)
                             'nstlog': 500, 'nstenergy': 250})
     inputs = run / 'inputs'
 
-    assert _mdp_value(inputs / 'minimization.mdp', 'nsteps') == '5000'
-    eq = inputs / 'eq.mdp'
+    assert _mdp_value(inputs / 'CG_min.mdp', 'nsteps') == '5000'
+    eq = inputs / 'CG_equil.mdp'
     assert float(_mdp_value(eq, 'dt')) == pytest.approx(0.01)
     assert _mdp_value(eq, 'nsteps') == str(round(5000 / 0.01))
-    md = inputs / 'md.mdp'
+    md = inputs / 'CG_prod.mdp'
     assert float(_mdp_value(md, 'dt')) == pytest.approx(0.01)
     assert _mdp_value(md, 'nsteps') == '10000'
     assert _mdp_value(md, 'nstlog') == '500' and _mdp_value(md, 'nstenergy') == '250'
