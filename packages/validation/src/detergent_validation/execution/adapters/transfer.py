@@ -27,7 +27,7 @@ from dashboard.models.bonded import parameterization as parameterizations
 
 from . import transfer_box, transfer_conformer, transfer_mdp, transfer_progress, transfer_references
 
-VERSION = 'transfer-v3'
+VERSION = 'transfer-v4'
 PROFILES = ('standard', 'draft-smoke')
 SIMULATION_SCRIPT = 'dashboard/execution/scripts/transfer_simulation.sh'
 WINDOWS_MODULE = 'dashboard/execution/scripts/transfer_windows.py'
@@ -79,8 +79,9 @@ CHOICE_SPECS = {
 }
 #: The lambda list is a list, so -- like the osmotic series' concentrations -- it is neither a bounded scalar nor one
 #: of an enumerated set, and the form sends it under its own key. `LIST_SPECS` is what lets a preset carry it.
+#: `mdrun_gpus` is the multi-GPU pool (an ordered list of device indices); it is a list too, so a preset can carry it.
 LAMBDA_KEY = 'transfer_lambdas'
-LIST_SPECS = {LAMBDA_KEY: ('Lambda windows',)}
+LIST_SPECS = {LAMBDA_KEY: ('Lambda windows',), 'mdrun_gpus': ('GPU pool',)}
 
 
 def stage_defaults(profile='standard'):
@@ -97,6 +98,7 @@ def normalize_settings(settings=None, profile='standard'):
         raise ValueError('transfer settings must be an object')
     requested = dict(settings or {})
     requested_lambdas = requested.pop(LAMBDA_KEY, None)
+    requested_gpus = requested.pop('mdrun_gpus', None)
     if str(requested.get('mdrun_update') or '') == 'gpu':
         raise ValueError('mdrun_update gpu cannot be used for water-octanol transfer: the transfer equilibration and '
                          'production windows run stochastic dynamics (integrator = sd), and GROMACS only allows GPU '
@@ -116,6 +118,15 @@ def normalize_settings(settings=None, profile='standard'):
         'nstcomm': 'nstcomm must be a whole number of steps',
         'mdrun_stepout': 'mdrun_stepout must be a whole number of steps',
     })
+    # A multi-GPU transfer run is still one run. `mdrun_gpu` stays the first device (the scalar every existing reader
+    # knows); `mdrun_gpus` carries the ordered pool and is stored as a string so the executor's `RUN_SETTING_*`
+    # environment passes it to the stage script unchanged.
+    gpus = ([result['mdrun_gpu']] if requested_gpus in (None, '', [])
+            else devices.gpu_indices({'mdrun_gpus': requested_gpus}))
+    if len(gpus) > 1 and not devices.present():
+        raise ValueError('mdrun_gpus names more than one GPU, but this host reports no GPU devices')
+    result['mdrun_gpu'] = gpus[0]
+    result['mdrun_gpus'] = ','.join(str(gpu) for gpu in gpus)
     for key in ('mdrun_ntomp', 'mdrun_ranks'):
         result[key] = int(result[key])
     nonbonded.check(result, {'rlist': transfer_mdp.DEFAULT_RLIST_NM,

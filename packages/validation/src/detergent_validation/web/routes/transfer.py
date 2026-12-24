@@ -15,7 +15,7 @@ import json
 import re
 from pathlib import Path
 
-from dashboard.execution import protocol
+from dashboard.execution import devices, protocol
 from dashboard.execution.coordination import admission
 from dashboard.models.bonded import parameterization as parameterizations
 from dashboard.models.molecules import detergent_registry
@@ -142,6 +142,7 @@ def catalogue_api():
         else:
             skipped.append(record.get('name'))
     adapter = _adapter()
+    found = devices.detect() if devices.present() else []
     return jsonify({'models': models, 'unavailable': skipped,
                     'classes': transfer.published_classes(c.ROOT),
                     'defaults': adapter.stage_defaults('standard')['values'],
@@ -149,7 +150,9 @@ def catalogue_api():
                                        for key, value in adapter.settings_specs().items()},
                     'lambdas': list(transfer.transfer_mdp.LAMBDA_WINDOWS),
                     'solvents': list(transfer.transfer_box.SOLVENTS),
-                    'profiles': list(transfer.PROFILES)})
+                    'profiles': list(transfer.PROFILES),
+                    'gpus': [{'index': device['index'], 'name': device.get('name')} for device in found],
+                    'default_gpus': [device['index'] for device in found]})
 
 
 @blueprint.post('/api/transfer/runs')
@@ -172,8 +175,11 @@ def launch_api():
     adapter = _adapter()
     known = {**adapter.settings_specs(), **adapter.choice_specs()}
     requested = {key: data.get(key) for key in known if data.get(key) not in (None, '')}
+    # The lambda list and the GPU pool are lists, so neither is a scalar/choice setting the loop above can carry.
     if data.get(transfer.LAMBDA_KEY) is not None:
         requested[transfer.LAMBDA_KEY] = data[transfer.LAMBDA_KEY]
+    if data.get('mdrun_gpus') not in (None, ''):
+        requested['mdrun_gpus'] = data.get('mdrun_gpus')
     try:
         settings = adapter.normalize_settings(requested, profile)
         description = transfer.describe(name, revision, settings, molecule_class=molecule_class,

@@ -77,6 +77,13 @@
         </div>
         <p class="hint">Each solvent is its own series of windows. A window that dies retries up to three times and
         resumes from its checkpoint; one that still fails ends the run failed, naming the solvent and window.</p>
+        <div class="transfer-gpus" role="group" aria-label="GPU devices for the windows">
+          <span class="transfer-gpus-label">GPUs
+            <span class="field-help"><button type="button" class="info-btn" aria-label="About GPUs" aria-describedby="transfer-tip-gpus">i</button>
+              <span class="setting-tip" id="transfer-tip-gpus" role="tooltip">Windows run in parallel, one per selected GPU, up to the safe CPU limit. With one device, windows run one at a time. All reported devices start selected.</span></span>
+          </span>
+          <div class="transfer-gpu-options"></div>
+        </div>
       </section>
 
       <details class="card transfer-advanced" open>
@@ -112,9 +119,6 @@
           <label>MPI ranks
             <span class="setting-control"><input name="transfer_mdrun_ranks" type="number" min="1" max="72" step="1" value="1"></span>
           </label>
-          <label>GPU device
-            <span class="setting-control"><input name="transfer_mdrun_gpu" type="number" min="0" max="64" step="1" value="0"></span>
-          </label>
           <label>Checkpoint interval
             <span class="setting-control"><input name="transfer_mdrun_cpt" type="number" min="1" step="1" value="10"> min</span>
           </label>
@@ -148,6 +152,7 @@
         each window keeps its tpr, dhdl and edr.</p>
         <table class="transfer-cost-table">
           <tr><th>Windows</th><td class="transfer-cost-windows">38</td></tr>
+          <tr><th>GPUs</th><td class="transfer-cost-gpus">—</td></tr>
           <tr><th>Estimated wall clock</th><td class="transfer-cost-clock">≈ 3.1 h</td></tr>
           <tr><th>Trajectory</th><td>none</td></tr>
         </table>
@@ -163,11 +168,12 @@
           <dt>Sampling</dt><dd class="transfer-summary-sampling">—</dd>
           <dt>Temperature</dt><dd class="transfer-summary-temp">300 K</dd>
           <dt>Ensemble</dt><dd>NpT</dd>
+          <dt>GPUs</dt><dd class="transfer-summary-gpus">—</dd>
         </dl>
         <button type="submit" class="primary transfer-start" disabled>Launch transfer run</button>
-        <p class="hint">Launching queues one run on the GPU. Its analysis is owed by the run type: when the last
-        window ends it publishes the water and octanol solvation free energies, the transfer free energy with its
-        uncertainty, and logP.</p>
+        <p class="hint">Launching queues one run on the selected GPUs. Its analysis is owed by the run type: when the
+        last window ends it publishes the water and octanol solvation free energies, the transfer free energy with
+        its uncertainty, and logP.</p>
         <p class="hint transfer-review-note" role="status"></p>
       </section>
 

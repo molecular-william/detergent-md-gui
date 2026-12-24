@@ -32,6 +32,11 @@ export function createWaterOctanol() {
   const selectedEntry = () => entries().find(item => item.id === controls().transfer_parameterization?.value)
     || (isReference() ? entries()[0] || null : null);
   const chosen = () => (isReference() ? selectedEntry() : selected());
+  const gpuControls = () => Array.from(panel()?.querySelectorAll('.transfer-gpu-option input') || []);
+  const selectedGpus = () => gpuControls()
+    .filter(input => input.checked)
+    .map(input => Number(input.value))
+    .filter(value => Number.isInteger(value));
 
   function parseLambdas() {
     const text = String(controls().transfer_lambdas_text?.value || '');
@@ -52,7 +57,8 @@ export function createWaterOctanol() {
   function runSettings() {
     const c = controls();
     const {production, equilibration} = durations();
-    return {
+    const gpus = selectedGpus();
+    const settings = {
       transfer_lambdas: parseLambdas(),
       transfer_temperature_k: Number(c.transfer_temperature_k?.value || 300),
       transfer_production_ps: production * 1000,
@@ -67,12 +73,14 @@ export function createWaterOctanol() {
       rvdw: Number(c.transfer_rvdw?.value || 1.1),
       mdrun_ntomp: Number(c.transfer_mdrun_ntomp?.value || 8),
       mdrun_ranks: Number(c.transfer_mdrun_ranks?.value || 1),
-      mdrun_gpu: Number(c.transfer_mdrun_gpu?.value || 0),
+      mdrun_gpu: gpus.length ? gpus[0] : 0,
       mdrun_cpt: Number(c.transfer_mdrun_cpt?.value || 10),
       mdrun_stepout: Number(c.transfer_mdrun_stepout?.value || 100),
       mdrun_nb: c.transfer_mdrun_nb?.value || 'auto',
       mdrun_update: c.transfer_mdrun_update?.value || 'auto',
     };
+    if (gpuControls().length) settings.mdrun_gpus = gpus;
+    return settings;
   }
 
   function renderParameterizations() {
@@ -105,6 +113,29 @@ export function createWaterOctanol() {
     if (options.length) select.value = options[0].value;
   }
 
+  function renderGpus() {
+    const body = $('.transfer-gpu-options', panel());
+    if (!body) return;
+    const devices = (catalogue || {}).gpus || [];
+    if (!devices.length) {
+      body.replaceChildren();
+      return;
+    }
+    const defaults = new Set(((catalogue || {}).default_gpus || devices.map(device => device.index)).map(Number));
+    body.replaceChildren(...devices.map(device => {
+      const label = document.createElement('label');
+      label.className = 'transfer-gpu-option';
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.name = 'transfer_gpu';
+      input.value = String(device.index);
+      input.checked = defaults.has(Number(device.index));
+      label.append(input, document.createTextNode(
+        ' GPU ' + device.index + (device.name ? ' — ' + device.name : '')));
+      return label;
+    }));
+  }
+
   function render() {
     const reference = isReference();
     const model = chosen();
@@ -114,13 +145,20 @@ export function createWaterOctanol() {
     const {production, equilibration} = durations();
     const windows = good ? lambdas.length : 0;
     const total = (production + equilibration) * windows * 2;
+    const gpus = selectedGpus();
+    const gpuChoice = gpuControls();
+    const parallel = Math.max(1, Math.min(gpus.length || 1, windows * 2 || 1));
     setText($('.transfer-window-count', panel()), String(good ? lambdas.length : '?'));
     setText($('.transfer-pill-windows', panel()), `${good ? lambdas.length : '?'} λ windows`);
     setText($('.transfer-cost-ns', panel()), `${total.toFixed(1)} ns`);
     setText($('.transfer-cost-line', panel()),
-      `${good ? lambdas.length : '?'} windows × 2 solvents × ${(production + equilibration).toFixed(1)} ns per window. No trajectory is written: each window keeps its tpr, dhdl and edr.`);
+      `${good ? lambdas.length : '?'} windows × 2 solvents × ${(production + equilibration).toFixed(1)} ns per window.`
+      + (gpus.length > 1 ? ` Windows run across ${gpus.length} GPUs.` : '')
+      + ' No trajectory is written: each window keeps its tpr, dhdl and edr.');
     setText($('.transfer-cost-windows', panel()), String(windows * 2));
-    setText($('.transfer-cost-clock', panel()), `≈ ${(total / FALLBACK_NS_PER_DAY * 24).toFixed(1)} h`);
+    setText($('.transfer-cost-gpus', panel()), gpuChoice.length
+      ? (gpus.length ? String(gpus.length) : 'none') : 'no GPU reported');
+    setText($('.transfer-cost-clock', panel()), `≈ ${(total / (FALLBACK_NS_PER_DAY * parallel) * 24).toFixed(1)} h`);
     if (model) {
       const imported = reference && classId() === 'imported';
       const molecule = entry ? (imported ? (entry.molecule || entry.id) : entry.id) : model.molecule;
@@ -140,6 +178,12 @@ export function createWaterOctanol() {
     }
     const temperature = Number(controls().transfer_temperature_k?.value) || 0;
     setText($('.transfer-summary-temp', panel()), `${temperature} K`);
+    setText($('.transfer-summary-gpus', panel()), gpuChoice.length
+      ? (gpus.length ? `${gpus.length} selected (${gpus.join(', ')})` : 'none selected')
+      : 'no GPU reported — one mdrun at a time');
+    const gpuMissing = gpuChoice.length > 0 && !gpus.length;
+    setText($('.transfer-review-note', panel()),
+      gpuMissing ? 'Select at least one GPU device to launch, or use a host that reports none.' : '');
     const refusal = $('.transfer-refusal', panel());
     let title = '', reason = '';
     if (entry && entry.eligible === false) {
@@ -155,7 +199,8 @@ export function createWaterOctanol() {
     refusal.hidden = !reason;
     if (reason) { setText($('strong', refusal), title); setText($('span', refusal), reason); }
     const eligible = !entry || entry.eligible !== false;
-    const ready = Boolean(model) && eligible && good && temperature >= 200 && temperature <= 400;
+    const ready = Boolean(model) && eligible && good && !gpuMissing
+      && temperature >= 200 && temperature <= 400;
     const button = $('.transfer-start', panel());
     button.disabled = !ready || busy;
     setText($('.transfer-review-status', panel()), busy ? 'Queuing…' : ready ? 'Ready' : 'Not ready');
@@ -208,11 +253,22 @@ export function createWaterOctanol() {
       set('transfer_lambdas_text', settings.transfer_lambdas.join(', '));
     }
     set('transfer_box_nm', settings.transfer_box_nm);
+    const pool = settings.mdrun_gpus !== undefined && settings.mdrun_gpus !== null && settings.mdrun_gpus !== ''
+      ? settings.mdrun_gpus
+      : settings.mdrun_gpu;
+    if (pool !== undefined && pool !== null && pool !== '') {
+      const wanted = new Set(String(Array.isArray(pool) ? pool.join(',') : pool)
+        .split(',').map(value => Number(value.trim())).filter(Number.isInteger));
+      const boxes = gpuControls();
+      if (boxes.length && wanted.size) {
+        boxes.forEach(box => { box.checked = wanted.has(Number(box.value)); });
+      }
+    }
     const fields = [
       ['nstlog', 'transfer_nstlog'], ['nstenergy', 'transfer_nstenergy'], ['nstlist', 'transfer_nstlist'],
       ['nstcomm', 'transfer_nstcomm'], ['rlist', 'transfer_rlist'], ['rcoulomb', 'transfer_rcoulomb'],
       ['rvdw', 'transfer_rvdw'], ['mdrun_ntomp', 'transfer_mdrun_ntomp'], ['mdrun_ranks', 'transfer_mdrun_ranks'],
-      ['mdrun_gpu', 'transfer_mdrun_gpu'], ['mdrun_cpt', 'transfer_mdrun_cpt'], ['mdrun_stepout', 'transfer_mdrun_stepout'],
+      ['mdrun_cpt', 'transfer_mdrun_cpt'], ['mdrun_stepout', 'transfer_mdrun_stepout'],
       ['mdrun_nb', 'transfer_mdrun_nb'], ['mdrun_update', 'transfer_mdrun_update'],
     ];
     for (const [key, name] of fields) set(name, settings[key]);
@@ -310,6 +366,10 @@ export function createWaterOctanol() {
     }
     const lambdas = parseLambdas();
     if (!validLambdas(lambdas)) { notice('The λ list must start at 0, end at 1 and strictly increase.'); return; }
+    if (gpuControls().length && !selectedGpus().length) {
+      notice('Select at least one GPU device to launch.');
+      return;
+    }
     const body = {
       molecule_class: classId(),
       parameterization: reference ? model.id : model.record,
@@ -359,6 +419,10 @@ export function createWaterOctanol() {
       const lambdas = parseLambdas();
       if (!validLambdas(lambdas)) {
         notice('The λ list must start at 0, end at 1 and strictly increase.');
+        return;
+      }
+      if (gpuControls().length && !selectedGpus().length) {
+        notice('Select at least one GPU device before saving a preset.');
         return;
       }
       try {
@@ -411,6 +475,7 @@ export function createWaterOctanol() {
       classSelect.value = classes.some(item => item.id === 'own') ? 'own' : (classes[0]?.id || 'own');
     }
     renderParameterizations();
+    renderGpus();
     const defaults = catalogue.defaults || {};
     if (defaults.transfer_temperature_k) controls().transfer_temperature_k.value = defaults.transfer_temperature_k;
     if (defaults.transfer_production_ps) {
@@ -429,7 +494,6 @@ export function createWaterOctanol() {
     if (defaults.rvdw) controls().transfer_rvdw.value = defaults.rvdw;
     if (defaults.mdrun_ntomp) controls().transfer_mdrun_ntomp.value = defaults.mdrun_ntomp;
     if (defaults.mdrun_ranks) controls().transfer_mdrun_ranks.value = defaults.mdrun_ranks;
-    if (defaults.mdrun_gpu !== undefined) controls().transfer_mdrun_gpu.value = defaults.mdrun_gpu;
     if (defaults.mdrun_cpt) controls().transfer_mdrun_cpt.value = defaults.mdrun_cpt;
     if (defaults.mdrun_stepout) controls().transfer_mdrun_stepout.value = defaults.mdrun_stepout;
     if (defaults.mdrun_nb) controls().transfer_mdrun_nb.value = defaults.mdrun_nb;

@@ -25,6 +25,14 @@
 .transfer-two input,.transfer-two select{width:100%;min-width:0}
 @media(max-width:640px){.transfer-two{grid-template-columns:minmax(0,1fr)}}
 
+/* The GPU pool, as one checkbox per reported device: several windows may run at once. */
+.transfer-gpus{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
+.transfer-gpus-label{display:block;font-size:12px;font-weight:700;color:var(--muted);letter-spacing:.04em;
+  text-transform:uppercase;margin-bottom:6px}
+.transfer-gpu-options{display:flex;flex-wrap:wrap;gap:6px 12px}
+.transfer-gpu-option{display:inline-flex;align-items:center;gap:5px;font-size:13px;min-width:0;overflow-wrap:anywhere}
+.transfer-gpu-option input{margin:0}
+
 /* Advanced settings: three inputs per row, wrapping to two when the card narrows. */
 .transfer-three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 14px}
 .transfer-three label{min-width:0}

@@ -14,6 +14,13 @@ def test_the_catalogue_answers_with_the_run_types_own_vocabulary(dashboard):
     assert len(body['lambdas']) == 19 and body['lambdas'][0] == 0 and body['lambdas'][-1] == 1
     assert body['defaults']['transfer_production_ps'] == 20000.0
     assert 'transfer_temperature_k' in body['settings_specs']
+    assert isinstance(body['gpus'], list) and isinstance(body['default_gpus'], list)
+
+
+def _two_devices(monkeypatch):
+    from dashboard.execution import devices
+    monkeypatch.setattr(devices, 'detect', lambda *arguments, **keywords: [
+        {'index': 0, 'name': 'GPU zero'}, {'index': 1, 'name': 'GPU one'}])
 
 
 def test_a_launch_without_a_parameterization_is_refused(dashboard):
@@ -154,6 +161,25 @@ def test_the_catalogue_lists_the_published_reference_classes(dashboard):
     assert 'BENZ' in {entry['id'] for entry in classes['small-molecules']['entries']}
 
 
+def test_the_catalogue_publishes_the_devices_a_window_pool_can_use(dashboard, monkeypatch):
+    _two_devices(monkeypatch)
+    with dashboard.client as c:
+        body = c.get('/api/transfer/catalogue').get_json()
+    assert body['gpus'] == [{'index': 0, 'name': 'GPU zero'}, {'index': 1, 'name': 'GPU one'}]
+    assert body['default_gpus'] == [0, 1]
+
+
+def test_a_transfer_launch_carries_its_gpu_pool_into_the_run_settings(dashboard, monkeypatch):
+    _two_devices(monkeypatch)
+    with dashboard.client as c:
+        response = c.post('/api/transfer/runs', json={
+            'molecule_class': 'sugars', 'parameterization': 'SUCR', 'mdrun_gpus': [1, 0]})
+    assert response.status_code == 201, response.get_json()
+    job = dashboard.coordinator.lookup(response.get_json()['run_id'])
+    assert job['settings']['mdrun_gpu'] == 1
+    assert job['settings']['mdrun_gpus'] == '1,0'
+
+
 def test_a_reference_entry_can_launch_a_transfer_run(dashboard):
     with dashboard.client as c:
         response = c.post('/api/transfer/runs', json={'molecule_class': 'sugars', 'parameterization': 'SUCR'})
@@ -188,6 +214,16 @@ def test_an_unknown_reference_entry_is_refused(dashboard):
         response = c.post('/api/transfer/runs', json={'molecule_class': 'sugars', 'parameterization': 'NOPE'})
     assert response.status_code == 400
     assert 'has no published parameterization named NOPE' in response.get_json()['error']
+
+
+def test_a_transfer_preset_carries_its_gpu_pool(dashboard, monkeypatch):
+    _two_devices(monkeypatch)
+    with dashboard.client as c:
+        response = c.post('/api/setting-presets', json={
+            'name': 'Pooled transfer', 'run_type': 'transfer', 'settings': {'mdrun_gpus': [1, 0]}})
+    assert response.status_code == 201, response.get_json()
+    settings = response.get_json()['preset']['settings']
+    assert settings['mdrun_gpu'] == 1 and settings['mdrun_gpus'] == '1,0'
 
 
 def test_a_transfer_preset_round_trips_every_setting_including_lambdas(dashboard):

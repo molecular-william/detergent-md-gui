@@ -119,3 +119,50 @@ def test_the_run_console_log_is_not_mistaken_for_the_stage_log(tmp_path):
     log.parent.mkdir(exist_ok=True)
     log.write_text('## Transfer windows\n$ bash -e -o pipefail transfer_simulation.sh\n')
     assert transfer_progress.reading(run, 'Transfer windows', stage, log) == {}
+
+
+def _multi_gpu_stage(tmp_path, status='running'):
+    run, stage = fixture_stage(tmp_path)
+    manifest = json.loads((run / 'manifest.json').read_text())
+    manifest.update({'status': status,
+                     'transfer_plan': {**PLAN, 'equilibration_ps': 500, 'production_ps': 20000}})
+    (run / 'manifest.json').write_text(json.dumps(manifest))
+    for solvent in PLAN['solvents']:
+        (stage / solvent / 'min.gro').write_text('done\n')
+    (stage / 'mdrun-hardware.json').write_text(json.dumps({
+        'concurrency': 2, 'order': ['0', '1'],
+        'gpus': {'0': {'flags': '-gpu_id 0'}, '1': {'flags': '-gpu_id 1'}},
+    }))
+    return run, stage
+
+
+def test_a_multi_gpu_stage_reports_one_part_per_window_with_its_gpu(tmp_path):
+    run, stage = _multi_gpu_stage(tmp_path)
+    for window, step in (('w00', 250), ('w01', 500)):
+        (stage / 'water' / window / 'eq.log').write_text(f'Step Time\n {step} 0.5\n')
+    reading = transfer_progress.reading(run, 'Transfer windows', stage, None)
+
+    assert reading['parts_label'] == 'Windows'
+    parts = {part['key']: part for part in reading['parts']}
+    assert parts['water-min']['state'] == 'complete'
+    assert parts['octanol-min']['state'] == 'complete'
+    assert (parts['water-w00']['state'], parts['water-w00']['gpu']) == ('running', '0')
+    assert (parts['water-w01']['state'], parts['water-w01']['gpu']) == ('running', '1')
+    assert parts['water-w00']['percent'] == 0.6
+    assert parts['water-w01']['percent'] == 1.2
+    assert parts['water-w02']['state'] == 'queued'
+    assert parts['water-w02']['gpu'] is None
+    assert reading['summary'] == '2 complete · 2 running · 4 queued'
+
+
+def test_a_failed_multi_gpu_stage_marks_its_attempted_window_and_still_skips_completed_ones(tmp_path):
+    run, stage = _multi_gpu_stage(tmp_path, status='failed')
+    (stage / 'water/w00/eq.gro').write_text('done\n')
+    (stage / 'water/w00/prod.gro').write_text('done\n')
+    (stage / 'water/w01/eq.log').write_text('Step Time\n 250 0.5\n')
+    reading = transfer_progress.reading(run, 'Transfer windows', stage, None)
+    parts = {part['key']: part for part in reading['parts']}
+
+    assert parts['water-w00']['state'] == 'complete'
+    assert (parts['water-w01']['state'], parts['water-w01']['gpu']) == ('failed', '0')
+    assert parts['water-w02']['state'] == 'queued'

@@ -994,14 +994,22 @@ with the run and validated by the analysis); the per-window defaults are 0.5 ns 
 production at 20 fs at 300 K, and the box edge is `transfer_box_nm`. Settings are `transfer_temperature_k`,
 `transfer_production_ps`, `transfer_equilibration_ps`, `transfer_box_nm`, `transfer_lambdas`, the window MDP
 options `nstlog`, `nstenergy`, `nstlist`, `nstcomm`, `rlist`, `rcoulomb` and `rvdw`, and the `mdrun_*` execution
-names (`mdrun_ntomp`, `mdrun_ranks`, `mdrun_gpu`, `mdrun_cpt`, `mdrun_stepout`, `mdrun_nb`, `mdrun_update`). The
-log/energy intervals default to min(window steps, 1000) and are capped at the window's own steps; the prepared
+names (`mdrun_ntomp`, `mdrun_ranks`, `mdrun_gpu`, `mdrun_gpus`, `mdrun_cpt`, `mdrun_stepout`, `mdrun_nb`, `mdrun_update`).
+The log/energy intervals default to min(window steps, 1000) and are capped at the window's own steps; the prepared
 `inputs/windows/<solvent>/wNN/{eq,prod}.mdp` are what the stage copies into each window directory (it does not
 re-write them from the plan), so those settings reach the minimization and the dynamics MDPs that actually run. The
 shared `nonbonded.check` refuses a neighbour list inside the cut-offs or unequal Coulomb and van der Waals cut-offs;
 the mdrun settings go through `aa.mdrun_command_flags`, with the minimisation on `MDRUN_FLAGS_AUTO` (auto schemes)
-and the window legs on `MDRUN_FLAGS`. The panel reads `GET /api/transfer/catalogue` and queues with
-`POST /api/transfer/runs`; the `transfer-free-energy` kind publishes the report.
+and the window legs on `MDRUN_FLAGS`. **A transfer run can select several GPUs**: `mdrun_gpus` is the ordered pool
+(`mdrun_gpu` is its first device), the panel's device checkboxes default to every reported device, and launch is
+refused when a host with devices has none selected. The executor claims every named device as one run and writes
+`mdrun-hardware.json` for a multi-GPU stage; `transfer_simulation.sh` minimises each solvent sequentially and then
+schedules pending windows one per selected GPU slot, each with that device's flags and its own checkpoint and failure
+snapshot. A single device keeps the one-window-at-a-time path, and a failed window stops new batches after its
+in-flight siblings finish. The stage's progress reader returns one `parts` row per window (plus the two
+minimisations) for multi-GPU runs, because the stage log interleaves their output; single-GPU runs keep the
+solvent/window/lambda leg sequence. The panel reads `GET /api/transfer/catalogue` (including the reported devices)
+and queues with `POST /api/transfer/runs`; the `transfer-free-energy` kind publishes the report.
 
 **Solute anchor.** A decoupled solute diffuses freely, and GROMACS' reaction-field free-energy kernel refuses an
 excluded intramolecular pair that crosses a periodic boundary. `prepare` adds a flat-bottom sphere position restraint

@@ -325,5 +325,40 @@ def test_advanced_settings_put_three_inputs_on_each_row(dashboard, live_page):
         "   const top = Math.round(label.getBoundingClientRect().top);"
         "   rows.set(top, (rows.get(top) || 0) + 1);"
         " } return [...rows.values()]; }")
-    assert rows == [3, 3, 3, 3, 3], rows
+    assert rows == [3, 3, 3, 3, 2], rows
+    assert not errors
+
+
+def test_the_gpu_pool_selects_devices_and_posts_the_pool(dashboard, live_page):
+    page, errors = live_page
+    captures = {}
+    serve_panel(page, captures)
+    data = catalogue()
+    data['gpus'] = [{'index': 0, 'name': 'GPU zero'}, {'index': 1, 'name': 'GPU one'}]
+    data['default_gpus'] = [0, 1]
+    page.route(re.compile(r'/api/transfer/catalogue'), lambda route: route.fulfill(json=data))
+    open_panel(page, live_page.base_url)
+
+    options = page.locator('.transfer-gpu-option input')
+    expect(options).to_have_count(2)
+    expect(options.nth(0)).to_be_checked()
+    expect(options.nth(1)).to_be_checked()
+    expect(page.locator('.transfer-summary-gpus')).to_have_text('2 selected (0, 1)')
+    expect(page.locator('.transfer-cost-gpus')).to_have_text('2')
+
+    options.nth(0).uncheck()
+    options.nth(1).uncheck()
+    expect(page.locator('.transfer-start')).to_be_disabled()
+    expect(page.locator('.transfer-review-note')).to_contain_text('Select at least one GPU device')
+
+    options.nth(0).check()
+    expect(page.locator('.transfer-summary-gpus')).to_have_text('1 selected (0)')
+    page.locator('select[name="transfer_molecule_class"]').select_option('sugars')
+    page.locator('.transfer-start').click()
+    for _ in range(100):
+        if 'body' in captures:
+            break
+        page.wait_for_timeout(50)
+    assert captures['body']['mdrun_gpus'] == [0]
+    assert captures['body']['mdrun_gpu'] == 0
     assert not errors

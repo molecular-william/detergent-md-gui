@@ -7,6 +7,7 @@ import hashlib
 import json
 
 import pytest
+from dashboard.execution import devices
 from detergent_validation.execution.adapters import transfer, transfer_box, transfer_mdp
 
 TOPOLOGY = """[ moleculetype ]
@@ -146,6 +147,19 @@ def test_gpu_update_is_refused_because_the_windows_use_stochastic_dynamics():
         transfer.normalize_settings({'mdrun_update': 'gpu'})
     message = str(refused.value)
     assert 'stochastic dynamics' in message and 'Choose auto or cpu' in message
+
+
+def test_a_gpu_pool_is_ordered_stored_and_refused_on_a_host_with_no_devices(monkeypatch):
+    monkeypatch.setattr(devices, 'present', lambda: True)
+    settings = transfer.normalize_settings({'mdrun_gpus': [1, 0, 1]})
+    assert settings['mdrun_gpus'] == '1,0'
+    assert settings['mdrun_gpu'] == 1
+    assert transfer.normalize_settings({'mdrun_gpu': 1})['mdrun_gpus'] == '1'
+    assert transfer.normalize_settings({'mdrun_gpus': []})['mdrun_gpus'] == '0'
+
+    monkeypatch.setattr(devices, 'present', lambda: False)
+    with pytest.raises(ValueError, match='more than one GPU'):
+        transfer.normalize_settings({'mdrun_gpus': [0, 1]})
 
 
 def _parsed_mdp(path):

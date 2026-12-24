@@ -65,7 +65,9 @@ CODE_VERSIONS: dict[str, dict] = {
     # needs; version 1 would build a tpr whose restraint cannot use the box's centred solute.
     # Version 3: a failed equilibration stops its window instead of cascading into a production grompp that
     # blames a missing checkpoint, and the final lines quote the failed attempt's GROMACS reason.
-    'transfer_simulation': {'path': 'dashboard/execution/scripts/transfer_simulation.sh', 'version': 3},
+    # Version 4: a multi-GPU run schedules pending windows one per selected GPU slot, each with its own hardware
+    # flags and its own failure snapshot. Version 3 ran every window sequentially on one device.
+    'transfer_simulation': {'path': 'dashboard/execution/scripts/transfer_simulation.sh', 'version': 4},
     # Version 2: the window directories copy the prepared MDPs instead of re-writing them from a plan that did not
     # carry the run's advanced settings. Version 1 silently ran the defaults.
     'transfer_windows': {'path': 'dashboard/execution/scripts/transfer_windows.py', 'version': 2},
@@ -117,8 +119,9 @@ CODE_VERSIONS: dict[str, dict] = {
     # Version 2: the run's solute topology is anchored with a flat-bottom position restraint, and the plan records
     # the anchor. Version 1's prepared runs have no anchor and must not be re-executed under this code.
     # Version 3: a run also consumes a published Martini 3 reference entry (sugars, lipids, small molecules), whose
-    # starting frame is built from that entry's topology.
-    'transfer_adapter': {'path': 'dashboard/execution/adapters/transfer.py', 'version': 3},
+    # starting frame is built from that entry's topology. Version 4: a run may name an `mdrun_gpus` pool and its
+    # window stage schedules one window per selected device.
+    'transfer_adapter': {'path': 'dashboard/execution/adapters/transfer.py', 'version': 4},
     # Version 3: the anchor skips virtual-site atoms; their positions are reconstructed from their parents.
     'transfer_box': {'path': 'dashboard/execution/adapters/transfer_box.py', 'version': 3},
     # Version 2: equilibration is 10 fs and the reference scale is set; version 3: the window legs use stochastic
