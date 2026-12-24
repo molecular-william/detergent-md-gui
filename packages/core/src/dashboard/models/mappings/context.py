@@ -163,19 +163,20 @@ def as_structure(context: dict) -> dict:
 def snapshot_matches(stored, context: dict) -> bool:
     """Whether a mapping's recorded snapshot names this molecule context.
 
-    A snapshot is `{molecule_id, version}` and nothing else: the version directory is the change detector, so there is
-    no digest map to compare and no second spelling to accept. A draft that still carries a digest snapshot is refused
-    as a changed molecule until `cli/migrate_mapping_identities.py` has named its version.
+    A current snapshot is `{molecule_id, family}` and nothing else: the family folder is the change detector, so
+    there is no digest map to compare and no second spelling to accept. A legacy version snapshot
+    (`{molecule_id, version}`) is accepted only while the historical migrations still read the version layout.
     """
     snapshot = (context or {}).get('snapshot')
     return isinstance(stored, dict) and isinstance(snapshot, dict) and stored == snapshot
 
 
-def build_context(root: Path, molecule_id: str, version=None) -> dict:
-    """Build a validated, read-only mapping context for one molecule folder or one of its versions."""
+def build_context(root: Path, molecule_id: str, family=None, version=None) -> dict:
+    """Build a validated, read-only mapping context for one molecule folder in one family (or legacy version)."""
     aa_molecules.validate_id(molecule_id)
     root = Path(root)
-    folder, resolved = aa_molecules.resolve(root, molecule_id, version)
+    folder, resolved = aa_molecules.resolve(root, molecule_id, family, version)
+    legacy = version is not None or (family is None and resolved not in aa_molecules.FAMILIES)
     inputs = aa_molecules.discover(folder)
     expanded, _dependencies = aa_molecules.topology_tree(folder, inputs["topology"])
     topology_atoms, bonds = _parse_topology(expanded)
@@ -199,9 +200,10 @@ def build_context(root: Path, molecule_id: str, version=None) -> dict:
         raise ValueError("Topology bond references an unknown atom")
 
     chemical = _chemical_sources(folder, inputs)
-    # A snapshot names the molecule and the version directory it was read from. Nothing hashes the files: the version
-    # directory is the change detector, so an edit inside a version is refuted by the folder, not by a digest map.
-    snapshot = {"molecule_id": molecule_id, "version": resolved}
+    # A snapshot names the molecule and the parametrization family it was read from. Nothing hashes the files: the
+    # family folder is the change detector, so an edit inside it is refuted by the folder, not by a digest map.
+    snapshot = {"molecule_id": molecule_id,
+                **({"version": resolved} if legacy else {"family": resolved})}
     projection = _chemical_projection(chemical, atoms)
     if projection:
         positions, orders, source = projection
@@ -219,8 +221,9 @@ def build_context(root: Path, molecule_id: str, version=None) -> dict:
     }
     return {
         "molecule_id": molecule_id,
+        **({"version": resolved} if legacy else {"family": resolved}),
         "name": molecule_id,
-        "path": f"molecules/{molecule_id}" if resolved is None else f"molecules/{molecule_id}/{folder.name}",
+        "path": f"molecules/{molecule_id}/{resolved}" if legacy else f"molecules/{resolved}/{molecule_id}",
         "inputs": inputs,
         "atoms": atoms,
         "bonds": bonds,

@@ -23,10 +23,11 @@ def _structure_for(data, molecule_root=None):
         raise ValueError('schema 3 mappings require molecule_id')
     root = Path(molecule_root) if molecule_root is not None else paths.current().project_root / 'molecules'
     stored = data.get('molecule_snapshot')
-    # A stored snapshot names the version it was made against. A draft written before version directories has no
-    # version to read and is refused as a changed molecule until `cli/migrate_mapping_identities.py` names one.
+    # A stored snapshot names the parametrization family it was made against. A draft from the version layout has
+    # no family to read and is refused as a changed molecule until `cli/migrate_molecule_families.py` names one.
+    family = stored.get('family') if isinstance(stored, dict) else None
     version = stored.get('version') if isinstance(stored, dict) else None
-    context = build_context(root, molecule_id, version)
+    context = build_context(root, molecule_id, family, version)
     if not snapshot_matches(stored, context):
         raise ValueError('Molecule sources changed; reload the mapping workspace')
     return as_structure(context)

@@ -323,10 +323,10 @@ def save_automatic_mapping(context, root=None, index=None):
 
 
 def _molecule_context(mapping, root):
-    """The mapping's own molecule context, refusing a missing/versionless or changed snapshot.
+    """The mapping's own molecule context, refusing a missing/familyless or changed snapshot.
 
-    Never falls back to the packaged DDM graph: a mapping with no named version is refused rather than silently
-    resolved against another molecule or another version.
+    Never falls back to the packaged DDM graph: a mapping with no named family is refused rather than silently
+    resolved against another molecule or another parametrization family.
     """
     if not isinstance(mapping, dict):
         raise ValueError('A mapping is required')
@@ -334,9 +334,9 @@ def _molecule_context(mapping, root):
     snapshot = mapping.get('molecule_snapshot')
     if not isinstance(molecule_id, str) or not molecule_id:
         raise ValueError('This mapping names no molecule; it cannot be resolved without the packaged DDM fallback')
-    if not isinstance(snapshot, dict) or not isinstance(snapshot.get('version'), str):
-        raise ValueError('This mapping has no molecule version snapshot; reload the mapping workspace')
-    context = mapping_context.build_context(Path(root) / 'molecules', molecule_id, snapshot['version'])
+    if not isinstance(snapshot, dict) or not isinstance(snapshot.get('family'), str):
+        raise ValueError('This mapping has no molecule family snapshot; reload the mapping workspace')
+    context = mapping_context.build_context(Path(root) / 'molecules', molecule_id, snapshot['family'])
     if not mapping_context.snapshot_matches(snapshot, context):
         raise ValueError('Molecule sources changed since this mapping was saved; reload the mapping workspace')
     return context
@@ -367,9 +367,9 @@ def load_saved_mapping(root, file):
 def _cg_residue_name(root, mapping, context=None):
     """The molecule's CG residue name, by the molecule record's metadata convention."""
     molecule_id = mapping.get('molecule_id')
-    version = (mapping.get('molecule_snapshot') or {}).get('version') if isinstance(mapping, dict) else None
+    family = (mapping.get('molecule_snapshot') or {}).get('family') if isinstance(mapping, dict) else None
     try:
-        record = aa_molecules.inspect(Path(root) / 'molecules', molecule_id, version=version,
+        record = aa_molecules.inspect(Path(root) / 'molecules', molecule_id, family=family,
                                       generate_metadata=False)
         residue = aa_molecules.cg_residue_name(record)
     except (OSError, ValueError, KeyError, TypeError):

@@ -36,7 +36,7 @@ from tests.harness.pdc_fixtures import (
 )
 from tests.harness.support import PROJECT_ROOT
 
-PROTEIN = 'molecules/DDM/protein.pdb'
+PROTEIN = 'molecules/Swiss-Param/DDM/protein.pdb'
 #: The stage these tests are about, by name: the plan's positions are data and the prepare step landed in front of
 #: this one, so a test that counted its way to `STAGES[0]` would now be describing a different stage.
 SYSTEM_STAGE = 'System preparation'
@@ -296,7 +296,7 @@ def test_the_reader_the_stage_uses_returns_the_shape_the_stage_indexes(tmp_path)
 
 def test_a_template_that_cannot_build_a_system_refuses_before_placing(tmp_path):
     stage = system_stage(prepared(tmp_path))
-    (tmp_path / 'molecules' / 'DDM' / 'micelle_template.json').write_text(
+    (tmp_path / 'molecules' / 'Swiss-Param' / 'DDM' / 'micelle_template.json').write_text(
         json.dumps({**TEMPLATE, 'beads': []}))
 
     code = pdc_build.build(stage)
@@ -447,7 +447,7 @@ def test_the_mapping_answers_for_the_tail_when_the_template_names_none(tmp_path)
                   {'name': 'TAIL2', 'type': 'SC2', 'atoms': [5, 6]}],
         'connections': [['S1A', 'TAIL1'], ['TAIL1', 'TAIL2']]}))
 
-    pdc.prepare(tmp_path / 'run', template='molecules/DDM/v1/micelle_template.json',
+    pdc.prepare(tmp_path / 'run', template='molecules/Swiss-Param/DDM/micelle_template.json',
                 settings={'seed': 1}, project_root=root, mapping=str(candidate))
 
     settings = settings_of(tmp_path / 'run')
@@ -464,9 +464,9 @@ def test_the_mapping_answers_for_the_tail_when_the_template_names_none(tmp_path)
 def test_a_template_that_names_its_own_tail_roles_is_believed_first(tmp_path):
     """The template is the long-term home for this; the mapping is only the fallback."""
     root = molecule_tree(tmp_path)
-    template = json.loads((root / 'molecules' / 'DDM' / 'micelle_template.json').read_text())
+    template = json.loads((root / 'molecules' / 'Swiss-Param' / 'DDM' / 'micelle_template.json').read_text())
     template['beads'] = [{'name': 'HEAD', 'role': 'head'}, {'name': 'TAIL', 'role': 'tail'}]
-    (root / 'molecules' / 'DDM' / 'micelle_template.json').write_text(json.dumps(template))
+    (root / 'molecules' / 'Swiss-Param' / 'DDM' / 'micelle_template.json').write_text(json.dumps(template))
 
     # No mapping: this case is about which source is believed, and the template's own roles are the one that wins.
     pdc.prepare(tmp_path / 'run', template=TEMPLATE_PATH,
@@ -525,14 +525,11 @@ def test_the_executor_records_a_prepare_time_skip_without_a_directory(tmp_path):
 #: The checked-in small Martini 3 molecule the import lane adds. A pdc build uses its own folder as the detergent
 #: model, so no mapping and no test needs the developer's `molecules/` tree.
 CG_FIXTURE = PROJECT_ROOT / 'packages/core/tests/fixtures/cg_og'
-CG_TEMPLATE = 'molecules/OG/v1/micelle_template.json'
+CG_TEMPLATE = 'molecules/Swiss-Param/OG/micelle_template.json'
 
 
 def cg_tree(tmp_path: Path) -> Path:
-    (tmp_path / 'molecules' / 'OG').mkdir(parents=True, exist_ok=True)
-    shutil.copytree(CG_FIXTURE, tmp_path / 'molecules' / 'OG' / 'v1')
-    metadata = tmp_path / 'molecules' / 'OG' / 'v1' / 'metadata.json'
-    metadata.write_text(json.dumps({**json.loads(metadata.read_text()), 'version': 'v1'}))
+    shutil.copytree(CG_FIXTURE, tmp_path / 'molecules' / 'Swiss-Param' / 'OG')
     return tmp_path
 
 
@@ -580,7 +577,7 @@ def test_a_cg_only_molecule_builds_system_top(tmp_path):
 
 
 #: The same molecule imported under a version directory, with its template beside the version's files.
-VERSIONED_CG_TEMPLATE = 'molecules/OG/v1/micelle_template.json'
+VERSIONED_CG_TEMPLATE = 'molecules/Swiss-Param/OG/micelle_template.json'
 
 
 def versioned_cg_tree(tmp_path: Path) -> Path:
@@ -594,7 +591,7 @@ def test_a_versioned_cg_molecule_is_offered_as_a_template(tmp_path):
 
     versioned = next(entry for entry in entries if entry['template'] == VERSIONED_CG_TEMPLATE)
     assert versioned['molecule'] == 'OG' and versioned['residue'] == 'OG'
-    assert versioned['id'] == 'OG:OG:v1', 'two folders of one molecule must not answer to the same id'
+    assert versioned['id'] == 'Swiss-Param/OG:OG', 'two folders of one molecule must not answer to the same id'
     assert versioned['files_present'], versioned['missing_files']
 
 
@@ -608,6 +605,6 @@ def test_a_versioned_cg_template_builds_from_its_own_version(tmp_path):
     assert model['kind'] == 'cg' and model['molecule'] == 'OG' and model['residue'] == 'OG'
     entry = next(item for item in json.loads((run / 'manifest.json').read_text())['inputs']
                  if item['role'] == 'detergent_model')
-    assert entry['path'] == 'molecules/OG/v1' and entry['label'] == 'molecules/OG'
+    assert entry['path'] == 'molecules/Swiss-Param/OG' and entry['label'] == 'molecules/Swiss-Param/OG'
     assert (inputs_dir(run) / pdc.DETERGENT_TOPOLOGY).read_text().rstrip() == (
         CG_FIXTURE / 'molecule.itp').read_text().rstrip()

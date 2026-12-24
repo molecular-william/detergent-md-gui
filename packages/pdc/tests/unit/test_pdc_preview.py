@@ -14,7 +14,7 @@ The claims this file pins are the plan's, and none of them is a claim about a dr
   the frame numbers before the detergent -- which is what lets the browser draw only the detergent.
 
 Fixtures are built here, and nothing reads the developer's workspace. Two read-only *inputs* do come from the
-checkout: `molecules/DDM`, which a fixture mapping is derived against, and the published Martini 3 set the derivation
+checkout: `molecules/Swiss-Param/DDM`, which a fixture mapping is derived against, and the published Martini 3 set the derivation
 takes its bonded terms from -- inputs rather than state someone is editing. The CG step is stubbed wherever a test is
 about the cache, the placement or the writer, because a test that spent seven seconds running martinize2 would buy
 nothing the stub does not: `coarse_grained`'s own call path (select the chains, gate on the file the command names,
@@ -63,7 +63,7 @@ def template(tmp_path, **changes) -> Path:
 
 
 #: Four beads of DDM, the shape a saved candidate carries: three real atoms and one ring virtual site built from its
-#: parents. Derived against the checkout's own `molecules/DDM`, so the bead types are ones the published reference set
+#: parents. Derived against the checkout's own `molecules/Swiss-Param/DDM`, so the bead types are ones the published reference set
 #: actually covers.
 BEADS = [{'name': 'TAIL1', 'type': 'C1', 'size': 'R', 'atoms': [1]},
          {'name': 'TAIL2', 'type': 'C1', 'size': 'R', 'atoms': [2]},

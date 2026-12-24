@@ -139,7 +139,7 @@ def plotting_context():
         for offset in (0, 1):
             atoms.append({'id': index * 2 + offset + 1,
                           'xyz': [centre[0] + 0.01 * offset, centre[1], centre[2]]})
-    context = {'molecule_id': 'Maltose', 'snapshot': {'molecule_id': 'Maltose', 'version': 'v1'},
+    context = {'molecule_id': 'Maltose', 'snapshot': {'molecule_id': 'Maltose', 'family': 'Swiss-Param'},
                'atoms': atoms, 'bonds': []}
     return {'context': context, 'molecule': context, 'bead_types': []}
 
@@ -169,6 +169,7 @@ def model_detail():
         'file': MODEL_FILE, 'name': 'Maltose model',
         'mapping': {
             'name': 'Maltose model', 'molecule_id': 'Maltose',
+            'molecule_snapshot': {'molecule_id': 'Maltose', 'family': 'Swiss-Param'},
             'beads': [
                 {'name': 'M1', 'export_name': 'B01', 'type': 'SP1r', 'size': 'S', 'atoms': [1, 2]},
                 {'name': 'M2', 'export_name': 'B02', 'type': 'SP1r', 'size': 'S', 'atoms': [3, 4]},
@@ -621,7 +622,8 @@ def test_a_model_with_no_run_starts_its_first_verification_run_from_defaults(das
     expect(page.locator('#optimisation-queue-status')).to_contain_text('Verification run queued', timeout=30000)
 
     assert captured['first'] == {
-        'run_type': 'cg', 'molecule_id': 'Maltose', 'detergent': 'Maltose', 'gpu_sharing': 'queue',
+        'run_type': 'cg', 'molecule_id': 'Maltose', 'detergent': 'Maltose',
+        'molecule_family': 'Swiss-Param', 'gpu_sharing': 'queue',
         'parameterization': {
             'kind': 'revision', 'mapping': PARAM, 'mapping_candidate': MODEL_FILE,
             'revision': 5, 'starting_coordinates': 'stored'},

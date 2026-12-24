@@ -100,7 +100,7 @@ def _atom_pdb(context, coordinates):
     return '\n'.join(lines) + '\n', elements
 
 
-def aa_preview(root, molecule_id, *, box_shape=None, box_nm=None, force_field=None,
+def aa_preview(root, molecule_id, *, family=None, box_shape=None, box_nm=None, force_field=None,
                rlist=None, rcoulomb=None, rvdw=None):
     """The AA scene and box: all atoms recentred on the origin, in the cell the form would build."""
     aa_molecules.validate_id(molecule_id)
@@ -121,7 +121,7 @@ def aa_preview(root, molecule_id, *, box_shape=None, box_nm=None, force_field=No
     effective = aa._shared_cutoffs(settings)
 
     try:
-        context = mapping_context.build_context(root / 'molecules', molecule_id)
+        context = mapping_context.build_context(root / 'molecules', molecule_id, family)
     except OSError as exc:
         raise ValueError(str(exc)) from exc
     atoms = context.get('atoms') or []
@@ -157,7 +157,7 @@ def aa_preview(root, molecule_id, *, box_shape=None, box_nm=None, force_field=No
 
     scene = {'kind': 'atoms', 'pdb': pdb, 'atom_count': len(atoms), 'bead_count': None,
              'span_nm': _span(coordinates), 'elements': elements}
-    solute = {'molecule_id': molecule_id, 'label': molecule_id, 'revision': None,
+    solute = {'molecule_id': molecule_id, 'family': context.get('family') or family, 'label': molecule_id, 'revision': None,
               'starting_coordinates': None}
     return _envelope(AA_RUN_TYPE, available=True, scene=scene, box=box_record,
                      solute=solute, warnings=warnings, notes=[])
@@ -177,9 +177,9 @@ def _revision_number(raw):
     return value
 
 
-def _candidate(root, molecule_id, name):
+def _candidate(root, molecule_id, name, family=None):
     try:
-        context = mapping_context.build_context(Path(root) / 'molecules', molecule_id)
+        context = mapping_context.build_context(Path(root) / 'molecules', molecule_id, family)
         return mappings.get(str(name), context=context)
     except FileNotFoundError as exc:
         raise ValueError('Selected mapping is unavailable') from exc
@@ -214,7 +214,7 @@ def _bead_pdb(atoms, topology, coordinates):
     return '\n'.join(lines) + '\n', elements
 
 
-def cg_preview(root, molecule_id, parameterization=None, *, mapping_candidate=None):
+def cg_preview(root, molecule_id, parameterization=None, *, mapping_candidate=None, family=None):
     """The CG scene for the selected parameterization: only a saved revision's stored frame can be previewed."""
     aa_molecules.validate_id(molecule_id)
     root = Path(root)
@@ -222,7 +222,11 @@ def cg_preview(root, molecule_id, parameterization=None, *, mapping_candidate=No
     kind = parameterization.get('kind') or 'revision'
     if kind not in ('revision', 'reference', 'composition', 'imported'):
         raise ValueError('CG parameterization.kind must be revision, reference, composition or imported')
-    solute = {'molecule_id': molecule_id, 'label': molecule_id, 'revision': None,
+    try:
+        _folder, resolved_family = aa_molecules.resolve(root / 'molecules', molecule_id, family)
+    except ValueError:
+        resolved_family = family
+    solute = {'molecule_id': molecule_id, 'family': resolved_family, 'label': molecule_id, 'revision': None,
               'starting_coordinates': None}
     if kind != 'revision':
         article = 'an' if kind == 'imported' else 'a'
@@ -240,7 +244,7 @@ def cg_preview(root, molecule_id, parameterization=None, *, mapping_candidate=No
             return _unavailable(CG_RUN_TYPE,
                                 'Select a saved parameterization revision to preview its stored coordinates.',
                                 solute=solute)
-        mapping_candidate = _candidate(root, molecule_id, name)
+        mapping_candidate = _candidate(root, molecule_id, name, family)
     if not isinstance(mapping_candidate, dict):
         raise ValueError('mapping_candidate must be a saved mapping object')
     label_name = parameterizations.display_name(mapping_candidate)
@@ -254,7 +258,8 @@ def cg_preview(root, molecule_id, parameterization=None, *, mapping_candidate=No
         return _unavailable(CG_RUN_TYPE,
                             'This mapping carries no saved parameterization revision; the stored-coordinate '
                             'preview needs one.', solute=solute)
-    solute = {'molecule_id': molecule_id, 'label': f"{label_name} · revision {chosen['revision']}",
+    solute = {'molecule_id': molecule_id, 'family': resolved_family,
+              'label': f"{label_name} · revision {chosen['revision']}",
               'revision': chosen['revision'], 'starting_coordinates': starting}
 
     stored = cg.stored_coordinates(mapping_candidate, chosen)

@@ -27,31 +27,37 @@ BOUND_V3 = {**LEGACY_V2, 'schema_version': 3, 'molecule_id': 'DDM',
             'molecule_snapshot': {'snapshot_sha256': 'x'}}
 NAMED_V3 = {**LEGACY_V2, 'schema_version': 3, 'molecule_id': 'DDM',
             'molecule_snapshot': {'molecule_id': 'DDM', 'version': 'v1'}}
+NAMED_V4 = {**LEGACY_V2, 'schema_version': 3, 'molecule_id': 'DDM',
+            'molecule_snapshot': {'molecule_id': 'DDM', 'family': 'Swiss-Param'}}
 # Captured from the implementations this one replaces, before it moved.
 V2_IDENTITY = '9b687ef22a6f2719c874619129dbd58f1f7b6e3adca9d0d71a07b4af14fa808e'
 V2_CONTENT = '36df01e018007cbc9ca837a28c6e6e1c40cdc42ea8663c89299abf2724fb6b6f'
 #: The whole-snapshot digest a v3 record written before the named molecule carries, digests included.
 V3_LEGACY_IDENTITY = 'a486b49df646f76e80914e36b2df71441c85122b274a1128f3f8ab3ee9acb88b'
-#: The named identity: the molecule and the version it read, and no file digest.
+#: The previous named identity (identity 3): the molecule and the version it read, and no file digest.
 V3_NAMED_IDENTITY = '841eaf7a184d5ea78d467180c5436658aeebe1a313c75ffba38b649e80452d18'
+#: The current named identity (identity 4): the molecule and its parametrization family.
+V4_NAMED_IDENTITY = '0a46265ddfb898c9dcdbbe70176b2da46ebd37bbbc23722addee1c13a5652f63'
 MODELS = PACKAGE / 'models'
 
 
-def test_a_candidate_that_differs_only_in_molecule_version_hashes_differently():
-    """The version directory is the molecule's binding; two versions must never share an identity."""
-    other = {**NAMED_V3, 'molecule_snapshot': {'molecule_id': 'DDM', 'version': 'v2'}}
-    assert identity.candidate_identity(NAMED_V3) != identity.candidate_identity(other)
+def test_a_candidate_that_differs_only_in_molecule_family_hashes_differently():
+    """The parametrization family is the molecule's binding; two families must never share an identity."""
+    other = {**NAMED_V4, 'molecule_snapshot': {'molecule_id': 'DDM', 'family': 'CGenFF'}}
+    assert identity.candidate_identity(NAMED_V4) != identity.candidate_identity(other)
     # Schema 3 and above, not schema 3 only: a later schema must not lose the binding.
     for version in (3, 4):
-        assert identity.candidate_identity({**NAMED_V3, 'schema_version': version}) == V3_NAMED_IDENTITY, version
+        assert identity.candidate_identity({**NAMED_V4, 'schema_version': version}) == V4_NAMED_IDENTITY, version
+    # The migration CLI reproduces the previous version-directory digest.
+    assert identity.previous_candidate_identity(NAMED_V3) == V3_NAMED_IDENTITY
 
 
 def test_a_named_snapshot_does_not_hash_file_digests():
-    """A digest map beside a version cannot change the identity that names the same version."""
-    digested = {**NAMED_V3, 'molecule_snapshot': {
-        'molecule_id': 'DDM', 'version': 'v1', 'files': {'molecule.itp': 'a' * 64},
+    """A digest map beside a family cannot change the identity that names the same family."""
+    digested = {**NAMED_V4, 'molecule_snapshot': {
+        'molecule_id': 'DDM', 'family': 'Swiss-Param', 'files': {'molecule.itp': 'a' * 64},
         'atom_order_sha256': 'b' * 64, 'snapshot_sha256': 'c' * 64}}
-    assert identity.candidate_identity(digested) == identity.candidate_identity(NAMED_V3) == V3_NAMED_IDENTITY
+    assert identity.candidate_identity(digested) == identity.candidate_identity(NAMED_V4) == V4_NAMED_IDENTITY
 
 
 def test_a_versionless_draft_binds_its_chemistry_and_not_its_digests():

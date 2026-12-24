@@ -24,7 +24,7 @@ DROPPED_IDS = ('#run-type', '#method', '#reference-run', '#run-bonded-state', '#
 
 CATALOG = {
     'templates': [{'id': 'DDM:DDM', 'name': 'DDM skeleton', 'molecule': 'DDM', 'residue': 'DDM',
-                   'template': 'molecules/DDM/v1/micelle_template.json', 'registered_type': 'registered-template',
+                   'template': 'molecules/Swiss-Param/DDM/micelle_template.json', 'registered_type': 'registered-template',
                    'files_present': True, 'missing_files': [],
                    'limitations': ['skeleton placeholder template, not a fitted detergent model']}],
     'proteins': [{'id': 'molecules/1qj8/1qj8.pdb', 'name': '1qj8', 'path': 'molecules/1qj8/1qj8.pdb',
@@ -89,13 +89,13 @@ def control_label(page, name):
     return page.locator('label').filter(has=page.locator(f'[name={name}]')).first
 
 
-def open_panel(page, base_url, *, advanced=True):
+def open_panel(page, base_url, *, advanced=True, detergents=None):
     # The shape card and the preset bar read routes this lane's server does not serve yet; empty answers keep the
     # form's existing claims independent of those features while still exercising their mount.
     browser.serve_files(page,
                         (re.compile(r'/api/pdc/conformations/runs'), {'runs': []}),
                         (re.compile(r'/api/pdc/conformations/libraries'), {'libraries': []}),
-                        (re.compile(r'/api/detergents'), browser.DETERGENTS),
+                        (re.compile(r'/api/detergents'), browser.DETERGENTS if detergents is None else detergents),
                         (re.compile(r'/api/setting-presets'), {'presets': [], 'default': None}))
     opened = browser.open_pdc_new_run(page, base_url, open_advanced=advanced)
     # Mount fills the catalogue defaults, the seed and the device list after the detergent options the helper
@@ -861,6 +861,37 @@ def test_the_protein_elastic_network_hides_without_a_protein_and_travels_with_on
     assert errors == [], errors
 
 
+def test_the_parametrization_family_filters_the_detergent_choices(dashboard, live_page):
+    """The family select chooses which family's detergents the picker offers, not just a label."""
+    page, errors = live_page
+    served = {
+        'families': ['CGenFF', 'Swiss-Param', 'LigParGen'],
+        'detergents': [
+            {'id': 'CHAPS', 'name': 'CHAPS', 'registry_name': 'CHAPS', 'family': 'CGenFF'},
+            {'id': 'DDM', 'name': 'DDM', 'registry_name': 'n-Dodecyl-β-D-maltoside (DDM)',
+             'family': 'Swiss-Param'},
+        ],
+    }
+    open_panel(page, live_page.base_url, detergents=served)
+
+    families = page.evaluate(
+        "() => Array.from(document.querySelectorAll('.new-pdc-family option')).map(o => o.value)")
+    assert families == ['CGenFF', 'Swiss-Param', 'LigParGen'], families
+
+    def detergents():
+        return page.evaluate(
+            "() => Array.from(document.querySelectorAll('#new-detergent option')).map(o => o.value).filter(Boolean)")
+
+    expect(page.locator('#new-detergent')).to_have_value('CHAPS', timeout=30000)
+    assert detergents() == ['CHAPS'], detergents()
+    page.locator('.new-pdc-family').select_option('Swiss-Param')
+    page.wait_for_function(
+        "() => Array.from(document.querySelectorAll('#new-detergent option'))"
+        "  .map(o => o.value).filter(Boolean).join(',') === 'DDM'", timeout=30000)
+    assert detergents() == ['DDM'], detergents()
+    assert errors == [], errors
+
+
 def test_the_panel_queues_the_payload_the_pdc_adapter_reads(dashboard, live_page):
     """The payload is the adapter's own vocabulary, and nothing else is on it.
 
@@ -927,7 +958,8 @@ def test_the_panel_queues_the_payload_the_pdc_adapter_reads(dashboard, live_page
 
     expect(page.locator('#notice')).to_contain_text('Run queued.', timeout=30000)
     assert posted == {
-        'run_type': 'pdc', 'molecule_id': 'DDM', 'template': 'molecules/DDM/v1/micelle_template.json',
+        'run_type': 'pdc', 'molecule_id': 'DDM', 'molecule_family': 'Swiss-Param',
+        'template': 'molecules/Swiss-Param/DDM/micelle_template.json',
         'protein': 'molecules/1qj8/1qj8.pdb', 'label': 'pdc panel test', 'pdc_placement_mode': 'lattice',
         # Both pipeline toggles start off: the run is coarse-grained and has no removal chain unless asked.
         'backmap': False, 'remove_out_of_micelle': False,

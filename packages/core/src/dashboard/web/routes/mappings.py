@@ -27,7 +27,7 @@ blueprint = Blueprint('mappings', __name__)
 
 @blueprint.get('/api/mappings')
 def mapping_list():
-    context = query_context(request.args.get('molecule_id'))
+    context = query_context(request.args.get('molecule_id'), request.args.get('molecule_family'))
     if request.args.get('view') == 'summary':
         return jsonify(candidates=mappings.list_candidates(summary=True, context=context))
     if context:
@@ -38,7 +38,7 @@ def mapping_list():
 
 @blueprint.get('/api/mappings/context')
 def mapping_context():
-    context = query_context(request.args.get('molecule_id'))
+    context = query_context(request.args.get('molecule_id'), request.args.get('molecule_family'))
     if context is not None:
         scene = depiction.build_scene(context)
         return jsonify(context=context, scene=scene, molecule=context, bead_types=mappings.bead_types())
@@ -65,7 +65,7 @@ def mapping_reference(molecule_id):
 
     A molecule with no published entry, or a layout that departs from the entry, answers 404 with the reason.
     """
-    context = query_context(molecule_id)
+    context = query_context(molecule_id, request.args.get('molecule_family'))
     try:
         model = sugar_reference.published_model(molecule_id, molecule_context.as_structure(context))
     except sugar_reference.ReferenceRefused as exc:
@@ -87,7 +87,7 @@ def mapping_overlay3d():
     body = json_object()
     # query_context answers 400 for an unknown molecule and None for a missing one; a 3D overlay cannot be drawn
     # without knowing which molecule it is drawing, so the missing case is refused rather than defaulted.
-    context = query_context(body.get('molecule_id'))
+    context = query_context(body.get('molecule_id'), body.get('molecule_family'))
     if context is None:
         abort(400, 'A molecule is required')
     beads = body.get('beads')
@@ -101,7 +101,7 @@ def mapping_overlay3d():
 
 @blueprint.get('/api/mappings/<name>')
 def mapping_api(name):
-    context = query_context(request.args.get('molecule_id'))
+    context = query_context(request.args.get('molecule_id'), request.args.get('molecule_family'))
     try:
         data = mappings.get(name, context=context)
     except FileNotFoundError:

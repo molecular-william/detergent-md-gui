@@ -67,10 +67,11 @@ def new_run_preview_api():
     molecule_id = (request.args.get('molecule_id') or '').strip()
     if not molecule_id:
         abort(400, 'molecule_id is required')
+    family = request.args.get('molecule_family') or None
     try:
         if run_type == 'aa_only':
             payload = new_run_preview.aa_preview(
-                c.ROOT, molecule_id,
+                c.ROOT, molecule_id, family=family,
                 box_shape=request.args.get('box_shape'),
                 box_nm=request.args.get('box_nm'),
                 force_field=request.args.get('force_field'),
@@ -78,7 +79,8 @@ def new_run_preview_api():
                 rcoulomb=request.args.get('rcoulomb'),
                 rvdw=request.args.get('rvdw'))
         else:
-            payload = new_run_preview.cg_preview(c.ROOT, molecule_id, _parameterization_argument())
+            payload = new_run_preview.cg_preview(c.ROOT, molecule_id, _parameterization_argument(),
+                                                 family=family)
     except (ValueError, OSError) as exc:
         abort(400, str(exc))
     return jsonify(payload)

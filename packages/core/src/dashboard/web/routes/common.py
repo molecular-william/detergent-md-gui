@@ -81,8 +81,10 @@ def payload_context(payload, *, require_molecule=False):
     if not payload.get('molecule_id'):
         return None
     try:
+        family = ((payload.get('molecule_snapshot') or {}).get('family')
+                  or payload.get('molecule_family'))
         context = mapping_context.build_context(coordinator().ROOT / 'molecules', payload['molecule_id'],
-                                                version=(payload.get('molecule_snapshot') or {}).get('version'))
+                                                family=family)
     except (OSError, ValueError) as exc:
         abort(400, str(exc))
     if payload.get('molecule_snapshot') != context['snapshot']:
@@ -90,11 +92,11 @@ def payload_context(payload, *, require_molecule=False):
     return context
 
 
-def query_context(molecule_id):
-    """Resolve a read-only molecule context from a query parameter, or None."""
+def query_context(molecule_id, family=None):
+    """Resolve a read-only molecule context from query parameters, or None."""
     if not molecule_id:
         return None
     try:
-        return mapping_context.build_context(coordinator().ROOT / 'molecules', molecule_id)
+        return mapping_context.build_context(coordinator().ROOT / 'molecules', molecule_id, family)
     except (OSError, ValueError) as exc:
         abort(400, str(exc))

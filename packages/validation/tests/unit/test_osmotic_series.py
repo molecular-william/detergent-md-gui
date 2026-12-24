@@ -13,7 +13,7 @@ The shape this file pins, and why it is the one that works here:
 
 Both are facts about the *build*, so they are asserted on what ``prepare`` writes rather than on the dataclass.
 
-``molecules/Maltose`` and ``molecules/DDM`` are copied into a fixture root rather than read from the repository:
+``molecules/Swiss-Param/Maltose`` and ``molecules/Swiss-Param/DDM`` are copied into a fixture root rather than read from the repository:
 a test that reads the developer's tree reports nothing about the code when the tree moves.
 """
 import json
@@ -39,7 +39,7 @@ def molecule_root(tmp_path, *names):
     root = tmp_path / 'molecules'
     root.mkdir(exist_ok=True)
     for name in names or ('Maltose', 'DDM'):
-        shutil.copytree(REPOSITORY / 'molecules' / name, root / name)
+        shutil.copytree(REPOSITORY / 'molecules' / 'Swiss-Param' / name, root / 'Swiss-Param' / name)
     return root
 
 

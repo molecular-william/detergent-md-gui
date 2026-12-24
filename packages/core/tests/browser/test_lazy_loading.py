@@ -44,9 +44,9 @@ def test_lazy_tabs_reuse_catalogues_and_preserve_form_edits(dashboard, live_page
     expect(page.locator('#run-parameterization')).to_contain_text('Draft mapping connectivity')
     expect(page.locator('#run-bonded-state')).to_have_count(0)
     expect(page.locator('#review-status')).not_to_have_text('Checking readiness…')
-    # The molecule-scoped catalogue is fetched once, scoped to the molecule the form is bound to.
+    # The molecule-scoped catalogue is fetched once, scoped to the molecule and family the form is bound to.
     assert [u for u in urls if u.startswith('/api/mappings?view=summary&molecule_id=DDM')] == \
-        ['/api/mappings?view=summary&molecule_id=DDM']
+        ['/api/mappings?view=summary&molecule_id=DDM&molecule_family=Swiss-Param']
     page.locator('[name=label]').fill('Unsaved local edit')
     # Auto Param. is a feature panel module loaded when its tab opens; its form reuses the catalogues already read.
     page.locator('#tab-parameterization').click()
@@ -57,9 +57,9 @@ def test_lazy_tabs_reuse_catalogues_and_preserve_form_edits(dashboard, live_page
     page.locator('#tab-new').click()
     expect(page.locator('[name=label]')).to_have_value('Unsaved local edit')
     assert page.evaluate('tabEvents') == ['new', 'parameterization', 'new']
-    catalogues = [u for u in urls if u == '/api/mappings?view=summary&molecule_id=DDM']
+    catalogues = [u for u in urls if u == '/api/mappings?view=summary&molecule_id=DDM&molecule_family=Swiss-Param']
     # The molecule-scoped catalogue the form asked for is not asked again when the panels change.
-    assert catalogues == ['/api/mappings?view=summary&molecule_id=DDM'], catalogues
+    assert catalogues == ['/api/mappings?view=summary&molecule_id=DDM&molecule_family=Swiss-Param'], catalogues
     assert not [u for u in urls if u.startswith('/api/bonded-states')], urls
     assert not errors, errors
 

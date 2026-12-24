@@ -41,8 +41,8 @@ TEMPLATE = {
     'topology': 'results/MMFF/lig1.itp',
     'beads': [{'name': 'DDM', 'type': 'registered-template'}],
 }
-PROTEIN = 'molecules/DDM/protein.pdb'
-TEMPLATE_PATH = 'molecules/DDM/micelle_template.json'
+PROTEIN = 'molecules/Swiss-Param/DDM/protein.pdb'
+TEMPLATE_PATH = 'molecules/Swiss-Param/DDM/micelle_template.json'
 #: What every pdc test prepared with, before the file says what it is varying. The chain settings are explicit here
 #: rather than left to the adapter's defaults: most pdc files read the assessment, extension or back-map half, and a
 #: fixture whose meaning is "a prepared run" must not silently lose half its questions when a default moves. A file
@@ -61,7 +61,7 @@ def molecule_tree(tmp_path: Path, template: dict | None = None, protein_text: st
     `protein_text` because some files build a protein that states chains or remarks: the construction is shared, the
     structure a file is about is its own.
     """
-    molecule = tmp_path / 'molecules' / 'DDM'
+    molecule = tmp_path / 'molecules' / 'Swiss-Param' / 'DDM'
     (molecule / 'results' / 'MMFF').mkdir(parents=True, exist_ok=True)
     (molecule / 'results' / 'MMFF' / 'lig1.pdb').write_text(PDB_LINE)
     (molecule / 'results' / 'MMFF' / 'lig1.itp').write_text(ITP_LINE)

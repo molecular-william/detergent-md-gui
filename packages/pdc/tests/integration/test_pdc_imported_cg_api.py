@@ -27,7 +27,7 @@ def preprocess_ok(monkeypatch):
 
 
 def body(name='OG model', **overrides):
-    values = {'molecule_id': 'DDM', 'name': name,
+    values = {'molecule_id': 'DDM', 'molecule_family': 'Swiss-Param', 'name': name,
               'topology': {'name': 'molecule.itp', 'text': ITP},
               'coordinates': {'name': 'molecule.gro', 'text': GRO}}
     values.update(overrides)

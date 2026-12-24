@@ -88,6 +88,7 @@ export async function mountOverlay3d(host, context) {
     const response = await fetch('/api/mappings/overlay3d', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({molecule_id: context.molecule_id,
+                            molecule_family: context.snapshot?.family || '',
                             beads: beadsToDraw.map(bead => ({name: bead.name, size: bead.size,
                                                              type: bead.type, atoms: bead.atoms}))}),
     });

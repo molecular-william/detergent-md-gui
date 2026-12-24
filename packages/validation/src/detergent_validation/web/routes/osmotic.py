@@ -69,12 +69,19 @@ def series_api():
         aa_molecules.validate_id(molecule_id)
     except ValueError as exc:
         abort(400, str(exc))
+    molecule_family = str(data.get('molecule_family') or '').strip() or None
+    if molecule_family:
+        try:
+            aa_molecules.validate_family(molecule_family)
+        except ValueError as exc:
+            abort(400, str(exc))
 
     # The sugar gate at the door. `osmic.refuse_non_sugar` is the run type's own rule -- the carbohydrate registry
     # or the recogniser on the molecule's own structure -- and it is enforced here so the reason is a 400 the
     # caller reads rather than a failure inside a stage. The same function is the adapter's `readiness` blocker
     # and its `prepare` refusal, so a payload that reaches the coordinator without this route is refused too.
-    refused = osmotic.refuse_non_sugar(molecule_id, molecule_root=c.ROOT / 'molecules', root=c.ROOT)
+    refused = osmotic.refuse_non_sugar(molecule_id, molecule_root=c.ROOT / 'molecules', root=c.ROOT,
+                                       family=molecule_family)
     if refused:
         abort(400, refused)
 
@@ -108,7 +115,7 @@ def series_api():
             # mapping has no bonded terms or coordinates, so it is never the model; at most it sized an older box,
             # and the prepared files are what is simulated.
             try:
-                context = mapping_context.build_context(c.ROOT / 'molecules', molecule_id)
+                context = mapping_context.build_context(c.ROOT / 'molecules', molecule_id, molecule_family)
                 candidate = mappings.get(mapping_candidate, context=context)
                 osmotic.parameterized_mapping(candidate)
                 solver_kind = 'parameterized_mapping'
@@ -119,7 +126,7 @@ def series_api():
         if not mapping_candidate:
             abort(400, 'mapping_candidate is required with solute_model_kind "parameterized_mapping"')
         try:
-            context = mapping_context.build_context(c.ROOT / 'molecules', molecule_id)
+            context = mapping_context.build_context(c.ROOT / 'molecules', molecule_id, molecule_family)
             candidate = mappings.get(mapping_candidate, context=context)
             osmotic.parameterized_mapping(candidate)
         except (KeyError, ValueError, OSError) as exc:
@@ -135,7 +142,8 @@ def series_api():
         if mapping_candidate:
             abort(400, 'mapping_candidate is not valid with solute_model_kind "m3_reference"')
         try:
-            osmotic.reference_model(molecule_id, molecule_root=c.ROOT / 'molecules', project_root=c.ROOT)
+            osmotic.reference_model(molecule_id, molecule_root=c.ROOT / 'molecules', project_root=c.ROOT,
+                                    family=molecule_family)
         except (KeyError, ValueError, OSError) as exc:
             abort(400, str(exc))
     elif solver_kind == 'prepared':
@@ -187,10 +195,11 @@ def series_api():
     label = f'{molecule_id} osmotic series · {len(molalities)} condition' + ('' if len(molalities) == 1 else 's')
     job = c.create_job(molecule_id, method, label, profile=profile, settings=settings,
                        reference_run_id=reference_run_id, mapping_candidate=job_mapping_candidate,
-                       molecule_id=molecule_id, run_type='osmotic')
+                       molecule_id=molecule_id, molecule_family=molecule_family, run_type='osmotic')
 
     return jsonify({'series_id': series_id, 'run_id': job['id'], 'label': job.get('label', ''),
-                    'molecule_id': molecule_id, 'solute_root': solute_root,
+                    'molecule_id': molecule_id, 'molecule_family': molecule_family,
+                    'solute_root': solute_root,
                     'solute_model_kind': solver_kind,
                     'mapping_candidate': job_mapping_candidate,
                     'imported_id': imported['id'] if imported is not None else None,

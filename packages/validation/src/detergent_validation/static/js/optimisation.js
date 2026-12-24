@@ -398,10 +398,12 @@ export function createOptimisation() {
     state.selectedRunId = run ? run.id : null;
   }
 
-  async function loadStructure(moleculeId) {
+  async function loadStructure(moleculeId, family = '') {
     if (!moleculeId) return null;
     try {
-      const payload = await cachedApi('/api/mappings/context?molecule_id=' + encodeURIComponent(moleculeId),
+      const query = new URLSearchParams({molecule_id: moleculeId});
+      if (family) query.set('molecule_family', family);
+      const payload = await cachedApi('/api/mappings/context?' + query,
         {maxAge: 60000});
       return payload?.molecule || payload?.context || null;
     } catch {
@@ -419,7 +421,7 @@ export function createOptimisation() {
       if (!parameterization) throw new Error('This model has no parameterization record');
       const [rounds, structure] = await Promise.all([
         api('/api/parameterization/optimisation/' + encodeURIComponent(parameterization)),
-        loadStructure(model.mapping?.molecule_id),
+        loadStructure(model.mapping?.molecule_id, model.mapping?.molecule_snapshot?.family || ''),
       ]);
       if (generation !== state.generation) return;
       const changedModel = state.modelFile !== file;
@@ -1726,8 +1728,10 @@ export function createOptimisation() {
         });
       } else {
         const molecule = state.model?.mapping?.molecule_id || state.model?.name || state.parameterization;
+        const family = state.model?.mapping?.molecule_snapshot?.family || '';
         const body = {
           run_type: 'cg', molecule_id: molecule, detergent: molecule,
+          ...(family ? {molecule_family: family} : {}),
           ...(presetSettings || {}), parameterization, ...overrides, gpu_sharing: 'queue', ...provenance,
         };
         if (!gpuAvailable) delete body.mdrun_gpu;

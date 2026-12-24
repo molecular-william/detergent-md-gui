@@ -112,7 +112,7 @@ def test_an_aa_only_runs_structure_carries_the_moleculetype_its_shim_includes(da
     structure = root / AA_STRUCTURE
     structure.parent.mkdir(parents=True)
     structure.write_text(mapped_gro())
-    stored = root / 'molecules/DDM/lig1.itp'
+    stored = root / 'molecules/Swiss-Param/DDM/lig1.itp'
     stored.parent.mkdir(parents=True)
     stored.write_text(ddm_moleculetype())
     shim = root / AA_SHIM

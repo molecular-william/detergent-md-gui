@@ -164,7 +164,7 @@ def read_solute_model(solute_root, molecule_id=None, *, reference_root=None):
             'source': 'prepared files'}
 
 
-def reference_model(molecule_id, *, molecule_root=None, project_root=None):
+def reference_model(molecule_id, *, molecule_root=None, project_root=None, family=None):
     """The molecule's published Martini 3 reference, with the mapped-AA frame its solute.gro carries.
 
     This is the same gate the read-only reference route and the sugar CG run use: only a molecule the entry is
@@ -182,12 +182,14 @@ def reference_model(molecule_id, *, molecule_root=None, project_root=None):
             'the molecule the entry describes')
     root = Path(project_root) if project_root is not None else Path(paths.current().project_root)
     molecules = Path(molecule_root) if molecule_root is not None else root / 'molecules'
-    folder = molecules / molecule_id
-    if not folder.is_dir() or folder.is_symlink():
-        raise ValueError(f'molecule directory {folder} is missing: the published reference still needs the '
-                         'molecule\'s mapped AA geometry for a starting frame')
+    from dashboard.models.molecules import aa as aa_molecules
     try:
-        context = build_context(molecules, molecule_id)
+        folder, resolved_family = aa_molecules.resolve(molecules, molecule_id, family)
+    except ValueError as exc:
+        raise ValueError(f'molecule directory {molecules / (family or "") / molecule_id} is missing: the published '
+                         f'reference still needs the molecule\'s mapped AA geometry for a starting frame ({exc})') from exc
+    try:
+        context = build_context(molecules, molecule_id, resolved_family)
         structure = as_structure(context)
     except (OSError, ValueError, KeyError) as exc:
         raise ValueError(f'{molecule_id} cannot supply the mapped AA geometry for the published reference: {exc}') from exc

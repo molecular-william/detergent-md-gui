@@ -1,7 +1,7 @@
 """The detergent draft: the machinery that turns a saved mapping into a topology and placeable beads.
 
 The pieces are tested where they can be seen: the bead centres and the virtual sites are pure arithmetic on a
-structure the test writes, and the derivation runs against the repository's own `molecules/DDM` (a tracked asset,
+structure the test writes, and the derivation runs against the repository's own `molecules/Swiss-Param/DDM` (a tracked asset,
 like a template) with a small mapping the test builds itself — so nothing here depends on the developer's saved
 candidates or on the live workspace.
 """

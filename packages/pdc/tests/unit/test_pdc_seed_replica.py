@@ -165,7 +165,7 @@ def _seed_run(tmp_path, *, settings=None, directory='seed_run', status='complete
     root = molecule_tree(tmp_path)
     run = workspace / 'runs' / directory
     with paths.use(paths.Paths(project_root=root, workspace=workspace)):
-        pdc.prepare(run, protein='molecules/DDM/protein.pdb', template=TEMPLATE_PATH,
+        pdc.prepare(run, protein='molecules/Swiss-Param/DDM/protein.pdb', template=TEMPLATE_PATH,
                     settings=_seed_settings(**(settings or {})), project_root=root)
     # The production leg's final state, the topology it wrote and the traffic the replica copies.
     stage = run / 'stages/06_assessment'
@@ -394,13 +394,13 @@ def test_a_replica_records_the_seeds_system_as_a_protein_run(tmp_path):
     manifest = json.loads((seed / 'manifest.json').read_text())
     manifest['settings']['detergent_model'] = {'residue': 'DDM', 'beads': ['C1', 'C2']}
     manifest['settings']['tail_beads'] = ['C2']
-    manifest['protein'] = 'molecules/DDM/protein.pdb'
+    manifest['protein'] = 'molecules/Swiss-Param/DDM/protein.pdb'
     (seed / 'manifest.json').write_text(json.dumps(manifest))
 
     replica = _prepare_replica(tmp_path, seed)
     got = json.loads((replica / 'manifest.json').read_text())
 
-    assert got['protein'] == 'molecules/DDM/protein.pdb'
+    assert got['protein'] == 'molecules/Swiss-Param/DDM/protein.pdb'
     assert got['settings']['detergent_model'] == {'residue': 'DDM', 'beads': ['C1', 'C2']}
     assert got['settings']['tail_beads'] == ['C2']
 

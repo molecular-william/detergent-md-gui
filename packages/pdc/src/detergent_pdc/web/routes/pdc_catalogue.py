@@ -453,6 +453,7 @@ def pdc_models():
 
     root = coordinator().ROOT
     molecule = (request.args.get('molecule_id') or '').strip()
+    family = (request.args.get('molecule_family') or '').strip() or None
     if not molecule:
         return jsonify({'error': 'molecule_id is required: the models offered are one detergent\u2019s own saved '
                                  'mappings, so the list cannot be answered without one'}), 400
@@ -460,13 +461,16 @@ def pdc_models():
         return jsonify({'error': f'{molecule} is not a detergent in {detergent_registry.REGISTRY_FILE}, so it has no '
                                  f'model this panel can build a belt from: a belt is made of the detergent\u2019s '
                                  f'own beads'}), 400
-    if not (Path(root) / 'molecules' / molecule).is_dir():
+    from dashboard.models.molecules import aa as aa_molecules
+    try:
+        _folder, family = aa_molecules.resolve(Path(root) / 'molecules', molecule, family)
+    except ValueError as exc:
         return jsonify({'error': f'{molecule} has no folder under molecules/, so it has no saved CG mapping and no '
-                                 f'model to offer'}), 400
+                                 f'model to offer: {exc}'}), 400
     # The same context `/api/mappings?view=summary&molecule_id=` scopes its list by, so the two agree about which
     # candidates belong to this molecule -- including the source snapshot each one was saved against.
     rows = []
-    for record in mappings.list_candidates(context=query_context(molecule)):
+    for record in mappings.list_candidates(context=query_context(molecule, family)):
         entry = model_entry(record)
         if entry is not None:
             rows.append((entry, record.get('created_at') or ''))
@@ -475,4 +479,5 @@ def pdc_models():
     fitted = sorted((row for row in rows if row[0]['fitted']), key=lambda row: row[0]['fitted']['created_at'] or '',
                     reverse=True)
     derived = sorted((row for row in rows if not row[0]['fitted']), key=lambda row: row[1], reverse=True)
-    return jsonify({'molecule': molecule, 'models': [entry for entry, _ in fitted + derived]})
+    return jsonify({'molecule': molecule, 'molecule_family': family,
+                    'models': [entry for entry, _ in fitted + derived]})

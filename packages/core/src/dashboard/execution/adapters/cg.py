@@ -545,13 +545,13 @@ def prepare(run_dir: Path, profile=AA_CG_PROFILE, settings=None, mapping_candida
     # model carries none (D1/D5). It used to sit inside `if profile in ('draft-smoke', ...)`, which
     # made "is a mapping staged at all" a property of a duration preset.
     data = draft_model.load(mapping_candidate, molecule_root=molecule_root)
-    # A mapping's beads were placed on one molecule version. Reusing it against another version's geometry would
-    # silently re-number atoms under the mapping, so a mismatch refuses rather than prepares the wrong system.
-    mapped_version = (data.get('molecule_snapshot') or {}).get('version')
-    run_version = (molecule_snapshot or {}).get('version')
-    if mapped_version and run_version and mapped_version != run_version:
-        raise ValueError(f'The mapping was fitted on molecule version {mapped_version}, but this run reads '
-                         f'{run_version}; select {mapped_version} or fit the mapping on this version')
+    # A mapping's beads were placed on one parametrization family. Reusing it against another family's geometry
+    # would silently re-number atoms under the mapping, so a mismatch refuses rather than prepares the wrong system.
+    mapped_family = (data.get('molecule_snapshot') or {}).get('family')
+    run_family = (molecule_snapshot or {}).get('family')
+    if mapped_family and run_family and mapped_family != run_family:
+        raise ValueError(f'The mapping was fitted on parametrization family {mapped_family}, but this run reads '
+                         f'{run_family}; select {mapped_family} or fit the mapping in this family')
     # What already existed when prepare ran is named, by path and digest, and read where it lives: the published Martini
     # set, the water box, the radii convention and a ringed model's sugar reference (the atomistic force-field tree is
     # not among them -- see `shared_inputs`). The generated topologies below include these by a path relative to
@@ -798,7 +798,9 @@ def parameterization_readiness(metadata) -> dict:
     aa_settings.validate_profile(profile)
     checks, blockers = [], []
     try:
-        molecule = aa_molecules.inspect(molecule_root, metadata['molecule_id'])
+        molecule = aa_molecules.inspect(molecule_root, metadata['molecule_id'],
+                                        family=(metadata.get('molecule_snapshot') or {}).get('family')
+                                        or metadata.get('molecule_family'))
     except ValueError as exc:
         return {**protocol.blocked(str(exc)), 'profile': profile,
                 'scientific_gate': {'scientifically_validated': False, 'production_allowed': False,

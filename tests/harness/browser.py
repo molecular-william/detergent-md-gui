@@ -110,9 +110,9 @@ def serve_files(page, *pairs):
 #: The detergent list the pdc New run panel receives in browser tests: the worked reference and one other, in a
 #: fixed order. The real list comes from the checkout's `molecules/` and moves when a folder is added; the panel's
 #: wiring tests must not depend on which molecule happens to sort first on the developer's machine.
-DETERGENTS = {'detergents': [
-    {'id': 'DDM', 'name': 'DDM', 'registry_name': 'n-Dodecyl-β-D-maltoside (DDM)'},
-    {'id': 'NG', 'name': 'NG', 'registry_name': 'n-Nonyl-β-D-glucopyranoside (NG)'},
+DETERGENTS = {'families': ['Swiss-Param'], 'detergents': [
+    {'id': 'DDM', 'name': 'DDM', 'registry_name': 'n-Dodecyl-β-D-maltoside (DDM)', 'family': 'Swiss-Param'},
+    {'id': 'NG', 'name': 'NG', 'registry_name': 'n-Nonyl-β-D-glucopyranoside (NG)', 'family': 'Swiss-Param'},
 ]}
 
 

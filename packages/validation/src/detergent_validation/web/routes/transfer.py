@@ -46,11 +46,18 @@ def known_molecule(molecule_id, root):
     if not molecule_id:
         return None
     codes = detergent_registry.codes(root)
+    from dashboard.models.molecules import aa as aa_molecules
     folders = Path(root) / 'molecules'
-    names = [path.name for path in folders.iterdir()
-             if path.is_dir() and not path.is_symlink()
-             and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,79}', path.name)] \
-        if folders.is_dir() and not folders.is_symlink() else []
+    names = []
+    if folders.is_dir() and not folders.is_symlink():
+        for family in aa_molecules.FAMILIES:
+            family_dir = folders / family
+            if family_dir.is_symlink() or not family_dir.is_dir():
+                continue
+            for path in family_dir.iterdir():
+                if path.is_dir() and not path.is_symlink() \
+                        and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,79}', path.name):
+                    names.append(path.name)
     if molecule_id in codes or molecule_id in names:
         return molecule_id
     folded = _folded(molecule_id)

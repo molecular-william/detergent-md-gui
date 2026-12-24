@@ -808,7 +808,7 @@ def _aa_run_tree(root):
     """
     root = Path(root)
     (root / 'stages/common/molecule').mkdir(parents=True)
-    stored = root / 'molecules/DDM/lig1.itp'
+    stored = root / 'molecules/Swiss-Param/DDM/lig1.itp'
     stored.parent.mkdir(parents=True)
     stored.write_text(ddm_moleculetype())
     (root / 'stages/common/molecule/molecule.itp').write_text(f'#include "{stored}"\n')

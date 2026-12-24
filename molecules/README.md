@@ -1,10 +1,19 @@
 # Molecule inputs
 
-Put each molecule in a named subdirectory of `molecules/`, for example
-`molecules/Maltose/`. Folder names use letters, numbers, underscores and hyphens.
+Molecules live under a parametrization family and then a molecule name:
+
+```
+molecules/<Family>/<molecule>/
+```
+
+`Family` is one of `CGenFF`, `Swiss-Param` or `LigParGen`; the same molecule can
+appear in more than one family (for example `molecules/CGenFF/CHAPS/` beside
+`molecules/Swiss-Param/CHAPS/`). There is no version directory: the family folder
+is the snapshot a run pins, so a changed parametrization is a new family/id pair,
+never an edit in place. Folder names use letters, numbers, underscores and hyphens.
 The dashboard discovers a matching `.itp` and `.gro` or `.pdb` pair recursively,
 including SwissParam's `results/MMFF/lig1.*` layout. Original parameter files
-remain canonical; runs capture checksummed copies.
+remain canonical; runs reference them in place with checksummed records.
 
 Use matching basenames where possible (`lig1.itp` + `lig1.pdb`). A directory with
 one topology may also use differently named coordinates. GRO takes precedence
@@ -37,13 +46,14 @@ Example metadata:
 ```
 
 The AA-only adapter accepts one pre-parameterized compatible neutral or charged
-solute in water. GROMACS preprocessing checks parameter resolution; successful
-execution does not establish scientific validity. Arbitrary CG parameterization
-is not implemented: AA–CG execution still requires the packaged DDM adapter.
+solute in water from the selected family. The force-field choices are paired with
+the families (`CGenFF` -> CHARMM36 Feb 2026 CGenFF 4.6 / LJ-PME 5.0, `Swiss-Param`
+-> CHARMM36 July 2022, `LigParGen` -> OPLS-AA). GROMACS preprocessing checks
+parameter resolution; successful execution does not establish scientific validity.
+Arbitrary CG parameterization is not implemented: AA–CG execution still requires
+the packaged DDM adapter.
 
-The previous directory trees are backed up in
-`archive/molecule-inputs-20260918/`; `migration.json` records verified source hashes.
-Historical simulation snapshots were not changed. Existing flat
-`molecule.itp`/`molecule.gro` directories remain supported. Equivalent relocated
-inputs retain shared-reference identity. Retry rejects changed canonical snapshots;
-clone creates a new selection, while resume uses the original immutable inputs.
+The earlier flat and versioned trees are migrated by
+`dashboard.cli.migrate_molecule_families`. Equivalent relocated inputs retain
+shared-reference identity. Retry rejects changed canonical snapshots; clone
+creates a new selection, while resume uses the original immutable inputs.

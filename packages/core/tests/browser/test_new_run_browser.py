@@ -77,15 +77,41 @@ def test_the_force_field_selector_is_the_registry(dashboard, live_page):
         "() => Array.from(document.querySelectorAll('#force-field option'))"
         "        .some(option => /[0-9]+\\.?[0-9]* K·?/.test(option.textContent))",
         timeout=30000)
-    options = page.evaluate("Array.from(document.querySelectorAll('#force-field option')).map(o => [o.value, o.textContent])")
-    assert [value for value, _ in options] == list(forcefields.names())
-    for value, text in options:
-        entry = forcefields.entry(value)
-        assert entry.label in text, f'{value} is offered without its label'
-        assert f'{entry.temperature_k} K' in text, f'{value} is offered without its temperature'
-        assert entry.water_file[: -len('.itp')].upper() in text.upper()
+    def options():
+        return page.evaluate("Array.from(document.querySelectorAll('#force-field option')).map(o => [o.value, o.textContent])")
+
+    def offered(family):
+        names = [name for name in forcefields.names() if family in forcefields.entry(name).families]
+        page.wait_for_function(
+            "names => Array.from(document.querySelectorAll('#force-field option')).map(o => o.value).sort().join(',')"
+            " === names.slice().sort().join(',')", arg=names, timeout=30000)
+        for value, text in options():
+            entry = forcefields.entry(value)
+            assert entry.label in text, f'{value} is offered without its label'
+            assert f'{entry.temperature_k} K' in text, f'{value} is offered without its temperature'
+            assert entry.water_file[: -len('.itp')].upper() in text.upper()
+        return names
+
+    # DDM is a Swiss-Param molecule: only that family's force fields are offered.
+    assert offered('Swiss-Param') == ['charmm36-jul2022']
     page.locator('#force-field').select_option('charmm36-jul2022')
-    expect(page.locator('[name=temperature_k]')).to_have_value('303.15')
+    expect(page.locator('[name=temperature_k]:visible').first).to_have_value('303.15')
+    assert page.evaluate("document.querySelector('#run-form').checkValidity()") is True
+    # The CGenFF family offers both CGenFF trees, and LigParGen offers OPLS-AA at its own temperature.
+    page.locator('#molecule-family').select_option('CGenFF')
+    assert offered('CGenFF') == ['charmm36-feb2026_cgenff-4.6', 'charmm36-feb2026_ljpme_cgenff-5.0']
+    molecules = page.evaluate("""async () => {
+      const body = await (await fetch('/api/molecules')).json();
+      return body.molecules.filter(m => m.kind !== 'cg').map(m => [m.id, m.family]);
+    }""")
+    all_atomistic = {molecule for molecule, _family in molecules}
+    listed = page.evaluate(
+        "() => Array.from(document.querySelectorAll('#molecule-directory option')).map(o => o.value).filter(Boolean)")
+    assert set(listed) & all_atomistic == {molecule for molecule, family in molecules if family == 'CGenFF'}, listed
+    page.locator('#molecule-family').select_option('LigParGen')
+    assert offered('LigParGen') == ['oplsaa']
+    page.locator('#force-field').select_option('oplsaa')
+    expect(page.locator('[name=temperature_k]:visible').first).to_have_value('298.15')
     assert page.evaluate("document.querySelector('#run-form').checkValidity()") is True
     assert errors == []
 
@@ -109,9 +135,9 @@ def test_the_run_form_accepts_the_temperatures_the_force_fields_use(dashboard, l
 
 def test_directory_selection_supports_generic_aa_and_cg_pair(dashboard, live_page, monkeypatch, tmp_path):
     root = PROJECT_ROOT
-    shutil.copytree(root / 'molecules/DDM', tmp_path / 'molecules/DDM')
-    (tmp_path / 'molecules/Incomplete').mkdir()
-    shutil.copytree(root / 'molecules/DDM', tmp_path / 'molecules/Other')
+    shutil.copytree(root / 'molecules/Swiss-Param/DDM', tmp_path / 'molecules/Swiss-Param/DDM')
+    (tmp_path / 'molecules/Swiss-Param/Incomplete').mkdir()
+    shutil.copytree(root / 'molecules/Swiss-Param/DDM', tmp_path / 'molecules/Swiss-Param/Other')
     monkeypatch.setattr(dashboard.coordinator, 'ROOT', tmp_path)
     # A CG run's readiness reads the revision store, which this fixture workspace has none of. The form's own claims
     # are what this test is about, so the run-type answer is stubbed; the AA run goes through the real route.

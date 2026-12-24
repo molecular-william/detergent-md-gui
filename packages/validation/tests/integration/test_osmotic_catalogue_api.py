@@ -36,6 +36,8 @@ def test_the_catalogue_names_every_sugar_folder_and_registry_name(dashboard):
     assert [item['molecule_id'] for item in body['sugars']] == [
         'Glucose', 'Lactose', 'Maltose', 'Sucrose', 'Trehalose']
     assert [item['molecule_folder'] for item in body['sugars']] == [True, True, True, True, True]
+    assert [item['molecule_family'] for item in body['sugars']] == ['Swiss-Param'] * 5
+    assert body['families'] == ['Swiss-Param']
     assert [item['ready'] for item in body['sugars']] == [True, True, False, True, True]
     assert 'DDM' not in [item['molecule_id'] for item in body['sugars']]
     assert body['solute_files'] == list(SOLUTE_FILES)

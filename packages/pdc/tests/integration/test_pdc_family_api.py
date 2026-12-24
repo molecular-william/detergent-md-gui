@@ -11,7 +11,7 @@ import json
 
 import pytest
 
-TEMPLATE = 'molecules/DDM/v1/micelle_template.json'
+TEMPLATE = 'molecules/Swiss-Param/DDM/micelle_template.json'
 SEED = 'seedaaaaaaaa'
 
 

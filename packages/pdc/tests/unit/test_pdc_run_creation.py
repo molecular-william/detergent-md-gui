@@ -16,14 +16,14 @@ def test_a_pdc_payload_keeps_its_run_type_and_plan(tmp_path):
     client = app.test_client()
 
     response = client.post('/', json={'molecule_id': 'DDM', 'run_type': 'pdc', 'method': 'bartender',
-                                     'template': 'molecules/DDM/v1/micelle_template.json',
+                                     'template': 'molecules/Swiss-Param/DDM/micelle_template.json',
                                      'label': 'an empty micelle, for the test'})
 
     assert response.status_code == 201, response.get_data(as_text=True)
     job = response.json
     assert job['run_type'] == 'pdc'
     assert job['stage_plan'] == [stage.name for stage in PDC_STAGES]
-    assert job['template'] == 'molecules/DDM/v1/micelle_template.json'
+    assert job['template'] == 'molecules/Swiss-Param/DDM/micelle_template.json'
     assert job['settings']['prepare_protein'] is False, \
         'an empty-micelle job must not carry the protein-only preparation default'
 
@@ -38,7 +38,7 @@ def test_the_panel_can_read_what_a_complex_build_needs_before_it_queues_one(tmp_
     client = app.test_client()
 
     response = client.get('/api/readiness', query_string={
-        'run_type': 'pdc', 'template': 'molecules/DDM/v1/micelle_template.json', 'protein': ''})
+        'run_type': 'pdc', 'template': 'molecules/Swiss-Param/DDM/micelle_template.json', 'protein': ''})
 
     assert response.status_code == 200, response.get_data(as_text=True)
     payload = response.json
@@ -72,7 +72,7 @@ def test_the_complex_build_payload_is_the_one_the_queue_route_reads(tmp_path):
     protein.write_text('ATOM      1  CA  ALA A   1       0.000   0.000   0.000\n')
 
     response = client.post('/', json={'molecule_id': 'DDM', 'run_type': 'pdc', 'method': 'bartender',
-                                      'template': 'molecules/DDM/v1/micelle_template.json', 'protein': str(protein),
+                                      'template': 'molecules/Swiss-Param/DDM/micelle_template.json', 'protein': str(protein),
                                       'pdc_seed': 20261013, 'pdc_assessment_ns': 100, 'pdc_extension_ns': 900,
                                       'aggregation_number': 150})
 
@@ -86,7 +86,7 @@ def test_the_complex_build_payload_is_the_one_the_queue_route_reads(tmp_path):
 def queue_pdc(tmp_path, name='queue', **extra):
     app = create_app(Paths(workspace=tmp_path / name), {'TESTING': True, 'DISABLE_COORDINATOR': True})
     payload = {'molecule_id': 'DDM', 'run_type': 'pdc', 'method': 'bartender',
-               'template': 'molecules/DDM/v1/micelle_template.json', 'pdc_seed': 20261013,
+               'template': 'molecules/Swiss-Param/DDM/micelle_template.json', 'pdc_seed': 20261013,
                'aggregation_number': 150, 'pdc_placement_mode': 'lattice'}
     payload.update(extra)
     return app.test_client().post('/', json=payload)
@@ -158,7 +158,7 @@ def test_a_retry_carries_the_job_settings_into_the_same_admission_rule(tmp_path,
     from dashboard.web.routes.runs import _carried_payload
 
     job = {'run_type': 'pdc', 'method': 'bartender', 'molecule_id': 'DDM',
-           'template': 'molecules/DDM/v1/micelle_template.json', 'protein': None,
+           'template': 'molecules/Swiss-Param/DDM/micelle_template.json', 'protein': None,
            'settings': {'seed': 20261013, 'aggregation_number': 150, 'placement_mode': 'lattice',
                         'initial_x_nm': 14.0, 'initial_y_nm': 14.0, 'initial_z_nm': 12.0}}
 

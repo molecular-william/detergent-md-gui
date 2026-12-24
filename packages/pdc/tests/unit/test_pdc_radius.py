@@ -20,7 +20,7 @@ from werkzeug.datastructures import MultiDict
 from tests.harness.pdc_fixtures import prepared_run, settings_of
 from tests.harness.support import PROJECT_ROOT
 
-TEMPLATE = 'molecules/DDM/v1/micelle_template.json'
+TEMPLATE = 'molecules/Swiss-Param/DDM/micelle_template.json'
 
 
 def test_the_radius_has_one_default_and_one_advertised_range():

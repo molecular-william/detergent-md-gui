@@ -23,7 +23,7 @@ PRISTINE = [[5.0, 2.0, -1.0], [5.2, 2.1, -0.9], [5.4, 1.9, -0.8], [5.6, 2.2, -1.
 def molecule(root, positions, *, names=None, molecule_id='CAM'):
     """A minimal atomistic molecule version: an ITP, its coordinates and metadata, under `root/molecules`."""
     names = list(names or ['C1', 'C2', 'C3', 'C4', 'H1'])
-    folder = Path(root) / 'molecules' / molecule_id / 'v1'
+    folder = Path(root) / 'molecules' / 'Swiss-Param' / molecule_id
     folder.mkdir(parents=True)
     atoms = '\n'.join(f'{index} CT 1 LIG {name} {index} 0 12.011'
                        for index, name in enumerate(names, 1))
@@ -38,7 +38,7 @@ def molecule(root, positions, *, names=None, molecule_id='CAM'):
     (folder / 'molecule.gro').write_text('\n'.join(gro) + '\n')
     (folder / 'metadata.json').write_text(json.dumps({
         'name': molecule_id, 'molecule_type': 'LIG', 'net_charge': 0,
-        'force_field': 'charmm36-jul2022.ff', 'water_model': 'tip3p', 'version': 'v1'}))
+        'force_field': 'charmm36-jul2022.ff', 'water_model': 'tip3p'}))
     return folder
 
 
@@ -112,8 +112,8 @@ def test_aa_preview_writes_every_atom_centred_with_real_elements_and_the_topolog
     assert box['lengths_nm'] == [2.5, 2.5, 2.5]
     assert box['minimum_image_nm'] == 2.5 and box['edge_nm'] == 2.5
     assert box['origin_nm'] == pytest.approx([-1.25, -1.25, -1.25])
-    assert preview['solute'] == {'molecule_id': 'CAM', 'label': 'CAM', 'revision': None,
-                                 'starting_coordinates': None}
+    assert preview['solute'] == {'molecule_id': 'CAM', 'family': 'Swiss-Param', 'label': 'CAM',
+                                 'revision': None, 'starting_coordinates': None}
 
 
 def test_aa_preview_defaults_leave_no_warning_while_a_too_small_box_warns(tmp_path):
@@ -172,7 +172,7 @@ def test_cg_preview_reads_the_hashed_stored_frame_and_writes_beads_with_class_an
     assert box['lengths_nm'] == pytest.approx([4.0, 4.0, 4.0])
     assert box['minimum_image_nm'] == pytest.approx(4.0) and box['edge_nm'] == pytest.approx(4.0)
     assert box['origin_nm'] == pytest.approx([-3.0, -3.0, -2.0 / 2 ** 0.5], abs=1e-4)
-    assert preview['solute'] == {'molecule_id': 'DDM', 'label': 'DDM_CG_20261021 · revision 1',
+    assert preview['solute'] == {'molecule_id': 'DDM', 'family': None, 'label': 'DDM_CG_20261021 · revision 1',
                                  'revision': 1, 'starting_coordinates': 'stored'}
 
 

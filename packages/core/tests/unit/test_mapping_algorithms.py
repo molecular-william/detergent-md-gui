@@ -63,7 +63,7 @@ def context_of(elements, bonds, *, chemical=True):
 
 def test_every_tracked_molecule_still_generates_the_candidate_it_had():
     for molecule, pinned in PINNED.items():
-        structure = as_structure(build_context(MOLECULES, molecule))
+        structure = as_structure(build_context(MOLECULES, molecule, _family(molecule)))
         candidate = automatic_mapping(structure, molecule)
         assert [[bead['name'], bead['size'], bead['atoms']] for bead in candidate['beads']] == pinned, molecule
 
@@ -145,16 +145,21 @@ def test_the_documents_differ_in_what_produced_them_not_in_identity_alone():
         'the same beads in the same order must hash alike whatever algorithm built them')
 
 
+def _family(molecule):
+    return 'CGenFF' if molecule in ('CHAPS', 'FC12', 'FC16') else 'Swiss-Param'
+
+
 def _new_detergent(molecule):
-    return pytest.mark.skipif(not (MOLECULES / molecule).is_dir(),
-                              reason=f'molecules/{molecule} is not installed in this checkout')
+    family = _family(molecule)
+    return pytest.mark.skipif(not (MOLECULES / family / molecule).is_dir(),
+                              reason=f'molecules/{family}/{molecule} is not installed in this checkout')
 
 
 @_new_detergent('FC12')
 @_new_detergent('FC12')
 def test_the_generic_fallback_labels_its_beads_with_the_run_layout_names():
     """A mapping label becomes a GROMACS atom name in a run: it must fit the five-character `.gro` field."""
-    answer = algorithms.generate(build_context(MOLECULES, 'FC12'), load_index(PROJECT_ROOT))
+    answer = algorithms.generate(build_context(MOLECULES, 'FC12', 'CGenFF'), load_index(PROJECT_ROOT))
     assert answer['available'], answer['reasons']
     names = [bead['name'] for bead in answer['candidate']['beads']]
     assert names and all(len(name) <= 5 for name in names), names
@@ -163,7 +168,7 @@ def test_the_generic_fallback_labels_its_beads_with_the_run_layout_names():
 
 def test_the_phosphocholine_headgroup_uses_the_martini_lipid_beads():
     """Choline is NC3/Q1 and the phosphate group is PO4/Q5, from the installed M3 lipid set."""
-    context = build_context(MOLECULES, 'FC12')
+    context = build_context(MOLECULES, 'FC12', 'CGenFF')
     answer = algorithms.generate(context, load_index(PROJECT_ROOT))
     assert answer['available'], answer['reasons']
     typed = {bead['type']: bead for bead in answer['candidate']['beads']}
@@ -185,9 +190,9 @@ def test_a_methyl_glycoside_keeps_its_methyl_with_the_anomeric_oxygen():
 
 @pytest.mark.parametrize('molecule', NEW_DETERGENTS)
 def test_the_new_detergents_get_an_automatic_candidate(molecule):
-    if not (MOLECULES / molecule).is_dir():
-        pytest.skip(f'molecules/{molecule} is not installed in this checkout')
-    context = build_context(MOLECULES, molecule)
+    if not (MOLECULES / _family(molecule) / molecule).is_dir():
+        pytest.skip(f'molecules/{_family(molecule)}/{molecule} is not installed in this checkout')
+    context = build_context(MOLECULES, molecule, _family(molecule))
     answer = algorithms.generate(context, load_index(PROJECT_ROOT))
     assert answer['available'], (molecule, answer['reasons'])
     candidate = answer['candidate']

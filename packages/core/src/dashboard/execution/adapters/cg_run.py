@@ -78,11 +78,15 @@ def _mapping(metadata) -> dict:
     return metadata.get('mapping_candidate') if isinstance(metadata.get('mapping_candidate'), dict) else {}
 
 
-def _bound_molecule(mapping, molecule_id):
-    """Refuse a model bound to another molecule; a model with no recorded binding is the caller's own choice."""
+def _bound_molecule(mapping, molecule_id, family=None):
+    """Refuse a model bound to another molecule or parametrization family; an unbound model is the caller's choice."""
     bound = mapping.get('molecule_id') if isinstance(mapping, dict) else None
     if bound and molecule_id and bound != molecule_id:
         raise ValueError(f'This parameterization belongs to {bound}, not {molecule_id}')
+    bound_family = ((mapping.get('molecule_snapshot') or {}).get('family')
+                    if isinstance(mapping, dict) else None)
+    if bound_family and family and bound_family != family:
+        raise ValueError(f'This parameterization was built on the {bound_family} family, not {family}')
 
 
 def _check_composition_molecule(composition_id, molecule_id):
@@ -269,7 +273,8 @@ def readiness(metadata):
         prepared = _revision_metadata(metadata)
         mapping = _mapping(prepared)
         try:
-            _bound_molecule(mapping, metadata.get('molecule_id'))
+            _bound_molecule(mapping, metadata.get('molecule_id'),
+                           metadata.get('molecule_family') or (metadata.get('molecule_snapshot') or {}).get('family'))
         except ValueError as exc:
             return protocol.blocked(str(exc))
         # `cg`'s readiness asks for the runs root to resolve the revision's AA reference; the web route passes it.

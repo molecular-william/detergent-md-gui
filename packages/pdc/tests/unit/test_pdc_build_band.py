@@ -24,8 +24,8 @@ from micelle.registry import load_template
 
 from tests.harness.pdc_fixtures import TEMPLATE, distance_to_axis, system_stage, write_cg_pdb
 
-TEMPLATE_PATH = 'molecules/DDM/micelle_template.json'
-PROTEIN = 'molecules/DDM/protein.pdb'
+TEMPLATE_PATH = 'molecules/Swiss-Param/DDM/micelle_template.json'
+PROTEIN = 'molecules/Swiss-Param/DDM/protein.pdb'
 REMARK = 'REMARK      1/2 of bilayer thickness:   14.8\n'
 # The stage's own membrane plane statement, for the assertions below: 14.8 A stated is 1.48 nm stated.
 HALF_THICKNESS_NM = 1.48
@@ -57,7 +57,7 @@ def protein_records(remark: bool) -> str:
 
 def molecule_tree(tmp_path: Path, *, remark: bool = True) -> Path:
     """A molecule directory shaped like the ones the catalogue lists, with a protein that does or does not state."""
-    molecule = tmp_path / 'molecules' / 'DDM'
+    molecule = tmp_path / 'molecules' / 'Swiss-Param' / 'DDM'
     (molecule / 'results' / 'MMFF').mkdir(parents=True)
     (molecule / 'results/MMFF/lig1.pdb').write_text(molecule_records())
     (molecule / 'results/MMFF/lig1.itp').write_text('[ moleculetype ]\nDDM             1\n')
@@ -278,7 +278,7 @@ def test_a_self_assembled_build_keeps_the_box_its_generator_sampled_in(tmp_path)
     assert report['box_widening_nm'] == [0.0, 0.0]
     settings = json.loads((stage / pdc.SETTINGS_NAME).read_text())
     points = [list(bead[3]) for bead in CG_BEADS]
-    placement = pdc_placement.place_detergents(points, load_template(tmp_path / 'molecules' / 'DDM'
+    placement = pdc_placement.place_detergents(points, load_template(tmp_path / 'molecules' / 'Swiss-Param' / 'DDM'
                                                                      / 'micelle_template.json'),
                                                settings['aggregation_number'], settings['seed'],
                                                radius_nm=settings['radius_nm'], mode='self-assembly',

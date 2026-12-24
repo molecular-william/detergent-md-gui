@@ -17,7 +17,7 @@ RUN_VIEW = f'/protein-detergent/run-view?run={JOB}'
 FAMILY = {
     'seed': {'id': JOB, 'label': 'DDM seed 10ns', 'status': 'completed', 'seed_ns': 10,
              'molecule_id': 'DDM', 'protein': 'molecules/1qj8/1qj8.pdb',
-             'template': 'molecules/DDM/v1/micelle_template.json', 'replica_count': 2},
+             'template': 'molecules/Swiss-Param/DDM/micelle_template.json', 'replica_count': 2},
     'replicas': [
         {'id': 'replica00001', 'label': 'DDM seed 10ns r1', 'status': 'completed', 'replica_index': 1,
          'replica_count': 2, 'replica_seed': 101, 'replica_ns': 300,
@@ -71,7 +71,7 @@ def seed_run(dashboard, *, role='seed'):
     browser.seed_pdc_run(dashboard, JOB, created='2026-12-07T09:00:00+00:00')
     dashboard.coordinator.database().update(
         JOB, protocol_role=role, settings={'seed_ns': 10},
-        protein='molecules/1qj8/1qj8.pdb', template='molecules/DDM/v1/micelle_template.json')
+        protein='molecules/1qj8/1qj8.pdb', template='molecules/Swiss-Param/DDM/micelle_template.json')
 
 
 def serve_family(page, payload=FAMILY):

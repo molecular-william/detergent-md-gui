@@ -163,7 +163,7 @@ def test_a_fetch_that_failed_is_reported_and_leaves_the_catalogue_as_it_was(dash
 # --- the conformation library a run names -------------------------------------------------------------
 
 SOURCE_RUN = 'b920391735dd'
-TEMPLATE = 'molecules/DDM/v1/micelle_template.json'
+TEMPLATE = 'molecules/Swiss-Param/DDM/micelle_template.json'
 LIBRARY_MAPPING = 'mapping_candidate_library.json'
 
 
@@ -327,7 +327,7 @@ def test_the_conformation_runs_route_lists_every_completed_pdc_run_and_its_verdi
     (source['run'] / 'manifest.json').write_text(json.dumps(manifest))
     insert_job(dashboard, SOURCE_RUN, created='2026-11-01T00:00:00+00:00', label='empty micelle')
 
-    source_run(dashboard, run_id='aabbccddeeff', protein='molecules/DDM/protein.pdb')
+    source_run(dashboard, run_id='aabbccddeeff', protein='molecules/Swiss-Param/DDM/protein.pdb')
     insert_job(dashboard, 'aabbccddeeff', created='2026-11-02T00:00:00+00:00', label='with protein')
     insert_job(dashboard, 'failedrun0001', status='failed', created='2026-11-03T00:00:00+00:00')
     insert_job(dashboard, 'cgonlyrun0001', run_type='aa_cg', created='2026-11-04T00:00:00+00:00')

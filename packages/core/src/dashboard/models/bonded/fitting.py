@@ -841,7 +841,8 @@ def _names_for(loaded, molecule_root=None):
         from ..molecules import aa as aa_molecules
         root = Path(molecule_root) if molecule_root is not None else paths.current().project_root / 'molecules'
         try:
-            return CGNames.for_snapshot(aa_molecules.selection(root, molecule_id))
+            return CGNames.for_snapshot(aa_molecules.selection(
+                root, molecule_id, family=(loaded.get('molecule_snapshot') or {}).get('family')))
         except (ValueError, OSError, KeyError):
             # A molecule whose sources have moved is not a reason to fit against a name invented here;
             # the caller's own load has already refused anything else about this mapping.

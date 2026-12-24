@@ -72,7 +72,15 @@ def world(tmp_path, monkeypatch, molecule_id='Fixture'):
     workspace snapshot covers only the workspace, so nothing in the project counts as a write.
     """
     project, workspace = tmp_path / 'project', tmp_path / 'workspace'
-    write_fixture(project / 'molecules', molecule_id)
+    folder = write_fixture(project / 'molecules', molecule_id)
+    legacy = project / 'molecules' / molecule_id / 'v1'
+    legacy.parent.mkdir()
+    folder.rename(legacy)
+    folder.parent.rmdir()
+    metadata = legacy / 'metadata.json'
+    record = json.loads(metadata.read_text())
+    record['version'] = 'v1'
+    metadata.write_text(json.dumps(record))
     upstream(project)
     draft = draft_for(project, molecule_id)
     drafts = workspace / 'mapping_drafts'

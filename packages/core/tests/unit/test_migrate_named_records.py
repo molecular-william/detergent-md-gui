@@ -53,7 +53,12 @@ def upstream(project):
     (project / 'references' / 'M3-Lipid-Parameters' / 'LICENSE.txt').write_text('Apache-2.0\n')
     (project / 'references' / 'martini_v3.0.0_sugars_v2.itp').write_text('; sugars\n')
     (project / 'references' / 'martini_v3.0.0_sugars_v2.source.json').write_text('{"martini_version": 3}\n')
-    shutil.copytree(paths.PROJECT_ROOT / 'molecules' / MOLECULE, project / 'molecules' / MOLECULE)
+    target = project / 'molecules' / MOLECULE / 'v1'
+    shutil.copytree(paths.PROJECT_ROOT / 'molecules' / 'Swiss-Param' / MOLECULE, target)
+    metadata = target / 'metadata.json'
+    record = json.loads(metadata.read_text())
+    record['version'] = 'v1'
+    metadata.write_text(json.dumps(record))
 
 
 def source_run(project, workspace):

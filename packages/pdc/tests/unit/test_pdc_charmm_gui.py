@@ -12,7 +12,7 @@ from detergent_pdc.execution.adapters import pdc, pdc_box, pdc_placement
 from micelle import radii, registry
 
 ROOT = Path(__file__).resolve().parents[4]
-TEMPLATE = ROOT / 'molecules' / 'DDM' / 'v1' / 'micelle_template.json'
+TEMPLATE = ROOT / 'molecules' / 'Swiss-Param' / 'DDM' / 'micelle_template.json'
 
 
 def _template():

@@ -22,7 +22,7 @@ except ImportError:  # imported as a run-local copy: no package, and no paths mo
 # The packaged DDM results are read through the project root when the package is
 # importable. A run-local copy never reads them, so its fallback only has to
 # resolve to something; it must not require a module the run directory lacks.
-PACKAGED = _PROJECT_ROOT / 'molecules/DDM/v1/results/MMFF'
+PACKAGED = _PROJECT_ROOT / 'molecules/Swiss-Param/DDM/results/MMFF'
 
 
 def validate_id(value):
@@ -31,7 +31,28 @@ def validate_id(value):
     return value
 
 
-#: A version directory's name: a folder name, never a path, and never a dotted temporary one.
+#: The parametrization families a molecule directory may state. The folder says which method made the files;
+#: the family is part of a molecule's identity because the same molecule can be parameterized by several methods.
+FAMILIES = ('CGenFF', 'Swiss-Param', 'LigParGen')
+
+
+def validate_family(value):
+    if not isinstance(value, str) or value not in FAMILIES:
+        raise ValueError('Parametrization family must be one of: ' + ', '.join(FAMILIES))
+    return value
+
+
+def family_dir(root, family):
+    """The family directory under `root`, refusing a symlink or a missing directory."""
+    validate_family(family)
+    path = Path(root) / family
+    if path.is_symlink() or not path.is_dir():
+        raise ValueError(f'molecules/{family} is unavailable or is a symlink')
+    return path
+
+
+# The version-directory helpers below serve the retired layout (`molecules/<id>/<version>/`) only so the historical
+# migrations can still read an un-migrated workspace. The catalogue and every current reader use the family layout.
 VERSION_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}')
 
 
@@ -48,13 +69,7 @@ def _version_key(version):
 
 
 def _version_folders(folder):
-    """The children of a molecule folder that state a version, as (path, version).
-
-    A child without a readable metadata, or without a version string in it, is not a version directory: the legacy
-    shape keeps its own subdirectories (a SwissParam results/ tree, for one), and none of them is a version of the
-    molecule. The stated version is returned rather than the directory name so a folder can be named one thing and
-    state another.
-    """
+    """The children of a legacy molecule folder that state a version, as (path, version)."""
     folder = Path(folder)
     found = []
     if folder.is_symlink() or not folder.is_dir():
@@ -76,54 +91,76 @@ def _version_names(folder):
     return {path.name for path, _version in _version_folders(folder)}
 
 
-def local_files(folder):
-    """The files a molecule folder itself holds, with a version directory's own tree left out.
+def versions(root, molecule_id):
+    """The versions a legacy molecule folder states, oldest first; empty when it states none."""
+    validate_id(molecule_id)
+    found = _version_folders(Path(root) / molecule_id)
+    return [version for _path, version in sorted(found, key=lambda item: (_version_key(item[1]), item[0].name))]
 
-    A legacy folder may gain version directories beside its files (an import never replaces one), and discovery
-    reads one topology/coordinate pair from the folder's own files; a version's pair belongs to that version.
-    """
+
+def next_version(folder):
+    """The next free version directory of one legacy molecule folder: v1, v2, ... -- never an existing name."""
+    folder = Path(folder)
+    names = {path.name for path in folder.iterdir() if path.is_dir() and not path.is_symlink()} \
+        if folder.is_dir() and not folder.is_symlink() else set()
+    numbers = [int(match.group(1)) for name in names if (match := re.fullmatch(r'v(\d+)', name))]
+    candidate = max(numbers, default=0) + 1
+    while f'v{candidate}' in names:
+        candidate += 1
+    return f'v{candidate}'
+
+
+def local_files(folder):
+    """The files one molecule folder holds, recursively; a legacy folder's version children are left out."""
     folder = Path(folder)
     excluded = _version_names(folder)
     return [path for path in (files.safe_files(folder) or [])
             if not excluded or path.relative_to(folder).parts[0] not in excluded]
 
 
-def versions(root, molecule_id):
-    """The versions one molecule folder states, oldest first; empty when it states none."""
-    validate_id(molecule_id)
-    found = _version_folders(Path(root) / molecule_id)
-    return [version for _path, version in sorted(found, key=lambda item: (_version_key(item[1]), item[0].name))]
+def resolve(root, molecule_id, family=None, version=None):
+    """The folder a molecule id names, and the parametrization family (or legacy version) it was read from.
 
-
-def resolve(root, molecule_id, version=None):
-    """The folder a molecule id names, and the version it read.
-
-    A molecule folder is molecules/<id>/<version>/ when it states metadata.version. No version named resolves the
-    newest one stated (metadata version, then the directory name); a named version that is not installed is refused
-    rather than answered by another, because a run that named one must not simulate different files. A folder with
-    no version directory is the retired legacy shape, and is refused rather than read as its own version.
+    A molecule lives at `molecules/<family>/<id>/`. A caller that names no family is answered only when the id
+    occurs in exactly one family: the same id under two families is two different parameterizations of the same
+    molecule (different atom order and parameters), so choosing one silently would run files nobody selected.
+    The `version` argument and a legacy `molecules/<id>/<version>/` folder exist only for the historical migrations.
     """
     validate_id(molecule_id)
     root = Path(root)
-    id_folder = root / molecule_id
-    if root.is_symlink() or id_folder.is_symlink() or not id_folder.is_dir():
-        raise ValueError('Molecule directory is unavailable or is a symlink')
-    installed = _version_folders(id_folder)
     if version is not None:
         validate_version(version)
-        for path, stated in installed:
-            if stated == version:
-                return path, stated
-        folder = id_folder / version
-        if folder.is_dir() and not folder.is_symlink():
-            # An import validates its folder before the metadata that names the version is written.
-            return folder, version
-        raise ValueError(f'molecules/{molecule_id}/{version} is not an installed version')
-    if installed:
-        path, stated = max(installed, key=lambda item: (_version_key(item[1]), item[0].name))
-        return path, stated
-    raise ValueError(f'molecules/{molecule_id} has no version directory; '
-                     'migrate it with cli/migrate_molecule_versions.py')
+        folder = root / molecule_id / version
+        if folder.is_symlink() or not folder.is_dir():
+            raise ValueError(f'molecules/{molecule_id}/{version} is not an installed version')
+        return folder, version
+    if family is not None:
+        validate_family(family)
+        folder = root / family / molecule_id
+        if folder.is_symlink() or not folder.is_dir():
+            raise ValueError(f'molecules/{family}/{molecule_id} is unavailable or is a symlink')
+        return folder, family
+    matches = []
+    for candidate in FAMILIES:
+        folder = root / candidate / molecule_id
+        if not folder.is_symlink() and folder.is_dir():
+            matches.append((folder, candidate))
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        raise ValueError(f'molecules/{molecule_id} exists in several parametrization families: '
+                         + ', '.join(candidate for _folder, candidate in matches) + '; choose a family')
+    legacy = root / molecule_id
+    if not legacy.is_symlink() and legacy.is_dir():
+        found = _version_folders(legacy)
+        if len(found) == 1:
+            return found[0]
+        if found:
+            return max(found, key=lambda item: (_version_key(item[1]), item[0].name))
+        raise ValueError(f'molecules/{molecule_id} has no parametrization family and no version directory; '
+                         'migrate it with cli/migrate_molecule_families.py')
+    raise ValueError(f'molecules/{molecule_id} is not installed under a parametrization family: '
+                     + ', '.join(FAMILIES))
 
 
 def selected_folder(molecule_root, snapshot):
@@ -135,19 +172,7 @@ def selected_folder(molecule_root, snapshot):
             return root / Path(recorded).relative_to('molecules')
         except ValueError:
             pass
-    return resolve(root, snapshot['id'], snapshot.get('version'))[0]
-
-
-def next_version(folder):
-    """The next free version directory of one molecule folder: v1, v2, ... -- never an existing name."""
-    folder = Path(folder)
-    names = {path.name for path in folder.iterdir() if path.is_dir() and not path.is_symlink()} \
-        if folder.is_dir() and not folder.is_symlink() else set()
-    numbers = [int(match.group(1)) for name in names if (match := re.fullmatch(r'v(\d+)', name))]
-    candidate = max(numbers, default=0) + 1
-    while f'v{candidate}' in names:
-        candidate += 1
-    return f'v{candidate}'
+    return resolve(root, snapshot['id'], snapshot.get('family'), snapshot.get('version'))[0]
 
 
 def cg_residue_name(record_or_snapshot):
@@ -413,16 +438,19 @@ def _cg_result(result, folder, molecule_id, metadata):
     return result
 
 
-def inspect(root, molecule_id, *, version=None, generate_metadata=True):
-    """One molecule record: the newest version a folder states, or the version a selection names."""
-    folder, resolved = resolve(root, molecule_id, version)
-    return _inspect_folder(molecule_id, folder, resolved, generate_metadata)
+def inspect(root, molecule_id, *, family=None, version=None, generate_metadata=True):
+    """One molecule record: the folder one id and family name, or a legacy version, or the single family stated."""
+    folder, resolved = resolve(root, molecule_id, family, version)
+    legacy = version is not None or family is None and resolved not in FAMILIES
+    return _inspect_folder(molecule_id, folder, None if legacy else resolved, generate_metadata,
+                           version=resolved if legacy else None)
 
 
-def _inspect_folder(molecule_id, folder, version, generate_metadata):
+def _inspect_folder(molecule_id, folder, family, generate_metadata, *, version=None):
     folder = Path(folder)
-    result = {'id': molecule_id, 'name': molecule_id, 'version': version,
-              'path': f'molecules/{molecule_id}/{folder.name}',
+    result = {'id': molecule_id, 'name': molecule_id,
+              **({'version': version, 'path': f'molecules/{molecule_id}/{folder.name}'} if version is not None
+                 else {'family': family, 'path': f'molecules/{family}/{folder.name}'}),
               'kind': 'aa', 'valid': False, 'executable': False, 'issues': [], 'blockers': [], 'sha256': {}}
     kind = 'aa'
     try:
@@ -523,9 +551,10 @@ def _inspect_folder(molecule_id, folder, version, generate_metadata):
     return result
 
 
-def _refused(molecule_id, error):
-    """The record a folder that states no version is listed as: invalid, with the migration it needs."""
-    result = {'id': molecule_id, 'name': molecule_id, 'version': None, 'path': f'molecules/{molecule_id}',
+def _refused(molecule_id, error, family=None):
+    """The record an unreadable molecule folder is listed as: invalid, with the issue it raised."""
+    path = f'molecules/{family}/{molecule_id}' if family else f'molecules/{molecule_id}'
+    result = {'id': molecule_id, 'name': molecule_id, 'family': family, 'path': path,
               'kind': 'aa', 'valid': False, 'executable': False, 'issues': [str(error)],
               'blockers': [str(error)], 'sha256': {}}
     result['capabilities'] = {name: {'executable': False, 'blockers': result['blockers']}
@@ -537,25 +566,27 @@ def catalogue(root, *, generate_metadata=False):
     root = Path(root)
     if not root.is_dir() or root.is_symlink(): return []
     records = []
-    for path in sorted(root.iterdir()):
-        if not path.is_dir() or path.is_symlink() or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,79}', path.name):
+    for family in FAMILIES:
+        directory = root / family
+        if directory.is_symlink() or not directory.is_dir():
             continue
-        try:
-            records.append(inspect(root, path.name, generate_metadata=generate_metadata))
-        except ValueError as error:
-            # A folder with no version directory is retired data, not an unreadable molecule: it stays listed so the
-            # reader is told which migration it needs, rather than disappearing from the catalogue.
-            records.append(_refused(path.name, error))
+        for path in sorted(directory.iterdir()):
+            if not path.is_dir() or path.is_symlink() or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,79}', path.name):
+                continue
+            try:
+                records.append(inspect(root, path.name, family=family, generate_metadata=generate_metadata))
+            except ValueError as error:
+                records.append(_refused(path.name, error, family))
     return records
 
 
-def selection(root, molecule_id, run_type='aa_cg', *, version=None):
-    """One run's molecule selection: where it is, which version, and the metadata a run needs.
+def selection(root, molecule_id, run_type='aa_cg', *, family=None, version=None):
+    """One run's molecule selection: where it is, which parametrization family, and the metadata a run needs.
 
-    The selection names the molecule and its version; it deliberately carries no per-file digest, because the
-    version directory is the change detector.
+    The selection names the molecule and its family; it deliberately carries no per-file digest, because the
+    folder itself is the snapshot a run pins. A named legacy version is kept only for the historical migrations.
     """
-    return _selection(inspect(root, molecule_id, version=version, generate_metadata=True), run_type)
+    return _selection(inspect(root, molecule_id, family=family, version=version, generate_metadata=True), run_type)
 
 
 def _selection(record, run_type='aa_cg'):
@@ -569,7 +600,8 @@ def _selection(record, run_type='aa_cg'):
         raise ValueError('Unknown run type')
     elif not record['executable']:
         raise ValueError('; '.join(record['blockers']))
-    snapshot = {key: record[key] for key in ('id', 'version', 'path', 'metadata', 'inputs')}
+    keys = ('id', 'version', 'path', 'metadata', 'inputs') if 'version' in record else ('id', 'family', 'path', 'metadata', 'inputs')
+    snapshot = {key: record[key] for key in keys}
     snapshot['atom_count'] = record['atom_count']
     if 'adapter_sources' in record:
         snapshot['adapter_sources'] = record['adapter_sources']
@@ -583,11 +615,7 @@ def _selection(record, run_type='aa_cg'):
 
 
 def verify_selection(root, snapshot):
-    """Refuse a selection whose molecule or version no longer reads as it did when it was queued.
-
-    A selection names a version; a folder with no version directory is refused by `resolve` with the migration it
-    needs, because reading the legacy folder as its own version is the shape this contract deleted.
-    """
+    """Refuse a selection whose molecule or family no longer reads as it did when it was queued."""
     if not isinstance(snapshot, dict):
         raise ValueError('A molecule selection must be an object')
     validate_id(snapshot.get('id'))
@@ -595,6 +623,9 @@ def verify_selection(root, snapshot):
     # the AA branch about it would report a molecule whose files are fine as a changed molecule.
     run_type = 'cg' if snapshot.get('kind') == 'cg' else (
         'aa_only' if snapshot.get('adapter') == 'aa-charmm36' else 'aa_cg')
-    expected = selection(root, snapshot['id'], run_type, version=snapshot.get('version'))
+    if 'version' in snapshot and 'family' not in snapshot:
+        expected = selection(root, snapshot['id'], run_type, version=snapshot.get('version'))
+    else:
+        expected = selection(root, snapshot['id'], run_type, family=snapshot.get('family'))
     if expected != snapshot:
         raise ValueError('Molecule files changed since this run was queued; select the molecule again')

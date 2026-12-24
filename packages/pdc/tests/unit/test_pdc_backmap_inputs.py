@@ -78,7 +78,7 @@ def build_run(tmp_path, *, mapping=True) -> Path:
     stage.mkdir()
     (run / 'stages/08_extension/prod/run.gro').write_text(GRO)
 
-    molecule = root / 'molecules/DDM'
+    molecule = root / 'molecules/Swiss-Param/DDM'
     (molecule / 'results/MMFF').mkdir(parents=True)
     (molecule / 'results/MMFF/lig1.itp').write_text(TOPOLOGY)
     (molecule / 'results/MMFF/lig1.pdb').write_text(COORDINATES)
@@ -166,7 +166,7 @@ def test_a_run_with_no_mapping_refuses_rather_than_dropping_the_detergent(tmp_pa
 
 def test_a_molecule_without_its_own_topology_is_refused_by_name(tmp_path):
     run = build_run(tmp_path)
-    (tmp_path / 'repo/molecules/DDM/results/MMFF/lig1.itp').unlink()
+    (tmp_path / 'repo/molecules/Swiss-Param/DDM/results/MMFF/lig1.itp').unlink()
 
     with pytest.raises(SystemExit, match='lig1.itp'):
         pdc_backmap.stage_inputs(backmap_stage(run), tmp_path / 'repo')

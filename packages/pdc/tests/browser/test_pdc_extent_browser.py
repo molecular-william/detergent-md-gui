@@ -18,7 +18,7 @@ PROTEIN = {'id': 'molecules/1qj8/1qj8.pdb', 'name': '1qj8', 'path': 'molecules/1
            'source': 'packaged', 'half_thickness_nm': 1.35, 'chains': ['A', 'B', 'C']}
 CATALOG = {
     'templates': [{'id': 'DDM:DDM', 'name': 'DDM skeleton', 'molecule': 'DDM', 'residue': 'DDM',
-                   'template': 'molecules/DDM/v1/micelle_template.json', 'registered_type': 'registered-template',
+                   'template': 'molecules/Swiss-Param/DDM/micelle_template.json', 'registered_type': 'registered-template',
                    'files_present': True, 'missing_files': [],
                    'limitations': ['skeleton placeholder template, not a fitted detergent model']}],
     'proteins': [PROTEIN],

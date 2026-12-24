@@ -353,8 +353,8 @@ def catalogue_protein(root, entry):
     return matches[0]
 
 
-def saved_mappings(molecule_id):
-    """Every saved CG mapping for a molecule, as `(file name, record)`.
+def saved_mappings(molecule_id, family=None):
+    """Every saved CG mapping for a molecule (and family, when named), as `(file name, record)`.
 
     Read the way a run reads one -- `pdc.prepare` resolves a mapping through the same store, by file name -- and
     without the mapping validator: this is a question about the beads and the connections, and an unrelated
@@ -368,8 +368,11 @@ def saved_mappings(molecule_id):
             record = json.loads(Path(path).read_text())
         except (OSError, ValueError):
             continue
-        if isinstance(record, dict) and record.get('molecule_id') == molecule_id:
-            found.append((name, record))
+        if not isinstance(record, dict) or record.get('molecule_id') != molecule_id:
+            continue
+        if family and ((record.get('molecule_snapshot') or {}).get('family')) != family:
+            continue
+        found.append((name, record))
     return found
 
 
@@ -399,6 +402,7 @@ def pdc_encapsulation(entry):
         return jsonify({'error': f'{protein["name"]} states no membrane annotation, so it has no transmembrane slab '
                                  'to size a belt against'}), 400
     molecule_id = (request.args.get('molecule_id') or '').strip()
+    family = (request.args.get('molecule_family') or '').strip() or None
     if not molecule_id:
         return jsonify({'error': 'molecule_id is required: the estimate needs the detergent whose free-end tail '
                                  'beads it sizes'}), 400
@@ -410,7 +414,7 @@ def pdc_encapsulation(entry):
     if requested < 1:
         return jsonify({'error': 'aggregation_number must be at least 1'}), 400
 
-    mappings = saved_mappings(molecule_id)
+    mappings = saved_mappings(molecule_id, family)
     if not mappings:
         return jsonify({'error': f'{molecule_id} has no saved CG mapping, so its free-end tail beads -- and with '
                                  'them the area one detergent covers -- cannot be resolved'}), 400
@@ -463,7 +467,7 @@ def pdc_encapsulation(entry):
         return jsonify({'error': f'{protein["name"]} could not be sized: {error}'}), 400
     return jsonify({'protein': {'name': protein['name'], 'id': protein['id'], 'source': protein.get('source'),
                                 'half_thickness_nm': half_thickness},
-                    'molecule_id': molecule_id,
+                    'molecule_id': molecule_id, 'molecule_family': family,
                     'mappings': sorted(name for name, _ in mappings),
                     'chains': {'selected': chains or 'all', 'available': atoms['chains_available'],
                                'narrowed': atoms['narrowed']},

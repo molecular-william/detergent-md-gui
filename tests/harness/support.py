@@ -199,10 +199,10 @@ def physical_mapping():
             'beads': [b for b in generated['beads'] if not b.get('virtual_site')]}
 
 
-def write_aa_fixture(root, molecule_id='Fixture'):
-    """A minimal atomistic molecule version: molecule.itp, molecule.gro and metadata.json under `<id>/v1/`."""
+def write_aa_fixture(root, molecule_id='Fixture', family='Swiss-Param'):
+    """A minimal atomistic molecule: molecule.itp, molecule.gro and metadata.json under `<family>/<id>/`."""
     import json
-    folder = root / molecule_id / 'v1'; folder.mkdir(parents=True)
+    folder = root / family / molecule_id; folder.mkdir(parents=True)
     rows = ['[ moleculetype ]', 'LIG 1', '[ atoms ]',
             '1 CT 1 LIG C1 1 0 12.011', '2 CT 1 LIG C2 2 0 12.011',
             '3 CT 1 LIG C3 3 0 12.011', '4 CT 1 LIG C4 4 0 12.011',
@@ -216,7 +216,7 @@ def write_aa_fixture(root, molecule_id='Fixture'):
     (folder / 'metadata.json').write_text(json.dumps({'name': molecule_id, 'molecule_type': 'LIG',
                                                       'net_charge': 0,
                                                       'force_field': 'charmm36-jul2022.ff',
-                                                      'water_model': 'tip3p', 'version': 'v1'}))
+                                                      'water_model': 'tip3p'}))
     return folder
 
 

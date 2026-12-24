@@ -47,7 +47,7 @@ def test_an_unfinished_run_is_refused(tmp_path):
 
 
 def test_a_protein_carrying_run_is_refused(tmp_path):
-    run_tree(tmp_path, protein='molecules/DDM/protein.pdb')
+    run_tree(tmp_path, protein='molecules/Swiss-Param/DDM/protein.pdb')
     assert_refusal(tmp_path, 'carries a protein')
 
 

@@ -90,14 +90,29 @@ function cachedApi(path, options={}) { return loadOnce(path,()=>api(path),option
 // The molecule select the two Bond Interactions panes share: every all-atom molecule the catalogue offers, in the
 // shell's cache window, plus the caller's own options last -- a composition is a CG model, a different kind of thing.
 // The previous choice survives a refill; otherwise `preferred` is chosen, and otherwise the first option.
-async function fillMoleculeOptions(select, {extra = [], preferred} = {}) {
-  let list = [];
+async function fillMoleculeOptions(select, {extra = [], preferred, familySelect = null} = {}) {
+  let list = [], catalogueFamilies = [];
   try {
     const answer = await cachedApi('/api/molecules', {maxAge: CATALOGUE_MAX_AGE});
     list = (answer.molecules || []).filter(record => record.kind !== 'cg');
+    catalogueFamilies = answer.families || [];
   } catch { list = []; }
+  if (familySelect) {
+    const families = catalogueFamilies.length ? catalogueFamilies.slice()
+      : [...new Set(list.map(record => record.family).filter(Boolean))];
+    const previousFamily = familySelect.value;
+    familySelect.replaceChildren(...families.map(family => new Option(family, family)));
+    let chosenFamily = previousFamily;
+    if (!families.includes(chosenFamily)) {
+      const wanted = preferred && list.find(record => record.id === preferred)?.family;
+      chosenFamily = families.includes(wanted) ? wanted : (families[0] || '');
+    }
+    familySelect.value = chosenFamily;
+  }
+  const family = familySelect ? familySelect.value : '';
+  const visible = list.filter(record => !family || record.family === family);
   const previous = select.value;
-  select.replaceChildren(...list.map(record => new Option(record.name || record.id, record.id)), ...extra);
+  select.replaceChildren(...visible.map(record => new Option(record.name || record.id, record.id)), ...extra);
   const has = value => [...select.options].some(option => option.value === value);
   if (has(previous)) select.value = previous;
   else if (preferred && has(preferred)) select.value = preferred;

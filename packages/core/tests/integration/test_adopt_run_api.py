@@ -26,7 +26,7 @@ def published_elsewhere(run, *, foreign=True):
     """The reference record a run published from another checkout carries: no in-run artifacts to hash, one source
     recorded by an absolute path that does not exist here."""
     source = ({'role': 'molecule', 'kind': 'file', 'label': 'molecule.itp',
-               'path': '/nonexistent/other-checkout/molecules/Fixture/molecule.itp',
+               'path': '/nonexistent/other-checkout/molecules/Swiss-Param/Fixture/molecule.itp',
                'sha256': '0' * 64} if foreign else
               {'role': 'molecule', 'kind': 'file', 'label': 'missing', 'path': str(run / 'nope'),
                'root': 'absolute', 'sha256': '0' * 64})

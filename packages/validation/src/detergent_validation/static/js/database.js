@@ -166,19 +166,24 @@ export function createDatabase() {
   function moleculeCard(group) {
     const params = group.parameterizations || [];
     const cgModels = group.cg_models || [];
+    const family = group.molecule_family || '';
     const badge = group.missing
       ? '<span class="badge warn">molecule folder missing</span>'
       : group.kind ? `<span class="badge">${cell(group.kind)} molecule</span>` : '';
     const validity = group.valid === false && !group.missing
       ? ' <span class="badge warn">not valid</span>' : '';
+    const familyBadge = family ? `<span class="badge">${cell(family)}</span>` : '';
+    const where = family ? `${family}/${group.name || group.molecule_id}` : (group.name || group.molecule_id);
     const importButton = !group.missing && group.molecule_id
       ? `<button type="button" class="secondary head-import" data-import-cg="${cell(group.molecule_id)}"
-          ${state.working ? 'disabled' : ''} title="Import a coarse-grained .itp and .gro for ${cell(group.name || group.molecule_id)}">Import CG files</button>`
+          data-import-family="${cell(family)}"
+          ${state.working ? 'disabled' : ''} title="Import a coarse-grained .itp and .gro for ${cell(where)}">Import CG files</button>`
       : '';
-    return `<section class="card database-molecule" data-molecule="${cell(group.molecule_id || '')}">
+    return `<section class="card database-molecule" data-molecule="${cell(group.molecule_id || '')}"
+        data-molecule-family="${cell(family)}">
       <div class="database-molecule-head">
         <h3>${cell(group.name || group.molecule_id || 'Unspecified molecule')}</h3>
-        ${badge}${validity}
+        ${familyBadge}${badge}${validity}
         <span class="hint database-molecule-meta">${(group.mappings || []).length} mapping${(group.mappings || []).length === 1 ? '' : 's'} · ${params.length} parameterization${params.length === 1 ? '' : 's'} · ${cgModels.length} CG model${cgModels.length === 1 ? '' : 's'}</span>
         ${importButton}
       </div>
@@ -372,12 +377,14 @@ export function createDatabase() {
     }
   }
 
-  function openImportDialog(moleculeId) {
-    const group = (state.data?.molecules || []).find(item => item.molecule_id === moleculeId);
+  function openImportDialog(moleculeId, family = '') {
+    const group = (state.data?.molecules || []).find(item => item.molecule_id === moleculeId
+      && (item.molecule_family || '') === family);
     const dialog = el('import-cg-dialog');
     const form = dialog?.querySelector('form');
     if (!group || !group.molecule_id || !dialog || !form) return;
-    state.importMolecule = {id: group.molecule_id, name: group.name || group.molecule_id};
+    state.importMolecule = {id: group.molecule_id, family: group.molecule_family || '',
+                            name: group.name || group.molecule_id};
     form.reset();
     setText(el('import-cg-title'), `Import CG files for ${state.importMolecule.name}`);
     setText(el('import-cg-status'), '');
@@ -421,6 +428,7 @@ export function createDatabase() {
         timeoutMs: 180000,
         body: JSON.stringify({
           molecule_id: target.id,
+          ...(target.family ? {molecule_family: target.family} : {}),
           name,
           source: sourceInput?.value.trim() || '',
           topology: {name: topologyFile.name, text: topologyText},
@@ -475,7 +483,10 @@ export function createDatabase() {
     el('database-content')?.addEventListener('click', event => {
       if (state.working) return;
       const importButton = event.target.closest?.('button[data-import-cg]');
-      if (importButton) { openImportDialog(importButton.dataset.importCg); return; }
+      if (importButton) {
+        openImportDialog(importButton.dataset.importCg, importButton.dataset.importFamily || '');
+        return;
+      }
       const button = event.target.closest?.('button[data-delete]');
       if (!button) return;
       const kind = button.dataset.delete;

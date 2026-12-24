@@ -65,10 +65,10 @@ def test_one_entry_may_be_filed_under_several_abbreviations(tmp_path):
 def test_the_selection_keeps_the_records_it_was_given_and_adds_the_registry_name(tmp_path):
     """The panel's list is the molecule catalogue filtered, so the records it holds stay the catalogue's own."""
     root = write_registry(tmp_path, {DDM: 'C'})
-    records = [{'id': 'DDM', 'name': 'DDM', 'path': 'molecules/DDM', 'valid': True},
-               {'id': 'Maltose', 'name': 'Maltose', 'path': 'molecules/Maltose', 'valid': True}]
+    records = [{'id': 'DDM', 'name': 'DDM', 'path': 'molecules/Swiss-Param/DDM', 'valid': True},
+               {'id': 'Maltose', 'name': 'Maltose', 'path': 'molecules/Swiss-Param/Maltose', 'valid': True}]
     assert detergent_registry.select(records, root) == [
-        {'id': 'DDM', 'name': 'DDM', 'path': 'molecules/DDM', 'valid': True, 'registry_name': DDM}]
+        {'id': 'DDM', 'name': 'DDM', 'path': 'molecules/Swiss-Param/DDM', 'valid': True, 'registry_name': DDM}]
 
 
 def test_a_registry_that_is_not_a_name_to_smiles_map_is_refused(tmp_path):

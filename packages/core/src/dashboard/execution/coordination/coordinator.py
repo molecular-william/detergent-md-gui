@@ -691,6 +691,8 @@ class Coordinator:
                         if not isinstance(data,dict): raise ValueError('Manifest must be an object')
                         if job.get('molecule_snapshot'):
                             data.update(molecule_id=job['molecule_id'], molecule_snapshot=job['molecule_snapshot'])
+                        if job.get('molecule_family'):
+                            data['molecule_family'] = job['molecule_family']
                         data.update(status=status, error=error, ended_at=self.now())
                         files.atomic_json(manifest, data)
                     except (OSError, ValueError) as exc:
@@ -729,7 +731,7 @@ class Coordinator:
                 with self.JOBS_LOCK:
                     cpu_pinoffset = self._cpu_allocation(job)['offset']
                 if not in_place:
-                    files.atomic_json(work/'manifest.json', {'id': jid, 'status': 'running', 'stages': [], **{k:job[k] for k in ('run_type','workflow_version','protocol_version','stage_plan','reference_run_id','shared_reference','molecule_id','molecule_snapshot','composition_id','composition_snapshot_sha256') if k in job}})
+                    files.atomic_json(work/'manifest.json', {'id': jid, 'status': 'running', 'stages': [], **{k:job[k] for k in ('run_type','workflow_version','protocol_version','stage_plan','reference_run_id','shared_reference','molecule_id','molecule_family','molecule_snapshot','composition_id','composition_snapshot_sha256') if k in job}})
                 if job.get('molecule_snapshot') and not in_place:
                     aa_molecules.verify_selection(self.ROOT/'molecules', job['molecule_snapshot'])
                 aa_only=job.get('run_type')=='aa_only'
@@ -739,6 +741,7 @@ class Coordinator:
                 else:
                     readiness = protocol.adapter_for(protocol.run_type_of(job)).readiness({
                         'molecule_id': job.get('molecule_id') or job.get('detergent'),
+                        'molecule_family': job.get('molecule_family') or (job.get('molecule_snapshot') or {}).get('family'),
                         'molecule_root': self.ROOT / 'molecules', 'method': job.get('method'),
                         'profile': job.get('profile', 'standard'), 'mapping_candidate': job.get('mapping_snapshot'),
                         'mapping_snapshot': job.get('mapping_snapshot'),
@@ -771,6 +774,7 @@ class Coordinator:
                             'molecule_snapshot': job.get('molecule_snapshot'),
                             'molecule_root': self.ROOT / 'molecules',
                             'molecule_id': job.get('molecule_id') or job.get('detergent'),
+                            'molecule_family': job.get('molecule_family') or (job.get('molecule_snapshot') or {}).get('family'),
                             'composition_id': job.get('composition_id'),
                             'parameterization': job.get('parameterization'),
                             'runs_root': self.RUNS,
@@ -791,6 +795,8 @@ class Coordinator:
                         # carries its own coordinates and topology.
                         raise ValueError('CG run is missing its shared AA reference')
                     prepared.update(molecule_id=job['molecule_id'], molecule_snapshot=job['molecule_snapshot'])
+                    if job.get('molecule_family'):
+                        prepared['molecule_family'] = job['molecule_family']
                 if job.get('composition_id'):
                     prepared.update(composition_id=job['composition_id'])
                     if job.get('composition_snapshot_sha256'):
@@ -818,10 +824,11 @@ class Coordinator:
             self._auto_resume(jid, record)
 
 
-    def create_job(self, detergent, method, label='', retry_of=None, profile='standard', settings=None, reference_run_id=None, mapping_candidate=None, mapping_snapshot=None, temporary_validation=False, molecule_id=None, molecule_snapshot=None, run_type=None, composition_id=None, protein=None, template=None, settings_preset=None, parameterization=None):
+    def create_job(self, detergent, method, label='', retry_of=None, profile='standard', settings=None, reference_run_id=None, mapping_candidate=None, mapping_snapshot=None, temporary_validation=False, molecule_id=None, molecule_snapshot=None, run_type=None, composition_id=None, protein=None, template=None, settings_preset=None, parameterization=None, molecule_family=None):
         try:
             admission.validate_run_type({'run_type': run_type, 'composition_id': composition_id,
-                                         'molecule_id': molecule_id, 'molecule_snapshot': molecule_snapshot,
+                                         'molecule_id': molecule_id, 'molecule_family': molecule_family,
+                                         'molecule_snapshot': molecule_snapshot,
                                          'reference_run_id': reference_run_id, 'mapping_candidate': mapping_candidate,
                                          'mapping_snapshot': mapping_snapshot,
                                          'method': method, 'parameterization': parameterization,
@@ -838,7 +845,11 @@ class Coordinator:
             if molecule_snapshot:
                 try:aa_molecules.verify_selection(self.ROOT/'molecules',molecule_snapshot)
                 except (OSError,ValueError) as exc:raise RunConflict(str(exc))
-            job=self.aa_job_record(molecule_id or detergent,label,settings,profile=profile)
+            if molecule_family:
+                try: aa_molecules.validate_family(molecule_family)
+                except ValueError as exc: raise InvalidRequest(str(exc))
+            job=self.aa_job_record(molecule_id or detergent,label,settings,snapshot=molecule_snapshot,
+                                   profile=profile,family=molecule_family)
             job.update(retry_of=retry_of,settings_preset=settings_preset)
             return self.admit_jobs([job],job)
         # The CG run type's parameterization kind decides whether it consumes a shared AA reference. Only the
@@ -869,12 +880,14 @@ class Coordinator:
         if molecule_id is not None:
             try:
                 aa_molecules.validate_id(molecule_id)
+                if molecule_family:
+                    aa_molecules.validate_family(molecule_family)
             except ValueError as exc: raise InvalidRequest(str(exc))
             if not composition_model:
                 try:
-                    # A retry or clone stays on the version its record pinned; only a fresh selection reads the newest.
-                    selected = aa_molecules.selection(self.ROOT/'molecules', molecule_id,
-                                                      version=(molecule_snapshot or {}).get('version'))
+                    # A retry or clone stays on the family its record pinned; only a fresh selection may choose.
+                    family = ((molecule_snapshot or {}).get('family') or molecule_family)
+                    selected = aa_molecules.selection(self.ROOT/'molecules', molecule_id, family=family)
                     if molecule_snapshot and selected != molecule_snapshot:
                         raise ValueError('Molecule files changed; clone with a fresh selection instead')
                     molecule_snapshot = selected
@@ -885,20 +898,20 @@ class Coordinator:
             if not isinstance(mapping_candidate, str): raise InvalidRequest('Mapping candidate must be a saved filename')
             try:
                 context = (mapping_context.build_context(self.ROOT / 'molecules', molecule_snapshot['id'],
-                                                         version=molecule_snapshot.get('version'))
+                                                         molecule_snapshot.get('family'))
                            if molecule_snapshot else None)
                 mapping_snapshot = cg.draft_model.load(
                     mappings.get(mapping_candidate, context=context),
                     molecule_root=self.ROOT / 'molecules',
                 )
             except FileNotFoundError: raise InvalidRequest('Selected mapping is unavailable; refresh the candidate list')
-        # A mapping's beads were placed on one molecule version; the run must read that geometry, not whatever the
-        # molecule folder holds today. The mapping's own snapshot decides, and the job records the version it used.
+        # A mapping's beads were placed on one parametrization family; the run must read that geometry, not whatever
+        # another family holds. The mapping's own snapshot decides, and the job records the family it used.
         if mapping_snapshot is not None and molecule_id is not None and not composition_model:
-            bound = (mapping_snapshot.get('molecule_snapshot') or {}).get('version')
-            if bound and (molecule_snapshot or {}).get('version') != bound:
+            bound = (mapping_snapshot.get('molecule_snapshot') or {}).get('family')
+            if bound and (molecule_snapshot or {}).get('family') != bound:
                 try:
-                    molecule_snapshot = aa_molecules.selection(self.ROOT / 'molecules', molecule_id, version=bound)
+                    molecule_snapshot = aa_molecules.selection(self.ROOT / 'molecules', molecule_id, family=bound)
                 except (OSError, ValueError) as exc:
                     raise RunConflict(str(exc))
         # A run used to be able to name a fitted bonded state and reuse it instead of fitting (`bonded_state_id`
@@ -959,6 +972,7 @@ class Coordinator:
             # A feature's run type is checked by its own adapter: asking the CG adapter about a protein-detergent
             # build is how a pdc job used to be refused.
             ready = question({'protein': protein, 'template': template, 'molecule_id': molecule_id or detergent,
+                              'molecule_family': molecule_family or (molecule_snapshot or {}).get('family'),
                               'method': method, 'profile': profile, 'mapping_snapshot': mapping_snapshot,
                               'mapping_candidate': mapping_snapshot,
                               'parameterization': parameterization,
@@ -966,6 +980,7 @@ class Coordinator:
                               'solute_root': (settings or {}).get('solute_root')}, self.ROOT)
         else:
             ready = adapter.readiness({'molecule_id': molecule_id or detergent, 'method': method,
+                                       'molecule_family': molecule_family or (molecule_snapshot or {}).get('family'),
                                        'profile': profile, 'mapping_candidate': mapping_snapshot,
                                        'molecule_snapshot': molecule_snapshot,
                                        'molecule_root': self.ROOT / 'molecules', 'runs_root': self.RUNS,
@@ -992,7 +1007,8 @@ class Coordinator:
         if mapping_snapshot is not None:
             job.update(mapping_candidate=mapping_snapshot.get('file'), mapping_snapshot=mapping_snapshot)
         if molecule_snapshot is not None:
-            job.update(molecule_id=molecule_snapshot['id'], molecule_snapshot=molecule_snapshot)
+            job.update(molecule_id=molecule_snapshot['id'], molecule_snapshot=molecule_snapshot,
+                       molecule_family=molecule_snapshot.get('family'))
         elif composition_model and molecule_id is not None:
             # A composition's molecule is its own record, so there is no snapshot to store beside it; the id is kept
             # so a retry, a clone and the run's own reader name the same model.
@@ -1080,7 +1096,7 @@ class Coordinator:
                        'scientifically_validated': False, 'temporary_validation': False, 'reference_eligible': False,
                        'automatic_analyses': list(automatic_analyses),
                        **{key: settings[key] for key in ROLE_FIELDS}}
-                for key in ('molecule_id', 'molecule_snapshot', 'protein', 'template', 'mapping_candidate',
+                for key in ('molecule_id', 'molecule_family', 'molecule_snapshot', 'protein', 'template', 'mapping_candidate',
                             'mapping_snapshot', 'composition_id', 'composition_snapshot_sha256', 'reference_run_id'):
                     if seed.get(key) is not None:
                         row[key] = seed[key]
@@ -1094,16 +1110,18 @@ class Coordinator:
         return rows
 
 
-    def aa_job_record(self, molecule_id,label,settings,snapshot=None,profile='standard'):
+    def aa_job_record(self, molecule_id,label,settings,snapshot=None,profile='standard',family=None):
         try:
             aa_molecules.validate_id(molecule_id)
-            selected=snapshot or aa_molecules.selection(self.ROOT/'molecules',molecule_id,run_type='aa_only')
+            family = ((snapshot or {}).get('family') or family)
+            selected=snapshot or aa_molecules.selection(self.ROOT/'molecules',molecule_id,run_type='aa_only',family=family)
             settings=aa.normalize_settings(settings,profile)
             if not snapshot:
-                ready=aa.readiness(self.ROOT/'molecules',molecule_id)
+                ready=aa.readiness(self.ROOT/'molecules',molecule_id,family=family)
                 if not ready['ready']:raise ValueError('; '.join(ready['blockers']))
         except (ValueError,OSError) as exc:raise RunConflict(str(exc))
-        return {'id':uuid.uuid4().hex[:12],'detergent':molecule_id,'molecule_id':molecule_id,'molecule_snapshot':selected,
+        return {'id':uuid.uuid4().hex[:12],'detergent':molecule_id,'molecule_id':molecule_id,
+                'molecule_family':selected.get('family'),'molecule_snapshot':selected,
                 'method':'gromacs','run_type':'aa_only','workflow_version':aa.VERSION,'protocol_version':aa.VERSION,
                 'stage_plan':[name for name,_ in aa.STAGES],'label':str(label)[:160],
                 'status':'queued','stage':'queued','created':self.now(),'settings':settings,'profile':profile,

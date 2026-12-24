@@ -53,7 +53,12 @@ def write_run(workspace, project, run=RUN):
 @pytest.fixture
 def world(tmp_path):
     project, workspace = tmp_path / 'project', tmp_path / 'workspace'
-    shutil.copytree(paths.PROJECT_ROOT / 'molecules' / MOLECULE, project / 'molecules' / MOLECULE)
+    target = project / 'molecules' / MOLECULE / 'v1'
+    shutil.copytree(paths.PROJECT_ROOT / 'molecules' / 'Swiss-Param' / MOLECULE, target)
+    metadata = target / 'metadata.json'
+    record = json.loads(metadata.read_text())
+    record['version'] = 'v1'
+    metadata.write_text(json.dumps(record))
     path = write_run(workspace, project)
     return project, workspace, path
 

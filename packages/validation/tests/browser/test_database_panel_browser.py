@@ -67,7 +67,7 @@ def database_payload():
     return {
         'molecules': [
             {
-                'molecule_id': 'OM', 'name': 'OM', 'kind': 'aa', 'version': 'v1',
+                'molecule_id': 'OM', 'molecule_family': 'Swiss-Param', 'name': 'OM', 'kind': 'aa',
                 'valid': True, 'missing': False,
                 'mappings': [
                     mapping('mapping_candidate_om.json', 'OM database model', 'OM', 'om-model'),
@@ -82,11 +82,11 @@ def database_payload():
                 ],
             },
             {
-                'molecule_id': 'FC12', 'name': 'FC12', 'kind': 'aa', 'version': 'v1',
+                'molecule_id': 'FC12', 'molecule_family': 'CGenFF', 'name': 'FC12', 'kind': 'aa',
                 'valid': True, 'missing': False, 'mappings': [], 'parameterizations': [], 'cg_models': [],
             },
             {
-                'molecule_id': 'BusyMol', 'name': 'BusyMol', 'kind': 'aa', 'version': 'v1',
+                'molecule_id': 'BusyMol', 'molecule_family': 'Swiss-Param', 'name': 'BusyMol', 'kind': 'aa',
                 'valid': True, 'missing': False,
                 'mappings': [mapping('mapping_candidate_busy.json', 'Busy mapping', 'BusyMol', 'busy-model')],
                 'parameterizations': [parameterization('busy-model', 1, ['mapping_candidate_busy.json'],
@@ -94,7 +94,7 @@ def database_payload():
                 'cg_models': [],
             },
             {
-                'molecule_id': 'GONE', 'name': 'GONE', 'kind': None, 'version': None,
+                'molecule_id': 'GONE', 'molecule_family': None, 'name': 'GONE', 'kind': None,
                 'valid': False, 'missing': True, 'mappings': [], 'parameterizations': [],
                 'cg_models': [cg_model('cccccccccccccccc', 'Model of a removed molecule', molecule_id='GONE',
                                        residue='GONE', beads=4, charge=-1, status='unavailable',
@@ -203,8 +203,10 @@ def install_database(page, data, *, import_checks=None, import_refusal=None):
                 route.fulfill(status=400, json={'error': import_refusal})
                 return
             molecule_id = body.get('molecule_id')
+            molecule_family = body.get('molecule_family') or ''
             group = next((item for item in data['molecules']
-                          if item['molecule_id'] == molecule_id), None)
+                          if item['molecule_id'] == molecule_id
+                          and (item.get('molecule_family') or '') == molecule_family), None)
             topology = body.get('topology') or {}
             coordinates = body.get('coordinates') or {}
             if (group is None or not body.get('name')
@@ -217,6 +219,7 @@ def install_database(page, data, *, import_checks=None, import_refusal=None):
                 'id': 'dddddddddddddddd',
                 'name': body['name'],
                 'molecule_id': molecule_id,
+                'family': molecule_family,
                 'source': body.get('source', ''),
                 'imported_at': '2026-12-17T10:30:00+00:00',
                 'model': {'molecule_type': molecule_id, 'residue': molecule_id, 'beads': 3, 'net_charge': 0},
@@ -480,6 +483,7 @@ def test_importing_cg_files_posts_the_files_reloads_and_reports_the_check(dashbo
     assert (method, path) == ('POST', '/api/cg-imports')
     assert body == {
         'molecule_id': 'OM',
+        'molecule_family': 'Swiss-Param',
         'name': 'OM imported model',
         'source': 'Supporting information',
         'topology': {'name': 'om.itp', 'text': TOPOLOGY_TEXT},
@@ -495,11 +499,41 @@ def test_importing_cg_files_posts_the_files_reloads_and_reports_the_check(dashbo
     assert errors == []
 
 
+def test_a_molecule_in_two_families_imports_into_the_chosen_family(dashboard, live_page):
+    """Two family cards for one id are distinct, and their import targets carry their own family."""
+    page, errors = live_page
+    data = database_payload()
+    other = copy.deepcopy(next(group for group in data['molecules'] if group['molecule_id'] == 'OM'))
+    other.update({'molecule_family': 'CGenFF', 'mappings': [], 'parameterizations': [], 'cg_models': []})
+    data['molecules'].append(other)
+    recount(data)
+    captured = install_database(page, data)
+    open_database(page, live_page.base_url)
+
+    expect(page.locator('.database-molecule[data-molecule="OM"]')).to_have_count(2)
+    page.locator('button[data-import-cg="OM"][data-import-family="CGenFF"]').click()
+    expect(page.locator('#import-cg-dialog')).to_be_visible()
+    fill_import_dialog(page, name='OM CGenFF model', topology_name='om.itp', coordinates_text=COORDINATES_TEXT)
+    with page.expect_response(
+            lambda response: response.request.method == 'POST'
+            and urllib.parse.urlsplit(response.url).path == '/api/cg-imports') as answer:
+        page.locator('#import-cg-confirm').click()
+
+    assert answer.value.status == 201
+    assert captured['requests'][-1][2]['molecule_family'] == 'CGenFF'
+    row = page.locator('.database-molecule[data-molecule="OM"][data-molecule-family="CGenFF"] '
+                       'tr[data-cg-model="' + IMPORTED_ID + '"]')
+    expect(row).to_be_visible()
+    swiss = page.locator('.database-molecule[data-molecule="OM"][data-molecule-family="Swiss-Param"]')
+    expect(swiss.locator('tr[data-cg-model="' + IMPORTED_ID + '"]')).to_have_count(0)
+    assert errors == []
+
+
 def test_a_failed_preprocessing_check_is_reported_and_shown_with_its_reason(dashboard, live_page):
     page, errors = live_page
     data = database_payload()
     detail = 'grompp: No default bond types for atom types ...'
-    install_database(page, data, import_checks={'status': 'failed', 'detail': detail})
+    captured = install_database(page, data, import_checks={'status': 'failed', 'detail': detail})
     open_database(page, live_page.base_url)
 
     page.locator('button[data-import-cg="FC12"]').click()
@@ -515,6 +549,7 @@ def test_a_failed_preprocessing_check_is_reported_and_shown_with_its_reason(dash
     expect(page.locator('#import-cg-dialog')).not_to_be_visible()
     expect(page.locator('#database-status')).to_contain_text(
         'CG model imported: FC12 draft (preprocessing failed).')
+    assert captured['requests'][-1][2]['molecule_family'] == 'CGenFF'
     row = page.locator('.database-molecule[data-molecule="FC12"] tr[data-cg-model="' + IMPORTED_ID + '"]')
     expect(row).to_be_visible()
     expect(row).to_contain_text('preprocessing failed')

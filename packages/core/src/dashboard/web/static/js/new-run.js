@@ -369,6 +369,9 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
   //: selectable molecules here, and they have no `molecules/` folder, so nothing may inspect them as an AA source.
   let compositionRecords = [];
   const compositionFor = id => compositionRecords.find(record => record.molecule_id === id) || null;
+  const selectedFamily = () => form.elements.molecule_family?.value || '';
+  const moleculeRecordFor = (id, family = selectedFamily()) => moleculeRecords.find(record => record.id === id && (!family || record.family === family))
+    || moleculeRecords.find(record => record.id === id) || null;
   // Which molecule's input block the reader left open. `showMolecule` re-renders on every molecule selection and
   // every readiness answer, so the open state is kept here rather than left to the <details> element.
   const inputsOpen = new Map();
@@ -382,7 +385,7 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
   function showMolecule(record) {
     const details = $('#molecule-inputs'), status = $('#molecule-inputs-status'), panel = $('#molecule-details');
     if (!details || !status || !panel) return;
-    inputsKey = record?.id || '';
+    inputsKey = record?.family ? `${record.family}/${record.id}` : (record?.id || '');
     const open = inputsOpen.get(inputsKey) ?? false;
     if (details.open !== open) details.open = open;
     details.querySelector('.status-dot').dataset.state = !record ? 'pending' : record.valid ? 'ok' : 'warn';
@@ -424,7 +427,7 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
   function syncVirtualSites(record) {
     const panel = $('#molecule-vsites');
     if (!panel) return;
-    const id = record?.valid && record.kind !== 'cg' ? record.id : '';
+    const id = record?.valid && record.kind !== 'cg' ? `${record.family}/${record.id}` : '';
     if (id !== vsiteMolecule) {
       vsiteMolecule = id;
       $('#vsite-report')?.replaceChildren();
@@ -484,13 +487,14 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
   }
   $('#derive-vsites')?.addEventListener('click', async () => {
     const id = form.elements.molecule_id.value;
+    const family = selectedFamily();
     const button = $('#derive-vsites');
     if (!id || !button) return;
     button.disabled = true;
     setText($('#vsite-status'), 'Deriving…');
     $('#vsite-report')?.replaceChildren();
     try {
-      renderVirtualSites(await post(`/api/molecules/${encodeURIComponent(id)}/virtual-sites`, {}));
+      renderVirtualSites(await post(`/api/molecules/${encodeURIComponent(family)}/${encodeURIComponent(id)}/virtual-sites`, {}));
     } catch (error) {
       setText($('#vsite-status'), error.message);
     } finally {
@@ -534,7 +538,7 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
     if (details.open !== open) details.open = open;
     details.querySelector('.status-dot').dataset.state = model.status === 'passed' ? 'ok' : 'warn';
     status.replaceChildren();
-    setText($('#run-molecule-summary'), moleculeRecords.find(record => record.id === form.elements.molecule_id.value)?.name
+    setText($('#run-molecule-summary'), (moleculeRecordFor(form.elements.molecule_id.value)?.name)
       || form.elements.molecule_id.value);
     const title = document.createElement('strong');
     title.textContent = 'No AA inputs: imported CG model';
@@ -634,6 +638,7 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
   async function loadParameterizations() {
     const generation = ++modelsGeneration;
     const molecule = form.elements.molecule_id.value;
+    const family = selectedFamily();
     // The choice is captured before the options are replaced: a refresh of the same molecule must not move the
     // reader's selection back to the first mapping's current revision.
     const wanted = parameterizationSelect?.value || '';
@@ -650,8 +655,9 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
     parameterizationSelect?.replaceChildren(new Option('Reading this molecule\'s parameterizations…', ''));
     let candidates = [];
     try {
-      const answer = await cachedApi('/api/mappings?view=summary&molecule_id=' + encodeURIComponent(molecule),
-                                     {maxAge: CATALOGUE_MAX_AGE});
+      const mappingQuery = new URLSearchParams({view: 'summary', molecule_id: molecule});
+      if (family) mappingQuery.set('molecule_family', family);
+      const answer = await cachedApi('/api/mappings?' + mappingQuery, {maxAge: CATALOGUE_MAX_AGE});
       candidates = (answer.candidates || []).filter(candidate => !candidate.error && candidate.file);
     } catch (error) {
       candidates = [];
@@ -673,19 +679,23 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
     let reference = null;
     try {
       // A 404 is "this molecule has no published entry", which is an answer and not a failure to report.
-      reference = (await cachedApi('/api/mappings/reference/' + encodeURIComponent(molecule),
+      const referenceQuery = family ? '?molecule_family=' + encodeURIComponent(family) : '';
+      reference = (await cachedApi('/api/mappings/reference/' + encodeURIComponent(molecule) + referenceQuery,
                                    {maxAge: CATALOGUE_MAX_AGE}))?.model || null;
     } catch (error) {
       reference = null;
     }
     let imported = [];
     try {
-      imported = (await cachedApi('/api/cg-imports?molecule_id=' + encodeURIComponent(molecule),
+      const importQuery = new URLSearchParams({molecule_id: molecule});
+      if (family) importQuery.set('molecule_family', family);
+      imported = (await cachedApi('/api/cg-imports?' + importQuery,
                                    {maxAge: CATALOGUE_MAX_AGE}))?.models || [];
     } catch (error) {
       imported = [];
     }
-    if (generation !== modelsGeneration || molecule !== form.elements.molecule_id.value) return;
+    if (generation !== modelsGeneration || molecule !== form.elements.molecule_id.value
+        || family !== selectedFamily()) return;
     fillModels(candidates, records, reference, wanted, imported);
   }
 
@@ -970,7 +980,7 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
     const chosen = selectedModel();
     if (form.elements.run_type.value === 'cg' && chosen?.kind === 'imported') showImportedModel(chosen);
     else if (form.elements.run_type.value === 'cg' && chosen?.kind !== 'composition') {
-      const record = moleculeRecords.find(item => item.id === form.elements.molecule_id.value);
+      const record = moleculeRecordFor(form.elements.molecule_id.value);
       if (record) showMolecule(record);
     }
     syncModel();
@@ -1027,6 +1037,7 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
           && (!input.value || input.tagName === 'SELECT')))) input.value = value;
     }
     setText($('#defaults-source'), 'Defaults from ' + Object.values(stageDefaults.sources).join(' · '));
+    syncForceFields();
     syncVisibility();
     syncStageSummaries(form);
     syncRunSummary();
@@ -1034,8 +1045,33 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
   }
 
   // The molecule picker -----------------------------------------------------------------------------------------
+  function renderMoleculeList(preferred = '') {
+    const select = form.elements.molecule_id;
+    const family = selectedFamily();
+    // This form builds an AA reference or a CG model. A CG-only molecule folder (`kind: 'cg'`) is a pdc detergent,
+    // and offering it here would offer a run no adapter accepts.
+    const atomistic = moleculeRecords.filter(record => record.kind !== 'cg' && (!family || record.family === family));
+    select.replaceChildren(new Option('Select a molecule directory', ''));
+    for (const record of atomistic) select.append(new Option(`${record.name} · ${record.path}${record.valid ? '' : ' · needs attention'}`, record.id));
+    if (compositionRecords.length) {
+      const group = document.createElement('optgroup');
+      group.label = 'CG molecules · composition';
+      for (const model of compositionRecords) {
+        group.append(new Option(`${model.molecule_name || model.name} · composition · ${model.status || 'candidate-unvalidated'}`,
+                                model.molecule_id));
+      }
+      select.append(group);
+    }
+    const has = value => [...select.options].some(option => option.value === value);
+    if (preferred && has(preferred)) select.value = preferred;
+    else if (atomistic.length) select.value = atomistic[0].id;
+    else if (compositionRecords.length) select.value = compositionRecords[0].molecule_id;
+    else if (preferred) { select.append(new Option(`Unavailable directory · ${preferred}`, preferred)); select.value = preferred; }
+    else select.value = '';
+  }
   async function loadMolecules() {
     const select = form.elements.molecule_id;
+    const familySelect = form.elements.molecule_family || $('#molecule-family');
     ++readinessGeneration; syncStartButtons();
     const chosen = select.value || savedForm?.molecule_id || savedForm?.detergent || 'DDM';
     const result = await guarded('molecules', () => cachedApi('/api/molecules', {maxAge: CATALOGUE_MAX_AGE}));
@@ -1048,36 +1084,35 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
       const answer = await cachedApi('/api/cg-models?view=summary', {maxAge: CATALOGUE_MAX_AGE});
       compositionRecords = (answer.models || []).filter(model => model.kind === 'composition' && model.parameterization);
     } catch (error) { compositionRecords = []; }
-    // This form builds an AA reference or a CG model. A CG-only molecule folder (`kind: 'cg'`) is a pdc detergent,
-    // and offering it here would offer a run no adapter accepts.
-    const atomistic = moleculeRecords.filter(record => record.kind !== 'cg');
-    select.replaceChildren(new Option('Select a molecule directory', ''));
-    for (const record of atomistic) select.append(new Option(`${record.name} · ${record.path}${record.valid ? '' : ' · needs attention'}`, record.id));
-    if (compositionRecords.length) {
-      const group = document.createElement('optgroup');
-      group.label = 'CG molecules · composition';
-      for (const model of compositionRecords) {
-        group.append(new Option(`${model.molecule_name || model.name} · composition · ${model.status || 'candidate-unvalidated'}`,
-                                model.molecule_id));
+    const families = (result.families || []).length ? result.families
+      : [...new Set(moleculeRecords.filter(record => record.kind !== 'cg' && record.family)
+        .map(record => record.family))];
+    if (familySelect) {
+      const previousFamily = familySelect.value;
+      familySelect.replaceChildren(...(families.length
+        ? families.map(family => new Option(family, family))
+        : [new Option('No parametrization family available', '')]));
+      let chosenFamily = (families.includes(previousFamily) ? previousFamily : '') || savedForm?.molecule_family;
+      if (!families.includes(chosenFamily)) {
+        chosenFamily = moleculeRecords.find(record => record.id === chosen)?.family || families[0] || '';
       }
-      select.append(group);
+      familySelect.value = families.includes(chosenFamily) ? chosenFamily : '';
     }
-    const known = atomistic.some(record => record.id === chosen)
-      || compositionRecords.some(model => model.molecule_id === chosen);
-    if (chosen && !known) select.append(new Option(`Unavailable directory · ${chosen}`, chosen));
-    select.value = chosen;
+    renderMoleculeList(chosen);
     const model = compositionFor(select.value);
-    if (model) showCompositionModel(model); else showMolecule(moleculeRecords.find(record => record.id === select.value));
+    if (model) showCompositionModel(model); else showMolecule(moleculeRecordFor(select.value));
     form.elements.detergent.value = select.value;
+    syncForceFields();
   }
   async function updateMolecule() {
     const id = form.elements.molecule_id.value;
-    const record = moleculeRecords.find(record => record.id === id);
+    const record = moleculeRecordFor(id);
     const model = compositionFor(id);
     form.elements.detergent.value = record?.id || model?.molecule_id || '';
     if (model) showCompositionModel(model); else showMolecule(record);
     // The label names the molecule, so it is refreshed before the parameterization fetch rather than after it.
     syncRunSummary();
+    syncForceFields();
     try { await loadParameterizations(); }
     catch (error) { setText($('#readiness'), error.message); }
     storage.set('form', formValues());
@@ -1093,13 +1128,23 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
     mount().catch(error => setText($('#molecule-details'), error.message));
   };
   form.elements.molecule_id.addEventListener('change', updateMolecule);
+  form.elements.molecule_family?.addEventListener('change', async () => {
+    renderMoleculeList(form.elements.molecule_id.value);
+    syncForceFields();
+    await updateMolecule();
+  });
 
   // The run type's own switch, and its presets ---------------------------------------------------------------
   async function syncRunType(forceDefaults = false) {
     // A composition is a CG molecule only. Switching to an AA run while one is selected would queue an atomistic
     // run for an id that no `molecules/` folder has, so the picker moves to an atomistic molecule first.
     if (form.elements.run_type.value === 'aa_only' && compositionFor(form.elements.molecule_id.value)) {
-      const first = moleculeRecords.find(record => record.kind !== 'cg');
+      const first = moleculeRecords.find(record => record.kind !== 'cg' && record.family === selectedFamily())
+        || moleculeRecords.find(record => record.kind !== 'cg');
+      if (first?.family && form.elements.molecule_family) {
+        form.elements.molecule_family.value = first.family;
+        renderMoleculeList(first.id);
+      }
       form.elements.molecule_id.value = first?.id || '';
       await updateMolecule();
     }
@@ -1139,20 +1184,38 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
   form.elements.mdrun_ranks?.addEventListener('input', () => gpuDevice.refresh());
 
   let stageDefaults;
+  let forceFieldEntries = [];
   // The force fields come from the registry, so the panel offers what the server can actually run rather than a copy
-  // of the list held here. Choosing one moves the temperature to the value that entry's parameterisation assumes.
-  function fillForceFields(entries) {
+  // of the list held here. Choosing a parametrization family narrows the list to that family's force fields; choosing
+  // one moves the temperature to the value that entry's parameterisation assumes.
+  function syncForceFields() {
     const select = form.elements.force_field;
-    if (!select || !Array.isArray(entries) || !entries.length) return;
-    const chosen = select.value || stageDefaults?.values?.force_field;
+    if (!select || !forceFieldEntries.length) return;
+    const family = selectedFamily();
+    const record = moleculeRecordFor(form.elements.molecule_id.value);
+    const inFamily = forceFieldEntries.filter(entry => !family || (entry.families || []).includes(family));
+    const entries = inFamily.length ? inFamily : forceFieldEntries;
+    const previous = select.value;
+    const metadataField = String(record?.metadata?.force_field || '').replace(/\.ff$/, '');
+    const allowed = new Set(entries.map(entry => entry.name));
+    let chosen = allowed.has(previous) ? previous
+      : (allowed.has(metadataField) ? metadataField
+        : (allowed.has(stageDefaults?.values?.force_field) ? stageDefaults.values.force_field : entries[0].name));
     select.replaceChildren(...entries.map(entry =>
       new Option(`${entry.label} · ${entry.temperature_k} K · ${String(entry.water).toUpperCase()}`, entry.name)));
-    select.value = entries.some(entry => entry.name === chosen) ? chosen : entries[0].name;
+    select.value = chosen;
+    const entry = entries.find(candidate => candidate.name === chosen);
+    if (entry && chosen !== previous) form.elements.temperature_k.value = entry.temperature_k;
     select.onchange = () => {
-      const entry = entries.find(candidate => candidate.name === select.value);
-      if (entry) form.elements.temperature_k.value = entry.temperature_k;
+      const selected = entries.find(candidate => candidate.name === select.value);
+      if (selected) form.elements.temperature_k.value = selected.temperature_k;
       syncRunSummary(); refreshReadiness(); storage.set('form', formValues());
     };
+  }
+  function fillForceFields(entries) {
+    if (!Array.isArray(entries) || !entries.length) return;
+    forceFieldEntries = entries;
+    syncForceFields();
   }
   // The server's published bounds and options are the one copy of the form's constraints. Existing options keep
   // their human labels; an empty option stays because blank means "use the reviewed default", not a setting value.
@@ -1165,6 +1228,7 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
       else input.removeAttribute('max');
     }
     for (const [name, options] of Object.entries(result.setting_choices || {})) {
+      if (name === 'force_field') continue;
       const select = form.elements[name];
       if (!select || select.tagName !== 'SELECT' || !Array.isArray(options) || !options.length) continue;
       const allowed = new Set(options.map(String));
@@ -1530,6 +1594,7 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
   function previewQuery() {
     const runType = form.elements.run_type.value;
     const query = new URLSearchParams({run_type: runType, molecule_id: form.elements.molecule_id.value});
+    if (form.elements.molecule_family?.value) query.set('molecule_family', form.elements.molecule_family.value);
     if (runType === 'aa_only') {
       for (const name of ['force_field', 'box_shape', 'box_nm', 'rlist', 'rcoulomb', 'rvdw']) {
         const value = form.elements[name]?.value;
@@ -1615,8 +1680,7 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
     syncStartButtons();
     const runType = form.elements.run_type.value;
     // A composition names its own molecule, which is not a directory: the row the catalogue listed is the check.
-    const selectedMolecule = moleculeRecords.find(record => record.id === form.elements.molecule_id.value)
-      || compositionFor(form.elements.molecule_id.value);
+    const selectedMolecule = moleculeRecordFor(form.elements.molecule_id.value) || compositionFor(form.elements.molecule_id.value);
     syncRunSummary();
     if (!selectedMolecule) {
       lastReadiness = false; syncStartButtons();
@@ -1627,6 +1691,7 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
     }
     try {
       const query = {run_type: runType, molecule_id: form.elements.molecule_id.value, detergent: form.elements.detergent.value};
+      if (form.elements.molecule_family?.value) query.molecule_family = form.elements.molecule_family.value;
       // A CG run's question is not only the molecule: the model it will consume is part of it, in the same shape the
       // queue route accepts. Asking without it would answer about no model at all.
       if (runType === 'cg') query.parameterization = JSON.stringify(parameterizationPayload());
@@ -1677,6 +1742,7 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
       // and inside `parameterization` where the run records it. A revision payload never carries `sugar_entry`.
       if (runType === 'cg' && kind === 'reference' && selectedModel()?.entry) settings.sugar_entry = selectedModel().entry;
       const data = {run_type: runType, molecule_id: form.elements.molecule_id.value,
+                    molecule_family: form.elements.molecule_family?.value || '',
                     detergent: form.elements.detergent.value, label: values.label || '',
                     clone_of: form.elements.clone_of.value};
       if (appliedPreset) data.settings_preset = {id: appliedPreset.id, name: appliedPreset.name};
@@ -1753,6 +1819,7 @@ function createEngineNewRun({ form, selectTab, refreshJobs, refreshStorage }) {
     for (const [key, value] of Object.entries({...(source.settings || {}),
         run_type: source.run_type === 'aa_only' ? 'aa_only' : 'cg',
         molecule_id: source.molecule_id || source.detergent,
+        molecule_family: source.molecule_family || (source.molecule_snapshot || {}).family || '',
         detergent: source.detergent || source.molecule_id,
         label: (source.label || source.id) + ' copy',
         clone_of: source.id})) {

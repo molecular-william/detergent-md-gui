@@ -16,11 +16,14 @@ function prefetchCatalogues() {
   let form = {};
   try { form = storage.get('form', {}) || {}; } catch (error) { form = {}; }
   const molecule = form.molecule_id || form.detergent || 'DDM';
+  const family = form.molecule_family || '';
+  const moleculeQuery = new URLSearchParams({molecule_id: molecule});
+  if (family) moleculeQuery.set('molecule_family', family);
   const paths = [
     '/api/molecules',
     '/api/cg-models?view=summary',
-    '/api/mappings?view=summary&molecule_id=' + encodeURIComponent(molecule),
-    '/api/references?molecule_id=' + encodeURIComponent(molecule),
+    '/api/mappings?view=summary&' + moleculeQuery,
+    '/api/references?' + moleculeQuery,
     '/api/defaults?run_type=cg',
   ];
   for (const path of paths) cachedApi(path, {maxAge: CATALOGUE_MAX_AGE}).catch(() => {});

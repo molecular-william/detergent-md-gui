@@ -55,8 +55,8 @@ def test_a_chain_the_protein_does_not_have_is_refused_with_a_reason(tmp_path):
     (tmp_path / 'run').mkdir()
 
     with pytest.raises(ValueError, match='Z'):
-        pdc.prepare(tmp_path / 'run', protein='molecules/DDM/protein.pdb',
-                    template='molecules/DDM/micelle_template.json',
+        pdc.prepare(tmp_path / 'run', protein='molecules/Swiss-Param/DDM/protein.pdb',
+                    template='molecules/Swiss-Param/DDM/micelle_template.json',
                     settings={'seed': 1, 'aggregation_number': 4, 'protein_chains': ['A', 'Z']}, project_root=root)
 
 
@@ -90,7 +90,7 @@ def test_a_posted_selection_and_a_switched_off_back_map_reach_the_job(tmp_path):
     client = app.test_client()
 
     response = client.post('/', json={'molecule_id': 'DDM', 'run_type': 'pdc', 'method': 'bartender',
-                                      'template': 'molecules/DDM/v1/micelle_template.json',
+                                      'template': 'molecules/Swiss-Param/DDM/micelle_template.json',
                                       'protein': str(protein), 'pdc_seed': 20261013,
                                       'aggregation_number': 4, 'protein_chains': ['A'], 'backmap': False})
 

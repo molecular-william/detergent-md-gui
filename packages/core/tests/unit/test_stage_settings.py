@@ -151,7 +151,7 @@ def test_another_run_type_has_one_group_from_its_adapters_vocabulary(monkeypatch
 
 
 PDC_SETTINGS = {
-    'template': 'molecules/DM/v1/micelle_template.json', 'protein': 'molecules/2ydo/v1/2ydo.pdb',
+    'template': 'molecules/Swiss-Param/DM/micelle_template.json', 'protein': 'molecules/2ydo/v1/2ydo.pdb',
     'prepare_protein': True, 'force_field': 'martini3', 'salt_molar': 0.15,
     'protein_elastic_force_constant': 1000, 'protein_elastic_cutoff_nm': 1.0,
     'protein_elastic_residue_separation': 3,

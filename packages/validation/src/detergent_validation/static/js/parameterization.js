@@ -520,7 +520,9 @@ function setupRefine({elements, getModel, reloadModel, refreshModels, onSelectio
     if (!m) { elements.reference.append(new Option('Select a model first', '')); return; }
     const moleculeId = m.mapping?.molecule_id;
     try {
-      const query = moleculeId ? '?molecule_id=' + encodeURIComponent(moleculeId) : '';
+      const family = (m.mapping?.molecule_snapshot || {}).family || '';
+      const query = moleculeId ? '?' + new URLSearchParams({molecule_id: moleculeId,
+        ...(family ? {molecule_family: family} : {})}) : '';
       const answer = await cachedApi('/api/references' + query, {maxAge: 10000});
       const references = answer?.references || [];
       elements.reference.replaceChildren();
@@ -738,14 +740,19 @@ export function createAutoParameterization() {
 
   const modelSelect = () => document.getElementById('parameterization-model');
   const moleculeSelect = () => document.getElementById('parameterization-molecule');
+  const familySelect = () => document.getElementById('parameterization-family');
+  const selectedFamily = () => familySelect()?.value || '';
   const status = text => setText(document.getElementById('parameterization-status'), text || '');
 
-  async function loadStructure(moleculeId) {
+  async function loadStructure(moleculeId, family = '') {
     if (!moleculeId) return null;
-    if (referenceCache.has(moleculeId)) return referenceCache.get(moleculeId);
-    const payload = await cachedApi('/api/mappings/context?molecule_id=' + encodeURIComponent(moleculeId), {maxAge: 60000});
+    const key = `${family}/${moleculeId}`;
+    if (referenceCache.has(key)) return referenceCache.get(key);
+    const query = new URLSearchParams({molecule_id: moleculeId});
+    if (family) query.set('molecule_family', family);
+    const payload = await cachedApi('/api/mappings/context?' + query, {maxAge: 60000});
     const answer = payload?.molecule || payload?.context || null;
-    if (answer) referenceCache.set(moleculeId, answer);
+    if (answer) referenceCache.set(key, answer);
     return answer;
   }
 
@@ -753,15 +760,17 @@ export function createAutoParameterization() {
     const host = document.getElementById('parameterization-overlay');
     const moleculeId = mapping?.molecule_id;
     if (!host || !moleculeId) return null;
-    const context = await loadStructure(moleculeId);
+    const family = mapping?.molecule_snapshot?.family || '';
+    const context = await loadStructure(moleculeId, family);
     if (!context) return null;
-    if (overlay && overlayMolecule === moleculeId) {
+    const key = `${family}/${moleculeId}`;
+    if (overlay && overlayMolecule === key) {
       await overlay.update(mapping);
       return context;
     }
     if (overlay) overlay.destroy();
     overlay = null;
-    overlayMolecule = moleculeId;
+    overlayMolecule = key;
     host.replaceChildren();
     try {
       overlay = await mountOverlay3d(host, context);
@@ -935,7 +944,9 @@ export function createAutoParameterization() {
     const select = modelSelect();
     if (!select) return;
     const molecule = moleculeSelect()?.value || '';
-    const saved = models.filter(model => !molecule || model.molecule_id === molecule);
+    const family = selectedFamily();
+    const saved = models.filter(model => (!molecule || model.molecule_id === molecule)
+      && (!family || model.molecule_family === family));
     const options = [new Option('New automatic mapping · builder v0.1', AUTO)];
     for (const model of saved) {
       const current = model.current ? ` · rev ${model.current.revision} · ${model.current.engine_label || model.current.engine}` : ' · no parameterization';
@@ -988,6 +999,7 @@ export function createAutoParameterization() {
     if (!molecule) { status('Choose a molecule first.'); return; }
     const chosen = modelSelect()?.value;
     const body = {molecule_id: molecule};
+    if (selectedFamily()) body.molecule_family = selectedFamily();
     if (chosen && chosen !== AUTO) body.mapping_file = chosen;
     const button = document.getElementById('parameterization-generate');
     if (button) button.disabled = true;
@@ -1049,6 +1061,11 @@ export function createAutoParameterization() {
       renderModelOptions();
       await loadModel(modelSelect()?.value);
     });
+    familySelect()?.addEventListener('change', async () => {
+      await fillMoleculeOptions(moleculeSelect(), {preferred: moleculeSelect()?.value, familySelect: familySelect()});
+      renderModelOptions();
+      await loadModel(modelSelect()?.value);
+    });
     modelSelect()?.addEventListener('change', () => loadModel(modelSelect()?.value));
     document.getElementById('parameterization-generate')?.addEventListener('click', generate);
 
@@ -1099,7 +1116,7 @@ export function createAutoParameterization() {
     if (!wired) { initRefine(); wire(); }
     ensurePlot();
     try {
-      await fillMoleculeOptions(moleculeSelect(), {preferred: 'OM'});
+      await fillMoleculeOptions(moleculeSelect(), {preferred: 'OM', familySelect: familySelect()});
     } catch { /* the select keeps its empty state; the builder will say why */ }
     try {
       const answer = await api('/api/parameterization/models');

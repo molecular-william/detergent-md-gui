@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 from dashboard.execution.coordination import errors
 
-TEMPLATE = 'molecules/DDM/v1/micelle_template.json'
+TEMPLATE = 'molecules/Swiss-Param/DDM/micelle_template.json'
 
 
 def seed_job(seed_id, *, role='seed', status='completed', ns=10, molecule='DDM', protein=None,

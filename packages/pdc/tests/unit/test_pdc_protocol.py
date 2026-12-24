@@ -288,12 +288,12 @@ def test_readiness_names_what_a_build_is_missing(tmp_path):
     assert answer['ready'] is False
     assert any('none selected' in blocker for blocker in answer['blockers'])
 
-    named = adapter.readiness({'protein': 'molecules/DDM/protein.pdb', 'template': 'molecules/DDM/missing.json',
+    named = adapter.readiness({'protein': 'molecules/Swiss-Param/DDM/protein.pdb', 'template': 'molecules/Swiss-Param/DDM/missing.json',
                                'project_root': str(tmp_path)})
     assert any('not a file' in blocker for blocker in named['blockers'])
 
-    refused = adapter.readiness({'protein': 'molecules/DDM/protein.pdb',
-                                 'template': 'molecules/DDM/micelle_template.json',
+    refused = adapter.readiness({'protein': 'molecules/Swiss-Param/DDM/protein.pdb',
+                                 'template': 'molecules/Swiss-Param/DDM/micelle_template.json',
                                  'project_root': str(tmp_path)})
     assert any('no beads' in blocker for blocker in refused['blockers']), 'the template validator is the verdict'
     assert {check['label'] for check in refused['checks']} >= {'Protein', 'Detergent template', 'Template files'}
@@ -306,8 +306,8 @@ def test_a_pdc_job_is_prepared_by_the_pdc_builder(tmp_path):
     run.mkdir()
 
     protocol.adapter_for('pdc').prepare(run, {
-        'protein': 'molecules/DDM/protein.pdb',
-        'template': 'molecules/DDM/micelle_template.json',
+        'protein': 'molecules/Swiss-Param/DDM/protein.pdb',
+        'template': 'molecules/Swiss-Param/DDM/micelle_template.json',
         'settings': {'seed': 20260930, 'aggregation_number': 8},
         'project_root': str(tmp_path)})
 

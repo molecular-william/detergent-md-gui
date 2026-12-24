@@ -135,6 +135,7 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
   }
 
   const detergent = () => chosen.get(field('molecule_id').value) || null;
+  const selectedFamily = () => String(field('molecule_family')?.value || '').trim();
   const templateEntry = () => (catalogue?.templates || []).find(item => item.id === field('template').value) || null;
   // An imported CG model supplies its own topology and geometry, so the mapping select is not a choice for it.
   const importedTemplate = () => templateEntry()?.kind === 'imported';
@@ -299,18 +300,27 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
       : '';
   }
 
-  async function loadCatalogue() {
-    if (catalogue) return catalogue;
-    catalogue = await cachedApi('/api/pdc/catalog', {maxAge: 60000});
-    const templates = catalogue.templates || [], proteins = catalogue.proteins || [];
-    const templateSelect = field('template'), proteinSelect = field('protein');
+  function renderTemplates() {
+    if (!catalogue) return;
+    const family = selectedFamily();
+    const templates = (catalogue.templates || []).filter(item => !family
+      || item.kind === 'imported' || !item.molecule_family || item.molecule_family === family);
+    const templateSelect = field('template');
     const wantedTemplate = templateSelect.value || saved().template || '';
-    const wantedProtein = proteinSelect.value || saved().protein || '';
     templateSelect.replaceChildren(...(templates.length
       ? templates.map(item => new Option(`${item.name} · ${item.kind === 'imported'
         ? 'imported CG model' : (item.registered_type || 'unregistered')}`, item.id))
       : [new Option('No detergent template is registered', '')]));
     if ([...templateSelect.options].some(option => option.value === wantedTemplate)) templateSelect.value = wantedTemplate;
+  }
+
+  async function loadCatalogue() {
+    if (catalogue) return catalogue;
+    catalogue = await cachedApi('/api/pdc/catalog', {maxAge: 60000});
+    const proteins = catalogue.proteins || [];
+    const proteinSelect = field('protein');
+    const wantedProtein = proteinSelect.value || saved().protein || '';
+    renderTemplates();
     // An empty micelle is in scope, so the list leads with the absence of a protein.
     proteinSelect.replaceChildren(new Option('No protein · empty micelle', ''),
       ...proteins.map(item => new Option(describeProtein(item), item.id)));
@@ -324,7 +334,25 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
     const wanted = select.value || saved().molecule_id || '';
     const payload = await guarded('detergents', () => cachedApi('/api/detergents', {maxAge: 10000}));
     if (payload === DROP) return;
-    detergents = payload.detergents || [];
+    const all = payload.detergents || [];
+    const familySelect = field('molecule_family');
+    const families = (payload.families || []).length ? payload.families
+      : [...new Set(all.map(item => item.family).filter(Boolean))];
+    if (familySelect) {
+      const wantedFamily = familySelect.value || saved().molecule_family;
+      let chosenFamily = families.includes(wantedFamily) ? wantedFamily : '';
+      if (!chosenFamily) {
+        const match = all.find(item => item.id === wanted);
+        chosenFamily = families.includes(match?.family) ? match.family : (families[0] || '');
+      }
+      familySelect.replaceChildren(...(families.length
+        ? families.map(family => new Option(family, family))
+        : [new Option('No parametrization family available', '')]));
+      familySelect.value = families.includes(chosenFamily) ? chosenFamily : '';
+    }
+    renderTemplates();
+    const family = selectedFamily();
+    detergents = all.filter(item => !family || item.family === family);
     chosen = new Map(detergents.map(item => [item.id, item]));
     select.replaceChildren(new Option(detergents.length ? 'Select a detergent' : 'No detergent from the registry', ''),
       ...detergents.map(item => new Option(`${item.name} · ${item.registry_name}`, item.id)));
@@ -345,8 +373,9 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
     select.replaceChildren(new Option('Looking for saved models…', ''));
     let models = [];
     try {
-      const result = await cachedApi(`/api/pdc/models?molecule_id=${encodeURIComponent(molecule)}`,
-                                     {maxAge: 10000});
+      const modelQuery = new URLSearchParams({molecule_id: molecule});
+      if (selectedFamily()) modelQuery.set('molecule_family', selectedFamily());
+      const result = await cachedApi('/api/pdc/models?' + modelQuery, {maxAge: 10000});
       models = result.models || [];
     } catch (error) {
       select.replaceChildren(new Option('The model list could not be read', ''));
@@ -1271,6 +1300,7 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
     estimateState = {kind: 'loading', summary: 'Sizing…', body: null, reason: ''};
     renderEstimate(); syncSummary();
     const query = new URLSearchParams({molecule_id: molecule, aggregation_number: field('aggregation_number').value});
+    if (selectedFamily()) query.set('molecule_family', selectedFamily());
     // Only a whole-file run omits this: a present selection is always sent, so the numbers beside it are the ones
     // for the structure the run will build.
     if (chains.length) query.set('chains', chains.join(','));
@@ -1477,6 +1507,7 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
     }
     const query = new URLSearchParams({run_type: 'pdc', molecule_id: field('molecule_id').value,
                                        protein: field('protein').value || '', template: templatePath()});
+    if (selectedFamily()) query.set('molecule_family', selectedFamily());
     try {
       const ready = await api('/api/readiness?' + query);
       if (mine !== generation) return;
@@ -1605,6 +1636,7 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
     const shape = shapeSpec();
     return {protein: field('protein').value || '', chains: selectedChains(),
             mapping: field('mapping_candidate').value || '', molecule: field('molecule_id').value || '',
+            family: selectedFamily(),
             template: templatePath(), count: field('aggregation_number').value || '',
             mode: placementMode(), seed: field('pdc_seed').value || '',
             gap: field('belt_gap_nm').value || '',
@@ -1754,6 +1786,7 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
                                        prepare_protein: inputs.prepare ? 'true' : 'false'});
     // A catalogue id can be an absolute path for an imported structure, and the route reads such a path with its
     // leading slash stripped -- the same spelling the estimate's own call uses.
+    if (inputs.family) query.set('molecule_family', inputs.family);
     if (inputs.protein) query.set('protein', String(inputs.protein).replace(/^\/+/, ''));
     if (inputs.chains.length) query.set('chains', inputs.chains.join(','));
     if (inputs.mapping) query.set('mapping_candidate', inputs.mapping);
@@ -2249,6 +2282,14 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
     previewTimer = setTimeout(derivePreview, 250);
   }
 
+  field('molecule_family')?.addEventListener('change', () => {
+    renderTemplates();
+    loadDetergents().then(() => {
+      describeTemplate(); store(); syncSummary(); loadMappings().then(() => {
+        syncSummary(); loadEstimate(); return checkReadiness();
+      }).catch(error => say('.new-pdc-detergent', error.message));
+    });
+  });
   field('molecule_id').addEventListener('change', () => {
     describeDetergent(); store(); renderPreviewState();
     loadMappings().then(() => { syncSummary(); loadEstimate(); return checkReadiness(); }).catch(error => say('.new-pdc-detergent', error.message));
@@ -2650,8 +2691,10 @@ function createPdcNewRun({ form, selectTab, refreshJobs }) {
       }
       if (gate()) return;
       const payload = {run_type: 'pdc', molecule_id: field('molecule_id').value,
-                       template: templatePath(), protein: field('protein').value || null,
+                       template: templatePath(),
+                       protein: field('protein').value || null,
                        label: field('label').value || ''};
+      if (selectedFamily()) payload.molecule_family = selectedFamily();
       if (!importedTemplate() && field('mapping_candidate').value) payload.mapping_candidate = field('mapping_candidate').value;
       // Which subunits the build prepares the protein from, and whether the run ends atomistic: both are settings
       // the adapter reads, sent only when they mean something -- an empty micelle has no chains to select, and the

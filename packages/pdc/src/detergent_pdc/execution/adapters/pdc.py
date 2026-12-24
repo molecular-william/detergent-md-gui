@@ -272,13 +272,10 @@ def catalog(project_root):
 
 
 def _templates(root):
-    """The pdc templates on disk, one entry per molecule and version that holds one, and imported CG models.
+    """The pdc templates on disk, one per molecule folder under a parametrization family, and imported CG models.
 
-    A molecule folder is `molecules/<id>/` or `molecules/<id>/<version>/`, and the version directories are
-    `aa_molecules`' to state: discovery walks each molecule's stated versions through `resolve` rather than
-    globbing `molecules/*/micelle_template.json`, which only ever saw the legacy shape. The legacy folder is still
-    listed beside a molecule's versions, because an import never replaces one; a versioned entry's id carries the
-    version so two folders of one molecule cannot collide in the panel.
+    A molecule folder is `molecules/<family>/<id>/`, so a template's id carries its family
+    (`family/molecule:residue`): the same molecule can hold one under CGenFF and another under Swiss-Param.
 
     An imported CG model is a template too: its generated `micelle_template.json` lives in the workspace's
     `imported_cg/<id>/` store, which can be outside the project root, so its path is recorded absolutely. Its entry is
@@ -292,17 +289,14 @@ def _templates(root):
     template_name = 'micelle_template.json'
     templates = []
     if molecule_root.is_dir():
-        for id_folder in sorted(molecule_root.iterdir()):
-            if id_folder.is_symlink() or not id_folder.is_dir():
+        for family in aa_molecules.FAMILIES:
+            family_dir = molecule_root / family
+            if family_dir.is_symlink() or not family_dir.is_dir():
                 continue
-            try:
-                versions = aa_molecules.versions(molecule_root, id_folder.name)
-                folders = [(id_folder, None)] + [
-                    (aa_molecules.resolve(molecule_root, id_folder.name, version)[0], version)
-                    for version in versions]
-            except ValueError:
-                continue
-            for folder, version in folders:
+            for id_folder in sorted(family_dir.iterdir()):
+                if id_folder.is_symlink() or not id_folder.is_dir():
+                    continue
+                folder = id_folder
                 path = folder / template_name
                 if path.is_symlink() or not path.is_file():
                     continue
@@ -316,10 +310,11 @@ def _templates(root):
                            if not (folder / str(record.get(name, ''))).is_file()]
                 beads = record.get('beads') or [{}]
                 cg = _cg_molecule(folder)
-                templates.append({'id': f'{molecule}:{residue}' if version is None else f'{molecule}:{residue}:{version}',
+                templates.append({'id': f'{family}/{molecule}:{residue}',
                                   'name': record.get('name') or molecule,
                                   'residue': residue,
                                   'molecule': molecule,
+                                  'molecule_family': family,
                                   'template': str(path.relative_to(root)),
                                   'registered_type': str(beads[0].get('type') or ''),
                                   'files_present': not missing,
@@ -380,6 +375,7 @@ def _templates(root):
                           'residue': residue,
                           'molecule': molecule,
                           'template': str(path),
+                          'molecule_family': record.get('family'),
                           'registered_type': 'imported CG model',
                           'files_present': not missing,
                           'missing_files': missing,
@@ -392,13 +388,28 @@ def _templates(root):
 def _proteins(root):
     """Protein inputs a build can name, from the packaged molecules and from the workspace's own imports.
 
-    Two roots now. The repository's own `molecules/*/` structures, and the local imports under the workspace -- which
-    `.gitignore` ignores, so a downloaded structure can never be committed. Capped across both, because the
-    references tree is large and nobody asked to see it in full, and every entry says which root answered: where a
-    protein came from is a question the run's manifest has to be able to answer.
+    Two roots now. The repository's own structures under `molecules/<family>/<id>/` (and the legacy `molecules/<id>/`
+    shape), and the local imports under the workspace -- which `.gitignore` ignores, so a downloaded structure can
+    never be committed. Capped across both, because the references tree is large and nobody asked to see it in full,
+    and every entry says which root answered: where a protein came from is a question the run's manifest has to be
+    able to answer.
     """
     proteins = []
-    for path in sorted(root.glob('molecules/*/*.pdb')):
+    from dashboard.models.molecules import aa as aa_molecules
+    molecule_root = Path(root) / 'molecules'
+    # A family folder's molecule may itself carry a PDB (SwissParam's `lig1.pdb`); that is the molecule's
+    # coordinate input, not a packaged protein. Only files beside the molecule's own inputs are proteins.
+    family_pdbs = []
+    for path in sorted(molecule_root.glob('*/*/*.pdb')):
+        try:
+            inputs = aa_molecules.discover(path.parent)
+        except (OSError, ValueError):
+            inputs = {}
+        coordinates = inputs.get('coordinates')
+        if coordinates and (path.parent / coordinates).resolve() == path.resolve():
+            continue
+        family_pdbs.append(path)
+    for path in sorted([*family_pdbs, *molecule_root.glob('*/*.pdb')]):
         if len(proteins) >= _PROTEIN_LIMIT:
             break
         proteins.append(_protein_entry(path, root, 'packaged'))
@@ -665,28 +676,24 @@ def _cg_molecule(folder):
     return isinstance(metadata, dict) and metadata.get('kind') == 'cg'
 
 
-def _molecule_id(folder, root):
-    """The molecule a template's folder belongs to: `molecules/<id>/`, not a version directory's own name.
-
-    Which directories under `molecules/<id>/` are versions is `aa_molecules`' to say, so the id is found by
-    resolving each molecule's stated versions and comparing the answer, rather than by counting path parts. A folder
-    outside `molecules/` keeps its own name: it is not a catalogue molecule, and nothing else names it.
-    """
+def _molecule_ref(folder, root):
+    """The (molecule id, family) a folder under `molecules/` names; `(folder.name, None)` outside it."""
     from dashboard.models.molecules import aa as aa_molecules
     folder = Path(folder)
     molecule_root = Path(root) / 'molecules'
-    if molecule_root.is_dir() and not molecule_root.is_symlink():
-        for id_folder in sorted(molecule_root.iterdir()):
-            if id_folder.is_symlink() or not id_folder.is_dir():
-                continue
-            try:
-                versions = aa_molecules.versions(molecule_root, id_folder.name)
-            except ValueError:
-                continue
-            versioned = (aa_molecules.resolve(molecule_root, id_folder.name, version)[0] for version in versions)
-            if folder == id_folder or folder in versioned:
-                return id_folder.name
-    return folder.name
+    try:
+        relative = folder.resolve().relative_to(molecule_root.resolve())
+    except ValueError:
+        return folder.name, None
+    parts = relative.parts
+    if len(parts) == 2 and parts[0] in aa_molecules.FAMILIES:
+        return parts[1], parts[0]
+    return folder.name, None
+
+
+def _molecule_id(folder, root):
+    """The molecule id a folder under `molecules/` names; a folder outside keeps its own name."""
+    return _molecule_ref(folder, root)[0]
 
 
 def _imported_record(folder):
@@ -747,11 +754,11 @@ def _cg_draft(folder, root):
         return {'molecule_id': str(imported.get('molecule_id') or ''), 'residue': model['residue'],
                 'beads': model['beads'], 'topology': model['topology'], 'terms': 0, 'reference_terms': 0,
                 'fallback_terms': 0, 'net_charge': model['charge'], 'inputs': model['inputs']}
-    molecule_id = _molecule_id(folder, root)
+    molecule_id, family = _molecule_ref(folder, root)
     molecule_root = Path(root) / 'molecules'
-    if (molecule_root / molecule_id).is_dir():
-        record = aa_molecules.inspect(molecule_root, molecule_id, generate_metadata=False)
-    else:
+    try:
+        record = aa_molecules.inspect(molecule_root, molecule_id, family=family, generate_metadata=False)
+    except ValueError:
         record = aa_molecules.inspect(folder.parent, folder.name, generate_metadata=False)
     capability = record['capabilities']['cg']
     if not record['valid'] or not capability['executable']:
@@ -1281,11 +1288,12 @@ def prepare(run_dir, *, protein=None, template=None, settings=None, project_root
                      'beads': len(draft['beads']), 'terms': 0, 'reference_terms': 0, 'fallback_terms': 0,
                      'source': f'the CG molecule {molecule}, read from its own topology and coordinates'}
             topology_file = folder / draft['inputs']['topology']
+            label = folder.relative_to(root).as_posix() if _contains(root, folder) else f'molecules/{molecule}'
             if _contains(root, topology_file):
                 references.append(run_inputs.published_tree('detergent_model', folder,
-                                                            label=f'molecules/{molecule}', repo_root=root))
+                                                            label=label, repo_root=root))
             else:
-                references.append(run_inputs.absolute('detergent_model', topology_file, label=f'molecules/{molecule}'))
+                references.append(run_inputs.absolute('detergent_model', topology_file, label=label))
             model_tail_beads = [str(bead['name']) for bead in draft['beads']
                                 if pdc_placement.tail_bead(bead)]
             tail_beads_source = ("the CG molecule's own topology: beads of the aliphatic carbon family (C, SC, TC), "

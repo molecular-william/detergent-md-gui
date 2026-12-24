@@ -55,25 +55,25 @@ def _import_file(payload, *, field, suffixes):
     return name, text, data
 
 
-def _import_metadata(payload, *, kind, molecule_id, version, sources):
+def _import_metadata(payload, *, kind, molecule_id, sources):
     """The `metadata.json` an import writes, or `None` when an AA import leaves generation to the catalogue.
 
-    The version is what the folder is and the sources are the names it arrived as, so a later reader can say
-    which version it read and what was submitted -- no per-file digest: the version directory is the identity.
-    An AA import with no metadata writes none, so the catalogue's own `ensure_metadata` produces the record it
-    produces for any unlabelled folder; the route stamps the version, names and time onto it afterwards.
+    The sources are the names the files arrived as, so a later reader can say what was submitted -- no per-file
+    digest: the family folder is the identity. An AA import with no metadata writes none, so the catalogue's own
+    `ensure_metadata` produces the record it produces for any unlabelled folder; the route stamps the names and
+    time onto it afterwards.
     """
     stamp = files.now_iso()
     metadata = payload.get('metadata')
     if metadata is None:
         if kind == 'aa':
             return None
-        return {'version': version, 'kind': kind, 'name': molecule_id, 'sources': sources, 'imported_at': stamp}
+        return {'kind': kind, 'name': molecule_id, 'sources': sources, 'imported_at': stamp}
     if not isinstance(metadata, dict):
         raise ValueError('metadata must be a JSON object when given')
     if metadata.get('kind', kind) != kind:
         raise ValueError(f"metadata.kind says {metadata.get('kind')!r}, but this import is {kind!r}")
-    record = {**metadata, 'version': version, 'kind': kind, 'sources': sources, 'imported_at': stamp}
+    record = {**metadata, 'kind': kind, 'sources': sources, 'imported_at': stamp}
     if kind == 'cg':
         record.setdefault('name', molecule_id)
     text = json.dumps(record, indent=2, allow_nan=False)
@@ -82,11 +82,11 @@ def _import_metadata(payload, *, kind, molecule_id, version, sources):
     return record
 
 
-def _stamp_generated_metadata(folder, *, version, sources):
-    """Record the version, the submitted names and the arrival time on metadata the catalogue generated."""
+def _stamp_generated_metadata(folder, *, sources):
+    """Record the submitted names and arrival time on metadata the catalogue generated."""
     path = Path(folder) / 'metadata.json'
     record = json.loads(path.read_text())
-    record.update(version=version, sources=sources, imported_at=files.now_iso())
+    record.update(sources=sources, imported_at=files.now_iso())
     files.atomic_json(path, record)
 
 
@@ -108,6 +108,7 @@ def import_molecule_api():
         abort(400, 'Expected a JSON object describing the molecule to import')
     try:
         molecule_id = aa_molecules.validate_id(payload.get('id'))
+        family = aa_molecules.validate_family(payload.get('family'))
         kind = payload.get('kind')
         if kind not in ('aa', 'cg'):
             raise ValueError("kind must be 'aa' or 'cg'")
@@ -120,19 +121,22 @@ def import_molecule_api():
         abort(400, str(exc))
     root = coordinator().ROOT / 'molecules'
     root.mkdir(parents=True, exist_ok=True)
-    target = root / molecule_id
-    if target.is_symlink():
-        abort(409, f'molecules/{molecule_id} is a symlink: an import never writes through one')
-    version = aa_molecules.next_version(target)
+    family_root = root / family
+    if family_root.is_symlink():
+        abort(409, f'molecules/{family} is a symlink: an import never writes through one')
+    target = family_root / molecule_id
+    if target.exists() or target.is_symlink():
+        abort(409, f'molecules/{family}/{molecule_id} already exists: a molecule folder is never replaced; '
+                   'import under another id or family')
     try:
-        metadata = _import_metadata(payload, kind=kind, molecule_id=molecule_id, version=version, sources=sources)
+        metadata = _import_metadata(payload, kind=kind, molecule_id=molecule_id, sources=sources)
     except ValueError as exc:
         abort(400, str(exc))
     # The temporary tree is a sibling of the target so the rename is one filesystem operation. Its name is hidden and
     # refuses the catalogue's id shape, so a crash before the rename leaves nothing the catalogue would list.
     temporary = Path(tempfile.mkdtemp(prefix='.import-', dir=root))
     try:
-        folder = temporary / molecule_id / version
+        folder = temporary / family / molecule_id
         folder.mkdir(parents=True)
         if kind == 'cg':
             topology_name, coordinates_name = CG_TOPOLOGY, CG_COORDINATES
@@ -140,7 +144,7 @@ def import_molecule_api():
         (folder / coordinates_name).write_text(coordinates_text)
         if metadata is not None:
             (folder / 'metadata.json').write_text(json.dumps(metadata, indent=2, allow_nan=False))
-        record = aa_molecules.inspect(temporary, molecule_id, version=version,
+        record = aa_molecules.inspect(temporary, molecule_id, family=family,
                                       generate_metadata=(kind == 'aa' and metadata is None))
         required = record['capabilities']['cg']['executable'] if kind == 'cg' else record['executable']
         if not record['valid'] or not required:
@@ -149,15 +153,14 @@ def import_molecule_api():
             raise ValueError(issue or 'the imported files did not validate')
         if metadata is None:
             # The catalogue generated this metadata; the route adds what only the import knows.
-            _stamp_generated_metadata(folder, version=version, sources=sources)
-            record = aa_molecules.inspect(temporary, molecule_id, version=version, generate_metadata=False)
+            _stamp_generated_metadata(folder, sources=sources)
+            record = aa_molecules.inspect(temporary, molecule_id, family=family, generate_metadata=False)
         try:
-            # An import always writes molecules/<id>/<version>/: the id folder is the version's parent, never a
-            # molecule of its own. The rename is one filesystem operation, and a version is never replaced.
-            target.mkdir(exist_ok=True)
-            if (target / version).exists() or (target / version).is_symlink():
-                raise FileExistsError(f'molecules/{molecule_id}/{version} appeared while importing')
-            os.rename(folder, target / version)
+            # An import always writes molecules/<family>/<id>/ and never replaces an existing folder.
+            family_root.mkdir(exist_ok=True)
+            if target.exists() or target.is_symlink():
+                raise FileExistsError(f'molecules/{family}/{molecule_id} appeared while importing')
+            os.rename(folder, target)
         except OSError as exc:
             abort(409, f'molecules/{molecule_id} was not imported: {exc}')
     except ValueError as exc:
@@ -195,13 +198,17 @@ def references_api():
     references = []
     unavailable = []
     molecule_id = request.args.get('molecule_id')
+    family = request.args.get('molecule_family') or None
     for job in c.database().all():
         if job.get('status') != 'completed' or job.get('run_type') != 'aa_only' or not job.get('reference_eligible'):
             continue
         if molecule_id and job.get('molecule_id') != molecule_id:
             continue
+        if family and job.get('molecule_family') not in (None, family):
+            continue
         try:
-            selected = aa_molecules.selection(c.ROOT / 'molecules', molecule_id, run_type='aa_only') if molecule_id else None
+            selected = (aa_molecules.selection(c.ROOT / 'molecules', molecule_id, run_type='aa_only', family=family)
+                        if molecule_id else None)
             data = aa_references.verify(c.run_path(job), molecule_snapshot=selected)
         except (OSError, ValueError, KeyError, json.JSONDecodeError) as error:
             unavailable.append({'id': job['id'], 'label': job.get('label') or job['id'], 'reason': str(error)})
@@ -221,11 +228,11 @@ def molecules_api():
     A panel mount would otherwise rescan the whole `molecules/` tree; a directory is short-lived stale data, and
     keying on the root means a workspace pointed elsewhere is never served the old tree's answer.
     """
-    return jsonify(molecules=_catalogue())
+    return jsonify(molecules=_catalogue(), families=list(aa_molecules.FAMILIES))
 
 
-@blueprint.post('/api/molecules/<molecule_id>/virtual-sites')
-def molecule_virtual_sites(molecule_id):
+@blueprint.post('/api/molecules/<family>/<molecule_id>/virtual-sites')
+def molecule_virtual_sites(family, molecule_id):
     """Derive the missing virtual-site parameters for one molecule's own topology.
 
     Read-only: the report is parameters for a force field plus the ``.vsd`` construction lines, never a rewritten
@@ -235,7 +242,7 @@ def molecule_virtual_sites(molecule_id):
     """
     c = coordinator()
     try:
-        snapshot = aa_molecules.inspect(c.ROOT / 'molecules', molecule_id, generate_metadata=False)
+        snapshot = aa_molecules.inspect(c.ROOT / 'molecules', molecule_id, family=family, generate_metadata=False)
     except (OSError, ValueError) as exc:
         abort(400, str(exc))
     folder = aa_molecules.selected_folder(c.ROOT / 'molecules', snapshot)
@@ -263,7 +270,8 @@ def detergents_api():
     and so adding an entry to that file is enough for the panel to offer it.
     """
     c = coordinator()
-    return jsonify(detergents=detergent_registry.select(_catalogue(), c.ROOT))
+    return jsonify(detergents=detergent_registry.select(_catalogue(), c.ROOT),
+                   families=list(aa_molecules.FAMILIES))
 
 
 def _profile_argument():
@@ -373,7 +381,7 @@ def _with_force_fields(result, run_type='cg'):
 
 
 _FORCE_FIELDS = tuple({'name': entry.name, 'label': entry.label, 'temperature_k': entry.temperature_k,
-                       'water': entry.water_file[:-len('.itp')]}
+                       'water': entry.water_file[:-len('.itp')], 'families': list(entry.families)}
                       for entry in (forcefields.entry(name) for name in forcefields.names()))
 
 
@@ -404,15 +412,18 @@ def readiness_api():
     # An imported CG model is attached to a catalogue molecule, but it carries its own topology and coordinates:
     # the molecule's all-atom inputs are not what the run consumes, so the AA input check is not asked of it.
     imported_model = run_type == 'cg' and (parameterization or {}).get('kind') == 'imported'
+    molecule_family = request.args.get('molecule_family') or None
     if run_type in ('aa_only', 'cg') and 'molecule_id' in request.args and not (composition_model or imported_model):
-        try: molecule = aa_molecules.inspect(c.ROOT / 'molecules', request.args['molecule_id'])
+        try: molecule = aa_molecules.inspect(c.ROOT / 'molecules', request.args['molecule_id'],
+                                             family=molecule_family)
         except (OSError, ValueError) as exc: abort(400, str(exc))
         if not molecule['executable']:
             return jsonify(ready=False, checks=[], blockers=molecule['blockers'], molecule=molecule)
 
     def load_candidate(mapping_name):
         try:
-            context = (mapping_context.build_context(c.ROOT / 'molecules', request.args.get('molecule_id'))
+            context = (mapping_context.build_context(c.ROOT / 'molecules', request.args.get('molecule_id'),
+                                                     molecule_family)
                        if request.args.get('molecule_id') else None)
             return mappings.get(mapping_name, context=context)
         except FileNotFoundError: abort(400, 'Selected mapping is unavailable')
@@ -432,6 +443,7 @@ def readiness_api():
         # that asks about a profile rather than a specific molecule is asking about the reference example, and the
         # protocol requires *some* molecule because a run cannot be checked without one.
         'molecule_id': selected_molecule,
+        'molecule_family': molecule_family,
         'method': request.args.get('method', 'fast_forward'),
         # No route-level default: the run type's own adapter names the profile it runs under, and a `standard`
         # here is what put the standard-parameterization blocker in front of every AA-to-CG run.

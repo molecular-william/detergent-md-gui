@@ -161,7 +161,7 @@ def test_a_posted_choice_reaches_the_job_the_panel_queues(tmp_path):
     app = create_app(Paths(workspace=tmp_path / 'ws'), {'TESTING': True, 'DISABLE_COORDINATOR': True})
 
     response = app.test_client().post('/', json={'molecule_id': 'DDM', 'run_type': 'pdc', 'method': 'bartender',
-                                                'template': 'molecules/DDM/v1/micelle_template.json',
+                                                'template': 'molecules/Swiss-Param/DDM/micelle_template.json',
                                                 'protein': str(protein), 'pdc_seed': 20261014,
                                                 'aggregation_number': 4, 'prepare_protein': True})
 
@@ -175,7 +175,7 @@ def test_a_protein_free_run_cannot_ask_for_a_preparation_there_is_nothing_to_pre
     (tmp_path / 'run').mkdir()
 
     with pytest.raises(ValueError, match='no protein'):
-        pdc.prepare(tmp_path / 'run', template='molecules/DDM/micelle_template.json',
+        pdc.prepare(tmp_path / 'run', template='molecules/Swiss-Param/DDM/micelle_template.json',
                     settings={'seed': 1, 'aggregation_number': 4, 'prepare_protein': True}, project_root=tmp_path)
 
 
@@ -285,7 +285,7 @@ def test_the_prepared_structure_carries_the_files_own_membrane_statement(tmp_pat
     """
     run = prepared(tmp_path, prepare_protein=True)
     directory = stage_directory(run)
-    (tmp_path / 'molecules/DDM/protein.pdb').write_text(PROTEIN_TEXT)
+    (tmp_path / 'molecules/Swiss-Param/DDM/protein.pdb').write_text(PROTEIN_TEXT)
     monkeypatch.setattr(pdc_preparation, 'resolve_tool', lambda: '/usr/bin/pdb2pqr')
     monkeypatch.setattr(pdc_preparation.subprocess, 'run', fake_pdb2pqr())
 
@@ -308,7 +308,7 @@ def test_the_preparer_writes_where_it_was_asked_to_whatever_spelling_it_was_hand
     molecule_tree(tmp_path)
     monkeypatch.setattr(pdc_preparation, 'resolve_tool', lambda: '/usr/bin/pdb2pqr')
 
-    record = pdc_preparation.prepare(tmp_path / 'molecules/DDM/protein.pdb', Path('prepared'))
+    record = pdc_preparation.prepare(tmp_path / 'molecules/Swiss-Param/DDM/protein.pdb', Path('prepared'))
 
     assert record['ok'] is False, 'the stub tool wrote nothing, so this is the refusal path'
     outputs = [part for part in record['command'] if part.endswith(('.pdb', '.pqr'))]
@@ -351,7 +351,7 @@ def test_the_stage_record_carries_the_tool_the_version_its_command_and_its_cost(
 def test_the_build_reads_the_prepared_structure_when_the_stage_left_one(tmp_path, monkeypatch):
     run = prepared(tmp_path, prepare_protein=True)
     directory = stage_directory(run)
-    (tmp_path / 'molecules/DDM/protein.pdb').write_text(PROTEIN_TEXT)
+    (tmp_path / 'molecules/Swiss-Param/DDM/protein.pdb').write_text(PROTEIN_TEXT)
     monkeypatch.setattr(pdc_preparation, 'resolve_tool', lambda: '/usr/bin/pdb2pqr')
     monkeypatch.setattr(pdc_preparation.subprocess, 'run', fake_pdb2pqr())
     assert pdc_prepare.main(['--stage', str(directory)]) == 0
@@ -388,7 +388,7 @@ def test_the_build_finds_the_prepared_structure_through_the_spelling_a_stage_scr
     """
     run = prepared(tmp_path, prepare_protein=True)
     directory = stage_directory(run)
-    (tmp_path / 'molecules/DDM/protein.pdb').write_text(PROTEIN_TEXT)
+    (tmp_path / 'molecules/Swiss-Param/DDM/protein.pdb').write_text(PROTEIN_TEXT)
     monkeypatch.setattr(pdc_preparation, 'resolve_tool', lambda: '/usr/bin/pdb2pqr')
     monkeypatch.setattr(pdc_preparation.subprocess, 'run', fake_pdb2pqr())
     assert pdc_prepare.main(['--stage', str(directory)]) == 0
@@ -427,7 +427,7 @@ def test_the_build_reads_the_deposited_file_when_the_preparation_did_not_run(tmp
 
     pdc_build.build(stage)
 
-    assert captured['protein'] == tmp_path / 'molecules/DDM/protein.pdb', \
+    assert captured['protein'] == tmp_path / 'molecules/Swiss-Param/DDM/protein.pdb', \
         'the run\'s own file, resolved from the settings, is what the coarse-graining reads'
     assert json.loads((stage / pdc.REPORT_NAME).read_text())['protein_prepared'] is None
 
@@ -451,7 +451,7 @@ def test_the_readiness_checks_name_the_preparer_without_blocking_a_run_that_does
     monkeypatch.setattr(pdc.tools, 'tool_path', tools.tool_path)
     monkeypatch.setattr('dashboard.execution.environment.probe_tool', lambda executable: (True, 'found'))
 
-    answer = pdc.readiness(protein='molecules/DDM/protein.pdb', template='molecules/DDM/micelle_template.json',
+    answer = pdc.readiness(protein='molecules/Swiss-Param/DDM/protein.pdb', template='molecules/Swiss-Param/DDM/micelle_template.json',
                            project_root=root)
 
     check = next(entry for entry in answer['checks'] if entry['label'] == 'pdb2pqr')
@@ -467,8 +467,8 @@ def preview_repo(tmp_path, **kwargs):
     from detergent_pdc.execution import pdc_preview
 
     arguments = {'project_root': tmp_path, 'cache_root': tmp_path / 'cache', 'seed': 20261014,
-                 'aggregation_number': 4, 'template': str(tmp_path / 'molecules/DDM/micelle_template.json'),
-                 'protein': str(tmp_path / 'molecules/DDM/protein.pdb')}
+                 'aggregation_number': 4, 'template': str(tmp_path / 'molecules/Swiss-Param/DDM/micelle_template.json'),
+                 'protein': str(tmp_path / 'molecules/Swiss-Param/DDM/protein.pdb')}
     arguments.update(kwargs)
     return pdc_preview.preview(**arguments)
 
@@ -518,7 +518,7 @@ def test_the_preview_runs_the_preparer_only_when_the_form_asks_for_it(tmp_path, 
     on = preview_repo(tmp_path, prepare_protein=True)
 
     assert on['valid'], on['reasons']
-    assert [str(path) for path in prepared_calls] == [str(tmp_path / 'molecules/DDM/protein.pdb')], \
+    assert [str(path) for path in prepared_calls] == [str(tmp_path / 'molecules/Swiss-Param/DDM/protein.pdb')], \
         'the preparer is handed the polymer the build would coarse-grain, and only when it is asked for'
     assert on['basis']['prepare_protein'] is True
     assert on['cost']['prepare_seconds'] == 1.5

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from tests.harness.pdc_fixtures import mapping_candidate
 
-TEMPLATE = 'molecules/DDM/v1/micelle_template.json'
+TEMPLATE = 'molecules/Swiss-Param/DDM/micelle_template.json'
 
 
 def get(dashboard, **query):

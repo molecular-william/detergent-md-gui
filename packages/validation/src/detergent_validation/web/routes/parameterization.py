@@ -109,11 +109,14 @@ def _model_payload(file, mapping, record, structure=None):
 def parameterization_models():
     """Saved mappings joined with their parameterization record, optionally for one molecule."""
     molecule_id = request.args.get('molecule_id')
+    family = request.args.get('molecule_family') or None
     models = []
     for candidate in mappings.list_candidates(summary=True):
         if candidate.get('error'):
             continue
         if molecule_id and candidate.get('molecule_id') != molecule_id:
+            continue
+        if family and ((candidate.get('molecule_snapshot') or {}).get('family')) != family:
             continue
         name = candidate.get('name') or candidate.get('file')
         parameterization_name = candidate.get('parameterization_name') or parameterization.address_from(name)
@@ -127,6 +130,7 @@ def parameterization_models():
             'file': candidate.get('file'),
             'name': name,
             'molecule_id': candidate.get('molecule_id'),
+            'molecule_family': (candidate.get('molecule_snapshot') or {}).get('family'),
             'parameterization_name': parameterization_name,
             'current': _current_summary(record) if current else None,
             'revision_count': len(revisions),
@@ -190,12 +194,14 @@ def parameterization_database():
     root = coordinator().ROOT
     groups = {}
     for item in aa_molecules.catalogue(root / 'molecules'):
-        key = item.get('id') or item.get('name') or ''
+        molecule_id = item.get('id') or item.get('name') or ''
+        family = item.get('family')
+        key = (family or '', molecule_id)
         groups[key] = {
-            'molecule_id': key or None,
-            'name': item.get('name') or key,
+            'molecule_id': molecule_id or None,
+            'molecule_family': family,
+            'name': item.get('name') or molecule_id,
             'kind': item.get('kind'),
-            'version': item.get('version'),
             'valid': bool(item.get('valid', False)),
             'missing': False,
             'mappings': [],
@@ -203,15 +209,15 @@ def parameterization_database():
             'cg_models': [],
         }
 
-    def group_for(molecule_id):
-        key = molecule_id or ''
+    def group_for(molecule_id, family=None):
+        key = (family or '', molecule_id or '')
         group = groups.get(key)
         if group is None:
             group = {
                 'molecule_id': molecule_id or None,
+                'molecule_family': family or None,
                 'name': molecule_id or 'Unspecified molecule',
                 'kind': None,
-                'version': None,
                 'valid': False,
                 'missing': bool(molecule_id),
                 'mappings': [],
@@ -225,7 +231,7 @@ def parameterization_database():
     for record in cg_imports.records():
         row = _database_cg_model(record)
         cg_model_rows.append(row)
-        group_for(record.get('molecule_id') or '')['cg_models'].append(row)
+        group_for(record.get('molecule_id') or '', record.get('family'))['cg_models'].append(row)
 
     records = {}
     for record in parameterization.records():
@@ -235,7 +241,7 @@ def parameterization_database():
     files_for_record = {}
     molecules_for_file = {}
     mapping_rows = []
-    for candidate in mappings.list_candidates(summary=True):
+    for candidate in mappings.list_candidates():
         file = candidate.get('file')
         if not isinstance(file, str) or not file:
             continue
@@ -247,20 +253,22 @@ def parameterization_database():
             except ValueError:
                 parameterization_name = None
         molecule_id = candidate.get('molecule_id') or ''
+        family = (candidate.get('molecule_snapshot') or {}).get('family')
         row = {
             'file': file,
             'name': name,
             'molecule_id': molecule_id or None,
+            'molecule_family': family,
             'parameterization_name': parameterization_name,
             'status': candidate.get('status'),
             'error': candidate.get('error'),
             'saved': (mappings.storage_root() / file).is_file(),
         }
         mapping_rows.append(row)
-        group_for(molecule_id)['mappings'].append(row)
+        group_for(molecule_id, family)['mappings'].append(row)
         if parameterization_name:
             files_for_record.setdefault(parameterization_name, []).append(file)
-        molecules_for_file.setdefault(file, set()).add(molecule_id or '')
+        molecules_for_file.setdefault(file, set()).add((family or '', molecule_id or ''))
     busy_names = {job['parameterization_name'].casefold() for job in fitting.jobs()
                   if job.get('status') in ('queued', 'running')
                   and isinstance(job.get('parameterization_name'), str)}
@@ -323,7 +331,8 @@ def parameterization_initial():
         if not isinstance(molecule_id, str) or not molecule_id.strip():
             abort(400, 'molecule_id is required when mapping_file is not given')
         try:
-            context = mapping_context.build_context(root / 'molecules', molecule_id.strip())
+            context = mapping_context.build_context(root / 'molecules', molecule_id.strip(),
+                                                    body.get('molecule_family'))
             mapping = builder.save_automatic_mapping(context, root=root)
         except (OSError, ValueError) as exc:
             abort(400, _message(exc))

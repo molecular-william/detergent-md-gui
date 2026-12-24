@@ -95,6 +95,7 @@ def _record(run, manifest):
         'stage': 'complete' if status == 'completed' else None,
         'layout_version': manifest.get('layout_version'),
         'molecule_id': molecule,
+        'molecule_family': manifest.get('molecule_family') or (manifest.get('molecule_snapshot') or {}).get('family'),
         'molecule_snapshot': manifest.get('molecule_snapshot'),
         'settings': manifest.get('settings') or {},
         'workflow_version': manifest.get('workflow_version'),

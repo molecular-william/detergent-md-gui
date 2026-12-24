@@ -14,7 +14,8 @@ from tests.harness.support import PROJECT_ROOT, parameterization_mapping, parame
 
 
 def context_of(molecule_id):
-    return mapping_context.build_context(PROJECT_ROOT / 'molecules', molecule_id)
+    family = 'CGenFF' if molecule_id in ('CHAPS', 'FC12', 'FC16') else 'Swiss-Param'
+    return mapping_context.build_context(PROJECT_ROOT / 'molecules', molecule_id, family)
 
 
 @pytest.mark.parametrize('length, groups', [
@@ -146,11 +147,11 @@ def test_the_automatic_builder_recognises_a_fos_choline_head(molecule_id, tail):
 
 def test_the_automatic_builder_refuses_a_molecule_with_no_sugar_or_fos_choline_head():
     context = {
-        'molecule_id': 'XTEST', 'name': 'XTEST', 'path': 'molecules/XTEST',
+        'molecule_id': 'XTEST', 'name': 'XTEST', 'path': 'molecules/Swiss-Param/XTEST',
         'atoms': [{'id': 1, 'element': 'C', 'heavy': True, 'xyz': [0.0, 0.0, 0.0]},
                   {'id': 2, 'element': 'O', 'heavy': True, 'xyz': [0.1, 0.0, 0.0]}],
         'bonds': [{'a': 1, 'b': 2}],
-        'snapshot': {'molecule_id': 'XTEST', 'version': 'v1'},
+        'snapshot': {'molecule_id': 'XTEST', 'family': 'Swiss-Param'},
         'capabilities': {'manual': {'available': True, 'reasons': []},
                          'automatic': {'available': True, 'reasons': []}},
     }
@@ -160,7 +161,7 @@ def test_the_automatic_builder_refuses_a_molecule_with_no_sugar_or_fos_choline_h
 
 def test_export_mapping_renames_every_reference_to_a_bead():
     mapping = {
-        'name': 'synthetic', 'molecule_id': 'X', 'molecule_snapshot': {'molecule_id': 'X', 'version': 'v1'},
+        'name': 'synthetic', 'molecule_id': 'X', 'molecule_snapshot': {'molecule_id': 'X', 'family': 'Swiss-Param'},
         'beads': [
             {'name': 'A1', 'size': 'S', 'type': 'SP1r', 'atoms': [1, 2]},
             {'name': 'A2', 'size': 'S', 'type': 'SP1r', 'atoms': [3, 4]},

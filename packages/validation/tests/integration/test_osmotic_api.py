@@ -85,6 +85,26 @@ def test_the_papers_six_molalities_ride_on_one_run(dashboard, tmp_path):
     assert '6 conditions' in call['label']
 
 
+def test_the_route_carries_the_parametrization_family_of_the_solute(dashboard, tmp_path):
+    """A sugar that exists in more than one family is queued as the chosen family, and a bad family is refused."""
+    calls = []
+    database, runs = _stores(dashboard, tmp_path)
+    with database, runs, _stub_create_job(dashboard, calls), dashboard.client as c:
+        r = c.post(SERIES, json=dict(_payload(), solute_root=str(tmp_path), molalities=[1.0],
+                                     molecule_family='Swiss-Param'))
+    assert r.status_code == 201, r.get_data(as_text=True)
+    assert r.json['molecule_family'] == 'Swiss-Param'
+    assert calls[0]['molecule_family'] == 'Swiss-Param'
+
+    calls.clear()
+    with database, runs, _stub_create_job(dashboard, calls), dashboard.client as c:
+        r = c.post(SERIES, json=dict(_payload(), solute_root=str(tmp_path), molalities=[1.0],
+                                     molecule_family='NotAFamily'))
+    assert r.status_code == 400, r.get_data(as_text=True)
+    assert 'Parametrization family' in r.get_data(as_text=True)
+    assert calls == [], 'a refused series creates nothing'
+
+
 def test_a_multi_gpu_pool_rides_on_the_one_series_job(dashboard, tmp_path, monkeypatch):
     """The selected devices are a setting of the one run, in the caller's order, with the first device scalar."""
     from dashboard.execution import devices

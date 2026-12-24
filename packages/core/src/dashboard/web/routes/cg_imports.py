@@ -51,12 +51,18 @@ def _busy_runs(identifier):
 @blueprint.get('/api/cg-imports')
 def list_cg_imports():
     molecule_id = request.args.get('molecule_id')
+    family = request.args.get('molecule_family') or None
     if molecule_id is not None:
         try:
             molecule_id = aa_molecules.validate_id(molecule_id)
         except ValueError as exc:
             abort(400, str(exc))
-    return jsonify(models=cg_imports.records(molecule_id=molecule_id))
+    if family is not None:
+        try:
+            family = aa_molecules.validate_family(family)
+        except ValueError as exc:
+            abort(400, str(exc))
+    return jsonify(models=cg_imports.records(molecule_id=molecule_id, family=family))
 
 
 @blueprint.get('/api/cg-imports/<identifier>')
@@ -73,6 +79,7 @@ def import_cg():
         abort(400, 'Expected a JSON object describing the CG model to import')
     try:
         molecule_id = aa_molecules.validate_id(payload.get('molecule_id'))
+        family = aa_molecules.validate_family(payload.get('molecule_family') or payload.get('family'))
         topology_name, topology_text, _topology_bytes = _import_file(
             payload.get('topology'), field='topology', suffixes=('.itp', '.top'))
         coordinates_name, coordinates_text, _coordinates_bytes = _import_file(
@@ -84,7 +91,7 @@ def import_cg():
             molecule_id=molecule_id, name=payload.get('name'), source=payload.get('source'),
             topology_name=topology_name, topology_text=topology_text,
             coordinates_name=coordinates_name, coordinates_text=coordinates_text,
-            molecule_root=coordinator().ROOT / 'molecules')
+            molecule_root=coordinator().ROOT / 'molecules', family=family)
     except cg_imports.DuplicateName as exc:
         abort(409, str(exc))
     except ValueError as exc:

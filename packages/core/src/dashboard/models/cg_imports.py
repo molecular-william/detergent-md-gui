@@ -259,12 +259,15 @@ def _records():
     return found
 
 
-def records(molecule_id=None):
-    """Every import, optionally for one molecule, in a stable order."""
+def records(molecule_id=None, family=None):
+    """Every import, optionally for one molecule and parametrization family, in a stable order."""
     items = _records()
     if molecule_id is not None:
         items = [item for item in items if item.get('molecule_id') == molecule_id]
+    if family is not None:
+        items = [item for item in items if item.get('family') == family]
     return sorted(items, key=lambda item: (str(item.get('molecule_id') or '').casefold(),
+                                           str(item.get('family') or '').casefold(),
                                            str(item.get('name') or '').casefold(), item['id']))
 
 
@@ -337,7 +340,7 @@ def solute_beads(record):
 
 
 def create(*, molecule_id, name, source=None, topology_name, topology_text, coordinates_name,
-           coordinates_text, molecule_root=None, project_root=None):
+           coordinates_text, molecule_root=None, project_root=None, family=None):
     """Validate and store one import. Raises ValueError (or DuplicateName) without writing on refusal.
 
     The structural checks run in a hidden temporary directory; the record folder is only renamed into the store
@@ -354,14 +357,15 @@ def create(*, molecule_id, name, source=None, topology_name, topology_text, coor
     source = source.strip()
     if len(source) > MAX_SOURCE:
         raise ValueError(f'source must be at most {MAX_SOURCE} characters')
-    id_folder = molecule_root / molecule_id
-    if molecule_root.is_symlink() or id_folder.is_symlink() or not id_folder.is_dir():
-        raise ValueError(f'{molecule_id} is not a molecule in the catalogue')
+    try:
+        _folder, family = aa_molecules.resolve(molecule_root, molecule_id, family)
+    except ValueError as exc:
+        raise ValueError(f'{molecule_id} is not a molecule in the catalogue: {exc}') from exc
     topology_name = _submitted_name(topology_name, 'topology', ('.itp', '.top'))
     coordinates_name = _submitted_name(coordinates_name, 'coordinates', '.gro')
     topology_bytes = _submitted_text(topology_text, topology_name, 'topology')
     coordinates_bytes = _submitted_text(coordinates_text, coordinates_name, 'coordinates')
-    for other in records(molecule_id):
+    for other in records(molecule_id, family):
         if str(other.get('name') or '').casefold() == name.casefold():
             raise DuplicateName(f'{molecule_id} already has an imported CG model named {other.get("name")}')
     stored_topology, removed_includes, removed_sections = _normalize_topology(topology_text)
@@ -384,7 +388,7 @@ def create(*, molecule_id, name, source=None, topology_name, topology_text, coor
         (staging / COORDINATES).write_text(coordinates_text)
         (staging / WATER).write_bytes(water)
         (staging / METADATA).write_text(json.dumps(
-            {'kind': 'cg', 'name': name, 'molecule_id': molecule_id}, indent=2, allow_nan=False) + '\n')
+            {'kind': 'cg', 'name': name, 'molecule_id': molecule_id, 'family': family}, indent=2, allow_nan=False) + '\n')
         try:
             model_data = aa_molecules.cg_model(staging)
         except (OSError, IndexError, TypeError, UnicodeError) as exc:
@@ -401,7 +405,7 @@ def create(*, molecule_id, name, source=None, topology_name, topology_text, coor
         stored = {key: name for key, name in (('topology', TOPOLOGY), ('coordinates', COORDINATES),
                                               ('water', WATER), ('metadata', METADATA), ('template', TEMPLATE))}
         record = {
-            'id': identifier, 'name': name, 'molecule_id': molecule_id, 'source': source,
+            'id': identifier, 'name': name, 'molecule_id': molecule_id, 'family': family, 'source': source,
             'imported_at': files.now_iso(),
             'sources': {
                 'topology': {'name': topology_name, 'sha256': _sha256(topology_bytes)},
@@ -418,7 +422,7 @@ def create(*, molecule_id, name, source=None, topology_name, topology_text, coor
         }
         (staging / RECORD).write_text(json.dumps(record, indent=2, allow_nan=False, sort_keys=True) + '\n')
         # Last look for a same-named model, after the slow check, before the atomic move.
-        for other in records(molecule_id):
+        for other in records(molecule_id, family):
             if str(other.get('name') or '').casefold() == name.casefold():
                 raise DuplicateName(f'{molecule_id} already has an imported CG model named {other.get("name")}')
         target = root / identifier

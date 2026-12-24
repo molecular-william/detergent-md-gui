@@ -14,19 +14,18 @@ from tests.harness.support import write_aa_fixture
 
 
 def plain(root, molecule_id='Fixture', *, metadata=True):
-    """A legacy molecule folder: the versioned fixture's files directly under `<id>/`, no `v1/`."""
+    """A legacy molecule folder: the family fixture's files directly under `<id>/`, no family or `v1/`."""
     versioned = write_aa_fixture(root, molecule_id)
-    folder = versioned.parent
+    family = versioned.parent
+    folder = family.parent / molecule_id
+    folder.mkdir()
     for path in list(versioned.iterdir()):
         if path.name == 'metadata.json' and not metadata:
             path.unlink()
             continue
         os.rename(path, folder / path.name)
     versioned.rmdir()
-    if metadata:
-        record = json.loads((folder / 'metadata.json').read_text())
-        record.pop('version', None)
-        (folder / 'metadata.json').write_text(json.dumps(record))
+    family.rmdir()
     return folder
 
 

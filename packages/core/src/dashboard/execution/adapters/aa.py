@@ -314,10 +314,10 @@ def tool_metadata():
                                  missing=lambda name: ValueError('GROMACS executable is unavailable'))
 
 
-def readiness(molecule_root,molecule_id):
+def readiness(molecule_root,molecule_id,family=None):
     checks=[];blockers=[]
     try:
-        selected=aa_molecules.selection(molecule_root,molecule_id,run_type='aa_only')
+        selected=aa_molecules.selection(molecule_root,molecule_id,run_type='aa_only',family=family)
         selected_metadata=selected['metadata']
         caveats=[str(caveat) for caveat in (selected_metadata.get('caveats') or [])] if isinstance(selected_metadata,dict) else []
         detail='Input consistency checked; GROMACS verifies parameter resolution before MD.'
@@ -565,7 +565,7 @@ def _protocol_readiness(metadata):
     molecule_id = metadata.get('molecule_id')
     if not molecule_id:
         return protocol.blocked('molecule_id is required to check an AA-only run')
-    return readiness(metadata.get('molecule_root'), molecule_id)
+    return readiness(metadata.get('molecule_root'), molecule_id, metadata.get('molecule_family'))
 
 
 def _protocol_prepare(run_dir, metadata):

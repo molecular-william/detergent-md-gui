@@ -83,7 +83,7 @@ def import_protein(dashboard, monkeypatch, text=PEPTIDE, pdbid='1qj8'):
                 if entry['name'] == pdbid)
 
 
-TEMPLATE = 'molecules/DDM/v1/micelle_template.json'
+TEMPLATE = 'molecules/Swiss-Param/DDM/micelle_template.json'
 
 
 def get(dashboard, **query):
@@ -327,7 +327,7 @@ def test_the_malformed_questions_are_400s_before_anything_is_derived(dashboard, 
         'an unknown style': {'template': TEMPLATE, 'pdc_seed': 20261013, 'aggregation_number': 12,
                              'placement_mode': 'shaken'},
         'no template at all': {'pdc_seed': 20261013, 'aggregation_number': 12},
-        'a template that is not a file': {'template': 'molecules/DDM/nothing.json', 'pdc_seed': 20261013,
+        'a template that is not a file': {'template': 'molecules/Swiss-Param/DDM/nothing.json', 'pdc_seed': 20261013,
                                           'aggregation_number': 12},
         'a mapping that is not a file': {'template': TEMPLATE, 'pdc_seed': 20261013, 'aggregation_number': 12,
                                          'mapping_candidate': 'not_a_candidate.json'},

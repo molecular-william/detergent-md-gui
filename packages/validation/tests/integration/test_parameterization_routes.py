@@ -153,7 +153,8 @@ def test_the_initial_route_builds_then_reuses_the_v01_automatic_mapping(dashboar
 def test_the_initial_route_builds_fos_choline_models(dashboard):
     for molecule_id, tail_length, tail_groups in (
             ('FC12', 12, [4, 4, 4]), ('FC16', 16, [4, 4, 4, 4])):
-        response = dashboard.client.post('/api/parameterization/initial', json={'molecule_id': molecule_id})
+        response = dashboard.client.post('/api/parameterization/initial',
+                                          json={'molecule_id': molecule_id, 'molecule_family': 'CGenFF'})
         assert response.status_code == 201, response.get_data(as_text=True)
         model = response.json['model']
         assert model['recipe'] == {

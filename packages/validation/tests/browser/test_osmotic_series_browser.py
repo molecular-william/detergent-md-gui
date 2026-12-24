@@ -480,7 +480,11 @@ def test_the_panel_renders_the_route_it_is_wired_to(dashboard, live_page, monkey
     # The registry names four sugars; Lactose is a fifth sugar folder the recogniser accepts, and the order is
     # the catalogue's own folder order.
     options = page.evaluate("() => Array.from(document.querySelectorAll('.osmotic-sugar option')).map(o => o.value)")
-    assert options == ['Glucose', 'Lactose', 'Maltose', 'Sucrose', 'Trehalose'], options
+    assert options == ['Swiss-Param/Glucose', 'Swiss-Param/Lactose', 'Swiss-Param/Maltose',
+                       'Swiss-Param/Sucrose', 'Swiss-Param/Trehalose'], options
+    families = page.evaluate(
+        "() => Array.from(document.querySelectorAll('.osmotic-family option')).map(o => o.value)")
+    assert families == ['Swiss-Param'], families
     # Glucose has no prepared solute files but its published GLC entry is offered, so the panel is usable
     # without a saved mapping or a parameterization round.
     expect(page.locator('.osmotic-sugar-status')).to_contain_text('Ready')
@@ -488,6 +492,31 @@ def test_the_panel_renders_the_route_it_is_wired_to(dashboard, live_page, monkey
     expect(page.locator('.osmotic-mapping')).to_have_value('reference')
     expect(page.locator('.osmotic-start')).to_be_enabled()
     assert errors == []
+
+
+def test_the_family_selector_filters_the_sugars(dashboard, live_page):
+    """Choosing a family narrows the sugar picker to that family's molecules."""
+    page, errors = live_page
+    catalogue = copy.deepcopy(CATALOGUE)
+    catalogue['families'] = ['CGenFF', 'Swiss-Param']
+    catalogue['sugars'] = [{key: value for key, value in sugar.items() if key != 'molecule_family'}
+                           | {'molecule_family': 'Swiss-Param'} for sugar in catalogue['sugars']]
+    extra = copy.deepcopy(catalogue['sugars'][0])
+    extra.update({'molecule_id': 'CGenFFSugar', 'label': 'CGenFFSugar', 'molecule_family': 'CGenFF',
+                  'ready': False, 'state': 'blocked', 'blockers': ['No solute model']})
+    catalogue['sugars'].insert(0, extra)
+    serve_catalogue(page, catalogue)
+    open_panel(page, live_page.base_url)
+
+    families = page.evaluate(
+        "() => Array.from(document.querySelectorAll('.osmotic-family option')).map(o => o.value)")
+    assert families == ['CGenFF', 'Swiss-Param'], families
+    assert page.locator('.osmotic-family').input_value() == 'Swiss-Param'
+    page.locator('.osmotic-family').select_option('CGenFF')
+    page.wait_for_function(
+        "() => Array.from(document.querySelectorAll('.osmotic-sugar option'))"
+        "  .map(o => o.value).join(',') === 'CGenFF/CGenFFSugar'", timeout=30000)
+    assert errors == [], errors
 
 
 def test_the_series_as_it_stands_is_rendered_from_the_route_and_not_recomputed(dashboard, live_page):

@@ -61,22 +61,52 @@ def test_the_water_and_ion_names_are_the_ones_the_trees_provide(name):
     assert ff.anion in ions, f'{name}: {ff.anion} is not an ion moleculetype'
 
 
+#: The reviewed MDP block each entry publishes, and the constraints it runs with.
+EXPECTED = {
+    'charmm36-feb2026_cgenff-4.6': (
+        forcefields.MANUAL_CHARMM36, 303.15, 'all-bonds', ('CGenFF',)),
+    'charmm36-jul2022': (
+        forcefields.MANUAL_CHARMM36, 303.15, 'all-bonds', ('Swiss-Param',)),
+    'charmm36-feb2026_ljpme_cgenff-5.0': (
+        forcefields.MANUAL_CHARMM36_LJPME, 303.15, 'all-bonds', ('CGenFF',)),
+    'oplsaa': (
+        forcefields.MANUAL_OPLSAA, 298.15, 'h-bonds', ('LigParGen',)),
+}
+
+
 @pytest.mark.parametrize('name', forcefields.names())
-def test_the_mdp_carries_the_manuals_block_and_the_papers_constraint_choice(name):
+def test_the_mdp_carries_the_reviewed_block_and_constraints(name):
     ff = forcefields.entry(name)
-    assert ff.mdp == forcefields.MANUAL_CHARMM36
-    assert ff.mdp == {'cutoff-scheme': 'Verlet', 'vdwtype': 'Cut-off', 'vdw-modifier': 'Force-switch',
-                      'rlist': 1.2, 'rvdw': 1.2, 'rvdw-switch': 1.0, 'coulombtype': 'PME', 'rcoulomb': 1.2,
-                      'DispCorr': 'no'}
-    # The paper restrains all bonds; the manual's h-bonds is recorded beside it rather than lost.
-    assert ff.constraints == 'all-bonds'
-    assert ff.manual_constraints == 'h-bonds'
+    expected, temperature, constraints, families = EXPECTED[name]
+    assert ff.mdp == expected
+    assert ff.constraints == constraints
+    assert ff.temperature_k == temperature
+    assert ff.families == families
     assert 'constraints' not in ff.mdp
 
 
 @pytest.mark.parametrize('name', forcefields.names())
-def test_the_temperature_is_the_one_the_parameterisation_assumes(name):
-    assert forcefields.entry(name).temperature_k == 303.15
+def test_every_force_field_names_the_families_it_pair_with(name):
+    ff = forcefields.entry(name)
+    assert ff.families and set(ff.families) <= {'CGenFF', 'Swiss-Param', 'LigParGen'}
+
+
+def test_the_ljpme_entry_is_the_pme_dispersion_variant():
+    ff = forcefields.entry('charmm36-feb2026_ljpme_cgenff-5.0')
+    assert ff.mdp['vdwtype'] == 'PME' and ff.mdp['DispCorr'] == 'no'
+    assert ff.parameterizations == ('cgenff-5.0',)
+
+
+def test_the_opls_entry_is_the_gromacs_tree_with_its_own_ions():
+    ff = forcefields.entry('oplsaa')
+    assert (ff.cation, ff.anion) == ('NA', 'CL')
+    assert ff.mdp['DispCorr'] == 'EnerPres'
+
+
+def test_the_temperature_is_the_one_the_parameterisation_assumes():
+    assert forcefields.entry('oplsaa').temperature_k == 298.15
+    assert all(forcefields.entry(name).temperature_k == 303.15
+               for name in forcefields.names() if name != 'oplsaa')
 
 
 def test_every_entry_carries_a_label_a_temperature_and_a_water_model():

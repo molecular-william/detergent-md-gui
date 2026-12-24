@@ -75,6 +75,29 @@ def test_the_automatic_builder_writes_an_initial_model_and_the_panel_draws_it(da
     assert errors == []
 
 
+def test_the_parametrization_family_narrows_the_molecule_choices(dashboard, live_page):
+    """The family select chooses which family's molecules Auto Param. offers."""
+    page, errors = live_page
+    open_panel(page, live_page.base_url)
+
+    families = page.evaluate(
+        "() => Array.from(document.querySelectorAll('#parameterization-family option')).map(o => o.value)")
+    assert {'CGenFF', 'Swiss-Param', 'LigParGen'} <= set(families), families
+    expected = page.evaluate("""async () => {
+      const body = await (await fetch('/api/molecules')).json();
+      return body.molecules.filter(m => m.kind !== 'cg' && m.family === 'CGenFF').map(m => m.id).sort();
+    }""")
+    assert expected, 'the repository carries CGenFF molecules'
+    page.locator('#parameterization-family').select_option('CGenFF')
+    page.wait_for_function(
+        "expected => JSON.stringify(Array.from(document.querySelectorAll('#parameterization-molecule option'))"
+        "  .map(o => o.value).sort()) === JSON.stringify(expected)", arg=expected, timeout=30000)
+    page.locator('#parameterization-family').select_option('LigParGen')
+    page.wait_for_function(
+        "() => document.querySelectorAll('#parameterization-molecule option').length === 0", timeout=30000)
+    assert errors == [], errors
+
+
 def _terms():
     return {
         'constraints': [{'id': 'constraints:1', 'kind': 'constraints', 'beads': ['B01', 'B02'],
@@ -107,7 +130,7 @@ def model_payload():
     refined = [term for term in refined if term['kind'] != 'dihedrals']
     mapping = {
         'file': 'mapping_candidate_test.json', 'name': 'OM test model', 'molecule_id': 'OM',
-        'molecule_snapshot': {'molecule_id': 'OM', 'version': 'v1'},
+        'molecule_snapshot': {'molecule_id': 'OM', 'family': 'Swiss-Param'},
         'parameterization_name': 'om-test-model', 'mapping_hash': 'a' * 64,
         'beads': [
             {'name': 'B01', 'type': 'SP1r', 'size': 'S', 'atoms': [1, 2]},

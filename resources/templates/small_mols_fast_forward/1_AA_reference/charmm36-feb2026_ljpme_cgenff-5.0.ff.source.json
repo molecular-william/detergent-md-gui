@@ -1,0 +1,9 @@
+{
+  "url": "https://mackerell.umaryland.edu/download.php?filename=CHARMM_ff_params_files/charmm36-feb2026_ljpme_cgenff-5.0.ff.tgz",
+  "retrieved": "2026-12-24",
+  "bytes": 1684017,
+  "sha256": "b2221dcba73066b6b5c30a52b9894216d03ea6c3e68206d9ce43857dd8116c21",
+  "archive_root": "charmm36-feb2026_ljpme_cgenff-5.0.ff/",
+  "cgenff_version": "5.0",
+  "note": "The February 2026 CHARMM36 port with the LJ-PME lipid parameter set and the CGenFF 5.0 variant. The MacKerell Lab states the CGenFF parameter file version must match the version of the CGenFF program that generated a small-molecule topology, so a CGenFF 5.0 topology pairs with this tree rather than the CGenFF 4.6 one. TIP3P is SOL, SOD/CLA the ions; the tree uses LJ-PME-optimised lipid dispersion parameters."
+}

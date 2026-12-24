@@ -32,7 +32,7 @@ def quiet_worker(monkeypatch):
 
 
 def body(name='OG model', **overrides):
-    values = {'molecule_id': 'DDM', 'name': name,
+    values = {'molecule_id': 'DDM', 'molecule_family': 'Swiss-Param', 'name': name,
               'topology': {'name': 'molecule.itp', 'text': ITP},
               'coordinates': {'name': 'molecule.gro', 'text': GRO}}
     values.update(overrides)
@@ -46,7 +46,8 @@ def imported(dashboard, name='OG model', **overrides):
 
 
 def run_payload(record):
-    return {'run_type': 'cg', 'molecule_id': 'DDM', 'detergent': 'DDM', 'method': 'fast_forward',
+    return {'run_type': 'cg', 'molecule_id': 'DDM', 'molecule_family': 'Swiss-Param',
+            'detergent': 'DDM', 'method': 'fast_forward',
             'parameterization': {'kind': 'imported', 'imported_id': record['id']}}
 
 

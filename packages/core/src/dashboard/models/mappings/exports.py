@@ -88,7 +88,8 @@ def export_files(data, *, context=None):
     if data.get('schema_version') == 3:
         if context is None:
             from .context import build_context
-            context = build_context(ROOT / 'molecules', data.get('molecule_id', ''))
+            context = build_context(ROOT / 'molecules', data.get('molecule_id', ''),
+                                    (data.get('molecule_snapshot') or {}).get('family'))
         validation = require_usable(data, context, operation='export')
         structure = as_structure(context)
         atoms = _atoms_by_id(structure)

@@ -1,0 +1,7 @@
+{
+  "source": "GROMACS 2026.3 share/top/oplsaa.ff (/usr/local/gromacs/2026.3/share/gromacs/top/oplsaa.ff)",
+  "retrieved": "2026-12-24",
+  "files": 24,
+  "tree_sha256": "21bbd22eb82e2c320b191be4db0671c711c1bc5503590422da384a6d0488ab7a",
+  "note": "OPLS-AA/L (Jorgensen et al., 1996-2001) as shipped with GROMACS 2026.3, vendored unchanged so an AA run needs no external install. The panel pairs it with LigParGen topologies. TIP3P is the water file (SOL), NA/CL the ions."
+}

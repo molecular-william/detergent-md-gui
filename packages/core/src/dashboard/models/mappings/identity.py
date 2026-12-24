@@ -16,18 +16,22 @@ that states a version directory is the change detector -- `molecules/<id>/<versi
 a candidate's binding is `{molecule_id, version}` and no file digest enters it. A draft
 written before version directories names no version; its chemistry is then what names the
 molecule, and its digest snapshot is still not hashed. The whole-snapshot payload the
-previous version used survives in `legacy_candidate_identity`, for the migration CLI that
-has to reproduce the digest a stored record carries.
+previous version used survives in `legacy_candidate_identity`, and the version-and-files v3 payload in
+`previous_candidate_identity`, for the migration CLI that has to reproduce the digest a stored record carries.
 """
 import hashlib
 
 from ... import files
 
-#: The first schema whose payload binds a candidate to its molecule source.
-IDENTITY_VERSION = 3
+#: The first mapping schema whose payload binds a candidate to its molecule source.
+MOLECULE_BOUND_FROM_SCHEMA = 3
 
-#: The `identity_version` marker the whole-snapshot payload was hashed with. It stays 3 even when
-#: `IDENTITY_VERSION` moves, so the old digest does not silently change: a stored record is data.
+#: The current identity payload version. Version 4 binds the parametrization family instead of a version directory.
+IDENTITY_VERSION = 4
+
+#: The `identity_version` markers earlier payloads were hashed with. They stay fixed even when
+#: `IDENTITY_VERSION` moves, so the old digests do not silently change: a stored record is data.
+PREVIOUS_IDENTITY_VERSION = 3
 LEGACY_IDENTITY_VERSION = 3
 
 #: The metadata fields that name a molecule's chemistry, as `analysis.runs.references.identity` reads them.
@@ -45,7 +49,7 @@ def binds_molecule(candidate):
         version = int(candidate.get('schema_version') or 0)
     except (TypeError, ValueError):
         return False
-    return version >= IDENTITY_VERSION
+    return version >= MOLECULE_BOUND_FROM_SCHEMA
 
 
 def numbers_as_values(value):
@@ -74,13 +78,28 @@ def numbers_as_values(value):
 
 
 def _molecule_binding(candidate):
-    """The molecule a candidate was built for: its id and the version directory it read.
+    """The molecule a candidate was built for: its id and parametrization family.
 
-    A named snapshot answers `{molecule_id, version}` and nothing else, so a file digest a document happens to carry
-    beside the version cannot change an identity that names the same version. A draft read before its migration names
-    no version: it gets `version: None` and the chemistry the reference identity also binds, because its files, not a
-    version directory, were the only thing that identified it.
+    A named snapshot answers `{molecule_id, family}` and nothing else, so a file digest a document happens to carry
+    beside the family cannot change an identity that names the same family. A draft read before its migration names
+    no family: it gets `family: None` and the chemistry the reference identity also binds, because its files, not a
+    family folder, were the only thing that identified it.
     """
+    snapshot = candidate.get('molecule_snapshot')
+    snapshot = snapshot if isinstance(snapshot, dict) else {}
+    molecule_id = candidate.get('molecule_id')
+    if molecule_id is None:
+        molecule_id = snapshot.get('molecule_id')
+    family = snapshot.get('family')
+    binding = {'molecule_id': molecule_id, 'family': family}
+    if family is None:
+        metadata = snapshot.get('metadata') if isinstance(snapshot.get('metadata'), dict) else {}
+        binding['chemistry'] = {key: metadata.get(key) for key in CHEMISTRY if key in metadata}
+    return binding
+
+
+def _previous_molecule_binding(candidate):
+    """The version-directory binding v3 hashed: `{molecule_id, version}`, and chemistry when no version is named."""
     snapshot = candidate.get('molecule_snapshot')
     snapshot = snapshot if isinstance(snapshot, dict) else {}
     molecule_id = candidate.get('molecule_id')
@@ -98,6 +117,16 @@ def _candidate_payload(candidate):
     payload = {key: candidate.get(key) for key in ('name', 'beads', 'rings', 'connections')}
     if binds_molecule(candidate):
         payload.update(identity_version=IDENTITY_VERSION, molecule=_molecule_binding(candidate))
+    if 'representation_mode' in candidate:
+        payload['representation_mode'] = candidate.get('representation_mode')
+    return payload
+
+
+def _previous_candidate_payload(candidate):
+    """The payload the stored v3 named identity was hashed with: `{molecule_id, version}` plus chemistry if unversioned."""
+    payload = {key: candidate.get(key) for key in ('name', 'beads', 'rings', 'connections')}
+    if binds_molecule(candidate):
+        payload.update(identity_version=PREVIOUS_IDENTITY_VERSION, molecule=_previous_molecule_binding(candidate))
     if 'representation_mode' in candidate:
         payload['representation_mode'] = candidate.get('representation_mode')
     return payload
@@ -122,6 +151,19 @@ def candidate_identity(candidate):
 def content_identity(candidate):
     """The candidate identity without the user-facing name."""
     return candidate_identity({**candidate, 'name': ''})
+
+
+def previous_candidate_identity(candidate):
+    """The identity a candidate was stored under while a snapshot named `{molecule_id, version}` (v3).
+
+    The migration CLI recognizes what it rewrites by this digest; nothing writes with it.
+    """
+    return canonical_sha256(numbers_as_values(_previous_candidate_payload(candidate)))
+
+
+def previous_content_identity(candidate):
+    """`previous_candidate_identity` without the user-facing name."""
+    return previous_candidate_identity({**candidate, 'name': ''})
 
 
 def legacy_candidate_identity(candidate):

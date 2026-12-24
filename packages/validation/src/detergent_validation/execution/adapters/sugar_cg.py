@@ -192,7 +192,7 @@ def _empty(molecule_id, molecule_root, checks, blockers, provenance, context=Non
             'provenance': provenance}
 
 
-def assess(molecule_id, entry, *, molecule_root):
+def assess(molecule_id, entry, *, molecule_root, family=None):
     """Everything readiness and the preview need to say about one molecule/entry pair.
 
     Returns checks and blockers in the readiness shape, plus whatever was read so the preview does not read the
@@ -205,16 +205,25 @@ def assess(molecule_id, entry, *, molecule_root):
     """
     checks, blockers = [], []
     provenance = reference_provenance()
-    folder = Path(molecule_root) / str(molecule_id or '')
-    checks.append({'label': 'Molecule directory', 'path': str(folder),
-                   'ready': bool(molecule_id) and folder.is_dir() and not folder.is_symlink(),
-                   'detail': 'Molecule directory' if folder.is_dir() else 'Missing molecule directory'})
-    if not molecule_id or not folder.is_dir() or folder.is_symlink():
+    folder = None
+    if molecule_id:
+        try:
+            aa_molecules.validate_id(molecule_id)
+            folder, resolved_family = aa_molecules.resolve(Path(molecule_root), molecule_id, family)
+        except ValueError as exc:
+            checks.append({'label': 'Molecule directory', 'path': f'molecules/{family or "?"}/{molecule_id}',
+                           'ready': False, 'detail': str(exc)})
+            return _empty(molecule_id, molecule_root, checks, [str(exc)], provenance)
+    if folder is None:
+        checks.append({'label': 'Molecule directory', 'path': 'molecules', 'ready': False,
+                       'detail': 'Missing molecule directory'})
         blockers.append('a sugar CG run needs an available molecule directory')
         return _empty(molecule_id, molecule_root, checks, blockers, provenance)
+    checks.append({'label': 'Molecule directory', 'path': str(folder),
+                   'ready': folder.is_dir() and not folder.is_symlink(),
+                   'detail': 'Molecule directory'})
     try:
-        aa_molecules.validate_id(molecule_id)
-        context = build_context(Path(molecule_root), molecule_id)
+        context = build_context(Path(molecule_root), molecule_id, resolved_family)
         structure = as_structure(context)
     except (OSError, ValueError) as exc:
         checks.append({'label': 'Molecule inputs', 'path': str(folder), 'ready': False, 'detail': str(exc)})
@@ -311,7 +320,8 @@ def prepare(run_dir, metadata):
     molecule_root = Path(metadata.get('molecule_root') or paths.current().project_root / 'molecules')
     settings = normalize_settings(metadata.get('settings'), metadata.get('profile') or VERSION)
     entry = settings['sugar_entry']
-    answer = assess(molecule_id, entry, molecule_root=molecule_root)
+    answer = assess(molecule_id, entry, molecule_root=molecule_root,
+                    family=metadata.get('molecule_family'))
     if not answer['ready']:
         raise ValueError('; '.join(answer['blockers']))
     candidate, structure = answer['candidate'], answer['structure']
@@ -415,7 +425,8 @@ def _protocol_readiness(metadata):
         return protocol.blocked('molecule_id is required to check a CG sugar run')
     entry = (metadata.get('settings') or {}).get('sugar_entry') or metadata.get('sugar_entry') or 'SUCR'
     molecule_root = Path(metadata.get('molecule_root') or ROOT / 'molecules')
-    answer = assess(molecule_id, entry, molecule_root=molecule_root)
+    answer = assess(molecule_id, entry, molecule_root=molecule_root,
+                    family=metadata.get('molecule_family'))
     return {'ready': answer['ready'], 'checks': answer['checks'], 'blockers': answer['blockers']}
 
 

@@ -573,7 +573,7 @@ def carbohydrate_names(root=None):
     return names
 
 
-def refuse_non_sugar(molecule_id, molecule_root=None, root=None):
+def refuse_non_sugar(molecule_id, molecule_root=None, root=None, family=None):
     """None when `molecule_id` names a sugar, otherwise the reason it is refused.
 
     **The gate, and why it is two facts rather than one.** The repository's own answer to "is this a sugar" is
@@ -594,15 +594,23 @@ def refuse_non_sugar(molecule_id, molecule_root=None, root=None):
     if molecule_id in carbohydrate_names(root):
         return None
     molecules = Path(molecule_root) if molecule_root is not None else Path(root or ROOT) / 'molecules'
-    folder = molecules / str(molecule_id)
-    if not str(molecule_id or '') or not folder.is_dir():
-        return (f'{molecule_id} is not a carbohydrate: it has no folder under molecules/ and the carbohydrate '
+    if not str(molecule_id or ''):
+        return ('is not a carbohydrate: it has no folder under molecules/ and the carbohydrate '
                 f'registry ({CARBOHYDRATE_REGISTRY}) does not name it. An osmotic series takes a sugar as its '
                 'solute.')
     try:
         from dashboard.models.mappings import context as mapping_context
+        from dashboard.models.molecules import aa as aa_molecules
         from dashboard.models.sugars import identification
-        structure = mapping_context.as_structure(mapping_context.build_context(molecules, molecule_id))
+        folder, _family = aa_molecules.resolve(molecules, molecule_id, family)
+    except ValueError:
+        folder = None
+    if folder is None:
+        return (f'{molecule_id} is not a carbohydrate: it has no folder under molecules/ and the carbohydrate '
+                f'registry ({CARBOHYDRATE_REGISTRY}) does not name it. An osmotic series takes a sugar as its '
+                'solute.')
+    try:
+        structure = mapping_context.as_structure(mapping_context.build_context(molecules, molecule_id, family))
         identified = identification.identify(structure) or {}
     except (OSError, ValueError) as exc:
         return f'{molecule_id} is not a carbohydrate: its structure could not be read ({exc})'
@@ -691,7 +699,8 @@ def readiness(metadata):
         # The run type's own first rule, and the reason it is here rather than only in the route: a payload can
         # reach the coordinator without passing through a route, so the gate has to hold on this path too.
         refused = refuse_non_sugar(molecule_id, molecule_root=metadata.get('molecule_root'),
-                                   root=metadata.get('project_root'))
+                                   root=metadata.get('project_root'),
+                                   family=metadata.get('molecule_family'))
         checks.append({'label': 'Solute is a carbohydrate', 'path': str(molecule_id), 'ready': refused is None,
                        'detail': refused or 'Named by the carbohydrate registry, or its structure is accounted '
                                             'for entirely by recognised sugar rings.'})
@@ -769,7 +778,8 @@ def readiness(metadata):
     elif kind == 'm3_reference':
         try:
             info = reference_model(molecule_id, molecule_root=metadata.get('molecule_root'),
-                                   project_root=metadata.get('project_root'))
+                                   project_root=metadata.get('project_root'),
+                                   family=metadata.get('molecule_family'))
             radii, count = info['bead_radii'], info['atom_count']
             detail = (f"published Martini 3 sugar reference {info['entry']} from {info['source']}; "
                       f'{count} atoms, {len(radii)} physical bead radii; the topology is the published entry, '
@@ -865,7 +875,8 @@ def prepare(run_dir, metadata):
     molecule_id = metadata.get('molecule_id')
     # The sugar gate, at the build as well as at the door: without it a non-sugar reaches GROMACS and the failure
     # is a GROMACS error rather than the answer to "what did you ask me to run a series with".
-    refused = refuse_non_sugar(molecule_id, molecule_root=metadata.get('molecule_root'))
+    refused = refuse_non_sugar(molecule_id, molecule_root=metadata.get('molecule_root'),
+                               family=metadata.get('molecule_family'))
     if refused:
         raise ValueError(refused)
 
@@ -883,7 +894,8 @@ def prepare(run_dir, metadata):
                          or (Path(metadata.get('project_root') or paths.current().project_root) / 'molecules'))
     if kind == 'm3_reference':
         reference_info = reference_model(molecule_id, molecule_root=molecule_root,
-                                         project_root=metadata.get('project_root'))
+                                         project_root=metadata.get('project_root'),
+                                         family=metadata.get('molecule_family'))
         destination = run_dir / 'inputs' / 'solute'
         generated = solute_from_reference(destination, reference_info)
         root = str(destination)

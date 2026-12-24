@@ -55,7 +55,8 @@ def _admission_transfer(data):
 def _prepare(job, root):
     """The arguments the osmotic adapter's `prepare` takes. Its settings are the series, not a molecule."""
     return {'settings': job.get('settings') or {}, 'mapping_snapshot': job.get('mapping_snapshot'),
-            'molecule_id': job.get('molecule_id'), 'molecule_root': root / 'molecules',
+            'molecule_id': job.get('molecule_id'), 'molecule_family': job.get('molecule_family'),
+            'molecule_root': root / 'molecules',
             'imported_id': (job.get('settings') or {}).get('imported_id'),
             'parameterization': job.get('parameterization'), 'project_root': str(root)}
 
@@ -63,7 +64,8 @@ def _prepare(job, root):
 def _readiness(data, root):
     """An osmotic series is asked about itself: is the solute a sugar, are its files here, do the concentrations fit."""
     return protocol.adapter_for('osmotic').readiness({
-        'molecule_id': data.get('molecule_id'), 'molecule_root': data.get('molecule_root') or root / 'molecules',
+        'molecule_id': data.get('molecule_id'), 'molecule_family': data.get('molecule_family'),
+        'molecule_root': data.get('molecule_root') or root / 'molecules',
         'project_root': str(root), 'solute_root': data.get('solute_root'),
         'imported_id': data.get('imported_id') or (data.get('settings') or {}).get('imported_id'),
         'parameterization': data.get('parameterization'),

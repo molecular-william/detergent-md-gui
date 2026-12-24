@@ -283,6 +283,9 @@ def queue():
     if 'molecule_id' in data:
         try: aa_molecules.validate_id(data['molecule_id'])
         except ValueError as exc: abort(400, str(exc))
+    if data.get('molecule_family'):
+        try: aa_molecules.validate_family(data['molecule_family'])
+        except ValueError as exc: abort(400, str(exc))
     # There is no per-run bonded intent or bonded-state selection to read any more (D1): `aa_cg` always fits its own
     # bonded parameters from the AA reference. The run contract lost both fields, so the route neither validates an
     # intent nor passes either key to `create_job` -- `admission.validate_run_type` is what still refuses a payload
@@ -299,7 +302,7 @@ def queue():
     # saying which shape ran. A caller that names one explicitly still gets what it asked for -- an AA-CG run attaching
     # a short AA reference is a case the reference-compatibility check below has to be able to see and refuse.
     profile = data.get('profile') or protocol.profile_for_run_type(run_type)
-    job = c.create_job(data.get('detergent') or data.get('molecule_id') or data.get('composition_id'), data.get('method'), data.get('label', ''), profile=profile, settings={k: data.get(k) for k in specs if data.get(k) not in (None, '')}, reference_run_id=data.get('reference_run_id') or None, mapping_candidate=data.get('mapping_candidate'), temporary_validation=str(data.get('temporary_validation','')).lower() in ('1','true','yes'), molecule_id=data.get('molecule_id'),run_type=data.get('run_type'), composition_id=data.get('composition_id'), protein=data.get('protein') or None, template=data.get('template') or None, settings_preset=data.get('settings_preset'), parameterization=data.get('parameterization'))
+    job = c.create_job(data.get('detergent') or data.get('molecule_id') or data.get('composition_id'), data.get('method'), data.get('label', ''), profile=profile, settings={k: data.get(k) for k in specs if data.get(k) not in (None, '')}, reference_run_id=data.get('reference_run_id') or None, mapping_candidate=data.get('mapping_candidate'), temporary_validation=str(data.get('temporary_validation','')).lower() in ('1','true','yes'), molecule_id=data.get('molecule_id'),molecule_family=data.get('molecule_family'),run_type=data.get('run_type'), composition_id=data.get('composition_id'), protein=data.get('protein') or None, template=data.get('template') or None, settings_preset=data.get('settings_preset'), parameterization=data.get('parameterization'))
     return jsonify(view_of(c, job)), 201
 
 
@@ -348,6 +351,7 @@ def _carried_job_kwargs(source, data=None):
         'reference_run_id': overrides.get('reference_run_id', source.get('reference_run_id')),
         'mapping_candidate': overrides.get('mapping_candidate'),
         'molecule_id': overrides.get('molecule_id', source.get('molecule_id')),
+        'molecule_family': overrides.get('molecule_family', source.get('molecule_family')),
         'run_type': overrides.get('run_type', source.get('run_type')),
         'composition_id': overrides.get('composition_id', source.get('composition_id')),
         'protein': (overrides.get('protein', source.get('protein')) or None),
@@ -364,7 +368,8 @@ def _carried_payload(job):
     system must not be re-queued any more than it can be queued.
     """
     return {**(job.get('settings') or {}), 'run_type': job.get('run_type'), 'method': job.get('method'),
-            'molecule_id': job.get('molecule_id'), 'protein': job.get('protein') or None,
+            'molecule_id': job.get('molecule_id'), 'molecule_family': job.get('molecule_family'),
+            'protein': job.get('protein') or None,
             'template': job.get('template') or None,
             'mapping_candidate': job.get('mapping_candidate') or job.get('mapping_snapshot'),
             'reference_run_id': job.get('reference_run_id'),
@@ -493,6 +498,9 @@ def clone_job(jid):
     admission.validate_run_type({**carried, **data, 'method':source.get('method'), 'run_type':effective_type})
     if 'molecule_id' in data:
         try: aa_molecules.validate_id(data['molecule_id'])
+        except ValueError as exc: abort(400, str(exc))
+    if data.get('molecule_family'):
+        try: aa_molecules.validate_family(data['molecule_family'])
         except ValueError as exc: abort(400, str(exc))
     kwargs = _carried_job_kwargs(source, data)
     kwargs['reference_run_id'] = ((data.get('reference_run_id', source.get('reference_run_id')) or None)

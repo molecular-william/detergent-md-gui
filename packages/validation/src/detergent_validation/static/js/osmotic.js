@@ -95,9 +95,33 @@ export function createOsmoticSeries() {
   const numberInput = () => (controls().osmotic_duration_ns ? controls().osmotic_duration_ns : null);
   const maxSeries = () => ((catalogue || {}).max_series || MAX_SERIES);
 
+  const sugarKey = sugar => sugar.molecule_family ? `${sugar.molecule_family}/${sugar.molecule_id}` : sugar.molecule_id;
+  const selectedFamily = () => (controls().osmotic_family || {}).value || '';
+
   function selectedSugar() {
     const element = controls().osmotic_sugar;
-    return ((catalogue || {}).sugars || []).find(sugar => sugar.molecule_id === (element && element.value)) || null;
+    const value = element && element.value;
+    return ((catalogue || {}).sugars || []).find(sugar => sugarKey(sugar) === value) || null;
+  }
+
+  function renderSugarOptions({preferred = null} = {}) {
+    const select = controls().osmotic_sugar;
+    if (!select) return;
+    const family = selectedFamily();
+    const sugars = ((catalogue || {}).sugars || []).filter(sugar => !family || sugar.molecule_family === family);
+    const readyCount = sugar => soluteModels(sugar).filter(item => item.ready).length;
+    select.replaceChildren(...sugars.map(sugar => {
+      const ready = readyCount(sugar);
+      const text = sugar.state === 'ready'
+        ? ready + ' ready solute model' + (ready === 1 ? '' : 's')
+        : sugar.state === 'blocked' ? 'blocked or files missing' : 'no usable solute model (refused)';
+      return new Option(sugar.molecule_id + ' · ' + text, sugarKey(sugar));
+    }));
+    const wanted = preferred && sugars.find(sugar => sugarKey(sugar) === preferred);
+    const fallback = sugars.find(sugar => sugar.state === 'ready') || sugars[0];
+    if (wanted) select.value = sugarKey(wanted);
+    else if (fallback) select.value = sugarKey(fallback);
+    else select.replaceChildren(new Option('No carbohydrate in this parametrization family', ''));
   }
 
   function soluteModels(sugar) {
@@ -904,6 +928,7 @@ export function createOsmoticSeries() {
       temperature_k: Number(controls().osmotic_temperature_k.value),
       restraint_target: (controls().osmotic_restraint_target || {}).value || 'com',
     };
+    if (sugar.molecule_family) body.molecule_family = sugar.molecule_family;
     if (model.kind === 'imported') {
       body.solute_model_kind = 'imported';
       body.imported_id = model.imported_id || model.id;
@@ -947,6 +972,12 @@ export function createOsmoticSeries() {
     wired = true;
     const panel = root();
     const layout = form();
+    controls().osmotic_family?.addEventListener('change', () => {
+      renderSugarOptions();
+      renderImported(selectedSugar());
+      renderMapping(selectedSugar());
+      recount();
+    });
     const list = $('.osmotic-concentrations', panel);
     list.addEventListener('input', recount);
     list.addEventListener('click', event => {
@@ -1040,17 +1071,15 @@ export function createOsmoticSeries() {
     wire();
     catalogue = await cachedApi('/api/osmotic/catalogue');
     const sugars = catalogue.sugars || [];
-    const select = controls().osmotic_sugar;
-    const readyCount = sugar => soluteModels(sugar).filter(item => item.ready).length;
-    select.replaceChildren(...sugars.map(sugar => {
-      const ready = readyCount(sugar);
-      const text = sugar.state === 'ready'
-        ? ready + ' ready solute model' + (ready === 1 ? '' : 's')
-        : sugar.state === 'blocked' ? 'blocked or files missing' : 'no usable solute model (refused)';
-      return new Option(sugar.molecule_id + ' · ' + text, sugar.molecule_id);
-    }));
-    const preferred = sugars.find(sugar => sugar.state === 'ready') || sugars[0];
-    if (preferred) select.value = preferred.molecule_id;
+    const families = [...new Set((catalogue.families || sugars.map(sugar => sugar.molecule_family)).filter(Boolean))];
+    const familySelect = controls().osmotic_family;
+    if (familySelect) {
+      const preferredSugar = sugars.find(sugar => sugar.state === 'ready') || sugars[0];
+      const wantedFamily = preferredSugar?.molecule_family || families[0] || '';
+      familySelect.replaceChildren(...families.map(family => new Option(family, family)));
+      familySelect.value = families.includes(wantedFamily) ? wantedFamily : (families[0] || '');
+    }
+    renderSugarOptions();
     renderImported(selectedSugar());
     renderMapping(selectedSugar());
     const defaults = catalogue.defaults || {};

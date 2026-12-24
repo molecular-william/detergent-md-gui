@@ -136,7 +136,7 @@ def test_the_generated_label_names_the_choices_it_was_built_from():
     """The panel's label field, filled from the same numbers the run is built with -- not a second vocabulary."""
     assert pdc.generated_label('DDM', {'aggregation_number': 192}) == 'DDM_micelle_192_1conf_1us'
     assert pdc.generated_label('DDM', {'aggregation_number': 192},
-                               protein='molecules/DDM/4iar.pdb') == 'DDM_4iar_192_1conf_1us'
+                               protein='molecules/Swiss-Param/DDM/4iar.pdb') == 'DDM_4iar_192_1conf_1us'
     # A library's bodies are drawn, so the conformation token says so; the form's own spelling of the durations
     # normalises like every other setting.
     library = {'runs': ['b920391735dd'], 'size': 8}
@@ -153,7 +153,7 @@ def test_the_generated_label_names_the_choices_it_was_built_from():
         == 'DDM_micelle_192_1conf_seed'
     assert pdc.generated_label('DDM', {'aggregation_number': 192, 'pdc_protocol': 'seed',
                                        'conformation_library': library},
-                               protein='molecules/DDM/4iar.pdb') == 'DDM_4iar_192_libconf_seed'
+                               protein='molecules/Swiss-Param/DDM/4iar.pdb') == 'DDM_4iar_192_libconf_seed'
 
 
 def test_gpu_sharing_is_advertised_and_normalised_as_a_choice():
@@ -174,7 +174,7 @@ def _workspace(tmp_path, *, with_sidecar=True, pdbid='1qj8'):
     (imported / f'{pdbid}.pdb').write_text('ATOM      1  N   ALA A   1       1.000   2.000   3.000\n')
     if with_sidecar:
         (imported / f'{pdbid}.json').write_text(json.dumps({'pdbid': pdbid, 'half_thickness_nm': 1.18}))
-    packaged = tmp_path / 'molecules' / 'DDM'
+    packaged = tmp_path / 'molecules' / 'Swiss-Param' / 'DDM'
     packaged.mkdir(parents=True)
     (packaged / 'protein.pdb').write_text('ATOM      1  N   ALA A   1       0.000   0.000   0.000\n')
     return workspace
@@ -197,7 +197,25 @@ def test_the_catalogue_lists_an_imported_structure_beside_the_packaged_ones(tmp_
     assert catalogue['protein']['source'] == 'packaged'
     assert catalogue['protein']['half_thickness_nm'] is None
     # The spelling `prepare` resolves against project_root, unchanged for a packaged protein.
-    assert catalogue['protein']['path'] == 'molecules/DDM/protein.pdb'
+    assert catalogue['protein']['path'] == 'molecules/Swiss-Param/DDM/protein.pdb'
+
+
+def test_a_molecules_own_coordinate_pdb_is_not_listed_as_a_packaged_protein(tmp_path):
+    """A family molecule's `lig1.pdb` is its input, not a protein the build can be run against.
+
+    The fixture DDM folder keeps a real `protein.pdb` beside its nested molecule inputs; a molecule whose own
+    coordinates sit directly under `molecules/<family>/<id>/` must not appear in the protein picker.
+    """
+    workspace = _workspace(tmp_path)
+    ligand = tmp_path / 'molecules' / 'Swiss-Param' / 'Ligand'
+    ligand.mkdir(parents=True)
+    (ligand / 'lig1.itp').write_text('[ moleculetype ]\nLIG1 1\n')
+    (ligand / 'lig1.pdb').write_text('HETATM    1  C1  LIG1 A   1       0.000   0.000   0.000\n')
+
+    catalogue = _catalogue(tmp_path, workspace)
+
+    assert 'lig1' not in catalogue, catalogue
+    assert catalogue['protein']['source'] == 'packaged'
 
 
 def test_an_import_placed_by_hand_is_listed_and_states_no_membrane(tmp_path):

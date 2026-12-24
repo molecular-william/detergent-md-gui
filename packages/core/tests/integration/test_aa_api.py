@@ -18,7 +18,7 @@ from tests.harness.support import PROJECT_ROOT, automatic_mapping
 @pytest.fixture
 def service(tmp_path,monkeypatch,dashboard):
     (tmp_path/'molecules').mkdir()
-    shutil.copytree(PROJECT_ROOT/'molecules/DDM',tmp_path/'molecules/DDM')
+    shutil.copytree(PROJECT_ROOT/'molecules/Swiss-Param/DDM',tmp_path/'molecules/Swiss-Param/DDM')
     monkeypatch.setattr(dashboard.coordinator,'ROOT',tmp_path)
     monkeypatch.setattr(backend.threading.Thread,'start',lambda self:None)
     monkeypatch.setattr(aa,'readiness',lambda *a,**k:{'ready':True,'checks':[],'blockers':[]})
@@ -161,7 +161,7 @@ def test_cg_worker_does_not_pass_reference_run_id_to_preparation(dashboard, serv
 def test_aa_retry_rejects_changed_canonical_inputs(dashboard, service):
     response=service.post('/',json={'run_type':'aa_only','molecule_id':'DDM'})
     job=response.get_json();dashboard.coordinator.database().update(job['id'],status='failed');dashboard.coordinator.WORKERS.clear()
-    metadata=dashboard.coordinator.ROOT/'molecules/DDM/v1/metadata.json'
+    metadata=dashboard.coordinator.ROOT/'molecules/Swiss-Param/DDM/metadata.json'
     data=json.loads(metadata.read_text());data['name']='Changed';files.atomic_json(metadata,data)
     response=service.post('/retry/'+job['id'])
     assert response.status_code==409

@@ -15,7 +15,7 @@ XYZ = ((0, 0, 0), (0.1, 0, 0), (-0.1, 0, 0), (0, 0.1, 0), (0.15, 0, 0),
 
 
 def _molecule(root: Path) -> dict:
-    folder = root / 'molecules' / 'MOL' / 'v1'
+    folder = root / 'molecules' / 'Swiss-Param' / 'MOL'
     folder.mkdir(parents=True)
     source = (FIXTURES / 'methyl_hydroxyl.itp').read_text()
     for old, new in ((' CT1 ', ' VCT1 '), (' CT2 ', ' VCT2 '), (' HC ', ' VHC '),

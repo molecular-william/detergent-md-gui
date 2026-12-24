@@ -146,7 +146,7 @@ def test_an_aa_run_is_offered_when_its_sources_are_not_on_this_host(tmp_path):
     (run / 'stages/07_reference/reference.json').write_text(json.dumps(
         {'schema_version': 1, 'reference_eligible': True, 'sha256': {},
          'referenced_sources': [{'role': 'molecule', 'kind': 'file', 'label': 'molecule.itp',
-                                 'path': '/nonexistent/other-checkout/molecules/Fixture/molecule.itp',
+                                 'path': '/nonexistent/other-checkout/molecules/Swiss-Param/Fixture/molecule.itp',
                                  'sha256': '0' * 64}]}))
     report = adoption.adopt(paths.Paths(workspace=workspace), 'a1b2c3d4e5f6', apply=True)
     assert report['reference_eligible'] is True

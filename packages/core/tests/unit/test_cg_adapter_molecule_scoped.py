@@ -165,7 +165,7 @@ def test_maltose_mapping_validation_uses_its_bound_molecule():
                   molecule_snapshot=copy.deepcopy(context['snapshot']))
 
     loaded = draft_model.load(mapping)
-    metadata = json.loads((PROJECT_ROOT / 'molecules/Maltose/v1/metadata.json').read_text())
+    metadata = json.loads((PROJECT_ROOT / 'molecules/Swiss-Param/Maltose/metadata.json').read_text())
     names = CGNames.for_snapshot({'id': 'Maltose', 'metadata': metadata})
     topology = draft_model.initial_topology(loaded, residue_name=names.residue_name)
 

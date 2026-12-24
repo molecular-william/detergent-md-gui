@@ -126,7 +126,7 @@ def test_a_protein_detergent_payload_reaches_its_own_readiness(dashboard, monkey
     # Job creation is `POST /` (`routes/runs.py`), the endpoint the panel's own form posts to; `/api/jobs` is the
     # list and answers 405 to a POST, which is a different refusal and would prove nothing about this one.
     response = dashboard.client.post('/', json={'run_type': 'pdc',
-                                               'template': 'molecules/DDM/micelle_template.json',
+                                               'template': 'molecules/Swiss-Param/DDM/micelle_template.json',
                                                'protein': 'nowhere/absent.pdb'})
 
     assert b'Unsupported method' not in response.data

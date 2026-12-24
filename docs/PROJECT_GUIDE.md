@@ -137,8 +137,7 @@ separators), with `json_sha256` and `mappings.identity` both built on it. Stored
 migrated by `dashboard/cli/migrate_digests.py`, which rewrites a record only when re-serializing its own body
 reproduces the stored digest and leaves the rest as it found them.
 
-molecules/, references/, and resources/ remain canonical input sources. A molecule folder is registered by its presence; `POST /api/molecules/import` (`web/routes/molecules.py`) validates submitted `.itp`/coordinates text through the catalogue's own `inspect()` in a hidden sibling directory and renames it into `molecules/<ID>/<version>/` only when accepted, always as a new version, never replacing an existing folder
-(a flat `molecules/<ID>/` is refused; `cli/migrate_molecule_versions.py` moves it to `v1/`). A folder whose `metadata.json` states `"kind": "cg"` is a Martini CG molecule: `models/molecules/aa.py` records `capabilities.cg`, refuses it to `aa_only`/`cg`, and pdc may use it as a detergent without a mapping (`pdc.prepare` builds the draft from its own `[ atoms ]` and `.gro`). Reference indexing copies metadata and hashes; it does not make another canonical copy of the original reference files. Each run records the inputs and
+molecules/, references/, and resources/ remain canonical input sources. A molecule folder is registered by its presence; `POST /api/molecules/import` (`web/routes/molecules.py`) validates submitted `.itp`/coordinates text through the catalogue's own `inspect()` in a hidden sibling directory and renames it into `molecules/<Family>/<ID>/` only when accepted, never replacing an existing folder. The request names the family (CGenFF, Swiss-Param or LigParGen); a legacy flat or versioned folder is refused (`cli/migrate_molecule_families.py` moves it). A folder whose `metadata.json` states `"kind": "cg"` is a Martini CG molecule: `models/molecules/aa.py` records `capabilities.cg`, refuses it to `aa_only`/`cg`, and pdc may use it as a detergent without a mapping (`pdc.prepare` builds the draft from its own `[ atoms ]` and `.gro`). Reference indexing copies metadata and hashes; it does not make another canonical copy of the original reference files. Each run records the inputs and
 code it actually used: shared inputs by path in `inputs/inputs.json` (layout 4; a legacy digest entry still verifies),
 generated data by value in `inputs/`, and the repository scripts and helpers by name and version in
 `stage_scripts`/`python_modules` (`run_scripts.CODE_VERSIONS`). `provenance.json` records the same names, may carry
@@ -255,15 +254,17 @@ Cancellation targets process groups created by the current coordinator. Recovery
 SQLite transactions protect job updates and attachment/deletion relationships. Completed CG consumers keep their AA source protected from deletion. A CG run consumes a completed AA reference and queues directly; no consumer waits for a slot.
 
 ## AA-only and shared-reference protocol
-See the **molecule directory contract**. Each molecule folder contains a matching ITP and GRO or PDB pair, optionally in nested SwissParam output directories, plus local topology dependencies. Missing metadata.json is generated without overwriting user metadata. PDB conversion happens in immutable run preparation; original coordinates remain unchanged. Checks reject traversal, symlinks, missing includes, unsupported directives, inconsistent atom order, and incompatible force fields. GROMACS preprocessing verifies parameter resolution.
+See the **molecule directory contract**. A molecule lives at `molecules/<family>/<id>/`, where the family is CGenFF, Swiss-Param or LigParGen; the same id may appear in several families, and every selection, job and mapping records its family. Each molecule folder contains a matching ITP and GRO or PDB pair, optionally in nested SwissParam output directories, plus local topology dependencies. Missing metadata.json is generated without overwriting user metadata. PDB conversion happens in immutable run preparation; original coordinates remain unchanged. Checks reject traversal, symlinks, missing includes, unsupported directives, inconsistent atom order, and incompatible force fields. GROMACS preprocessing verifies parameter resolution.
 
 aa-single-solute-v2 accepts one pre-parameterized neutral or charged solute and runs it under a chosen force
 field. The registry in `dashboard/execution/forcefields.py` holds, per entry: the GROMACS tree, its water file
 and moleculetype, its counterion names, the temperature its parameterisation assumes, the mdp block GROMACS
 prescribes for it, where the tree came from, and the constraints choice. The default is the MacKerell Lab's
 February 2026 CHARMM36 port in its CGenFF **4.6** variant (CHARMM36m by default, `define = -DUSE_OLD_C36`
-selects the older set), chosen over the 5.0 variant because the CGenFF file version must match the version
-that generated a solute's topology. July 2022 is kept as a second entry so earlier runs remain interpretable.
+selects the older set) and the LJ-PME **5.0** variant, because the CGenFF file version must match the version
+that generated a solute's topology. July 2022 pairs with Swiss-Param, and OPLS-AA/L (GROMACS 2026.3) pairs with
+LigParGen. Each entry publishes the families it can pair with; the form filters the force-field list to the
+selected molecule's family and prefers the molecule's recorded force field.
 Stages are solvation, neutralization, minimization, NVT, NPT, NPT production, and reference publication.
 Charged systems receive the entry's counterions — `SOD`/`CLA` for the CHARMM trees — and no extra salt is
 added. Defaults: the entry's own temperature (303.15 K for CHARMM36m, because that is what the
@@ -703,7 +704,7 @@ pdb2gmx's `-vsite hydrogens` is not selective: it converts every hydrogen, and i
 use out-of-plane or four-atom sites that update groups reject. A hybrid that keeps only linear sites would
 need a custom topology builder (the naive row-removal prototype breaks on the vsite methyl carbon's bonds).
 
-Inside the folded molecule input check, **Derive virtual sites** posts `/api/molecules/<id>/virtual-sites` and shows
+Inside the folded molecule input check, **Derive virtual sites** posts `/api/molecules/<family>/<id>/virtual-sites` and shows
 what MkVsites derives from the molecule's own topology: dummy atom types and masses, dummy--dummy and
 dummy--anchor constraints, OH angle constraints, and the `.vsd` lines a force field needs. The report is
 read-only -- it queues no run and changes no setting -- and the action is hidden for a composition or an

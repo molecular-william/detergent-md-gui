@@ -53,7 +53,7 @@ def protein(count: int = 3, at=(0.0, -2.0, 0.0)):
 
 def staged(tmp_path: Path, atoms, *, write_structure: bool = True, **settings):
     """A prepared run's stage 3, with the given structure in place."""
-    molecule = tmp_path / 'molecules' / 'DDM'
+    molecule = tmp_path / 'molecules' / 'Swiss-Param' / 'DDM'
     molecule.mkdir(parents=True)
     (molecule / 'results' / 'MMFF').mkdir(parents=True)
     (molecule / 'results' / 'MMFF' / 'lig1.pdb').write_text('HETATM    1  C1  DDM A   1       0.000   0.000   0.000\n')
@@ -62,7 +62,7 @@ def staged(tmp_path: Path, atoms, *, write_structure: bool = True, **settings):
     (molecule / 'protein.pdb').write_text('ATOM      1  CA  ALA A   1       0.000   0.000   0.000\n')
     run = tmp_path / 'run'
     run.mkdir()
-    pdc.prepare(run, protein='molecules/DDM/protein.pdb', template='molecules/DDM/micelle_template.json',
+    pdc.prepare(run, protein='molecules/Swiss-Param/DDM/protein.pdb', template='molecules/Swiss-Param/DDM/micelle_template.json',
                 settings={'seed': 20260930, 'aggregation_number': 2, **settings}, project_root=tmp_path)
     stage = run / pdc.STAGES_DIRECTORY / Path(pdc.stage_by_name('Micelle assessment').relative).parent
     if write_structure:

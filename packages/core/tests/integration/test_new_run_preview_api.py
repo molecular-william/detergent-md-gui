@@ -19,7 +19,7 @@ CG_TOPOLOGY = ('[ moleculetype ]\nMOL 1\n\n[ atoms ]\n'
 
 
 def write_molecule(root, positions):
-    folder = Path(root) / 'molecules/CAM/v1'
+    folder = Path(root) / 'molecules/Swiss-Param/CAM'
     folder.mkdir(parents=True)
     names = ['C1', 'C2', 'C3', 'C4', 'H1']
     atoms = '\n'.join(f'{index} CT 1 LIG {name} {index} 0 12.011'
@@ -35,7 +35,7 @@ def write_molecule(root, positions):
     (folder / 'molecule.gro').write_text('\n'.join(gro) + '\n')
     (folder / 'metadata.json').write_text(json.dumps({
         'name': 'CAM', 'molecule_type': 'LIG', 'net_charge': 0,
-        'force_field': 'charmm36-jul2022.ff', 'water_model': 'tip3p', 'version': 'v1'}))
+        'force_field': 'charmm36-jul2022.ff', 'water_model': 'tip3p'}))
 
 
 def mapped_frame(positions):
@@ -57,7 +57,8 @@ def write_candidate(dashboard):
             'beads': [{'name': 'B01', 'size': 'T', 'atoms': [1, 2], 'type': 'TC4'},
                       {'name': 'B02', 'size': 'T', 'atoms': [3, 4], 'type': 'TC4'}],
             'rings': [], 'connections': [['B01', 'B02']],
-            'molecule_id': 'CAM', 'molecule_snapshot': {'molecule_id': 'CAM', 'version': 'v1'}}
+            'molecule_id': 'CAM',
+            'molecule_snapshot': {'molecule_id': 'CAM', 'family': 'Swiss-Param'}}
     (folder / CANDIDATE_FILE).write_text(json.dumps(data))
     return data
 
@@ -105,8 +106,8 @@ def test_aa_preview_returns_the_atom_scene_and_box_contract(dashboard, workspace
     assert body['box']['shape'] == 'cubic'
     assert body['box']['edge_nm'] == 2.5 and body['box']['minimum_image_nm'] == 2.5
     assert body['box']['origin_nm'] == pytest.approx([-1.25, -1.25, -1.25])
-    assert body['solute'] == {'molecule_id': 'CAM', 'label': 'CAM', 'revision': None,
-                              'starting_coordinates': None}
+    assert body['solute'] == {'molecule_id': 'CAM', 'family': 'Swiss-Param', 'label': 'CAM',
+                              'revision': None, 'starting_coordinates': None}
 
 
 def test_aa_preview_reports_a_box_warning_as_a_200_answer(dashboard, workspace):
@@ -136,7 +137,8 @@ def test_cg_preview_returns_the_hashed_revision_scene_and_box(dashboard, workspa
     assert body['box']['shape'] == 'dodecahedron'
     assert body['box']['minimum_image_nm'] == pytest.approx(4.0)
     assert body['box']['edge_nm'] == pytest.approx(4.0)
-    assert body['solute'] == {'molecule_id': 'CAM', 'label': f'{CANDIDATE_NAME} · revision 1',
+    assert body['solute'] == {'molecule_id': 'CAM', 'family': 'Swiss-Param',
+                              'label': f'{CANDIDATE_NAME} · revision 1',
                               'revision': 1, 'starting_coordinates': 'stored'}
 
     individual = dashboard.client.get('/api/new-run/preview', query_string={
@@ -174,7 +176,7 @@ def test_cg_preview_remap_note_and_reference_unavailable_state(dashboard, worksp
     ({'run_type': 'aa_only', 'molecule_id': 'CAM', 'box_shape': 'icosahedron'}, 'unknown box shape'),
     ({'run_type': 'aa_only', 'molecule_id': 'CAM', 'box_nm': 'wide'}, 'box_nm must be numeric'),
     ({'run_type': 'aa_only', 'molecule_id': 'CAM', 'rlist': '0.01'}, 'rlist must be between'),
-    ({'run_type': 'aa_only', 'molecule_id': 'NOWHERE'}, 'Molecule directory is unavailable'),
+    ({'run_type': 'aa_only', 'molecule_id': 'NOWHERE'}, 'not installed under a parametrization family'),
     ({'run_type': 'cg', 'molecule_id': 'CAM', 'parameterization': 'not json'},
      'parameterization must be a JSON object'),
     ({'run_type': 'cg', 'molecule_id': 'CAM', 'parameterization': '[1]'},

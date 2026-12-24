@@ -15,15 +15,14 @@ EDITION = 1
 
 
 def identity(snapshot):
-    """The identity of a molecule *selection*: the molecule and the version it pinned, plus its chemistry.
+    """The identity of a molecule *selection*: its id, parametrization family, and chemistry.
 
-    A selection names its folder, not its bytes, so its identity is the molecule and the version. Two versions of one
-    molecule must not share an identity, or every reference picker matches both and a fit measured on v1 is offered for
-    v2's run.
+    A selection names its folder, not its bytes, so its identity is the molecule and its family. The same id under
+    two families is two parametrizations with different files, so every reference picker and fit must keep them apart.
     """
     metadata=snapshot['metadata']
     chemistry={k:metadata[k] for k in ('force_field','water_model','molecule_type','net_charge')}
-    return hashlib.sha256(json.dumps({'molecule':{'id':snapshot.get('id'),'version':snapshot.get('version')},
+    return hashlib.sha256(json.dumps({'molecule':{'id':snapshot.get('id'),'family':snapshot.get('family')},
         'chemistry':chemistry},sort_keys=True).encode()).hexdigest()
 
 

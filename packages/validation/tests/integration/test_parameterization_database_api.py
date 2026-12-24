@@ -51,9 +51,9 @@ def stub_preprocess(monkeypatch):
     return state
 
 
-def import_cg_model(dashboard, *, molecule_id='DDM', name, source=''):
+def import_cg_model(dashboard, *, molecule_id='DDM', name, source='', family='Swiss-Param'):
     response = dashboard.client.post('/api/cg-imports', json={
-        'molecule_id': molecule_id, 'name': name, 'source': source,
+        'molecule_id': molecule_id, 'molecule_family': family, 'name': name, 'source': source,
         'topology': {'name': 'model.itp', 'text': CG_TOPOLOGY},
         'coordinates': {'name': 'model.gro', 'text': cg_coordinates()},
     })
@@ -139,7 +139,7 @@ def test_the_database_lists_imported_cg_models_with_checks_and_counts_them(dashb
                              source='Supporting information of paper A, 2025')
     state.update(status='failed', detail='grompp: No default bond types for atom types ...')
     failed = import_cg_model(dashboard, name='DDM test from email')
-    (tmp_path / 'molecules' / 'GONE').mkdir(parents=True)
+    (tmp_path / 'molecules' / 'Swiss-Param' / 'GONE').mkdir(parents=True)
     orphan = cg_imports.create(
         molecule_id='GONE', name='Model of a removed molecule',
         topology_name='gone.itp', topology_text=CG_TOPOLOGY,

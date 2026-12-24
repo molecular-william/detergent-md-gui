@@ -84,7 +84,17 @@ def stage_inputs(stage: Path, project_root: Path) -> dict:
         raise SystemExit(f'the run records no mapping for its detergent ({mapping_path or "none"}), so the complex cannot '
                          f'be converted: CG2AT2 needs a fragment for {residue or "the detergent"}')
 
-    molecule = project_root / 'molecules' / residue
+    from dashboard.models.molecules import aa as aa_molecules
+    try:
+        mapping_document = json.loads(mapping_path.read_text())
+    except (OSError, ValueError):
+        mapping_document = {}
+    molecule_id = str(mapping_document.get('molecule_id') or residue)
+    family = ((mapping_document.get('molecule_snapshot') or {}).get('family'))
+    try:
+        molecule, _family = aa_molecules.resolve(project_root / 'molecules', molecule_id, family)
+    except ValueError as exc:
+        raise SystemExit(f'cannot find the molecule folder for {molecule_id}: {exc}') from exc
     topology, coordinates = molecule / MOLECULE_TOPOLOGY, molecule / MOLECULE_COORDINATES
     for path in (topology, coordinates):
         if not path.is_file():

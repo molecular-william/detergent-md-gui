@@ -11,7 +11,7 @@ from tests.harness.support import PROJECT_ROOT
 
 def _mapping(name='Test mapping'):
     return {'name': name, 'molecule_id': 'Maltose',
-            'molecule_snapshot': {'molecule_id': 'Maltose', 'version': 'v1'},
+            'molecule_snapshot': {'molecule_id': 'Maltose', 'family': 'Swiss-Param'},
             'beads': [{'name': 'B01', 'size': 'S', 'type': 'SP4r', 'atoms': [1]}], 'connections': []}
 
 

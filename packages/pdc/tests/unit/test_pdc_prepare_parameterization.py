@@ -6,7 +6,7 @@ tests drive `pdc.prepare` with a revision saved through `bonded.parameterization
 and read the prepared stage and the manifest back, because the record those two carry is what a later reader has.
 
 The mapping here is the test's own and the revision's topology is this file's own two-bead ITP; the molecule is the
-repository's tracked `molecules/DDM`, an asset like a template, so nothing reads the developer's saved candidates or
+repository's tracked `molecules/Swiss-Param/DDM`, an asset like a template, so nothing reads the developer's saved candidates or
 the live workspace (the `isolated_workspace` fixture points the parameterization store at the test's directory).
 """
 from __future__ import annotations
@@ -23,7 +23,7 @@ from tests.harness.pdc_fixtures import atom_rows
 from tests.harness.support import PROJECT_ROOT
 
 ROOT = PROJECT_ROOT
-TEMPLATE_PATH = 'molecules/DDM/v1/micelle_template.json'
+TEMPLATE_PATH = 'molecules/Swiss-Param/DDM/micelle_template.json'
 
 #: A mapping over the real DDM: one tail bead and one head bead, the shape the editor exports.
 CANDIDATE = {

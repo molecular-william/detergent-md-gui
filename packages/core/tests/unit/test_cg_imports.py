@@ -18,7 +18,7 @@ CHECK = {'status': 'passed', 'checked_at': '2026-12-17T00:00:00+00:00',
 @pytest.fixture
 def molecule_root(tmp_path):
     root = tmp_path / 'molecules'
-    (root / 'DDM').mkdir(parents=True)
+    (root / 'Swiss-Param' / 'DDM').mkdir(parents=True)
     return root
 
 
@@ -76,7 +76,7 @@ def test_a_duplicate_name_for_one_molecule_is_refused(molecule_root, passed):
 
 def test_the_same_name_on_another_molecule_is_its_own_model(molecule_root, passed):
     _create(molecule_root)
-    other = molecule_root / 'DM'
+    other = molecule_root / 'Swiss-Param' / 'DM'
     other.mkdir()
     record = _create(molecule_root, molecule_id='DM', name='OG model')
     assert record['molecule_id'] == 'DM'

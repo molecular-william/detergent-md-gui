@@ -16,7 +16,7 @@ def test_the_detergent_list_is_the_registry_against_the_molecules_on_disk(dashbo
     with dashboard.client as c:
         payload = c.get('/api/detergents').get_json()
     offering = {item['id']: item for item in payload['detergents']}
-    assert 'DDM' in offering, f'the registry names DDM and molecules/DDM exists: {sorted(offering)}'
+    assert 'DDM' in offering, f'the registry names DDM and molecules/Swiss-Param/DDM exists: {sorted(offering)}'
     for sugar in SUGARS:
         assert sugar not in offering, f'{sugar} is not in detergents.json and cannot be built into a belt'
     assert offering['DDM']['registry_name'] == 'n-Dodecyl-β-D-maltoside (DDM)'
@@ -64,7 +64,7 @@ def test_the_readiness_route_answers_for_the_panel_the_pdc_payload_names(dashboa
     """
     with dashboard.client as c:
         answer = c.get('/api/readiness', query_string={'run_type': 'pdc', 'molecule_id': 'DDM',
-                                                       'template': 'molecules/DDM/v1/micelle_template.json'})
+                                                       'template': 'molecules/Swiss-Param/DDM/micelle_template.json'})
     assert answer.status_code == 200
     body = answer.get_json()
     assert set(body) >= {'ready', 'checks', 'blockers'}

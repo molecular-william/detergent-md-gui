@@ -244,7 +244,8 @@
     </section>
     <section class="card new-run-system" id="molecule-panel" aria-labelledby="molecule-title">
       <h3 id="molecule-title">System</h3>
-      <p class="hint">Select a folder under <code>molecules/</code> containing an ITP and matching GRO or PDB, including nested SwissParam output. Missing metadata is generated automatically; PDB is converted to GRO before simulation.</p>
+      <p class="hint">Select a parametrization family under <code>molecules/</code>, then a molecule folder containing an ITP and matching GRO or PDB. Missing metadata is generated automatically; PDB is converted to GRO before simulation.</p>
+      <label>Parametrization family<select name="molecule_family" id="molecule-family" aria-describedby="molecule-inputs-status"><option value="">Loading parametrization families…</option></select></label>
       <label>Molecule<select name="molecule_id" id="molecule-directory" required aria-describedby="molecule-inputs-status"><option value="">Loading molecule directories…</option></select></label>
       <button type="button" id="refresh-molecules" class="secondary">Refresh directories</button>
       {# The input check folds away: its verdict and the molecule's facts stay in the summary, and the per-file
@@ -266,7 +267,7 @@
         </div>
       </details>
       <input type="hidden" name="detergent" value="DDM">
-      <p class="hint">AA runs accept supplied CHARMM36 July 2022 topologies with CHARMM TIP3P water. GROMACS checks parameter compatibility before simulation. A recognised sugar can also run CG-only from the published Martini 3 sugar reference.</p>
+      <p class="hint">AA runs accept supplied topologies made for the chosen family's force field (CGenFF, Swiss-Param or LigParGen), with that force field's water. GROMACS checks parameter compatibility before simulation. A recognised sugar can also run CG-only from the published Martini 3 sugar reference.</p>
     <div class="cg-only" id="cg-inputs">
     {# One selector, grouped by mapping: every revision of every saved mapping, each mapping's draft connectivity when
        it has no revision yet, and the molecule's published Martini 3 reference when the route answers one. The select
@@ -279,7 +280,7 @@
     <p id="starting-coordinates-note" class="hint">The fit saved its starting frame with the revision, so the run starts from it. Re-map when you need the mapped trajectory itself, or when the revision records no frame.</p>
     <p class="hint">The AA source is not chosen here: the parameterization names the run it was fitted against.</p>
     </div>
-    <label>Force field<select name="force_field" id="force-field"><option value="charmm36-feb2026_cgenff-4.6">CHARMM36m (Feb 2026, CGenFF 4.6)</option><option value="charmm36-jul2022">CHARMM36 (Jul 2022)</option></select></label>
+    <label>Force field<select name="force_field" id="force-field"><option value="charmm36-feb2026_cgenff-4.6">CHARMM36m (Feb 2026, CGenFF 4.6)</option><option value="charmm36-feb2026_ljpme_cgenff-5.0">CHARMM36m (Feb 2026, LJ-PME, CGenFF 5.0)</option><option value="charmm36-jul2022">CHARMM36 (Jul 2022)</option><option value="oplsaa">OPLS-AA/L (GROMACS 2026.3)</option></select></label>
     <input type="hidden" name="clone_of"><p id="clone-notice" class="hint" role="status"></p><button id="leave-clone" type="button" class="secondary" hidden>Use settings for a new run</button>
     <p class="hint cg-setting">A CG run compares a parameterization against its source; uncalibrated bead types and a published reference are sources, not validation.</p>
     </section>

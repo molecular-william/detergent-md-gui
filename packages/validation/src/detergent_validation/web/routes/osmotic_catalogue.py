@@ -37,15 +37,23 @@ PROVISIONAL_MAPPINGS = {
 
 
 def _molecule_folders(root):
-    """The molecule directories the repository carries, which is where a mapping context can be built from."""
+    """The (family, molecule id) directories the repository carries, in family order."""
+    from dashboard.models.molecules import aa as aa_molecules
     directory = Path(root) / 'molecules'
     if not directory.is_dir() or directory.is_symlink():
         return []
-    return [entry.name for entry in sorted(directory.iterdir())
-            if entry.is_dir() and not entry.is_symlink() and not entry.name.startswith('.')]
+    found = []
+    for family in aa_molecules.FAMILIES:
+        family_dir = directory / family
+        if family_dir.is_symlink() or not family_dir.is_dir():
+            continue
+        for entry in sorted(family_dir.iterdir()):
+            if entry.is_dir() and not entry.is_symlink() and not entry.name.startswith('.'):
+                found.append((family, entry.name))
+    return found
 
 
-def _saved_mappings(root, molecule_id):
+def _saved_mappings(root, molecule_id, family=None):
     """A molecule's saved CG mappings, with the parameterization check each one needs to be a solute model.
 
     A mapping is only a *model* when it has a current parameterization revision with stored starting coordinates
@@ -53,7 +61,7 @@ def _saved_mappings(root, molecule_id):
     say it was seen and is not offered; it is never selectable as the simulated solute.
     """
     try:
-        context = mapping_context.build_context(Path(root) / 'molecules', molecule_id)
+        context = mapping_context.build_context(Path(root) / 'molecules', molecule_id, family)
     except (OSError, ValueError):
         return []
     found = []
@@ -145,7 +153,7 @@ def _imported_model(record):
             'ready': state == 'ready', 'state': state, 'blockers': blockers}
 
 
-def _reference_model(coordinator_object, molecule_id, folder_exists):
+def _reference_model(coordinator_object, molecule_id, folder_exists, family=None):
     """The published Martini 3 reference as a selectable generated solute model, or its refusal.
 
     It is offered only for a molecule the entry is published *for* (`reference.PUBLISHED_FOR`); the layout
@@ -161,13 +169,14 @@ def _reference_model(coordinator_object, molecule_id, folder_exists):
              'label': f'M3 reference — {entry}', 'entry': entry, 'solute_model_kind': 'm3_reference',
              'source': source, 'verified': False, 'ready': False, 'state': 'blocked', 'blockers': []}
     if not folder_exists:
+        folder_label = f'molecules/{family}/{molecule_id}' if family else f'molecules/{molecule_id}'
         model['blockers'].append(
-            f'molecule folder molecules/{molecule_id} is missing: the published reference still needs the mapped AA '
+            f'molecule folder {folder_label} is missing: the published reference still needs the mapped AA '
             'geometry for a starting frame')
         return model
     try:
         info = osmotic.reference_model(molecule_id, molecule_root=coordinator_object.ROOT / 'molecules',
-                                       project_root=coordinator_object.ROOT)
+                                       project_root=coordinator_object.ROOT, family=family)
     except reference.ReferenceRefused as exc:
         model.update(state='refused', blockers=[str(exc)])
         return model
@@ -187,7 +196,7 @@ def _reference_model(coordinator_object, molecule_id, folder_exists):
     return model
 
 
-def _sugar_record(coordinator_object, molecule_id, folder_exists):
+def _sugar_record(coordinator_object, molecule_id, folder_exists, family=None):
     """One carbohydrate as the panel needs it: what is there, what is missing, and which solute models can run.
 
     The selectable models are complete parameterized models only: the published M3 sugar reference generated for the
@@ -196,13 +205,13 @@ def _sugar_record(coordinator_object, molecule_id, folder_exists):
     as seen but not offered.
     """
     root = coordinator_object.ROOT
-    saved = _saved_mappings(root, molecule_id) if folder_exists else []
+    saved = _saved_mappings(root, molecule_id, family) if folder_exists else []
     solute_root = solute_root_for(coordinator_object, molecule_id)
     missing = [name for name in osmotic.SOLUTE_FILES if not (solute_root / name).is_file()]
     present = [name for name in osmotic.SOLUTE_FILES if name not in missing]
     polyply = tools.tool_path('polyply')
     provisional = PROVISIONAL_MAPPINGS.get(molecule_id)
-    imported_models = [_imported_model(record) for record in cg_imports.records(molecule_id=molecule_id)]
+    imported_models = [_imported_model(record) for record in cg_imports.records(molecule_id=molecule_id, family=family)]
 
     models = []
     # The prepared files are one model, and their own header says which one: M3 reference, a Fast-Forward fit, or
@@ -243,7 +252,7 @@ def _sugar_record(coordinator_object, molecule_id, folder_exists):
         }
     models.append(prepared_model)
 
-    reference_option = _reference_model(coordinator_object, molecule_id, folder_exists)
+    reference_option = _reference_model(coordinator_object, molecule_id, folder_exists, family)
     if reference_option is not None and not (prepared_model.get('kind') == 'm3_reference'
                                              and prepared_model.get('ready')):
         models.append(reference_option)
@@ -296,7 +305,8 @@ def _sugar_record(coordinator_object, molecule_id, folder_exists):
         if provisional and saved:
             blockers.append(provisional[0].upper() + provisional[1:])
     mapping_ready = any(item['kind'] != 'imported' and item['ready'] for item in models)
-    return {'molecule_id': molecule_id, 'label': molecule_id, 'molecule_folder': bool(folder_exists),
+    return {'molecule_id': molecule_id, 'molecule_family': family, 'label': molecule_id,
+            'molecule_folder': bool(folder_exists),
             'mappings': saved, 'mapping_ready': mapping_ready,
             'raw_mappings': raw_mappings,
             'solute_models': models,
@@ -358,15 +368,20 @@ def catalogue_api():
     names = osmotic.carbohydrate_names(c.ROOT)
     known = set(names)
     molecule_root = c.ROOT / 'molecules'
-    sugar_folders = [name for name in folders
-                     if name in known
-                     or osmotic.refuse_non_sugar(name, molecule_root=molecule_root, root=c.ROOT) is None]
-    # The folder order first -- `molecules/` is alphabetical, which puts what can be built above what cannot --
-    # then the names the registry carries without a folder.
-    ordered = sugar_folders + [name for name in names if name not in set(folders)]
+    present = {(family, name) for family, name in folders}
+    ordered = [(family, name) for family, name in folders
+               if name in known
+               or osmotic.refuse_non_sugar(name, molecule_root=molecule_root, root=c.ROOT,
+                                           family=family) is None]
+    # Registry names with no folder in any family keep their entry without a family, so a prepared solute model
+    # for one is still offered with its own reason.
+    folder_names = {name for _family, name in folders}
+    ordered += [(None, name) for name in names if name not in folder_names]
     defaults = _adapter_defaults(adapter)
     return jsonify({
-        'sugars': [_sugar_record(c, name, name in folders) for name in ordered],
+        'sugars': [_sugar_record(c, name, (family, name) in present, family=family)
+                   for family, name in ordered],
+        'families': list(dict.fromkeys(family for family, _name in ordered if family)),
         'solute_files': list(osmotic.SOLUTE_FILES),
         'molality_range': list(osmotic_box.MOLALITY_RANGE),
         'ns_per_day': 2400.0,

@@ -16,7 +16,7 @@ from playwright.sync_api import expect
 from tests.harness import browser
 
 PROTEIN = 'molecules/1qj8/1qj8.pdb'
-TEMPLATE = 'molecules/DDM/v1/micelle_template.json'
+TEMPLATE = 'molecules/Swiss-Param/DDM/micelle_template.json'
 
 CATALOG = {
     'templates': [{'id': 'DDM:DDM', 'name': 'DDM skeleton', 'molecule': 'DDM', 'residue': 'DDM',

@@ -12,9 +12,9 @@ def test_context_keeps_atom_ids_and_a_legacy_edit_keeps_its_snapshot(tmp_path):
     topology = folder / "molecule.itp"
     topology.write_text(topology.read_text() + "; changed source\n")
     after = build_context(tmp_path, "Fixture")
-    # The snapshot names {molecule_id, version}: the version directory is the change detector, so an edit inside it
-    # does not rename the version. A run still refuses the edited files structurally (verify_selection).
-    assert before["snapshot"] == after["snapshot"] == {"molecule_id": "Fixture", "version": "v1"}
+    # The snapshot names {molecule_id, family}: the family folder is the change detector, so an edit inside it
+    # does not rename the family. A run still refuses the edited files structurally (verify_selection).
+    assert before["snapshot"] == after["snapshot"] == {"molecule_id": "Fixture", "family": "Swiss-Param"}
 
 
 def test_context_is_read_only_and_marks_fallback(tmp_path):

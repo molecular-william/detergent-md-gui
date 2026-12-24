@@ -33,9 +33,7 @@ CG_FIXTURE = PROJECT_ROOT / 'packages/core/tests/fixtures/cg_og'
 def imported_tree(tmp_path: Path) -> Path:
     """A molecule tree with the CG OG versioned molecule and an `OG` directory to attach an import to."""
     root = molecule_tree(tmp_path)
-    shutil.copytree(CG_FIXTURE, root / 'molecules' / 'OG' / 'v1')
-    metadata = root / 'molecules' / 'OG' / 'v1' / 'metadata.json'
-    metadata.write_text(json.dumps({**json.loads(metadata.read_text()), 'version': 'v1'}))
+    shutil.copytree(CG_FIXTURE, root / 'molecules' / 'Swiss-Param' / 'OG')
     return root
 
 
@@ -82,7 +80,7 @@ def test_the_template_list_carries_an_imported_cg_model_beside_the_molecule_fold
     # The CG-only molecule folder is still listed as its own template and is not marked imported.
     molecule_folders = [entry for entry in entries if entry.get('kind') != 'imported'
                         and entry['molecule'] == 'OG']
-    assert [entry['id'] for entry in molecule_folders] == ['OG:OG:v1']
+    assert [entry['id'] for entry in molecule_folders] == ['Swiss-Param/OG:OG']
 
 
 def test_the_template_list_reports_a_missing_imported_file(tmp_path, monkeypatch):
@@ -232,7 +230,7 @@ def test_the_preview_draws_a_cg_molecule_folders_beads_without_a_mapping(tmp_pat
     root = imported_tree(tmp_path)
 
     answer = pdc_preview.preview(project_root=root, cache_root=tmp_path / 'cache',
-                                 template=str(root / 'molecules' / 'OG' / 'v1' / 'micelle_template.json'),
+                                 template=str(root / 'molecules' / 'Swiss-Param' / 'OG' / 'micelle_template.json'),
                                  seed=20261013, aggregation_number=4, molecule_id='OG')
 
     assert answer['valid'] is True, answer['reasons']
