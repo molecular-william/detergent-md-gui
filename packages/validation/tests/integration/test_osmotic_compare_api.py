@@ -159,3 +159,34 @@ def test_the_workers_readiness_check_sees_the_parameterized_mapping(dashboard, m
     assert reached, 'the worker stopped at readiness before prepare: ' + str(row.get('error'))
     assert 'no saved mapping was selected' not in (row.get('error') or '')
     assert row.get('error') == 'probe: prepare reached'
+
+
+def test_a_published_reference_is_queued_without_a_mapping_or_solute_root(dashboard, monkeypatch):
+    """The reference sugar path needs neither a saved parameterization nor a prepared solute directory."""
+    from dashboard.execution.coordination.coordinator import Coordinator
+
+    monkeypatch.setattr(Coordinator, 'run_job', lambda self, jid, worker=None: None)
+    with dashboard.client as c:
+        response = c.post(QUEUE, json={'molecule_id': 'Lactose', 'solute_model_kind': 'm3_reference',
+                                       'molalities': [1.0]})
+    assert response.status_code == 201, response.get_data(as_text=True)
+    body = response.get_json()
+    assert body['solute_model_kind'] == 'm3_reference'
+    assert body['mapping_candidate'] is None
+    jobs = [job for job in dashboard.coordinator.database().all() if job.get('run_type') == 'osmotic']
+    assert len(jobs) == 1
+    settings = jobs[0]['settings']
+    assert settings['solute_model_kind'] == 'm3_reference'
+    assert 'solute_root' not in settings
+    assert 'mapping_candidate' not in settings
+
+
+def test_a_reference_for_a_sugar_without_a_published_entry_is_refused(dashboard, monkeypatch):
+    from dashboard.execution.coordination.coordinator import Coordinator
+
+    monkeypatch.setattr(Coordinator, 'run_job', lambda self, jid, worker=None: None)
+    with dashboard.client as c:
+        response = c.post(QUEUE, json={'molecule_id': 'Maltose', 'solute_model_kind': 'm3_reference',
+                                       'molalities': [1.0]})
+    assert response.status_code == 400
+    assert 'no published Martini 3 sugar entry' in response.get_data(as_text=True)

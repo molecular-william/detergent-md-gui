@@ -85,6 +85,11 @@ def _admission(data):
         if not (settings.get('mapping_candidate') or data.get('mapping_candidate')):
             raise ValueError('A parameterized CG mapping requires mapping_candidate: the saved mapping to '
                              'generate the solute from')
+    elif kind == 'm3_reference':
+        # The published topology and mapped AA frame are generated into the run's own inputs, exactly as a
+        # parameterized mapping is; the molecule id and the published-for gate identify the model.
+        if settings.get('solute_root') not in (None, ''):
+            raise ValueError('An M3 reference run generates its solute into the run; solute_root must not be given')
     elif settings.get('solute_root') in (None, ''):
         raise ValueError('Osmotic runs require solute_root: the molecule, its topology and the water tile')
     # Not a shared-reference consumer: its solute comes from a mapping, which records the run it was made from.

@@ -12,24 +12,24 @@
         <div class="card-head">
           <div><span class="eyebrow">THE SUGAR</span><h3>Solute</h3></div>
           <span class="field-help"><button type="button" class="info-btn" aria-label="About the solute" aria-describedby="osmotic-tip-solute">i</button>
-            <span class="setting-tip" id="osmotic-tip-solute" role="tooltip">A series is one carbohydrate. The box is sized from the solute model's own beads. A sugar with no prepared solute files, no parameterized CG mapping and no ready imported CG model is not offered a run.</span></span>
+            <span class="setting-tip" id="osmotic-tip-solute" role="tooltip">A series is one carbohydrate. The box is sized from the solute model's own beads. A sugar with no prepared solute files, no published Martini 3 sugar reference, no parameterized CG mapping and no ready imported CG model is not offered a run.</span></span>
         </div>
         <div class="field-grid">
           <label>Sugar
             <select name="osmotic_sugar" class="osmotic-sugar"><option value="">Reading the carbohydrate catalogue…</option></select>
           </label>
-          <label>CG mapping
+          <label>Solute model
             <span class="field-label">
               <select name="osmotic_mapping_candidate" class="osmotic-mapping"></select>
-              <span class="field-help tip-left"><button type="button" class="info-btn" aria-label="About the CG mapping" aria-describedby="osmotic-tip-mapping">i</button>
-                <span class="setting-tip" id="osmotic-tip-mapping" role="tooltip">When the prepared solute is the published Martini 3 sugar reference, this field says so and names its entry instead of showing a mapping that did not build the solute. The published topology is not a fit. A parameterized CG mapping (a saved mapping with a current parameterization revision and stored starting coordinates) is generated into this run's own inputs; a raw mapping without a parameterization revision is not accepted. Imported complete models stay in the field below.</span></span>
+              <span class="field-help tip-left"><button type="button" class="info-btn" aria-label="About the solute model" aria-describedby="osmotic-tip-mapping">i</button>
+                <span class="setting-tip" id="osmotic-tip-mapping" role="tooltip">A published Martini 3 sugar reference is generated into this run's inputs from the reference topology and the molecule's mapped AA starting geometry; it needs no prepared files and no saved mapping, and its published topology is not a fit. When the prepared solute is already the published reference, this field names its entry instead of showing a mapping that did not build the solute. A parameterized CG mapping (a saved mapping with a current parameterization revision and stored starting coordinates) is generated into this run's own inputs; a raw mapping without a parameterization revision is not accepted. Imported complete models stay in the field below.</span></span>
             </span>
           </label>
           <label>Imported CG model
             <span class="field-label">
               <select name="osmotic_imported_model" class="osmotic-imported"></select>
               <span class="field-help tip-left"><button type="button" class="info-btn" aria-label="About the imported model" aria-describedby="osmotic-tip-imported">i</button>
-                <span class="setting-tip" id="osmotic-tip-imported" role="tooltip">An imported CG model is a complete ITP + GRO model attached to this carbohydrate. Choosing one replaces the CG mapping above: its own folder is the solute root and the box is sized from its own beads. Models that have not passed GROMACS preprocessing are named but cannot be started.</span></span>
+                <span class="setting-tip" id="osmotic-tip-imported" role="tooltip">An imported CG model is a complete ITP + GRO model attached to this carbohydrate. Choosing one replaces the solute model above: its own folder is the solute root and the box is sized from its own beads. Models that have not passed GROMACS preprocessing are named but cannot be started.</span></span>
             </span>
           </label>
           <label>Temperature
@@ -150,8 +150,8 @@
           <span class="osmotic-review-status" role="status">Reading the catalogue…</span></div>
         <dl class="osmotic-review-grid">
           <dt>Sugar</dt><dd class="osmotic-summary-sugar">—</dd>
-          <dt>CG mapping</dt><dd class="osmotic-summary-mapping">—</dd>
-          <dt>Solute files</dt><dd class="osmotic-summary-solute">—</dd>
+          <dt>Solute model</dt><dd class="osmotic-summary-mapping">—</dd>
+          <dt>Solute</dt><dd class="osmotic-summary-solute">—</dd>
           <dt>Conditions</dt><dd class="osmotic-summary-count">—</dd>
           <dt>Concentrations</dt><dd class="osmotic-summary-conc">—</dd>
           <dt>Duration</dt><dd class="osmotic-summary-duration">—</dd>

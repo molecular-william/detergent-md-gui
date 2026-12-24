@@ -1,8 +1,12 @@
-"""Solute-model truth: the prepared file's provenance, and parameterized mappings generated per run."""
+"""Solute-model truth: prepared files, parameterized mappings and published M3 references generated per run."""
+import json
+
 import pytest
 from dashboard.models.bonded import parameterization
 from dashboard.models.sugars import reference
 from detergent_validation.execution.adapters import osmotic
+
+from tests.harness.support import PROJECT_ROOT
 
 
 def _mapping(name='Test mapping'):
@@ -76,6 +80,76 @@ def test_a_parameterized_mapping_generates_the_three_solute_files(dashboard, tmp
     model = osmotic.read_solute_model(tmp_path / 'solute', 'Maltose')
     assert model['kind'] == 'parameterized_mapping'
     assert 'revision 1' in model['label']
+
+
+def test_a_published_reference_generates_the_published_lac_topology_and_water(tmp_path):
+    """The reference is the paper's LAC entry, not the automatic mapping's shorter ring constraints."""
+    info = osmotic.reference_model('Lactose', molecule_root=PROJECT_ROOT / 'molecules',
+                                   project_root=PROJECT_ROOT)
+    output = osmotic.solute_from_reference(tmp_path / 'solute', info)
+
+    assert output['kind'] == 'm3_reference'
+    assert output['entry'] == 'LAC'
+    assert output['label'] == 'M3 reference — LAC'
+    assert output['source'] == 'references/martini_v3.0.0_sugars_v2.itp'
+    assert set(output['files']) == set(osmotic.SOLUTE_FILES)
+    topology = (tmp_path / 'solute' / 'solute.itp').read_text()
+    for published in ('1 2 1 0.36', '1 3 1 0.467', '2 3 1 0.389',
+                      '5 6 1 0.317', '5 7 1 0.481', '6 7 1 0.382'):
+        assert published in topology
+    assert '1 3 1 0.414' not in topology, 'the automatic mapping constraint is not the reference'
+    gro = (tmp_path / 'solute' / 'solute.gro').read_text().splitlines()
+    assert gro[1].strip() == '8'
+    assert [line[10:15].strip() for line in gro[2:10]] == [f'B{index:02d}' for index in range(1, 9)]
+    assert (tmp_path / 'solute' / 'water.gro').is_file()
+    model = osmotic.read_solute_model(tmp_path / 'solute', 'Lactose')
+    assert model['kind'] == 'm3_reference' and model['verified'] is True
+
+
+def test_a_sugar_without_a_published_entry_cannot_take_a_reference():
+    with pytest.raises(ValueError, match='no published Martini 3 sugar entry'):
+        osmotic.reference_model('Maltose', molecule_root=PROJECT_ROOT / 'molecules',
+                                project_root=PROJECT_ROOT)
+
+
+def test_readiness_accepts_a_published_reference_without_a_solute_root():
+    answer = osmotic.readiness({
+        'molecule_id': 'Lactose', 'molecule_root': PROJECT_ROOT / 'molecules',
+        'project_root': PROJECT_ROOT,
+        'settings': {'molalities': [1.0], 'solute_model_kind': 'm3_reference'},
+    })
+    assert answer['ready'] is True, answer['blockers']
+    reference_check = next(check for check in answer['checks']
+                           if check['label'] == 'Published Martini 3 sugar reference')
+    assert reference_check['ready'] is True
+    assert 'LAC' in reference_check['detail'] and 'published' in reference_check['detail']
+    assert not any('solute_root is required' in blocker for blocker in answer['blockers'])
+
+
+def test_prepare_generates_a_reference_solute_inside_the_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(osmotic, 'tool_metadata', lambda: {})
+    run = tmp_path / 'run'
+    osmotic.prepare(run, {
+        'molecule_id': 'Lactose', 'molecule_root': PROJECT_ROOT / 'molecules',
+        'project_root': str(PROJECT_ROOT),
+        'settings': {'molalities': [1.0], 'solute_model_kind': 'm3_reference'},
+        'profile': 'standard',
+    })
+
+    root = run / 'inputs' / 'solute'
+    assert set(name for name in osmotic.SOLUTE_FILES if (root / name).is_file()) == set(osmotic.SOLUTE_FILES)
+    document = json.loads((run / 'manifest.json').read_text())
+    assert document['settings']['solute_model_kind'] == 'm3_reference'
+    assert document['solute_model']['kind'] == 'm3_reference'
+    assert document['solute_model']['entry'] == 'LAC'
+    assert document['solute_model']['verified'] is True
+    assert document['parameterization']['kind'] == 'm3_reference'
+    paths = {item['path']: item for item in document['inputs']}
+    assert 'inputs/solute/solute.itp' in paths
+    assert 'inputs/solute/solute.gro' in paths
+    assert 'inputs/solute/water.gro' in paths
+    condition = json.loads((run / 'inputs' / 'conditions' / '00_1molal' / 'osmotic_condition.json').read_text())
+    assert all(str(root / name) == condition['paths'][name] for name in osmotic.SOLUTE_FILES)
 
 
 def test_the_box_radii_come_from_physical_atoms_only():

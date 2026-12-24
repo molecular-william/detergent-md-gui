@@ -54,14 +54,17 @@ from detergent_validation.execution.adapters.osmotic_solute import (  # noqa: F4
     _stored_gro,
     imported_record,
     imported_solute,
+    molecule_references,
     parameterizations_address,
     parameterized_mapping,
     parameterized_model_info,
     read_solute_model,
+    reference_model,
     solute_atom_count,
     solute_bead_radii,
     solute_bead_radii_from_topology,
     solute_from_mapping,
+    solute_from_reference,
 )
 
 #: The repository file the one stage runs. Recorded in the manifest's `stage_scripts` by name and version (`run_scripts`); the stage's
@@ -445,7 +448,8 @@ CHOICE_SPECS = {'series_id': ('The series this condition belongs to', ()),
                                      'GROMACS pull) or every physical solute bead (native flat-bottom position '
                                      'restraints)', osmotic_mdp.RESTRAINT_TARGETS),
                 'solute_model_kind': ('Where the solute model comes from: prepared files, an imported CG model, '
-                                      'or a parameterized CG mapping', SOLUTE_MODEL_KINDS),
+                                      'a parameterized CG mapping, or a published Martini 3 sugar reference',
+                                      SOLUTE_MODEL_KINDS),
                 'solute_root': ('Directory holding the solute, its topology and the water tile', ()),
                 'imported_id': ('The imported CG model this series consumes', ())}
 
@@ -762,6 +766,21 @@ def readiness(metadata):
         if not radii:
             blockers.append('the parameterization revision declares no physical bead radii, so the box cannot '
                             'be sized and the solute has no volume to displace')
+    elif kind == 'm3_reference':
+        try:
+            info = reference_model(molecule_id, molecule_root=metadata.get('molecule_root'),
+                                   project_root=metadata.get('project_root'))
+            radii, count = info['bead_radii'], info['atom_count']
+            detail = (f"published Martini 3 sugar reference {info['entry']} from {info['source']}; "
+                      f'{count} atoms, {len(radii)} physical bead radii; the topology is the published entry, '
+                      'not a saved mapping')
+        except (KeyError, ValueError, OSError) as exc:
+            radii, count = [], 0
+            detail = str(exc)
+            blockers.append(str(exc))
+        checks.append({'label': 'Published Martini 3 sugar reference',
+                       'path': (info.get('source') if radii else 'references/martini_v3.0.0_sugars_v2.itp'),
+                       'ready': bool(radii), 'detail': detail})
     else:
         if solute_root and Path(str(solute_root)).is_dir():
             model = read_solute_model(solute_root, molecule_id)
@@ -795,7 +814,7 @@ def readiness(metadata):
             expected_root = None
         if expected_root is not None and Path(solute_root).resolve() != expected_root.resolve():
             blockers.append(f'solute_root {solute_root} is not the imported CG model folder {expected_root}')
-    if kind != 'parameterized_mapping':
+    if kind not in ('parameterized_mapping', 'm3_reference'):
         if not solute_root or not Path(str(solute_root)).is_dir():
             blockers.append('solute_root is required: a directory holding ' + ', '.join(SOLUTE_FILES))
         else:
@@ -858,8 +877,26 @@ def prepare(run_dir, metadata):
     if kind == 'imported' and imported is None:
         raise ValueError('imported_id is required when solute_model_kind is imported')
     generated = None
+    reference_info = None
     root = _solute_root(metadata)
-    if kind == 'parameterized_mapping':
+    molecule_root = Path(metadata.get('molecule_root')
+                         or (Path(metadata.get('project_root') or paths.current().project_root) / 'molecules'))
+    if kind == 'm3_reference':
+        reference_info = reference_model(molecule_id, molecule_root=molecule_root,
+                                         project_root=metadata.get('project_root'))
+        destination = run_dir / 'inputs' / 'solute'
+        generated = solute_from_reference(destination, reference_info)
+        root = str(destination)
+        references = molecule_references(reference_info, molecule_root=molecule_root,
+                                         project_root=metadata.get('project_root'))
+        references += [
+            run_inputs.published('sugar_reference', martini3.relative(martini3.SUGARS[0]),
+                                 label='Martini 3 sugar reference (martini_v3.0.0_sugars_v2.itp)'),
+            run_inputs.published('sugar_reference_provenance', martini3.relative(martini3.SUGARS[1]),
+                                 label='Martini 3 sugar reference provenance'),
+        ]
+        solute_paths = {name: str(destination / name) for name in SOLUTE_FILES}
+    elif kind == 'parameterized_mapping':
         destination = run_dir / 'inputs' / 'solute'
         generated = solute_from_mapping(destination, metadata.get('mapping_snapshot') or {}, molecule_id)
         root = str(destination)
@@ -914,7 +951,7 @@ def prepare(run_dir, metadata):
         solute_model = {'kind': 'imported', 'imported_id': imported['id'], 'name': imported.get('name'),
                         'molecule_id': imported.get('molecule_id'), 'solute_root': str(root),
                         'files': {key: dict(value) for key, value in (imported.get('files') or {}).items()}}
-    elif kind == 'parameterized_mapping':
+    elif kind in ('parameterized_mapping', 'm3_reference'):
         solute_model = dict(generated)
     else:
         solute_model = read_solute_model(root, molecule_id)
@@ -987,6 +1024,12 @@ def prepare(run_dir, metadata):
             'mapping_content_hash': generated.get('mapping_content_hash'),
             'coordinates': generated.get('coordinates'), 'preprocess': generated.get('preprocess'),
             'molecule_id': molecule_id,
+        }
+    elif kind == 'm3_reference':
+        prepared['parameterization'] = {
+            'kind': 'm3_reference', 'entry': generated.get('entry'), 'name': generated.get('name'),
+            'label': generated.get('label'), 'source': generated.get('source'),
+            'sha256': generated.get('sha256'), 'molecule_id': molecule_id,
         }
     protocol.write_prepared_manifest(
         run_dir, prepared,

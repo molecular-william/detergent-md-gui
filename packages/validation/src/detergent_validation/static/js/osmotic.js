@@ -258,6 +258,10 @@ export function createOsmoticSeries() {
         + model.solute_root + '</code>; the box is sized from its own beads.';
     }
     if (model.kind === 'm3_reference') {
+      if (model.solute_model_kind === 'm3_reference') {
+        return 'Generated into this run from the published Martini 3 topology and the molecule\'s mapped AA '
+          + 'geometry; the topology is not a fit and no saved mapping is used.';
+      }
       return 'M3 reference solute files present; the box is sized from the reference beads. No saved mapping is used.';
     }
     return 'Prepared solute files present; the box is sized from the topology\'s own beads.';
@@ -276,6 +280,8 @@ export function createOsmoticSeries() {
     if (model.kind === 'm3_reference') {
       text.append('Published Martini 3 sugar topology: ', el('strong', '', model.entry || ''), ' · ');
       text.append(el('code', '', model.source || 'martini_v3.0.0_sugars_v2.itp'));
+      if (model.solute_model_kind === 'm3_reference') text.append(' · generated for this run');
+      else text.append(' · prepared files');
     } else if (model.kind === 'parameterized_mapping') {
       text.append(el('strong', '', model.name || ''), ' · revision ' + model.revision + ' · ');
       text.append(el('code', '', model.address || ''));
@@ -375,7 +381,7 @@ export function createOsmoticSeries() {
     if (!select) return;
     const items = importedModels(sugar);
     const previous = select.value;
-    const options = [new Option('— use the CG mapping —', '')];
+    const options = [new Option('— use the solute model —', '')];
     for (const item of items) {
       const detail = item.state === 'ready' ? '' : ' · ' + item.state;
       const option = new Option(
@@ -421,6 +427,9 @@ export function createOsmoticSeries() {
       } else if (model && model.kind === 'imported') {
         soluteText = model.solute_root + ' · ' + sugar.solute_files_present + ' of ' + sugar.solute_files.length
           + ' present';
+      } else if (model && model.kind === 'm3_reference' && model.solute_model_kind === 'm3_reference') {
+        soluteText = 'generated per run from the published ' + (model.entry || '')
+          + ' topology and the mapped AA geometry';
       } else if (sugar.state === 'refused') {
         soluteText = '— not prepared —';
       } else {
@@ -456,8 +465,8 @@ export function createOsmoticSeries() {
       note = 'Start is disabled: no carbohydrate catalogue was read.';
     } else if (!model) {
       statusText = 'Blocked';
-      note = 'Start is disabled: no complete solute model (prepared files, a parameterized CG mapping, or a ready '
-        + 'imported CG model) is available.';
+      note = 'Start is disabled: no complete solute model (prepared files, a published M3 sugar reference, a '
+        + 'parameterized CG mapping, or a ready imported CG model) is available.';
     } else if (!model.ready) {
       statusText = 'Blocked';
       note = 'Start is disabled: this solute model is not ready ('
@@ -902,6 +911,8 @@ export function createOsmoticSeries() {
     } else if (model.kind === 'parameterized_mapping') {
       body.solute_model_kind = 'parameterized_mapping';
       body.mapping_candidate = model.mapping_candidate || model.file;
+    } else if (model.kind === 'm3_reference' && model.solute_model_kind === 'm3_reference') {
+      body.solute_model_kind = 'm3_reference';
     } else {
       body.solute_model_kind = 'prepared';
       body.solute_root = model.solute_root || sugar.solute_root;

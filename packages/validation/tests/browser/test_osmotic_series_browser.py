@@ -466,9 +466,14 @@ def test_the_run_settings_are_editable_and_the_review_and_payload_follow_them(da
     assert errors == []
 
 
-def test_the_panel_renders_the_route_it_is_wired_to(dashboard, live_page):
+def test_the_panel_renders_the_route_it_is_wired_to(dashboard, live_page, monkeypatch):
     """No stub: the real catalogue answers, so a wrong URL or a missing section cannot pass as a working panel."""
+    from dashboard.execution import tools as execution_tools
+
     page, errors = live_page
+    monkeypatch.setattr(execution_tools, 'tool_path',
+                        lambda command, *args, **kwargs: '/scratch/tools/polyply'
+                        if command == 'polyply' else None)
     serve_conditions(page)
     open_panel(page, live_page.base_url)
 
@@ -476,8 +481,12 @@ def test_the_panel_renders_the_route_it_is_wired_to(dashboard, live_page):
     # the catalogue's own folder order.
     options = page.evaluate("() => Array.from(document.querySelectorAll('.osmotic-sugar option')).map(o => o.value)")
     assert options == ['Glucose', 'Lactose', 'Maltose', 'Sucrose', 'Trehalose'], options
-    expect(page.locator('.osmotic-sugar-status')).to_contain_text('Solute files not prepared')
-    expect(page.locator('.osmotic-start')).to_be_disabled()
+    # Glucose has no prepared solute files but its published GLC entry is offered, so the panel is usable
+    # without a saved mapping or a parameterization round.
+    expect(page.locator('.osmotic-sugar-status')).to_contain_text('Ready')
+    expect(page.locator('.osmotic-sugar-status')).to_contain_text('published Martini 3')
+    expect(page.locator('.osmotic-mapping')).to_have_value('reference')
+    expect(page.locator('.osmotic-start')).to_be_enabled()
     assert errors == []
 
 
@@ -741,6 +750,50 @@ def test_selecting_a_parameterized_mapping_queues_its_revision(dashboard, live_p
     assert posted['solute_model_kind'] == 'parameterized_mapping', posted
     assert posted['mapping_candidate'] == 'mapping_candidate_fit.json', posted
     assert 'solute_root' not in posted, posted
+    assert errors == []
+
+
+def test_selecting_a_published_reference_queues_no_mapping_or_solute_root(dashboard, live_page):
+    """A reference sugar is usable without a saved mapping or a prepared workspace solute directory."""
+    page, errors = live_page
+    catalogue = copy.deepcopy(CATALOGUE)
+    sucrose = catalogue['sugars'][1]
+    reference = {
+        'kind': 'm3_reference', 'id': 'reference', 'name': 'Martini 3 sugar reference · SUCR',
+        'label': 'M3 reference — SUCR', 'entry': 'SUCR', 'solute_model_kind': 'm3_reference',
+        'source': 'references/martini_v3.0.0_sugars_v2.itp', 'verified': True,
+        'ready': True, 'state': 'ready', 'blockers': [],
+    }
+    sucrose['solute_models'] = [*sucrose['solute_models'], reference]
+    sucrose['ready'] = True
+    sucrose['state'] = 'ready'
+    sucrose['blockers'] = []
+    posted = {}
+    serve_catalogue(page, catalogue)
+
+    def queue(route):
+        if route.request.method != 'POST':
+            route.fallback()
+            return
+        posted.update(route.request.post_data_json or {})
+        route.fulfill(status=201, json={'series_id': 'ref00000001', 'run_id': 'run000000010',
+                                        'count': 5, 'molalities': [0.5, 1.0, 1.5, 2.0, 2.5]})
+
+    page.route(re.compile(r'/api/osmotic/series'), queue)
+    open_panel(page, live_page.base_url)
+    choose(page, 'Sucrose')
+    expect(page.locator('.osmotic-mapping')).to_have_value('reference')
+    expect(page.locator('.osmotic-provenance')).to_contain_text('M3 reference')
+    expect(page.locator('.osmotic-provenance')).to_contain_text('generated for this run')
+    expect(page.locator('.osmotic-sugar-status')).to_contain_text('Generated into this run')
+    expect(page.locator('.osmotic-summary-solute')).to_contain_text('published SUCR topology')
+    expect(page.locator('.osmotic-start')).to_be_enabled()
+    page.locator('.osmotic-start').click()
+    expect(page.locator('#notice')).to_contain_text('ref00000001', timeout=30000)
+    assert posted['solute_model_kind'] == 'm3_reference', posted
+    assert posted['molecule_id'] == 'Sucrose', posted
+    assert 'solute_root' not in posted, posted
+    assert 'mapping_candidate' not in posted, posted
     assert errors == []
 
 

@@ -128,6 +128,16 @@ def series_api():
             abort(400, 'solute_root must not be given for a parameterized CG mapping: the run generates its '
                        'solute from the mapping revision')
         job_mapping_candidate = mapping_candidate
+    elif solver_kind == 'm3_reference':
+        if solute_root:
+            abort(400, 'solute_root must not be given for an M3 reference: the run generates its solute from the '
+                       'published topology and the molecule\'s mapped AA geometry')
+        if mapping_candidate:
+            abort(400, 'mapping_candidate is not valid with solute_model_kind "m3_reference"')
+        try:
+            osmotic.reference_model(molecule_id, molecule_root=c.ROOT / 'molecules', project_root=c.ROOT)
+        except (KeyError, ValueError, OSError) as exc:
+            abort(400, str(exc))
     elif solver_kind == 'prepared':
         if not solute_root:
             abort(400, 'solute_root is required: the directory holding ' + ', '.join(osmotic.SOLUTE_FILES))
@@ -156,7 +166,7 @@ def series_api():
     # request on a host with no devices is refused before a job exists.
     settings = dict(base, **{osmotic.SERIES_KEY: molalities, 'series_id': series_id,
                              'solute_model_kind': solver_kind})
-    if solver_kind == 'parameterized_mapping':
+    if solver_kind in ('parameterized_mapping', 'm3_reference'):
         settings.pop('solute_root', None)
     else:
         settings['solute_root'] = solute_root

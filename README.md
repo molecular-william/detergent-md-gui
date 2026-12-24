@@ -225,7 +225,7 @@ above say what each needs. Nothing is downloaded or installed by a run.
 | `aa_only` | Solvation, neutralisation, minimisation, NVT, NPT, production, reference publication. 2 fs. |
 | `cg` | One CG run over four parameterization kinds: a saved mapping's revision (reuses the revision's AA reference and terms, then CG simulation, assessment and SASA), a published Martini 3 sugar reference, a composed CG model, or an imported CG model. The last three have no AA half: the sugar reference runs one CG simulation; composition and imported run one CG simulation and record the assessment `skipped`. 20 fs production, 5 fs equilibration. |
 | `pdc` | Protein preparation (PDB2PQR rebuild and protonation, on by default, skipped when the tool is absent), system preparation, minimisation/NVT/NPT, CG assessment MD, micelle assessment, extension MD, final assessment, optional CG2AT2 back-mapping. |
-| `osmotic` | One run owning N concentrations: each has its own directory and checkpoint and is resumable. Sugars only. Walls are native GROMACS, selectable as `com` (pull code, default) or `bead` (position restraints). |
+| `osmotic` | One run owning N concentrations: each has its own directory and checkpoint and is resumable. Sugars only. Solute models include the published Martini 3 sugar reference, so Lactose, Glucose, Sucrose and Trehalose need no saved mapping or parameterization round. Walls are native GROMACS, selectable as `com` (pull code, default) or `bead` (position restraints). |
 | `transfer` | One neutral solute model (a saved revision, a published Martini reference, or an imported CG model) decoupled in water and octanol across N lambda windows; publishes the transfer free energy. Charged models are refused. |
 
 ## Moving a run between workspaces

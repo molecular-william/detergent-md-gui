@@ -1,13 +1,14 @@
 """The osmotic catalogue endpoint: which carbohydrates can be built into a series, and what each is missing.
 
-Readiness is decided here from the workspace tree -- molecule folders, saved mappings, imported models and solute
-files -- and the panel renders the answer rather than recomputing it.
+Readiness is decided here from the workspace tree -- molecule folders, published M3 sugar references, saved
+mappings, imported models and solute files -- and the panel renders the answer rather than recomputing it.
 """
 from pathlib import Path
 
 from dashboard.execution import devices, protocol, tools
 from dashboard.models import cg_imports, mappings
 from dashboard.models.mappings import context as mapping_context
+from dashboard.models.sugars import reference
 from dashboard.web.routes.common import coordinator
 from detergent_validation.execution.adapters import osmotic, osmotic_box, osmotic_mdp
 from flask import Blueprint, jsonify
@@ -16,11 +17,10 @@ blueprint = Blueprint('osmotic_catalogue', __name__)
 
 # --- the set-up door: GET /api/osmotic/catalogue ---------------------------------------------------------------
 #
-# The panel renders this answer; it recomputes none of it. Three things decide whether a carbohydrate can be
-# run, and every one of them is a fact about the tree rather than a guess made in JavaScript: the molecule has a
-# folder under `molecules/`, so its beads can be mapped at all; a saved CG mapping exists for it, so
-# `osmotic.solute_bead_radii` has radii and `prepare` can size the box; and its solute files are present, so
-# `prepare` can copy the molecule, its topology and the water tile. What is missing is named.
+# The panel renders this answer; it recomputes none of it. A carbohydrate can be run from its published Martini 3
+# reference (a molecule folder with a conforming published entry), a complete prepared solute, a saved
+# parameterization revision, or an imported CG model. Every fact is read from the tree rather than guessed in
+# JavaScript; what is missing is named.
 
 #: Where a molecule's solute files sit: under the selected workspace, beside `runs/`. Resolved here and never
 #: typed into a field -- a free-text filesystem path in a browser form is the wrong control for it.
@@ -145,12 +145,55 @@ def _imported_model(record):
             'ready': state == 'ready', 'state': state, 'blockers': blockers}
 
 
+def _reference_model(coordinator_object, molecule_id, folder_exists):
+    """The published Martini 3 reference as a selectable generated solute model, or its refusal.
+
+    It is offered only for a molecule the entry is published *for* (`reference.PUBLISHED_FOR`); the layout
+    identification is stereochemistry-blind, so a matching Maltose layout is not lactose's model. The model needs no
+    prepared solute directory or saved mapping: `prepare` transcribes the published topology and builds the start
+    from the molecule's mapped AA geometry.
+    """
+    entry = reference.PUBLISHED_FOR.get(molecule_id)
+    if entry is None:
+        return None
+    source = reference.reference_path().relative_to(reference.ROOT).as_posix()
+    model = {'kind': 'm3_reference', 'id': 'reference', 'name': f'Martini 3 sugar reference · {entry}',
+             'label': f'M3 reference — {entry}', 'entry': entry, 'solute_model_kind': 'm3_reference',
+             'source': source, 'verified': False, 'ready': False, 'state': 'blocked', 'blockers': []}
+    if not folder_exists:
+        model['blockers'].append(
+            f'molecule folder molecules/{molecule_id} is missing: the published reference still needs the mapped AA '
+            'geometry for a starting frame')
+        return model
+    try:
+        info = osmotic.reference_model(molecule_id, molecule_root=coordinator_object.ROOT / 'molecules',
+                                       project_root=coordinator_object.ROOT)
+    except reference.ReferenceRefused as exc:
+        model.update(state='refused', blockers=[str(exc)])
+        return model
+    except OSError as exc:
+        model.update(state='blocked', blockers=[str(exc)])
+        return model
+    except (KeyError, ValueError) as exc:
+        model.update(state='refused', blockers=[str(exc)])
+        return model
+    model.update(name=info['name'], source=info.get('source') or source, sha256=info.get('sha256'),
+                 verified=True, layout_note=info.get('layout_note'))
+    if not tools.tool_path('polyply'):
+        model.update(state='blocked', blockers=[
+            'Polyply is not available: declare the polyply executable in workspace/config/tools.json'])
+    else:
+        model.update(ready=True, state='ready')
+    return model
+
+
 def _sugar_record(coordinator_object, molecule_id, folder_exists):
     """One carbohydrate as the panel needs it: what is there, what is missing, and which solute models can run.
 
-    The selectable models are complete parameterized models only: the prepared files (the published M3 reference
-    or a complete fitted topology), each saved mapping that has a current parameterization revision and stored
-    coordinates, and each imported CG model. A raw saved mapping is reported as seen but not offered.
+    The selectable models are complete parameterized models only: the published M3 sugar reference generated for the
+    run, the prepared files (a reference or a complete fitted topology), each saved mapping that has a current
+    parameterization revision and stored coordinates, and each imported CG model. A raw saved mapping is reported
+    as seen but not offered.
     """
     root = coordinator_object.ROOT
     saved = _saved_mappings(root, molecule_id) if folder_exists else []
@@ -200,6 +243,11 @@ def _sugar_record(coordinator_object, molecule_id, folder_exists):
         }
     models.append(prepared_model)
 
+    reference_option = _reference_model(coordinator_object, molecule_id, folder_exists)
+    if reference_option is not None and not (prepared_model.get('kind') == 'm3_reference'
+                                             and prepared_model.get('ready')):
+        models.append(reference_option)
+
     raw_mappings = []
     for item in saved:
         if not item.get('parameterized'):
@@ -239,8 +287,8 @@ def _sugar_record(coordinator_object, molecule_id, folder_exists):
     if not ready:
         blockers.extend(blocker for item in models for blocker in item.get('blockers') or [])
         if not folder_exists:
-            blockers.append(f'No saved CG mapping: {molecule_id} has no folder under molecules/, so it has no '
-                            'mapping candidate to build one from')
+            blockers.append(f'No molecule folder: {molecule_id} has no folder under molecules/, so neither a '
+                            'mapping nor the published-reference starting geometry can be read')
         elif raw_mappings and not any(item['kind'] == 'parameterized_mapping' for item in models):
             names = ', '.join(item['name'] for item in raw_mappings)
             blockers.append(f'No parameterized CG mapping: {names} records bead membership only, so it has no '

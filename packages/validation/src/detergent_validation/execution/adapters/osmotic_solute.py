@@ -1,4 +1,4 @@
-"""Solute model resolution for the osmotic series: prepared files, imported models, parameterized mappings.
+"""Solute model resolution for the osmotic series: prepared files, imports, mappings, published M3 references.
 
 Split out of `osmotic.py`; `osmotic` re-exports every name here so existing callers and the stage script keep
 importing them from there.
@@ -19,7 +19,7 @@ from dashboard.models import cg_imports
 #: which every run reads where it lies.
 SOLUTE_FILES = ('solute.gro', 'solute.itp', 'water.gro')
 
-SOLUTE_MODEL_KINDS = ('prepared', 'imported', 'parameterized_mapping')
+SOLUTE_MODEL_KINDS = ('prepared', 'imported', 'parameterized_mapping', 'm3_reference')
 
 
 def solute_bead_radii(mapping_snapshot):
@@ -162,6 +162,111 @@ def read_solute_model(solute_root, molecule_id=None, *, reference_root=None):
                 'source': 'Fast-Forward (ff_inter)'}
     return {'kind': 'prepared', 'label': 'Prepared solute files', 'solute_root': str(root),
             'source': 'prepared files'}
+
+
+def reference_model(molecule_id, *, molecule_root=None, project_root=None):
+    """The molecule's published Martini 3 reference, with the mapped-AA frame its solute.gro carries.
+
+    This is the same gate the read-only reference route and the sugar CG run use: only a molecule the entry is
+    published *for* may take its topology, and the candidate's bead layout must conform to that entry. The topology
+    is the published entry's own terms, so its ring constraints are the 15%-scaled published values rather than
+    the automatic mapping's geometry-derived lengths.
+    """
+    from dashboard.models.mappings.context import as_structure, build_context
+    from dashboard.models.sugars import coords, reference
+
+    molecule_id = str(molecule_id or '')
+    if reference.PUBLISHED_FOR.get(molecule_id) is None:
+        raise ValueError(
+            f'{molecule_id} has no published Martini 3 sugar entry; a matching bead layout is not the same as being '
+            'the molecule the entry describes')
+    root = Path(project_root) if project_root is not None else Path(paths.current().project_root)
+    molecules = Path(molecule_root) if molecule_root is not None else root / 'molecules'
+    folder = molecules / molecule_id
+    if not folder.is_dir() or folder.is_symlink():
+        raise ValueError(f'molecule directory {folder} is missing: the published reference still needs the '
+                         'molecule\'s mapped AA geometry for a starting frame')
+    try:
+        context = build_context(molecules, molecule_id)
+        structure = as_structure(context)
+    except (OSError, ValueError, KeyError) as exc:
+        raise ValueError(f'{molecule_id} cannot supply the mapped AA geometry for the published reference: {exc}') from exc
+    model = reference.published_model(molecule_id, structure)
+    provenance = model.get('reference') or {}
+    # `published_model` returns the transcription and its provenance separately. The run-layout file must carry
+    # the provenance header, because that is what `read_solute_model` verifies later; regenerate the same
+    # transcription with it rather than handing a later reader a headerless file.
+    topology = reference.run_topology(model['reference_entry'], provenance=provenance)
+    radii = solute_bead_radii_from_topology(topology)
+    if not radii:
+        raise ValueError(f'the published {model["reference_entry"]} topology declares no physical bead radii')
+    positions = [atom['xyz'] for atom in structure['atoms']]
+    atom_ids = [atom['id'] for atom in structure['atoms']]
+    candidate = {'beads': model['beads'], 'rings': model['rings'], 'connections': model['connections']}
+    bead_positions = coords.coordinates(candidate, positions, atom_ids, scaled=True)
+    return {
+        'molecule_id': molecule_id, 'entry': model['reference_entry'],
+        'label': f'M3 reference — {model["reference_entry"]}', 'name': model['name'],
+        'topology': topology, 'beads': model['beads'], 'rings': model['rings'],
+        'connections': model['connections'], 'bead_positions': bead_positions,
+        'structure': structure, 'context': context,
+        'source': provenance.get('path'), 'sha256': provenance.get('sha256'),
+        'provenance': provenance, 'bead_radii': radii,
+        'atom_count': solute_atom_count(topology),
+        'layout_note': model.get('layout_note'),
+    }
+
+
+def solute_from_reference(destination, info):
+    """Write the three solute files for a run from `reference_model`'s published topology and mapped AA frame.
+
+    The generated directory is per run, never a shared store. The itp is the published transcription; the gro is the
+    same mapped-AA frame the sugar CG reference uses. The osmotic initial builder places the copies with polyply from
+    the topology, as it does for every solute model. `read_solute_model` verifies the header's provenance when the
+    run reads it back.
+    """
+    from dashboard.models.sugars import coords
+
+    destination = Path(destination)
+    destination.mkdir(parents=True, exist_ok=True)
+    data = {'beads': info['beads'], 'rings': info['rings'], 'connections': info['connections']}
+    (destination / 'solute.itp').write_text(info['topology'])
+    (destination / 'solute.gro').write_text(
+        coords.gro_text(data, info['bead_positions'], residue_name=info['entry']))
+    tile = Path(paths.PROJECT_ROOT) / WATER_TILE
+    if not tile.is_file():
+        raise ValueError(f'the published water tile is missing: {tile}')
+    shutil.copy2(tile, destination / 'water.gro')
+    return {
+        'kind': 'm3_reference', 'molecule_id': info['molecule_id'],
+        'name': info['name'], 'label': info['label'], 'entry': info['entry'],
+        'source': info['source'], 'sha256': info['sha256'], 'verified': True,
+        'solute_root': str(destination),
+        'files': {file_name: hashlib.sha256((destination / file_name).read_bytes()).hexdigest()
+                  for file_name in SOLUTE_FILES if (destination / file_name).is_file()},
+        'layout_note': info.get('layout_note'),
+    }
+
+
+def molecule_references(info, *, molecule_root, project_root=None):
+    """The molecule's AA topology and coordinates, recorded where the run's start frame came from."""
+    from dashboard.execution import run_inputs
+
+    context = info['context']
+    root = Path(molecule_root)
+    folder = root / Path(context['path']).relative_to('molecules')
+    inputs = context.get('inputs') or {}
+    entries = []
+    for role, key in (('molecule_topology', 'topology'), ('molecule_coordinates', 'coordinates')):
+        source = folder / inputs[key]
+        try:
+            relative = source.relative_to(Path(project_root or paths.current().project_root)).as_posix()
+        except ValueError:
+            entries.append(run_inputs.absolute(role, source, label=source.name))
+        else:
+            entries.append(run_inputs.published(role, relative, label=source.name,
+                                                repo_root=project_root))
+    return entries
 
 
 def parameterized_mapping(mapping_snapshot):
