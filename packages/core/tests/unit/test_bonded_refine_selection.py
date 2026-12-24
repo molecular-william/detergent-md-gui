@@ -110,3 +110,48 @@ def test_default_refine_still_applies_every_override_and_rejects_a_stale_one(tmp
         {'section': 'bonds', 'beads': ['B01', 'B04'], 'function': 1, 'parameters': [0.5, 5000]})
     with pytest.raises(ValueError, match='Override does not match'):
         bonded.refine(OVERRIDE_TOPOLOGY, stale, tmp_path, 300, selection_only=True)
+
+
+OVERLAP_TOPOLOGY = """[ moleculetype ]
+MOL 1
+
+[ atoms ]
+1 C1 1 MOL B01 1 0 72
+2 C1 1 MOL B02 2 0 72
+3 C1 1 MOL B03 3 0 72
+4 C1 1 MOL B04 4 0 72
+
+[ bonds ]
+#ifdef FLEXIBLE
+2 3 1 0.30 12000 ; fit_1
+#endif
+3 4 1 0.35 5000
+
+[ constraints ]
+2 3 1 0.40
+#ifndef FLEXIBLE
+2 3 1 0.30 ; fit_1
+#endif
+3 4 1 0.31 ; fit_2
+
+[ angles ]
+1 2 3 1 100 20
+3 2 1 1 120 30 ; fit_3
+2 3 4 1 110 20
+"""
+
+
+def test_a_refitted_pair_drops_the_stale_bond_and_constraint_rows(tmp_path):
+    candidate = {'beads': [{'name': f'B0{i}'} for i in range(1, 5)],
+                 'bonded_options': {'torsion_model': 'legacy'}}
+
+    result, _report = bonded.refine(OVERLAP_TOPOLOGY, candidate, tmp_path, 300, selection_only=True)
+
+    assert '2 3 1 0.30 12000 ; fit_1' in result
+    assert '2 3 1 0.30 ; fit_1' in result
+    assert '2 3 1 0.40' not in result, 'the old constraint for the fitted pair is gone'
+    assert '3 4 1 0.35 5000' not in result, 'the old bond for the fitted constraint is gone'
+    assert '3 4 1 0.31 ; fit_2' in result
+    assert '1 2 3 1 100 20' not in result, 'the old angle for the fitted triple is gone'
+    assert '3 2 1 1 120 30 ; fit_3' in result
+    assert '2 3 4 1 110 20' in result, 'an unrelated angle is untouched'

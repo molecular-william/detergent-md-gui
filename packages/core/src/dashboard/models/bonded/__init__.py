@@ -384,6 +384,12 @@ def refine(topology, data, directory, temperature, *, selection_only=False):
 
     Grouping is per `[ dihedrals ]` block, so two molecule types carrying the same atom indices stay separate terms.
 
+    Fast-Forward retains un-commented rows and appends fitted rows carrying the selection comment. When the base
+    topology already held another bond or constraint for a selected pair (for example the dormant spring beside a
+    fitted constraint), that old row survived beside the new fit. The same pair may only have one fitted form: an
+    un-commented bond or constraint for a pair with a fitted (comment-marked) one is dropped. Angles get the same
+    treatment with the order-insensitive bead triple.
+
     ``selection_only`` is the per-term Fit path: Fast-Forward was given a topology whose selected rows alone carry
     comments, so circular-harmonic rewriting touches only comment-marked dihedrals and does not fail when the
     selection named no dihedral. The default call's behaviour is unchanged.
@@ -395,6 +401,28 @@ def refine(topology, data, directory, temperature, *, selection_only=False):
     for term in data.get('bonded_overrides',[]):
         ids = tuple(names[n] for n in term['beads'])
         overrides[(term['section'], min(ids,ids[::-1]))] = term
+    selected_pairs, selected_angles = set(), set()
+    section = ''
+    for line in topology.splitlines():
+        raw = line.split(';',1)[0].strip()
+        if raw.startswith('['):
+            section = raw.strip('[] ')
+            continue
+        if not raw or raw.startswith('#') or section not in ('bonds', 'constraints', 'angles'):
+            continue
+        width = SECTION_WIDTHS.get(section)
+        fields = raw.split()
+        if not fields or len(fields) < width:
+            continue
+        try:
+            ids = tuple(map(int, fields[:width]))
+        except ValueError:
+            continue
+        comment = line.split(';',1)[1].strip() if ';' in line else ''
+        if not comment:
+            continue
+        key = min(ids, ids[::-1])
+        (selected_angles if section == 'angles' else selected_pairs).add(key)
     options = data.get('bonded_options',{})
     report = {'temperature_k':temperature, 'options':options, 'torsions':[], 'periodic_torsions':[],
               'manual_overrides':[]}
@@ -403,6 +431,21 @@ def refine(topology, data, directory, temperature, *, selection_only=False):
         raw = line.split(';',1)[0].strip()
         if raw.startswith('['): section=raw.strip('[] '); block += 1
         arity = FLEXIBLE_WIDTHS.get(section)
+        width = SECTION_WIDTHS.get(section)
+        if raw and not raw.startswith(('[','#')) and section in ('bonds', 'constraints', 'angles') and width:
+            row_fields = raw.split()
+            row_marked = bool(line.split(';',1)[1].strip()) if ';' in line else False
+            try:
+                row_ids = tuple(map(int, row_fields[:width]))
+            except ValueError:
+                row_ids = None
+            if row_ids and not row_marked:
+                overlap = min(row_ids, row_ids[::-1])
+                if ((section in ('bonds', 'constraints') and overlap in selected_pairs)
+                        or (section == 'angles' and overlap in selected_angles)):
+                    # The fitted row for these beads already replaced the old one: do not keep the stale bond,
+                    # constraint or angle beside it.
+                    continue
         if raw and not raw.startswith(('[','#')) and arity:
             fields=raw.split(); ids=tuple(map(int,fields[:arity])); key=(section,min(ids,ids[::-1]))
             comment = line.split(';',1)[1].strip() if ';' in line else ''
