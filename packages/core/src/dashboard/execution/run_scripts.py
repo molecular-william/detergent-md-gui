@@ -63,7 +63,9 @@ CODE_VERSIONS: dict[str, dict] = {
     'osmotic_simulation': {'path': 'dashboard/execution/scripts/osmotic_simulation.sh', 'version': 4},
     # Version 2: every grompp now receives the `-r` reference frame the anchored solute's position restraint
     # needs; version 1 would build a tpr whose restraint cannot use the box's centred solute.
-    'transfer_simulation': {'path': 'dashboard/execution/scripts/transfer_simulation.sh', 'version': 2},
+    # Version 3: a failed equilibration stops its window instead of cascading into a production grompp that
+    # blames a missing checkpoint, and the final lines quote the failed attempt's GROMACS reason.
+    'transfer_simulation': {'path': 'dashboard/execution/scripts/transfer_simulation.sh', 'version': 3},
     # Version 2: the window directories copy the prepared MDPs instead of re-writing them from a plan that did not
     # carry the run's advanced settings. Version 1 silently ran the defaults.
     'transfer_windows': {'path': 'dashboard/execution/scripts/transfer_windows.py', 'version': 2},

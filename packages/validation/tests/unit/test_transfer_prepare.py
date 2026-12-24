@@ -140,6 +140,14 @@ def test_a_setting_the_run_cannot_use_is_refused(settings):
         transfer.normalize_settings(settings)
 
 
+def test_gpu_update_is_refused_because_the_windows_use_stochastic_dynamics():
+    assert transfer.CHOICE_SPECS['mdrun_update'][1] == ('auto', 'cpu')
+    with pytest.raises(ValueError, match='Only the md integrator is supported') as refused:
+        transfer.normalize_settings({'mdrun_update': 'gpu'})
+    message = str(refused.value)
+    assert 'stochastic dynamics' in message and 'Choose auto or cpu' in message
+
+
 def _parsed_mdp(path):
     values = {}
     for raw in path.read_text().splitlines():

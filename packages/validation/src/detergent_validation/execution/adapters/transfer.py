@@ -74,7 +74,8 @@ SETTING_SPECS = {
 }
 CHOICE_SPECS = {
     'mdrun_nb': ('Nonbonded scheme', ('auto', 'cpu', 'gpu')),
-    'mdrun_update': ('Update and constraints', ('auto', 'cpu', 'gpu')),
+    # Stochastic dynamics has no GPU update path in GROMACS; only auto and cpu are valid for these windows.
+    'mdrun_update': ('Update and constraints', ('auto', 'cpu')),
 }
 #: The lambda list is a list, so -- like the osmotic series' concentrations -- it is neither a bounded scalar nor one
 #: of an enumerated set, and the form sends it under its own key. `LIST_SPECS` is what lets a preset carry it.
@@ -96,6 +97,11 @@ def normalize_settings(settings=None, profile='standard'):
         raise ValueError('transfer settings must be an object')
     requested = dict(settings or {})
     requested_lambdas = requested.pop(LAMBDA_KEY, None)
+    if str(requested.get('mdrun_update') or '') == 'gpu':
+        raise ValueError('mdrun_update gpu cannot be used for water-octanol transfer: the transfer equilibration and '
+                         'production windows run stochastic dynamics (integrator = sd), and GROMACS only allows GPU '
+                         'update with integrator = md ("Only the md integrator is supported"). Choose auto or cpu for '
+                         'Update and constraints.')
     result = setting_rules.normalize(
         requested, stage_defaults(profile)['values'], specs=SETTING_SPECS, choices=CHOICE_SPECS,
         unknown_prefix='Unknown transfer setting: ', choice_text=True)

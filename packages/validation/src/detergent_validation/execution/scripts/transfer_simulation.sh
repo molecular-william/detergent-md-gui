@@ -28,13 +28,35 @@ fi
 export PYTHONPATH="$PROJECT_ROOT${PYTHONPATH:+:$PYTHONPATH}"
 PLAN="../../inputs/plan.json"
 ATTEMPTS_MAX="${TRANSFER_ATTEMPTS_MAX:-3}"
+# Created before the window subshells start so the parent's EXIT trap owns and cleans them.
+ATTEMPT_LOG="$(mktemp "${TMPDIR:-/tmp}/transfer-attempt.XXXXXX")"
+FAILURE_FILE="$(mktemp "${TMPDIR:-/tmp}/transfer-failure.XXXXXX")"
+
+# A retried mdrun's own words are in the stage log but not at its end: the shell traces of the retry loop and the
+# following legs come after them. Keep the last attempt's bounded failure snapshot and print it last, so the
+# executor's tail read quotes GROMACS's reason instead of only "failed on attempt 3 of 3".
+cleanup() {
+    local status=$?
+    if [ "${BASHPID:-$$}" != "$$" ]; then return; fi
+    set +x
+    if [ "$status" -ne 0 ] && [ -s "$FAILURE_FILE" ]; then
+        echo "### root cause:" >&2
+        cat "$FAILURE_FILE" >&2
+    fi
+    rm -f "$ATTEMPT_LOG" "$FAILURE_FILE"
+}
+trap cleanup EXIT
 
 retry() {
     local label="$1"; shift
     local attempt=1
     while [ "$attempt" -le "$ATTEMPTS_MAX" ]; do
-        if "$@"; then return 0; fi
+        if "$@" 2>&1 | tee "$ATTEMPT_LOG"; then
+            : > "$FAILURE_FILE"
+            return 0
+        fi
         echo "### $label failed on attempt $attempt of $ATTEMPTS_MAX" >&2
+        "$PYTHON" -c 'import sys; from dashboard.execution.workflow import failure_snapshot; print(failure_snapshot(sys.argv[1]))' "$ATTEMPT_LOG" > "$FAILURE_FILE" || true
         attempt=$((attempt + 1))
     done
     return 1
@@ -47,11 +69,11 @@ sample_window() {
         if [ ! -f eq.cpt ]; then
             gmx grompp -f eq.mdp -p system.top -c ../min.gro -r ../min.gro -o eq.tpr -maxwarn 2
         fi
-        retry "$solvent/$window equilibration" ${MDRUN_LAUNCHER:-}gmx mdrun -deffnm eq \
-            ${MDRUN_FLAGS:--ntomp 8} -cpi eq.cpt -v
+        if ! retry "$solvent/$window equilibration" ${MDRUN_LAUNCHER:-}gmx mdrun -deffnm eq \
+            ${MDRUN_FLAGS:--ntomp 8} -cpi eq.cpt -v; then exit 1; fi
         gmx grompp -f prod.mdp -p system.top -c eq.gro -r ../min.gro -t eq.cpt -o prod.tpr -maxwarn 2
-        retry "$solvent/$window production" ${MDRUN_LAUNCHER:-}gmx mdrun -deffnm prod \
-            ${MDRUN_FLAGS:--ntomp 8} -cpi prod.cpt -v
+        if ! retry "$solvent/$window production" ${MDRUN_LAUNCHER:-}gmx mdrun -deffnm prod \
+            ${MDRUN_FLAGS:--ntomp 8} -cpi prod.cpt -v; then exit 1; fi
     )
 }
 
@@ -60,7 +82,9 @@ sample_solvent() {
     cd "$solvent"
     if [ ! -f min.gro ]; then
         gmx grompp -f ../../../inputs/min.mdp -p system.top -c system.gro -r system.gro -o min.tpr -maxwarn 2
-        retry "$solvent minimization" ${MDRUN_LAUNCHER:-}gmx mdrun -deffnm min ${MDRUN_FLAGS_AUTO:--ntomp 8} -v
+        if ! retry "$solvent minimization" ${MDRUN_LAUNCHER:-}gmx mdrun -deffnm min ${MDRUN_FLAGS_AUTO:--ntomp 8} -v; then
+            return 1
+        fi
     fi
     for window in w*; do
         if [ ! -d "$window" ]; then continue; fi

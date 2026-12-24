@@ -83,6 +83,7 @@ AREAS = {
         'unit/test_transfer_analysis.py', 'unit/test_transfer_progress.py', 'integration/test_transfer_api.py',
         'unit/test_transfer_references.py', 'browser/test_transfer_panel_browser.py',
         'unit/test_transfer_imported.py', 'integration/test_transfer_imported_api.py',
+        'unit/test_transfer_simulation.py',
     ),
     'molecules': (
         'unit/test_detergent_*', 'unit/test_composition_*', 'unit/test_properties_*', 'unit/test_identity.py',
