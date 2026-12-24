@@ -154,7 +154,7 @@ export function createWaterOctanol() {
     setText($('.transfer-cost-line', panel()),
       `${good ? lambdas.length : '?'} windows × 2 solvents × ${(production + equilibration).toFixed(1)} ns per window.`
       + (gpus.length > 1 ? ` Windows run across ${gpus.length} GPUs.` : '')
-      + ' No trajectory is written: each window keeps its tpr, dhdl and edr.');
+      + ' No trajectory is written: each window keeps its tpr, free-energy xvg, edr, log, checkpoint and structure files.');
     setText($('.transfer-cost-windows', panel()), String(windows * 2));
     setText($('.transfer-cost-gpus', panel()), gpuChoice.length
       ? (gpus.length ? String(gpus.length) : 'none') : 'no GPU reported');

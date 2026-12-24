@@ -5,16 +5,17 @@ import { renderRunDiagnostics } from './runs-equilibration.js';
 import { renderLincsDiagnostics } from './runs-lincs.js';
 
 // Owns run cards, filtering, stage settings and polling. Form changes are callbacks.
-// How much of a run is trajectory: the number that tells a reader what deleting it would free. GiB, as the
-// workspace's own limits are stated; a run holding none says so instead of showing a misleading zero.
-function trajectorySize(bytes) {
+// How much storage a run's generated files occupy: the number that tells a reader what deleting it would free.
+// Every file counts, not only trajectories, so a transfer run's xvg/edr/log data is not shown as zero. GiB, as
+// the workspace's own limits are stated; a run holding nothing says so instead of showing a misleading zero.
+function runSize(bytes) {
   const value = Number(bytes);
   if (!Number.isFinite(value) || value < 0) return null;
-  if (value === 0) return 'no trajectories';
+  if (value === 0) return 'no stored files';
   const gb = value / (1024 ** 3);
-  if (gb < 0.01) return '<0.01 GB of trajectories';
+  if (gb < 0.01) return '<0.01 GB of storage';
   const digits = gb >= 100 ? 0 : gb >= 1 ? 1 : 2;
-  return `${gb.toFixed(digits)} GB of trajectories`;
+  return `${gb.toFixed(digits)} GB of storage`;
 }
 
 // GROMACS' own throughput, read from the run's stage logs by the view: one decimal is the precision a reader compares.
@@ -515,10 +516,10 @@ export function createRuns({ onDeleted } = {}) {
       card.job=job;
       if (previousCard.nextElementSibling !== card) previousCard.after(card); previousCard = card;
       setText($('.job-title', card), (job.label || `${job.detergent}${job.method ? ` · ${job.method}` : ''}`) + (job.profile === 'draft-smoke' ? ' · Draft smoke test' : ''));
-      // The run's identity line: its id, the mdrun device it recorded, how much of it is trajectory and how fast it
-      // ran. All four are the manifest's, the run directory's or the run's own logs' facts -- from the view
-      // (`views.gpu_name`, `views.performance_ns_per_day`, `layout.trajectory_bytes`), never from the form.
-      const size = trajectorySize(job.trajectory_bytes);
+      // The run's identity line: its id, the mdrun device it recorded, how much storage its files occupy and how
+      // fast it ran. All four are the manifest's, the run directory's or the run's own logs' facts -- from the view
+      // (`views.gpu_name`, `views.performance_ns_per_day`, `layout.run_bytes`), never from the form.
+      const size = runSize(job.run_bytes);
       const pending = queuedRename(job);
       const queued = pending ? (pending.error ? `rename to ${pending.name} failed: ${pending.error}` : `rename to ${pending.name} queued`) : null;
       setText($('.job-meta', card), [job.id, queued, job.gpu_name ? `GPU ${job.gpu_name}` : null, size, throughput(job.ns_per_day)].filter(Boolean).join(' · '));

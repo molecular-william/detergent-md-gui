@@ -363,10 +363,11 @@ def test_a_skipped_stage_shows_why_it_had_nothing_to_do(dashboard, live_page):
 
 
 
-def test_a_run_card_states_how_much_of_it_is_trajectory(dashboard, live_page):
+def test_a_run_card_states_how_much_storage_it_uses(dashboard, live_page):
     """The number that informs deletion is on the card itself, so a reader does not have to open the run.
 
-    Seeded as a sparse file: the card reads the file's size, and a browser test should not pay for the bytes.
+    Every file counts, not only trajectories -- the .edr makes the total 3.0 GB. Seeded as sparse files: the card
+    reads the files' sizes, and a browser test should not pay for the bytes.
     """
     runs = dashboard.coordinator.RUNS
     job_id = '00000000000d'
@@ -378,6 +379,8 @@ def test_a_run_card_states_how_much_of_it_is_trajectory(dashboard, live_page):
     target.mkdir(parents=True)
     with open(target / 'run.xtc', 'wb') as handle:
         handle.truncate(int(2.5 * 1024 ** 3))
+    with open(target / 'run.edr', 'wb') as handle:
+        handle.truncate(int(0.5 * 1024 ** 3))
     (runs / job_id / 'logs').mkdir()
     (runs / job_id / 'logs/04_nvt.log').write_text(
         'Performance:     2124.666        0.011        0.163            9.259\n')
@@ -386,7 +389,7 @@ def test_a_run_card_states_how_much_of_it_is_trajectory(dashboard, live_page):
     page.goto(f'{live_page.base_url}/detergent-validation/runs')
 
     meta = page.locator(f'.job[data-id="{job_id}"] .job-meta')
-    expect(meta).to_contain_text('2.5 GB of trajectories')
+    expect(meta).to_contain_text('3.0 GB of storage')
     expect(meta).to_contain_text('2124.7 ns/day')
     assert errors == [], errors
 

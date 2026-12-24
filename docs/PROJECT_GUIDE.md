@@ -485,10 +485,12 @@ drawn above its value, the actions wrap left and the disclosures stay inside the
 query on the frame's width, not the window's, so it follows the page measure; the PDC seed-family summary is one
 of the same rows and takes the same view.
 
-Each run card states, beside its id and GPU, how much of the run is trajectory (`layout.trajectory_bytes`: every
-`.xtc`/`.trr`/`.tng`/`.h5` under the run directory, symlinks never followed, remembered for 30 s because the panel
-polls), so a reader deciding what to delete sees the bytes rather than opening the run. It is a directory fact,
-not the stage records, because an interrupted stage can leave a trajectory its record does not name. The same line
+Each run card states, beside its id and GPU, how much storage the run's generated files occupy (`layout.run_bytes`:
+every regular file under the run directory, symlinks never followed, remembered for 30 s because the panel polls),
+so a reader deciding what to delete sees the bytes rather than opening the run. Every file counts, not only
+trajectories: a transfer run writes no trajectory but keeps xvg, edr, log, cpt, tpr and gro files for every window.
+It is a directory fact, not the stage records, because an interrupted stage can leave files its record does not
+name. The same line
 states the run's **highest observed throughput**, parsed from the `Performance:` lines of its own stage logs under
 `logs/` (the largest ns/day GROMACS printed, read from each log's tail and remembered per file's size and mtime), so
 two runs' speed is comparable without opening either; a run whose logs record none states no number. Each run card
