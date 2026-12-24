@@ -152,7 +152,7 @@ def serve_series(page, series=None):
     """The per-run comparison reader; the setup test is not about a figure or a rail."""
     body = {'series': series or [],
             'citation': 'references/carbohydrate_osmotic_pressure_308K-v2.csv',
-            'measured_temperature_k': 308.15, 'max_series': 12}
+            'measured_temperature_k': 308.15, 'max_series': 9}
 
     def answer(route):
         if route.request.method == 'GET':
@@ -672,6 +672,15 @@ def test_the_comparison_restores_its_selection_draws_the_figure_and_offers_a_dow
     expect(page.locator('.osmotic-rail-count')).to_contain_text('2 of 2')
     assert calls[-1]['runs'] == ['MALTOSE-1', 'LACTOSE-1'], calls
     expect(page.locator('.osmotic-comparable')).to_contain_text('Comparable')
+
+    page.locator('.osmotic-figure-width').fill('6')
+    page.locator('.osmotic-figure-width').blur()
+    expect(page.locator('.osmotic-figure-status')).to_contain_text('Rendered')
+    assert calls[-1]['width'] == 6 and 'height' not in calls[-1], calls[-1]
+    page.locator('.osmotic-figure-height').fill('5')
+    page.locator('.osmotic-figure-height').blur()
+    expect(page.locator('.osmotic-figure-status')).to_contain_text('Rendered')
+    assert calls[-1]['width'] == 6 and calls[-1]['height'] == 5, calls[-1]
 
     stored = page.evaluate("() => localStorage.getItem('osmotic.compare.selection.v1')")
     assert 'LACTOSE-1' in stored, stored

@@ -202,7 +202,7 @@
         <span class="eyebrow">SERIES COMPARISON</span>
         <h3 id="osmotic-compare-title">Compare series
           <span class="field-help"><button type="button" class="info-btn" aria-label="About Compare series" aria-describedby="osmotic-tip-compare">i</button>
-            <span class="setting-tip" id="osmotic-tip-compare" role="tooltip">One subplot per selected series, with one point per built condition at the molality the build achieved. Each subplot carries that sugar's measured curve (solid within the measured rows, dotted where extrapolated above the highest measured row) and that series' simulated line in its own colour. The figure is rendered on the server with matplotlib from condition reports; no trajectory is read. A failed or missing condition is a gap, never zero and never interpolated across.</span></span>
+            <span class="setting-tip" id="osmotic-tip-compare" role="tooltip">One subplot per selected series in a 3x3 grid at most, with one point per built condition at the molality the build achieved. Each subplot carries that sugar's measured curve (solid within the measured rows, dotted where extrapolated above the highest measured row) and that series' simulated line in its own colour. Width and height optionally set the overall figure size in inches. The figure is rendered on the server with matplotlib from condition reports; no trajectory is read. A failed or missing condition is a gap, never zero and never interpolated across.</span></span>
         </h3>
         <p>Every osmotic series on disk, including other sugars and other parameterizations of the same sugar. One subplot per selected series; each subplot has the sugar's measured curve and that series' simulated line in its own colour.</p>
       </div>
@@ -234,6 +234,14 @@
         </figure>
         <div class="osmotic-figure-actions">
           <button type="button" class="secondary osmotic-download" disabled>Download PNG</button>
+          <label class="osmotic-figure-size">Width (in)
+            <input type="number" class="osmotic-figure-width" min="2" max="24" step="0.5" placeholder="auto"
+                   aria-label="Overall figure width in inches">
+          </label>
+          <label class="osmotic-figure-size">Height (in)
+            <input type="number" class="osmotic-figure-height" min="2" max="24" step="0.5" placeholder="auto"
+                   aria-label="Overall figure height in inches">
+          </label>
           <span class="osmotic-figure-status" role="status"></span>
         </div>
         <details class="osmotic-facts">

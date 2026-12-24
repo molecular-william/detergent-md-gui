@@ -94,6 +94,42 @@ def test_no_measured_dataset_is_still_a_panel(monkeypatch):
 
 
 def test_more_than_the_cap_is_refused(monkeypatch):
-    rows = [_series(str(index), f'S{index}', 'Lactose', [], expected=[]) for index in range(13)]
+    rows = [_series(str(index), f'S{index}', 'Lactose', [], expected=[]) for index in range(10)]
     with pytest.raises(ValueError, match='at most'):
         osmotic_figures.render(rows, measured_series={})
+
+
+def test_the_default_grid_is_three_by_three(monkeypatch):
+    figures = []
+    monkeypatch.setattr(osmotic_figures, '_save', lambda figure: figures.append(figure) or b'png')
+    rows = [_series(str(index), f'S{index}', 'Lactose', [_measured(0.5, 13.5)], expected=[0.5])
+            for index in range(9)]
+    osmotic_figures.render(rows, measured_series={})
+    figure = figures[0]
+    assert len(figure.axes) == 9
+    assert all(axis.get_visible() for axis in figure.axes)
+    assert tuple(figure.get_size_inches()) == pytest.approx((
+        osmotic_figures.DEFAULT_COLUMN_IN * 3 + 0.6,
+        osmotic_figures.DEFAULT_ROW_IN * 3 + osmotic_figures.DEFAULT_PAD_IN))
+
+
+def test_four_series_fill_three_columns_and_a_second_row(monkeypatch):
+    figures = []
+    monkeypatch.setattr(osmotic_figures, '_save', lambda figure: figures.append(figure) or b'png')
+    rows = [_series(str(index), f'S{index}', 'Lactose', [_measured(0.5, 13.5)], expected=[0.5])
+            for index in range(4)]
+    osmotic_figures.render(rows, measured_series={})
+    figure = figures[0]
+    assert len(figure.axes) == 6
+    assert sum(1 for axis in figure.axes if axis.get_visible()) == 4
+
+
+def test_the_overall_figure_dimensions_can_be_chosen(monkeypatch):
+    figures = []
+    monkeypatch.setattr(osmotic_figures, '_save', lambda figure: figures.append(figure) or b'png')
+    rows = [_series('A', 'A', 'Lactose', [_measured(0.5, 13.5)], expected=[0.5])]
+    osmotic_figures.render(rows, measured_series={}, width=6, height=5)
+    assert tuple(figures[0].get_size_inches()) == pytest.approx((6.0, 5.0))
+    for bad in ({'width': 1}, {'height': 25}, {'width': 'wide'}, {'height': True}):
+        with pytest.raises(ValueError):
+            osmotic_figures.render(rows, measured_series={}, **bad)

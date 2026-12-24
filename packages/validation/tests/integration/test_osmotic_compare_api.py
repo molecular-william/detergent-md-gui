@@ -72,7 +72,19 @@ def test_the_figure_route_refuses_unknown_ids_and_an_empty_selection(dashboard):
     with dashboard.client as c:
         assert c.post(FIGURE, json={'runs': ['no-such-run']}).status_code == 400
         assert c.post(FIGURE, json={'runs': []}).status_code == 400
-        assert c.post(FIGURE, json={'runs': [str(index) for index in range(13)]}).status_code == 400
+        assert c.post(FIGURE, json={'runs': [str(index) for index in range(10)]}).status_code == 400
+
+
+def test_the_figure_route_takes_and_validates_the_overall_dimensions(dashboard):
+    root = dashboard.coordinator.RUNS
+    _run(root, 'LAC-M3', conditions=[
+        {'name': '00_0.5molal', 'requested': 0.5, 'achieved': 0.5, 'pressure': 13.5}], expected=[0.5])
+    with dashboard.client as c:
+        response = c.post(FIGURE, json={'runs': ['LAC-M3'], 'width': 6, 'height': 5})
+        assert response.status_code == 200, response.get_data(as_text=True)
+        assert response.get_data()[:8] == b'\x89PNG\r\n\x1a\n'
+        for bad in ({'width': 1}, {'height': 25}, {'width': 'wide'}, {'height': True}):
+            assert c.post(FIGURE, json={'runs': ['LAC-M3'], **bad}).status_code == 400
 
 
 def _saved_parameterized(dashboard):

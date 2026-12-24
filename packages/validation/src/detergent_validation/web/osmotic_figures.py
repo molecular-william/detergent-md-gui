@@ -26,7 +26,29 @@ SERIES_COLOURS = (
     '#2f6db3', '#d07a1f', '#2f8f6b', '#a34f9b', '#b0573a', '#6b7c93',
     '#8a6d3b', '#3f7f9f', '#c0392b', '#6a8f2f', '#7d5ba6', '#b8860b',
 )
-MAX_SERIES = 12
+#: The default grid is 3x3: at most three columns and three rows, so at most nine series.
+MAX_SERIES = 9
+COLUMNS = 3
+MIN_DIMENSION_IN = 2.0
+MAX_DIMENSION_IN = 24.0
+DEFAULT_COLUMN_IN = 2.9
+DEFAULT_ROW_IN = 2.5
+DEFAULT_PAD_IN = 1.3
+
+
+def _dimension(name, value):
+    """A caller-chosen overall figure width or height in inches, or None for the default."""
+    if value in (None, ''):
+        return None
+    if isinstance(value, bool):
+        raise ValueError(f'figure {name} must be a length in inches')
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f'figure {name} must be a length in inches') from None
+    if not math.isfinite(number) or not MIN_DIMENSION_IN <= number <= MAX_DIMENSION_IN:
+        raise ValueError(f'figure {name} must be between {MIN_DIMENSION_IN:g} and {MAX_DIMENSION_IN:g} inches')
+    return number
 
 
 def _figure(width, height, bottom=0.07):
@@ -48,10 +70,10 @@ def _save(figure):
 
 
 def _empty(text):
-    figure = _figure(8.0, 3.4)
+    figure = _figure(5.6, 2.4)
     axis = figure.subplots()
     axis.axis('off')
-    axis.text(0.5, 0.5, textwrap.fill(text, 70), ha='center', va='center', fontsize=10,
+    axis.text(0.5, 0.5, textwrap.fill(text, 60), ha='center', va='center', fontsize=9,
               color=MUTED, transform=axis.transAxes)
     return _save(figure)
 
@@ -87,8 +109,14 @@ def _expected_positions(series):
                    if condition.get('molality_requested') is not None})
 
 
-def render(series, measured_series=None):
-    """Draw the selected series as PNG bytes. `series` is the list of per-run rows from `osmotic_series`."""
+def render(series, measured_series=None, width=None, height=None):
+    """Draw the selected series as PNG bytes. `series` is the list of per-run rows from `osmotic_series`.
+
+    The default grid is 3x3 (at most three columns; fewer when fewer series are selected). `width` and `height`
+    optionally set the overall figure dimensions in inches; a blank one keeps the default for the grid.
+    """
+    width = _dimension('width', width)
+    height = _dimension('height', height)
     rows = [row for row in series or [] if isinstance(row, dict)]
     if not rows:
         return _empty('No series selected. Run a series above; the chart appears once a condition has a pressure report.')
@@ -120,10 +148,10 @@ def render(series, measured_series=None):
     y_max = max(y_max * 1.12, 1.0)
 
     count = len(rows)
-    columns = 1 if count <= 3 else 2
+    columns = min(COLUMNS, count)
     grid_rows = math.ceil(count / columns)
-    width = 4.7 * columns + 1.0
-    height = 3.35 * grid_rows + 1.35
+    width = width if width is not None else DEFAULT_COLUMN_IN * columns + 0.6
+    height = height if height is not None else DEFAULT_ROW_IN * grid_rows + DEFAULT_PAD_IN
     figure = _figure(width, height, bottom=0.26 if grid_rows == 1 else 0.15)
     axes = figure.subplots(grid_rows, columns, sharex=True, sharey=True, squeeze=False)
     flat = [axis for row in axes for axis in row]
@@ -135,14 +163,14 @@ def render(series, measured_series=None):
             inside = [(m, p) for m, p in sugar_points if m <= x_max + 1e-9]
             if inside:
                 axis.plot([m for m, _ in inside], [p for _, p in inside], color=MEASURED_COLOUR,
-                          linewidth=1.3, marker='o', markersize=3, markerfacecolor='white',
-                          markeredgewidth=0.8, label='measured', zorder=2)
+                          linewidth=1.0, marker='o', markersize=2.4, markerfacecolor='white',
+                          markeredgewidth=0.7, label='measured', zorder=2)
             if inside and x_max > inside[-1][0] + 1e-9:
                 last_m, last_p = inside[-1]
                 reference = measured.measured_pressure(measured_series, row.get('molecule_id'), x_max)
                 if reference:
                     axis.plot([last_m, x_max], [last_p, reference['pressure_bar']], color=MEASURED_COLOUR,
-                              linewidth=1.3, linestyle=':', label='measured (extrapolated)', zorder=2)
+                              linewidth=1.0, linestyle=':', label='measured (extrapolated)', zorder=2)
         points = _points(row)
         if points:
             # A failed/missing condition is a gap: plot each run of consecutive measured conditions separately, and
@@ -169,29 +197,29 @@ def render(series, measured_series=None):
             for segment in segments:
                 if len(segment) >= 2:
                     axis.plot([x for x, _ in segment], [y for _, y in segment],
-                              color=colour, linewidth=1.4, zorder=3)
+                              color=colour, linewidth=1.1, zorder=3)
             axis.errorbar([x for x, _, _ in points], [y for _, y, _ in points],
                           yerr=[error for _, _, error in points], fmt='o', color=colour,
-                          markersize=4, capsize=2.5, linewidth=1.0, label='simulated', zorder=4)
+                          markersize=3.2, capsize=2.0, linewidth=0.9, label='simulated', zorder=4)
         if not points:
             axis.text(0.04, 0.93, 'no simulated condition yet', transform=axis.transAxes,
-                      fontsize=8, color=MUTED)
-        axis.set_title(textwrap.fill(str(row.get('label') or 'series'), 38), fontsize=10, color=INK, loc='left')
+                      fontsize=7, color=MUTED)
+        axis.set_title(textwrap.fill(str(row.get('label') or 'series'), 38), fontsize=8.5, color=INK, loc='left')
         axis.set_xlim(0.0, x_max)
         axis.set_ylim(0.0, y_max)
-        axis.grid(True, axis='y', color=GRID, linewidth=0.8)
+        axis.grid(True, axis='y', color=GRID, linewidth=0.7)
         axis.set_axisbelow(True)
         for spine in ('top', 'right'):
             axis.spines[spine].set_visible(False)
-        axis.tick_params(labelsize=8)
+        axis.tick_params(labelsize=7)
         handles, labels = axis.get_legend_handles_labels()
         if handles:
-            axis.legend(loc='upper left', fontsize=7, frameon=False)
+            axis.legend(loc='upper left', fontsize=6.5, frameon=False)
 
     for axis in flat[count:]:
         axis.set_visible(False)
     for axis in flat[(grid_rows - 1) * columns: count]:
-        axis.set_xlabel('Molality, achieved (mol/kg)', fontsize=9, color=INK)
+        axis.set_xlabel('Molality, achieved (mol/kg)', fontsize=8, color=INK)
 
     temperatures = sorted({float(row['temperature_k']) for row in rows if row.get('temperature_k') is not None})
     temperature_note = ('All selected series are at 308.15 K, the measured dataset\'s temperature.'
@@ -203,8 +231,8 @@ def render(series, measured_series=None):
                'standard error. The measured curve is solid inside the measured rows and dotted where extrapolated '
                'above the highest measured row. Measured data: ' + measured.MEASURED_DATASET.as_posix()
                + '. ' + temperature_note)
-    figure.suptitle('Osmotic pressure: simulated series against measured values', fontsize=11, color=INK)
-    figure.supylabel('Osmotic pressure (bar)', fontsize=9, color=INK)
-    figure.text(0.008, 0.006, textwrap.fill(caption, max(60, int(width * 14))), fontsize=6.8, color=MUTED,
+    figure.suptitle('Osmotic pressure: simulated series against measured values', fontsize=10, color=INK)
+    figure.supylabel('Osmotic pressure (bar)', fontsize=8, color=INK)
+    figure.text(0.008, 0.006, textwrap.fill(caption, max(50, int(width * 14))), fontsize=6.2, color=MUTED,
                 ha='left', va='bottom')
     return _save(figure)

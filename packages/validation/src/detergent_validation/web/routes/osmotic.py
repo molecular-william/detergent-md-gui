@@ -289,5 +289,9 @@ def figure_api():
     unknown = [run_id for run_id, row in zip(ids, rows) if row is None]
     if unknown:
         abort(400, 'unknown osmotic series: ' + ', '.join(unknown))
-    png = osmotic_figures.render(rows, osmotic_validation.load_measured())
+    try:
+        png = osmotic_figures.render(rows, osmotic_validation.load_measured(),
+                                     width=payload.get('width'), height=payload.get('height'))
+    except ValueError as exc:
+        abort(400, str(exc))
     return Response(png, mimetype='image/png', headers={'Cache-Control': 'no-store'})

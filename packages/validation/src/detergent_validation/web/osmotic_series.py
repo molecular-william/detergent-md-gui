@@ -25,7 +25,7 @@ MEASURED_TEMPERATURE_K = 308.15
 #: A build that lands more than this fraction away from the requested molality is labelled, not hidden.
 MOLALITY_TOLERANCE = 0.05
 #: The figure can draw at most this many selected series at once.
-MAX_SERIES = 12
+MAX_SERIES = 9
 
 
 def _manifest(run_dir):

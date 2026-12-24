@@ -14,7 +14,7 @@ import { $, $$, setText, notice, api, cachedApi, post } from '/static/js/shared.
 const DEFAULT_SERIES = [0.5, 1.0, 1.5, 2.0, 2.5];
 const FALLBACK_RANGE = [0.0, 2.5];
 const FALLBACK_NS_PER_DAY = 2400.0;
-const MAX_SERIES = 12;
+const MAX_SERIES = 9;
 const SELECTION_KEY = 'osmotic.compare.selection.v1';
 //: Matches `osmotic_figures.SERIES_COLOURS` so a rail swatch, a summary row and the figure panel agree.
 const SERIES_COLOURS = ['#2f6db3', '#d07a1f', '#2f8f6b', '#a34f9b', '#b0573a', '#6b7c93',
@@ -770,9 +770,14 @@ export function createOsmoticSeries() {
     if (download) download.disabled = true;
     setText(status, 'Drawing ' + chosen.length + ' series…');
     try {
+      const width = $('.osmotic-figure-width', root());
+      const height = $('.osmotic-figure-height', root());
+      const body = {runs: chosen.map(item => item.run_id)};
+      if (width && width.value !== '') body.width = Number(width.value);
+      if (height && height.value !== '') body.height = Number(height.value);
       const response = await fetch('/api/osmotic/figure.png', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({runs: chosen.map(item => item.run_id)}),
+        body: JSON.stringify(body),
       });
       if (!response.ok) {
         let error = 'Request failed (' + response.status + ')';
@@ -789,10 +794,11 @@ export function createOsmoticSeries() {
       img.alt = 'Osmotic pressure against achieved molality: one subplot per selected series ('
         + names.join('; ') + '). Each subplot has the sugar\'s measured curve, solid inside the measured rows and '
         + 'dotted where extrapolated, and that series\' simulated points in its own colour.';
-      setText(caption, 'One subplot per selected series. The measured curve is solid within the measured rows and '
-        + 'dotted where extrapolated above the sugar\'s highest measured row; simulated points carry each '
-        + 'condition\'s block-SEM error bar in the series\' own colour. Shared axes; points are at the achieved '
-        + 'molality. The summary table keeps the mean simulated/measured ratio and maximum deviation.');
+      setText(caption, 'One subplot per selected series in a 3x3 grid at most. The measured curve is solid within '
+        + 'the measured rows and dotted where extrapolated above the sugar\'s highest measured row; simulated '
+        + 'points carry each condition\'s block-SEM error bar in the series\' own colour. Shared axes; points are '
+        + 'at the achieved molality. Width and height optionally set the overall figure size in inches; blank '
+        + 'keeps the default. The summary table keeps the mean simulated/measured ratio and maximum deviation.');
       setText(status, 'Rendered for ' + chosen.length + ' series · '
         + chosen.reduce((sum, item) => sum + item.n_measured, 0) + ' measured conditions.');
       if (download) download.disabled = false;
@@ -1007,6 +1013,13 @@ export function createOsmoticSeries() {
       link.click();
       link.remove();
     });
+    for (const selector of ['.osmotic-figure-width', '.osmotic-figure-height']) {
+      const input = $(selector, panel);
+      if (!input) continue;
+      input.addEventListener('change', () => {
+        drawFigure(selection.map(runId => series.find(item => item.run_id === runId)).filter(Boolean));
+      });
+    }
     wireInfoTips(panel);
   }
 

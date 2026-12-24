@@ -166,12 +166,14 @@
 .osmotic-comparable strong{color:var(--ink)}
 .osmotic-comparable.not-comparable strong{color:#6e4a11}
 .osmotic-figure{margin:0;border:1px solid var(--line);border-radius:5px;background:#fff;overflow:hidden}
-.osmotic-figure img{display:block;width:100%;height:auto}
+.osmotic-figure img{display:block;max-width:100%;height:auto;margin:0 auto}
 .osmotic-figure figcaption{padding:8px 11px 9px;font-size:10.5px;color:var(--muted);line-height:1.45;
   border-top:1px solid var(--line);background:#fbfcfe}
 .osmotic-figure-actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin:9px 0 0}
 .osmotic-figure-status{font-size:10.5px;color:var(--muted)}
 .osmotic-figure-actions button{font-size:11px;padding:5px 9px}
+.osmotic-figure-size{display:flex;align-items:center;gap:4px;font-size:10.5px;color:var(--muted)}
+.osmotic-figure-size input{width:58px;font-size:11px;padding:4px 5px}
 .osmotic-facts{margin-top:12px}
 .osmotic-facts-table td:first-child{white-space:nowrap}
 .osmotic-compare .badge{display:inline-block;border:1px solid var(--line);border-radius:20px;padding:0 6px;font-size:9.5px;
