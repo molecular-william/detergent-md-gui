@@ -133,8 +133,9 @@ function detailHtml(warning) {
         + `<td>${esc(atomText(identities[row.other]))}</td><td>${esc(row.other)}</td>`
         + `<td>${number(row.distance_nm)} nm${row.short ? ' · short' : ''}</td><td>${esc(kind)}</td></tr>`;
     }
-    html += '</tbody></table></div><p class="hint">Measured in the initial frame. A bonded pair’s constraint length is '
-      + 'what the warning is about; a nonbonded contact below ' + esc(warning.short_contact_nm) + ' nm is marked short.</p>';
+    html += '</tbody></table></div><p class="hint">Measured in the initial frame with minimum image. A bonded pair’s '
+      + 'constraint length is what the warning is about; a nonbonded contact below ' + esc(warning.short_contact_nm)
+      + ' nm is marked short.</p>';
   }
   html += '<div class="lincs-actions">';
   for (const [key, label] of [['initial', 'Show initial frame'], ['constrained', 'Show after constraining']]) {

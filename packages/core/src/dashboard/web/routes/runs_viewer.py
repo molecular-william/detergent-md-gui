@@ -237,14 +237,25 @@ def _lincs_frame(path):
     return lincs.read_pdb(path)
 
 
+def _lincs_frame_name(path, stage_directory):
+    """The frame path a reader sees: condition-relative when the stage holds a series."""
+    if stage_directory is not None:
+        try:
+            return path.relative_to(stage_directory).as_posix()
+        except ValueError:
+            pass
+    return path.name
+
+
 @blueprint.get('/api/jobs/<jid>/lincs-warnings')
 def lincs_warnings_api(jid):
     """The LINCS warnings a run's stage logs recorded, with the frames GROMACS wrote for them.
 
     One reader for the Runs panel's Diagnostics block. It reads every stage's own log, maps the warnings' 1-based atom
     numbers to the PDB serials of the written frame, and measures the neighbourhood of the max-deviation pair in the
-    *initial* frame (the constrained one is the explosion). A warning whose step wrote no pair keeps its exact bond
-    table and reports no coordinates; nothing here starts a simulation or writes into the run.
+    *initial* frame (the constrained one is the explosion). An osmotic stage's condition frames are found inside its
+    condition directory. A warning whose step wrote no pair keeps its exact bond table and reports no coordinates;
+    nothing here starts a simulation or writes into the run.
     """
     c = coordinator()
     job = c.lookup(jid)
@@ -274,22 +285,21 @@ def lincs_warnings_api(jid):
                 stage_directory = run_dir / stage_relative
         # A frame is the identity for every warning of this stage, not only the one that wrote it: the atom order is
         # the system's, so any written frame names the same serials.
-        frames_by_step = {warning['step']: lincs.frames_for(stage_directory, warning['step'])
-                          for warning in found}
+        frame_sets = [lincs.frames_for(stage_directory, warning['step'], bonds=warning['bonds'])
+                      for warning in found]
         stage_atoms = {}
-        for frames in frames_by_step.values():
+        for frames in frame_sets:
             source = frames.get('initial') or frames.get('constrained')
             if source is not None:
                 stage_atoms = _lincs_cached(_LINCS_FRAME_CACHE, source, _lincs_frame, {})
                 if stage_atoms:
                     break
-        for warning in found:
+        for warning, frames in zip(found, frame_sets, strict=True):
             # The cached parse is shared between requests; each request decorates its own copies.
             warning = dict(warning)
-            frames = frames_by_step[warning['step']]
             warning['stage'] = stage.get('name')
             warning['log'] = str(log_relative)
-            warning['frames'] = {key: {'name': path.name,
+            warning['frames'] = {key: {'name': _lincs_frame_name(path, stage_directory),
                                        'url': f'/api/jobs/{jid}/artifacts/'
                                               f'{quote(str(path.relative_to(run_dir)), safe="/")}?inline=1'}
                                  for key, path in frames.items()}

@@ -115,3 +115,23 @@ bonds that rotated more than 30 degrees:
     assert body['warnings'][1]['frames'] == {}
     assert body['warnings'][1]['neighbours'] == []
     assert body['warnings'][1]['bonds'], 'its bond table is still exact'
+
+
+def test_the_route_finds_a_frame_in_a_condition_directory(dashboard):
+    root = lincs_run(dashboard)
+    stage = root / STAGE
+    condition = stage / 'conditions' / '00_0.5molal'
+    condition.mkdir(parents=True)
+    for suffix in 'bc':
+        (stage / f'step50{suffix}.pdb').rename(condition / f'step50{suffix}.pdb')
+
+    body = dashboard.client.get(f'/api/jobs/{JOB_ID}/lincs-warnings').get_json()
+
+    warning = body['warnings'][0]
+    assert warning['frames']['initial']['name'] == 'conditions/00_0.5molal/step50b.pdb'
+    assert warning['frames']['initial']['url'].endswith('/00_0.5molal/step50b.pdb?inline=1')
+    assert warning['identities']['2']['residue'] == 'PHE'
+    assert warning['neighbours'] and warning['neighbours'][0]['other'] == 5
+    frame = dashboard.client.get(warning['frames']['initial']['url'])
+    assert frame.status_code == 200
+    assert frame.get_data(as_text=True).startswith('ATOM')

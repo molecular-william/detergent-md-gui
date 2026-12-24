@@ -26,8 +26,11 @@ Too many LINCS warnings (1556)
 """
 
 
-def pdb(positions):
+def pdb(positions, box=None):
     lines = []
+    if box is not None:
+        a, b, c = box
+        lines.append(f'CRYST1{a:9.3f}{b:9.3f}{c:9.3f}{90.0:7.2f}{90.0:7.2f}{90.0:7.2f} P 1           1')
     for serial, (name, residue, resid, xyz) in enumerate(positions, 1):
         x, y, z = xyz
         lines.append(f'ATOM  {serial:5d} {name:>4s} {residue:>3s} A{resid:4d}    '
@@ -69,6 +72,82 @@ def test_the_written_frame_names_the_atoms_the_warning_names(tmp_path):
     assert lincs.frames_for(stage, 768688) == {}, 'a step with no written pair reports none'
 
 
+def frame_with_bond_2_3(separation_angstrom):
+    """Three atoms whose 2-3 distance is the number a warning prints, in angstroms."""
+    return pdb([('BB', 'LEU', 162, (0.0, 0.0, 0.0)), ('BB', 'PHE', 163, (3.3, 0.0, 0.0)),
+                ('BB', 'GLU', 164, (3.3 + separation_angstrom, 0.0, 0.0))])
+
+
+def test_an_osmotic_stage_uses_a_lone_condition_frame(tmp_path):
+    stage = tmp_path / 'stages' / '01_simulate'
+    condition = stage / 'conditions' / '00_0.5molal'
+    condition.mkdir(parents=True)
+    (condition / 'step768689b.pdb').write_text(pdb(POSITIONS))
+    (condition / 'step768689c.pdb').write_text(pdb(POSITIONS))
+    warning = lincs.warnings_from_log(LOG)[1]
+
+    frames = lincs.frames_for(stage, warning['step'], bonds=warning['bonds'])
+
+    assert frames == {'initial': condition / 'step768689b.pdb',
+                      'constrained': condition / 'step768689c.pdb'}
+
+
+def test_conditions_sharing_a_step_are_separated_by_the_warnings_own_bond_lengths(tmp_path):
+    stage = tmp_path / 'stages' / '01_simulate'
+    expected = stage / 'conditions' / '00_0.5molal'
+    other = stage / 'conditions' / '01_1molal'
+    for directory, separation in ((expected, 4.92), (other, 4.0)):
+        directory.mkdir(parents=True)
+        frame = frame_with_bond_2_3(separation)
+        (directory / 'step768689b.pdb').write_text(frame)
+        (directory / 'step768689c.pdb').write_text(frame)
+    warning = lincs.warnings_from_log(LOG)[1]
+
+    assert lincs.frames_for(stage, warning['step']) == {}, 'a shared step alone does not choose a condition'
+    frames = lincs.frames_for(stage, warning['step'], bonds=warning['bonds'])
+
+    assert frames['initial'] == expected / 'step768689b.pdb'
+    assert frames['constrained'] == expected / 'step768689c.pdb'
+
+
+def test_conditions_that_both_match_the_warning_do_not_guess(tmp_path):
+    stage = tmp_path / 'stages' / '01_simulate'
+    for name in ('00_0.5molal', '01_1molal'):
+        directory = stage / 'conditions' / name
+        directory.mkdir(parents=True)
+        (directory / 'step768689b.pdb').write_text(frame_with_bond_2_3(4.92))
+    warning = lincs.warnings_from_log(LOG)[1]
+
+    assert lincs.frames_for(stage, warning['step'], bonds=warning['bonds']) == {}
+
+
+def test_a_bond_across_the_periodic_boundary_still_selects_its_condition(tmp_path):
+    stage = tmp_path / 'stages' / '01_simulate'
+    expected = stage / 'conditions' / '00_0.5molal'
+    other = stage / 'conditions' / '01_1molal'
+    for directory, third in ((expected, 96.08), (other, 50.0)):
+        directory.mkdir(parents=True)
+        frame = pdb([('BB', 'LEU', 162, (0.0, 0.0, 0.0)), ('BB', 'PHE', 163, (1.0, 0.0, 0.0)),
+                     ('BB', 'GLU', 164, (third, 0.0, 0.0))], box=(100.0, 100.0, 100.0))
+        (directory / 'step768689b.pdb').write_text(frame)
+    warning = lincs.warnings_from_log(LOG)[1]
+
+    frames = lincs.frames_for(stage, warning['step'], bonds=warning['bonds'])
+
+    assert frames['initial'] == expected / 'step768689b.pdb'
+
+
+def test_a_symlinked_condition_directory_is_not_read(tmp_path):
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    (outside / 'step768689b.pdb').write_text(pdb(POSITIONS))
+    stage = tmp_path / 'stages' / '01_simulate'
+    (stage / 'conditions').mkdir(parents=True)
+    (stage / 'conditions' / '00_0.5molal').symlink_to(outside, target_is_directory=True)
+
+    assert lincs.frames_for(stage, 768689) == {}
+
+
 def test_the_neighbourhood_marks_the_short_contact_and_keeps_bonds_separate():
     # Build the same frame the route reads, without a file: the reader is one function over a mapping.
     atoms = {serial: {'serial': serial, 'name': name, 'residue': residue, 'residue_id': str(resid),
@@ -85,3 +164,15 @@ def test_the_neighbourhood_marks_the_short_contact_and_keeps_bonds_separate():
     kinds = {(row['atom'], row['other']): row['kind'] for row in rows}
     assert kinds[(2, 3)] == 'bonded'
     assert kinds[(2, 6)] == 'solvent'
+
+
+def test_a_split_pair_is_measured_across_the_frames_periodic_boundary(tmp_path):
+    path = tmp_path / 'step50b.pdb'
+    path.write_text(pdb([('B01', 'LIG', 1, (1.0, 50.0, 50.0)), ('B02', 'LIG', 2, (99.0, 50.0, 50.0))],
+                        box=(100.0, 100.0, 100.0)))
+    atoms = lincs.read_pdb(path)
+
+    rows = lincs.neighbours(atoms, [1, 2], [], cutoff_nm=1.0)
+
+    assert atoms.box_vectors_nm is not None
+    assert rows and rows[0]['distance_nm'] == pytest.approx(0.2)
