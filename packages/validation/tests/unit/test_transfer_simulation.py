@@ -143,3 +143,78 @@ exit 0
     assert not any('-gpu_id 9' in line for line in launches)
     assert (stage / 'water/w00/prod.gro').is_file()
     assert (stage / 'water/w01/prod.gro').is_file()
+
+def test_a_freed_gpu_starts_the_next_window_while_a_slow_window_is_still_running(tmp_path):
+    run_dir = tmp_path / 'run'
+    stage = run_dir / 'stages/01_simulate'
+    (run_dir / 'inputs').mkdir(parents=True)
+    (run_dir / 'inputs/plan.json').write_text('{"lambdas": [0.0, 0.5, 1.0], "solvents": ["water", "octanol"]}')
+    (stage / 'water').mkdir(parents=True)
+    (stage / 'octanol').mkdir(parents=True)
+    for solvent in ('water', 'octanol'):
+        (stage / solvent / 'min.gro').write_text('done\n')
+        (stage / solvent / 'window-plan.json').write_text('{"molecules": 0, "windows": []}')
+    for window in ('w00', 'w01', 'w02'):
+        directory = stage / 'water' / window
+        directory.mkdir()
+        for name in ('eq.mdp', 'prod.mdp'):
+            (directory / name).write_text('x')
+    record = tmp_path / 'mdrun-record.txt'
+    sync = tmp_path / 'sync'
+    sync.mkdir()
+    fake_gmx = tmp_path / 'bin/gmx'
+    fake_gmx.parent.mkdir()
+    fake_gmx.write_text("""#!/bin/bash
+if [ "$1" != mdrun ]; then exit 0; fi
+printf '%s|%s\\n' "$PWD" "$*" >> "$MDRUN_RECORD"
+deffnm=""
+previous=""
+for argument in "$@"; do
+    if [ "$previous" = "-deffnm" ]; then deffnm="$argument"; fi
+    previous="$argument"
+done
+if [ "$deffnm" = "eq" ]; then
+    window="$(basename "$PWD")"
+    touch "$SYNC_DIR/$window.started"
+    if [ "$window" = "w01" ]; then
+        for attempt in $(seq 1 100); do
+            if [ -f "$SYNC_DIR/w02.started" ]; then break; fi
+            sleep 0.05
+        done
+        if [ ! -f "$SYNC_DIR/w02.started" ]; then
+            echo "w02 never started while w01 was still running" >&2
+            exit 1
+        fi
+    fi
+fi
+touch "${deffnm}.gro"
+exit 0
+""")
+    fake_gmx.chmod(0o755)
+    hardware = tmp_path / 'mdrun-hardware.json'
+    hardware.write_text(json.dumps({
+        'concurrency': 2,
+        'order': ['0', '1'],
+        'gpus': {
+            '0': {'flags': '-gpu_id 0 -ntomp 2 -pinoffset 0', 'pinoffset': 0},
+            '1': {'flags': '-gpu_id 1 -ntomp 2 -pinoffset 2', 'pinoffset': 2},
+        },
+    }))
+    log = tmp_path / 'stage.log'
+    environment = {**os.environ, 'PYTHON': sys.executable, 'PROJECT_ROOT': str(PROJECT_ROOT),
+                   'GROMACS': str(fake_gmx), 'TRANSFER_ATTEMPTS_MAX': '1',
+                   'MDRUN_HARDWARE': str(hardware), 'MDRUN_RECORD': str(record), 'SYNC_DIR': str(sync),
+                   'MDRUN_FLAGS': '-gpu_id 9 -ntomp 1'}
+    with log.open('w') as handle:
+        result = subprocess.run(['bash', '-e', '-o', 'pipefail', str(SCRIPT)], cwd=stage, env=environment,
+                                stdout=handle, stderr=subprocess.STDOUT, check=False)
+
+    assert result.returncode == 0, log.read_text()[-3000:]
+    launches = record.read_text().splitlines()
+    for window, expected in (('w00', '-gpu_id 0 -ntomp 2 -pinoffset 0'),
+                             ('w01', '-gpu_id 1 -ntomp 2 -pinoffset 2'),
+                             ('w02', '-gpu_id 0 -ntomp 2 -pinoffset 0')):
+        lines = [line for line in launches if str(stage / 'water' / window) in line]
+        assert len(lines) == 2, lines
+        assert all(expected in line for line in lines), lines
+    assert (stage / 'water/w02/prod.gro').is_file()

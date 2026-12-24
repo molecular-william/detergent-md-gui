@@ -69,6 +69,19 @@ PY
     # A real mdrun writes the stage's final coordinates, which the next stage uses as its starting point and
     # from which the native mechanism builds its reference file.
     cp solvated.gro "$stage.gro"
+    if [ "$stage" = eq ]; then
+      : > "$STUB_DIR/$condition.eq.started"
+      if [ "$condition" = "${STUB_BLOCK_CONDITION:-}" ]; then
+        for attempt in $(seq 1 100); do
+          [ -f "$STUB_DIR/${STUB_WAIT_CONDITION}.eq.started" ] && break
+          sleep 0.05
+        done
+        if [ ! -f "$STUB_DIR/${STUB_WAIT_CONDITION}.eq.started" ]; then
+          echo "$condition never saw ${STUB_WAIT_CONDITION} start while it was still running" >&2
+          exit 1
+        fi
+      fi
+    fi
     if [ "$stage" = eq ] && echo ",$STUB_FAIL," | grep -q ",$condition,"; then : > eq.cpt; exit 1; fi
     exit 0
     ;;
@@ -576,6 +589,47 @@ def test_a_multi_gpu_hardware_file_assigns_each_condition_its_gpu_flags(tmp_path
                  '1': {'flags': '-nb gpu -pinoffset 4 -ntomp 2', 'pinoffset': 4}},
     }))
     result = _run(tmp_path, MDRUN_HARDWARE=str(hardware))
+
+    assert result.returncode == 0, result.stderr[-3000:]
+    assert [_status(tmp_path, name) for name in ('00_0.5molal', '01_1molal', '02_1.5molal')] == \
+           ['complete', 'complete', 'complete']
+    args = _mdrun_args(tmp_path)
+    gpu0, gpu1 = '-pinoffset 0 -ntomp 2', '-pinoffset 4 -ntomp 2'
+    # The third condition takes whichever GPU frees first, so it is pinned only to one whole GPU's flags.
+    for directory, allowed in (('00_0.5molal', (gpu0,)), ('01_1molal', (gpu1,)),
+                               ('02_1.5molal', (gpu0, gpu1))):
+        launches = [line for line in args if line.startswith(directory + ':')]
+        assert len(launches) == 3, launches
+        assert len([expected for expected in allowed if all(expected in line for line in launches)]) == 1, launches
+
+
+def test_a_failed_condition_on_a_gpu_pool_is_a_gap_and_the_series_still_fails(tmp_path):
+    _prepare(tmp_path, [0.5, 1.0, 1.5])
+    hardware = tmp_path / 'mdrun-hardware.json'
+    hardware.write_text(json.dumps({
+        'concurrency': 2,
+        'order': ['0', '1'],
+        'gpus': {'0': {'flags': '-nb gpu -pinoffset 0 -ntomp 2', 'pinoffset': 0},
+                 '1': {'flags': '-nb gpu -pinoffset 4 -ntomp 2', 'pinoffset': 4}},
+    }))
+    result = _run(tmp_path, failing=('00_0.5molal',), MDRUN_HARDWARE=str(hardware))
+
+    assert result.returncode != 0, 'a failed condition on a GPU pool is still a failed series'
+    assert [_status(tmp_path, name) for name in ('00_0.5molal', '01_1molal', '02_1.5molal')] == \
+           ['failed', 'complete', 'complete']
+
+
+def test_a_freed_gpu_starts_the_next_condition_while_a_slow_one_is_still_running(tmp_path):
+    _prepare(tmp_path, [0.5, 1.0, 1.5])
+    hardware = tmp_path / 'mdrun-hardware.json'
+    hardware.write_text(json.dumps({
+        'concurrency': 2,
+        'order': ['0', '1'],
+        'gpus': {'0': {'flags': '-nb gpu -pinoffset 0 -ntomp 2', 'pinoffset': 0},
+                 '1': {'flags': '-nb gpu -pinoffset 4 -ntomp 2', 'pinoffset': 4}},
+    }))
+    result = _run(tmp_path, MDRUN_HARDWARE=str(hardware),
+                  STUB_BLOCK_CONDITION='01_1molal', STUB_WAIT_CONDITION='02_1.5molal')
 
     assert result.returncode == 0, result.stderr[-3000:]
     assert [_status(tmp_path, name) for name in ('00_0.5molal', '01_1molal', '02_1.5molal')] == \

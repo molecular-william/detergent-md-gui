@@ -9,10 +9,11 @@
 # window directory says which solvent and window it was.
 #
 # **Several GPUs run several windows at once.** The executor writes `MDRUN_HARDWARE` when the run names more than one
-# GPU: the device order, the CPU-safe concurrency and each device's mdrun flags. The driver runs one pending window
-# per selected slot in a batch, each child with its GPU's flags. A single GPU (or a host with none) keeps the
-# one-window-at-a-time path and the run-wide `MDRUN_FLAGS`. Minimisations stay sequential on the run-wide flags;
-# windows have no dependency on one another once both boxes' minimisations exist.
+# GPU: the device order, the CPU-safe concurrency and each device's mdrun flags. The driver keeps one pending window
+# on each selected GPU slot and, as soon as a window finishes, gives that GPU the next pending window instead of
+# waiting for the other GPUs. A single GPU (or a host with none) keeps the one-window-at-a-time path and the
+# run-wide `MDRUN_FLAGS`. Minimisations stay sequential on the run-wide flags; windows have no dependency on one
+# another once both boxes' minimisations exist.
 #
 # The free-energy output is `prod.xvg` in each window directory: GROMACS writes the dhdl file with the `-deffnm`
 # prefix and no `dhdl` in its name. The analysis reads those files; the stage writes no verdict.
@@ -35,9 +36,9 @@ fi
 export PYTHONPATH="$PROJECT_ROOT${PYTHONPATH:+:$PYTHONPATH}"
 PLAN="../../inputs/plan.json"
 ATTEMPTS_MAX="${TRANSFER_ATTEMPTS_MAX:-3}"
-# The parent owns one temp directory for every worker: a parallel batch cannot share one attempt log or failure
-# snapshot, because the two windows would overwrite each other's words. Each worker writes its own pair; the
-# parent's EXIT trap prints every non-empty failure snapshot last, after the batch has ended.
+# The parent owns one temp directory for every worker: parallel windows cannot share one attempt log or failure
+# snapshot, because they would overwrite each other's words. Each worker writes its own pair; the parent's EXIT
+# trap prints every non-empty failure snapshot last, after the workers have ended.
 WORKER_DIR="$(mktemp -d "${TMPDIR:-/tmp}/transfer-workers.XXXXXX")"
 ATTEMPT_LOG="$WORKER_DIR/minimisation.attempt.log"
 FAILURE_FILE="$WORKER_DIR/minimisation.failure"
@@ -135,40 +136,43 @@ minimise_solvent() {
     )
 }
 
-# One batch of windows, one per selected GPU slot. Every child runs in its own subshell; its status file is the
-# batch's own outcome record, exactly as the osmotic driver records one condition per batch slot.
-run_batch() {
-    local status_dir slot_list index=0 window solvent name gpu outcome failed=0
-    status_dir="$(mktemp -d "${TMPDIR:-/tmp}/transfer-batch.XXXXXX")"
-    slot_list=($SCHEDULE_SLOTS)
-    for window in "$@"; do
-        gpu="${slot_list[$index]:-}"
-        if [ -z "$gpu" ]; then
-            echo "### the batch has no GPU slot for $window" >&2
-            rm -rf "$status_dir"
-            return 1
-        fi
-        index=$((index + 1))
-        solvent="${window%%/*}"
-        name="${window#*/}"
-        echo "### $window: entering on GPU $gpu"
-        (
-            outcome=failed
-            if sample_window "$solvent" "$name" "$gpu"; then outcome=complete; fi
-            printf '%s\n' "$outcome" > "$status_dir/${solvent}_${name}.status"
-        ) &
-    done
-    wait || true
-    for window in "$@"; do
-        solvent="${window%%/*}"
-        name="${window#*/}"
-        outcome="$(cat "$status_dir/${solvent}_${name}.status" 2>/dev/null || echo failed)"
-        if [ "$outcome" != complete ]; then
+# Pending windows on a pool of GPU slots. Each slot starts with one window; when any window ends, its GPU takes the
+# next pending one. A failure stops new launches but lets the in-flight windows finish, so the parent still owns
+# every failure snapshot it has to report.
+run_windows() {
+    local pending=("$@")
+    local slots=($SCHEDULE_SLOTS)
+    local free_slots=("${slots[@]}")
+    local next=0 active=0 failed=0 total=${#pending[@]}
+    local window solvent name gpu pid finished status
+    local -A window_of_pid=() gpu_of_pid=()
+    while [ "$next" -lt "$total" ] || [ "$active" -gt 0 ]; do
+        while [ "$failed" -eq 0 ] && [ "${#free_slots[@]}" -gt 0 ] && [ "$next" -lt "$total" ]; do
+            gpu="${free_slots[0]}"
+            free_slots=("${free_slots[@]:1}")
+            window="${pending[$next]}"
+            next=$((next + 1))
+            solvent="${window%%/*}"
+            name="${window#*/}"
+            echo "### $window: entering on GPU $gpu"
+            sample_window "$solvent" "$name" "$gpu" &
+            pid=$!
+            window_of_pid[$pid]="$window"
+            gpu_of_pid[$pid]="$gpu"
+            active=$((active + 1))
+        done
+        if [ "$active" -eq 0 ]; then break; fi
+        if wait -n -p finished; then status=0; else status=$?; fi
+        window="${window_of_pid[$finished]}"
+        gpu="${gpu_of_pid[$finished]}"
+        unset 'window_of_pid[$finished]' 'gpu_of_pid[$finished]'
+        active=$((active - 1))
+        free_slots+=("$gpu")
+        if [ "$status" -ne 0 ]; then
             failed=$((failed + 1))
             echo "### $window ended failed" >&2
         fi
     done
-    rm -rf "$status_dir"
     [ "$failed" -eq 0 ]
 }
 
@@ -187,7 +191,6 @@ done
 # The scheduler writes `MDRUN_HARDWARE` for a multi-GPU run: its order, CPU-safe concurrency and each GPU's flags.
 # Read it into shell-safe variables; a single-GPU host or a run without the file keeps the old `MDRUN_FLAGS` path.
 USE_HARDWARE=0
-SCHEDULE_BATCH_SIZE=1
 SCHEDULE_SLOTS=""
 if [ -n "${MDRUN_HARDWARE:-}" ]; then
     if [ ! -f "$MDRUN_HARDWARE" ]; then
@@ -216,7 +219,7 @@ except (TypeError, ValueError):
 if not order:
     raise SystemExit(f'MDRUN_HARDWARE {path} names no GPU in order')
 if len(order) <= 1:
-    lines = ['USE_HARDWARE=0', 'SCHEDULE_BATCH_SIZE=1', 'SCHEDULE_SLOTS=']
+    lines = ['USE_HARDWARE=0', 'SCHEDULE_SLOTS=']
 else:
     if concurrency < 1:
         raise SystemExit(f'MDRUN_HARDWARE {path} has concurrency {concurrency}')
@@ -225,16 +228,14 @@ else:
         entry = gpus.get(gpu)
         if not isinstance(entry, dict) or not isinstance(entry.get('flags'), str):
             raise SystemExit(f'MDRUN_HARDWARE {path} has no flags for GPU {gpu}')
-    lines = ['USE_HARDWARE=1', f'SCHEDULE_BATCH_SIZE={len(slots)}',
-             'SCHEDULE_SLOTS=' + shlex.quote(' '.join(slots))]
+    lines = ['USE_HARDWARE=1', 'SCHEDULE_SLOTS=' + shlex.quote(' '.join(slots))]
 Path(sys.argv[2]).write_text('\n'.join(lines) + '\n')
 PY
     . "$WORKER_DIR/gpu_schedule.sh"
 fi
 
 # Pending windows, in the plan's order: every solvent's finished windows are skipped, exactly as the resumed
-# sequential driver skipped them. A batch launches only after the previous batch has ended, so a failure in one
-# batch stops new work while its in-flight siblings finish first.
+# sequential driver skipped them. A failure stops new launches while its in-flight siblings finish first.
 PENDING=()
 for solvent in water octanol; do
     for window in "$solvent"/w*; do
@@ -248,17 +249,7 @@ for solvent in water octanol; do
 done
 
 if [ "${USE_HARDWARE:-0}" = 1 ]; then
-    batch=()
-    for window in "${PENDING[@]}"; do
-        batch+=("$window")
-        if [ "${#batch[@]}" -ge "$SCHEDULE_BATCH_SIZE" ]; then
-            if ! run_batch "${batch[@]}"; then exit 1; fi
-            batch=()
-        fi
-    done
-    if [ "${#batch[@]}" -gt 0 ]; then
-        if ! run_batch "${batch[@]}"; then exit 1; fi
-    fi
+    if ! run_windows "${PENDING[@]}"; then exit 1; fi
 else
     for window in "${PENDING[@]}"; do
         solvent="${window%%/*}"

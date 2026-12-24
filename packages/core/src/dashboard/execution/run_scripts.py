@@ -60,14 +60,16 @@ CODE_VERSIONS: dict[str, dict] = {
     # Version 4: native GROMACS confinement. `com` writes pull coordinates into the mdp; `bead` writes
     # `solute_restraint.itp` and both native methods use a generated high-precision `.g96` reference at the box
     # centre. A prepared PLUMED condition (no `restraint.target`) is still run by the legacy branch.
-    'osmotic_simulation': {'path': 'dashboard/execution/scripts/osmotic_simulation.sh', 'version': 4},
+    # Version 5: a multi-GPU series gives a freed GPU its next pending condition instead of waiting for a batch.
+    'osmotic_simulation': {'path': 'dashboard/execution/scripts/osmotic_simulation.sh', 'version': 5},
     # Version 2: every grompp now receives the `-r` reference frame the anchored solute's position restraint
     # needs; version 1 would build a tpr whose restraint cannot use the box's centred solute.
     # Version 3: a failed equilibration stops its window instead of cascading into a production grompp that
     # blames a missing checkpoint, and the final lines quote the failed attempt's GROMACS reason.
     # Version 4: a multi-GPU run schedules pending windows one per selected GPU slot, each with its own hardware
     # flags and its own failure snapshot. Version 3 ran every window sequentially on one device.
-    'transfer_simulation': {'path': 'dashboard/execution/scripts/transfer_simulation.sh', 'version': 4},
+    # Version 5: a freed GPU takes the next pending window instead of waiting for every GPU in the batch.
+    'transfer_simulation': {'path': 'dashboard/execution/scripts/transfer_simulation.sh', 'version': 5},
     # Version 2: the window directories copy the prepared MDPs instead of re-writing them from a plan that did not
     # carry the run's advanced settings. Version 1 silently ran the defaults.
     'transfer_windows': {'path': 'dashboard/execution/scripts/transfer_windows.py', 'version': 2},

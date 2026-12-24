@@ -80,7 +80,7 @@
         <div class="transfer-gpus" role="group" aria-label="GPU devices for the windows">
           <span class="transfer-gpus-label">GPUs
             <span class="field-help"><button type="button" class="info-btn" aria-label="About GPUs" aria-describedby="transfer-tip-gpus">i</button>
-              <span class="setting-tip" id="transfer-tip-gpus" role="tooltip">Windows run in parallel, one per selected GPU, up to the safe CPU limit. With one device, windows run one at a time. All reported devices start selected.</span></span>
+              <span class="setting-tip" id="transfer-tip-gpus" role="tooltip">Windows run in parallel, one per selected GPU, up to the safe CPU limit. When a GPU finishes a window it takes the next pending one, without waiting for the other GPUs. With one device, windows run one at a time. All reported devices start selected.</span></span>
           </span>
           <div class="transfer-gpu-options"></div>
         </div>

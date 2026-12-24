@@ -629,7 +629,6 @@ fi
 # The scheduler writes `MDRUN_HARDWARE` for a multi-GPU run: its order, CPU-safe concurrency and each GPU's flags.
 # Read it into shell-safe variables; a single-GPU host or a run without the file keeps the old `MDRUN_FLAGS` path.
 USE_HARDWARE=0
-SCHEDULE_BATCH_SIZE=1
 SCHEDULE_SLOTS=""
 if [ -n "${MDRUN_HARDWARE:-}" ]; then
     if [ ! -f "$MDRUN_HARDWARE" ]; then
@@ -658,7 +657,7 @@ except (TypeError, ValueError):
 if not order:
     raise SystemExit(f'MDRUN_HARDWARE {path} names no GPU in order')
 if len(order) <= 1:
-    lines = ['USE_HARDWARE=0', 'SCHEDULE_BATCH_SIZE=1', 'SCHEDULE_SLOTS=']
+    lines = ['USE_HARDWARE=0', 'SCHEDULE_SLOTS=']
 else:
     if concurrency < 1:
         raise SystemExit(f'MDRUN_HARDWARE {path} has concurrency {concurrency}')
@@ -667,53 +666,59 @@ else:
         entry = gpus.get(gpu)
         if not isinstance(entry, dict) or not isinstance(entry.get('flags'), str):
             raise SystemExit(f'MDRUN_HARDWARE {path} has no flags for GPU {gpu}')
-    lines = ['USE_HARDWARE=1', f'SCHEDULE_BATCH_SIZE={len(slots)}',
-             'SCHEDULE_SLOTS=' + shlex.quote(' '.join(slots))]
+    lines = ['USE_HARDWARE=1', 'SCHEDULE_SLOTS=' + shlex.quote(' '.join(slots))]
 Path('gpu_schedule.sh').write_text('\n'.join(lines) + '\n')
 PY
     . ./gpu_schedule.sh
     rm -f gpu_schedule.sh
 fi
 
-# One batch of conditions, one condition per selected GPU, each with its own condition directory and flags. The
-# parent counts failures; a child's exit status is its own outcome, exactly as in the sequential path.
-run_batch() {
-    local status_dir slot_list index=0 directory gpu outcome
-    status_dir="$(mktemp -d)"
-    slot_list=($SCHEDULE_SLOTS)
-    index=0
-    for directory in "$@"; do
-        gpu="${slot_list[$index]:-}"
-        if [ -z "$gpu" ]; then
-            echo "### the batch has no GPU slot for $directory" >&2
-            exit 1
+# Conditions on a pool of GPU slots. Each slot starts with one condition; when any condition ends, its GPU takes the
+# next pending one. The parent counts failures; a child's exit status is its own outcome, exactly as in the
+# sequential path.
+run_conditions() {
+    local directories=("$@")
+    local slots=($SCHEDULE_SLOTS)
+    local free_slots=("${slots[@]}")
+    local next=0 active=0 total=${#directories[@]}
+    local directory gpu pid finished status
+    local -A directory_of_pid=() gpu_of_pid=()
+    while [ "$next" -lt "$total" ] || [ "$active" -gt 0 ]; do
+        while [ "${#free_slots[@]}" -gt 0 ] && [ "$next" -lt "$total" ]; do
+            gpu="${free_slots[0]}"
+            free_slots=("${free_slots[@]:1}")
+            directory="${directories[$next]}"
+            next=$((next + 1))
+            echo "condition $directory: entering on GPU $gpu"
+            (
+                outcome=failed
+                if OSMOTIC_CONDITION="$CONDITIONS_DIRECTORY/$directory" OSMOTIC_GPU="$gpu" bash "$0"; then
+                    outcome=complete
+                fi
+                record_condition "$CONDITIONS_DIRECTORY/$directory" "$outcome"
+                [ "$outcome" = complete ]
+            ) &
+            pid=$!
+            directory_of_pid[$pid]="$directory"
+            gpu_of_pid[$pid]="$gpu"
+            active=$((active + 1))
+        done
+        if [ "$active" -eq 0 ]; then break; fi
+        if wait -n -p finished; then status=0; else status=$?; fi
+        directory="${directory_of_pid[$finished]}"
+        gpu="${gpu_of_pid[$finished]}"
+        unset 'directory_of_pid[$finished]' 'gpu_of_pid[$finished]'
+        active=$((active - 1))
+        free_slots+=("$gpu")
+        if [ "$status" -ne 0 ]; then
+            failed=$((failed + 1))
+            echo "### the $directory condition ended failed; the series carries on and this is its gap" >&2
         fi
-        index=$((index + 1))
-        echo "condition $directory: entering on GPU $gpu"
-        (
-            outcome=failed
-            if OSMOTIC_CONDITION="$CONDITIONS_DIRECTORY/$directory" OSMOTIC_GPU="$gpu" bash "$0"; then
-                outcome=complete
-            fi
-            record_condition "$CONDITIONS_DIRECTORY/$directory" "$outcome"
-            printf '%s\n' "$outcome" > "$status_dir/$directory.status"
-        ) &
     done
-    wait || true
-    for directory in "$@"; do
-        outcome="$(cat "$status_dir/$directory.status" 2>/dev/null || echo failed)"
-        rm -f "$status_dir/$directory.status"
-        if [ "$outcome" = complete ]; then
-            continue
-        fi
-        failed=$((failed + 1))
-        echo "### the $directory condition ended failed; the series carries on and this is its gap" >&2
-    done
-    rmdir "$status_dir" 2>/dev/null || true
 }
 
 if [ "${USE_HARDWARE:-0}" = 1 ]; then
-    batch_dirs=()
+    pending_dirs=()
     for directory in $CONDITIONS; do
         if [ ! -d "$CONDITIONS_DIRECTORY/$directory" ]; then
             echo "### $CONDITIONS_MANIFEST names $directory, which is not a directory in this stage" >&2
@@ -726,14 +731,10 @@ if [ "${USE_HARDWARE:-0}" = 1 ]; then
             fi
             continue
         fi
-        batch_dirs+=("$directory")
-        if [ "${#batch_dirs[@]}" -ge "$SCHEDULE_BATCH_SIZE" ]; then
-            run_batch "${batch_dirs[@]}"
-            batch_dirs=()
-        fi
+        pending_dirs+=("$directory")
     done
-    if [ "${#batch_dirs[@]}" -gt 0 ]; then
-        run_batch "${batch_dirs[@]}"
+    if [ "${#pending_dirs[@]}" -gt 0 ]; then
+        run_conditions "${pending_dirs[@]}"
     fi
 else
     for directory in $CONDITIONS; do
