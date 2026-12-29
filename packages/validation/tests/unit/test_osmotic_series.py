@@ -89,6 +89,20 @@ def test_the_wall_target_is_a_published_choice_that_defaults_to_the_native_com_p
         osmotic.normalize_settings({'molalities': [0.5], 'restraint_target': 'wall'})
 
 
+def test_a_series_queues_for_its_gpus_by_default_and_keeps_an_explicit_choice():
+    """A busy selected GPU holds the series instead of refusing the submission.
+
+    `gpu_sharing` must be advertised, or both routes drop it and admission goes back to refusing a busy device.
+    """
+    assert osmotic.DEFAULTS['gpu_sharing'] == 'queue'
+    assert osmotic.CHOICE_SPECS['gpu_sharing'][1] == ('queue', 'share')
+    assert osmotic.normalize_settings({'molalities': [0.5]})['gpu_sharing'] == 'queue'
+    assert osmotic.normalize_settings(
+        {'molalities': [0.5], 'gpu_sharing': 'share'})['gpu_sharing'] == 'share'
+    with pytest.raises(ValueError, match='gpu_sharing'):
+        osmotic.normalize_settings({'molalities': [0.5], 'gpu_sharing': 'later'})
+
+
 def test_the_run_type_publishes_no_single_molality_setting():
     """The old shape's own field is gone, which is what makes the reader's marker one-sided.
 

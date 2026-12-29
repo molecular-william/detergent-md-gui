@@ -85,6 +85,26 @@ def test_the_papers_six_molalities_ride_on_one_run(dashboard, tmp_path):
     assert '6 conditions' in call['label']
 
 
+def test_the_series_queues_with_the_run_types_scheduling_choice(dashboard, tmp_path):
+    """A busy selected GPU holds a queued series; the route must keep the advertised `gpu_sharing` value.
+
+    The run type defaults to `queue`, and an explicit `share` stays the caller's choice rather than being
+    overwritten by that default.
+    """
+    calls = []
+    database, runs = _stores(dashboard, tmp_path)
+    with database, runs, _stub_create_job(dashboard, calls), dashboard.client as c:
+        r = c.post(SERIES, json=dict(_payload(), solute_root=str(tmp_path), molalities=[1.0]))
+        assert r.status_code == 201, r.get_data(as_text=True)
+        assert calls[0]['settings']['gpu_sharing'] == 'queue'
+
+        calls.clear()
+        r = c.post(SERIES, json=dict(_payload(), solute_root=str(tmp_path), molalities=[1.0],
+                                     gpu_sharing='share'))
+        assert r.status_code == 201, r.get_data(as_text=True)
+        assert calls[0]['settings']['gpu_sharing'] == 'share'
+
+
 def test_the_route_carries_the_parametrization_family_of_the_solute(dashboard, tmp_path):
     """A sugar that exists in more than one family is queued as the chosen family, and a bad family is refused."""
     calls = []

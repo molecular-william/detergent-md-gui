@@ -508,7 +508,8 @@ export function createOsmoticSeries() {
     } else {
       note = 'Queues ' + count + ' condition' + (count === 1 ? '' : 's') + ' as one run: they run one per selected '
         + 'GPU, each in its own directory with its own checkpoint. A failed one resumes where it stopped and the '
-        + 'ones that finished are not repeated.';
+        + 'ones that finished are not repeated. If the selected GPU or GPUs are busy, the series waits in the queue '
+        + 'instead of refusing the submission.';
     }
     setText(status, statusText);
     if (status) status.className = 'osmotic-review-status ' + (statusText === 'Ready' ? 'ready' : 'blocked');
@@ -927,6 +928,7 @@ export function createOsmoticSeries() {
       osmotic_attempts_max: attemptsMax(),
       temperature_k: Number(controls().osmotic_temperature_k.value),
       restraint_target: (controls().osmotic_restraint_target || {}).value || 'com',
+      gpu_sharing: 'queue',
     };
     if (sugar.molecule_family) body.molecule_family = sugar.molecule_family;
     if (model.kind === 'imported') {

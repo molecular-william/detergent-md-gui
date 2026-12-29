@@ -107,3 +107,39 @@ def test_the_coordinators_own_admission_names_a_missing_solute_file(dashboard, m
         raise AssertionError('a solute root missing water.gro was admitted')
 
     assert 'water.gro' in reason and 'solute_root is missing' in reason, reason
+
+
+def test_a_series_submitted_while_its_gpu_is_busy_waits_in_the_queue(dashboard, monkeypatch):
+    """A second series is held for the busy device rather than refused, with its worker not started.
+
+    This is the `gpu_sharing='queue'` the run type now defaults to: the coordinator holds the row with the GPU
+    queue marker until the device has room.
+    """
+    from dashboard.execution import devices
+
+    _no_worker(monkeypatch)
+    devices.clear_cache()
+    monkeypatch.setattr(devices, 'detect', lambda *arguments, **keywords: [{'index': 0, 'name': 'GPU'}])
+    try:
+        solute_files(dashboard)
+        mapping = save_mapping(dashboard)
+        payload = {'molecule_id': 'Maltose', 'mapping_candidate': mapping['file'],
+                   'molalities': [1.0], 'solute_root': str(solute_files(dashboard))}
+        with dashboard.client as c:
+            first = c.post(SERIES, json=payload)
+            second = c.post(SERIES, json=payload)
+
+        assert first.status_code == 201, first.get_data(as_text=True)
+        assert second.status_code == 201, second.get_data(as_text=True)
+        owner = dashboard.coordinator
+        active_id, held_id = first.json['run_id'], second.json['run_id']
+        active = owner.database().get(active_id)
+        held = owner.database().get(held_id)
+        assert active['settings']['gpu_sharing'] == held['settings']['gpu_sharing'] == 'queue'
+        assert active_id in owner.WORKERS
+        assert held_id not in owner.WORKERS
+        assert held['status'] == 'queued'
+        assert held['gpu_queue']['device'] == 0
+        assert held['gpu_queue']['devices'] == [0]
+    finally:
+        devices.clear_cache()

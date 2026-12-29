@@ -227,6 +227,7 @@ def test_the_panel_offers_the_sugar_the_concentrations_the_duration_and_the_revi
     expect(page.locator('.osmotic-summary-temp')).to_have_text('308.15 K')
     expect(page.locator('.osmotic-review-status')).to_have_text('Ready')
     expect(page.locator('.osmotic-start')).to_be_enabled()
+    expect(page.locator('.osmotic-start')).to_have_text('Queue series on GPU')
 
     # The standing values are shown rather than offered, each with the number the pipeline reads.
     setup = page.locator('.osmotic-setup-table').inner_text()
@@ -417,6 +418,7 @@ def test_the_panel_queues_the_payload_the_osmotic_route_reads(dashboard, live_pa
         'osmotic_attempts_max': 3,
         'temperature_k': 308.15,
         'restraint_target': 'com',
+        'gpu_sharing': 'queue',
         'solute_root': '/scratch/workspace/osmotic/maltose',
         'mdrun_gpus': [0, 1],
     }, posted

@@ -416,6 +416,9 @@ DEFAULTS = dict(temperature_k=308.15,
                 osmotic_equilibration_ps=osmotic_mdp.DEFAULT_EQUILIBRATION_PS,
                 osmotic_output_interval_ps=osmotic_mdp.DEFAULT_OUTPUT_INTERVAL_PS,
                 mdrun_ntomp=4, mdrun_ranks=1, mdrun_gpu=0, mdrun_cpt=10,
+                # A series waits in the coordinator's queue while every selected GPU is at its run ceiling,
+                # rather than refusing the submission. Resuming a series always queues it anyway.
+                gpu_sharing='queue',
                 # **The retry ceiling.** Three is the house ceiling -- `attempts_max = 3` in `pdc.DEFAULTS` and
                 # the loop bound in `pdc_extension.py`. It is advertised because a setting the adapter does not name
                 # is dropped by the queueing routes without complaint, and a default the routes do not keep is a
@@ -444,6 +447,7 @@ SETTING_SPECS = {
 #: here for the same reason and one more: it is what `prepare` reads to find the molecule's files, and a run whose
 #: files could not be found afterwards would be a run type that cannot be resumed.
 CHOICE_SPECS = {'series_id': ('The series this condition belongs to', ()),
+                'gpu_sharing': ('GPU sharing', ('queue', 'share')),
                 'restraint_target': ("Where the flat-bottom walls act: each molecule's centre of mass (native "
                                      'GROMACS pull) or every physical solute bead (native flat-bottom position '
                                      'restraints)', osmotic_mdp.RESTRAINT_TARGETS),
