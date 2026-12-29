@@ -18,11 +18,13 @@ No `gmx insert-molecules` path exists here: a polyply failure is a refusal, not 
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
 import time
 from pathlib import Path
 
+import numpy as np
 from dashboard import files
 from dashboard.execution import tools
 
@@ -32,6 +34,12 @@ WATER_MOLECULE = 'W'
 REFERENCE_LINE_PREFIX = '    1REFC'
 REFERENCE_ATOM_NAME = 'REF'
 POLYPLY_NAME = 'osmotic'
+#: Polyply's solvent pass builds the water at coarse (residue) resolution.  A water bead can therefore land inside a
+#: solute bead even though Polyply's meta-molecule overlap filter accepted it.  This is a *safety* floor, not a
+#: physical contact criterion: the minimum simulated W-solute spacing is much larger.  Anything below it makes the
+#: initial LJ force non-finite at the paper's force field and the minimization cannot start.
+WATER_CONTACT_NM = 0.15
+WATER_CONTACT_SEED = 20261006
 
 
 def _gro_atoms(path):
@@ -63,6 +71,124 @@ def _coordinates(line):
 
 def _with_coordinates(line, x, y, z):
     return line[:20] + f'{x:8.3f}{y:8.3f}{z:8.3f}'
+
+
+def _minimum_distances(points, others, box):
+    """The minimum-image distance from each point to every point in ``others``."""
+    points = np.asarray(points, dtype=float).reshape(-1, 3)
+    others = np.asarray(others, dtype=float).reshape(-1, 3)
+    if not len(points):
+        return np.empty(0, dtype=float)
+    if not len(others):
+        return np.full(len(points), np.inf)
+    box = np.asarray(box, dtype=float)
+    result = np.full(len(points), np.inf)
+    for other in others:
+        delta = points - other
+        delta -= box * np.round(delta / box)
+        result = np.minimum(result, np.sqrt(np.einsum('ij,ij->i', delta, delta)))
+    return result
+
+
+def _minimum_distance(point, others, box):
+    """The minimum-image distance from one point to an array of points."""
+    others = np.asarray(others, dtype=float).reshape(-1, 3)
+    if not len(others):
+        return math.inf
+    delta = others - np.asarray(point, dtype=float)
+    delta -= np.asarray(box, dtype=float) * np.round(delta / np.asarray(box, dtype=float))
+    return math.sqrt(float(np.einsum('ij,ij->i', delta, delta).min()))
+
+
+def _smallest_or_none(values):
+    values = np.asarray(values, dtype=float)
+    return float(values.min()) if len(values) and math.isfinite(float(values.min())) else None
+
+
+def repair_water_contacts(solute, water, box, *, limit_nm=WATER_CONTACT_NM, seed=WATER_CONTACT_SEED):
+    """Move water beads that are closer than a safety floor to a solute.
+
+    Polyply's water placement works at residue resolution: it can leave a water bead inside a sugar bead while its
+    coarse overlap check considers the whole sugar.  The resulting short-range LJ force can be infinite and the
+    steepest-descent minimization then stops without converging.  Only water beads are moved; the solute positions,
+    water count and topology order are unchanged.  New positions are drawn uniformly in the box and rejected until
+    they clear every solute atom and every other water by ``limit_nm``.  The seed and the number moved are returned
+    so the starting configuration remains inspectable and repeatable.  Water-water contacts from Polyply are not
+    moved as a class: its solvent grid already imposes a 0.2 nm spacing; they are only part of the placement test for
+    a moved bead.
+    """
+    limit = float(limit_nm)
+    if not math.isfinite(limit) or limit <= 0.0:
+        raise ValueError('the water contact safety floor must be finite and positive')
+    box = np.asarray(box, dtype=float)
+    if box.shape != (3,) or any(value <= 0.0 for value in box):
+        raise ValueError('the water contact repair needs three positive box dimensions')
+    solute = np.asarray(solute, dtype=float).reshape(-1, 3)
+    water = np.asarray(water, dtype=float).reshape(-1, 3)
+    solute_contacts = _minimum_distances(water, solute, box)
+    bad = np.where(solute_contacts < limit)[0]
+    if len(bad):
+        keep = np.ones(len(water), dtype=bool)
+        keep[bad] = False
+        positions = [water[index] for index in range(len(water)) if keep[index]]
+        rng = np.random.default_rng(seed)
+        for _ in bad:
+            for _attempt in range(100000):
+                point = rng.random(3) * box
+                if positions and _minimum_distance(point, positions, box) < limit:
+                    continue
+                if len(solute) and _minimum_distance(point, solute, box) < limit:
+                    continue
+                positions.append(point)
+                break
+            else:
+                raise ValueError(
+                    f'could not place {len(bad)} water beads clear of contacts closer than {limit:g} nm')
+        repaired = water.copy()
+        repaired[bad] = np.asarray(positions[-len(bad):])
+    else:
+        repaired = water.copy()
+    report = {
+        'limit_nm': limit,
+        'seed': int(seed),
+        'repositioned': int(len(bad)),
+        'min_solute_water_nm': _smallest_or_none(_minimum_distances(repaired, solute, box)),
+    }
+    return repaired, report
+
+
+def repair_placement(workdir, *, limit_nm=WATER_CONTACT_NM):
+    """Apply the atomistic water-contact floor to an already-built placement and record the result.
+
+    A condition whose minimization failed before any checkpoint has no trajectories to keep consistent, so its
+    existing starting coordinates may be repaired rather than thrown away.  The caller must not use this after an
+    equilibration or production checkpoint exists; the starting structure then belongs to a history that is still
+    being continued.
+    """
+    workdir = Path(workdir)
+    placement_path = workdir / 'placement.json'
+    placement = json.loads(placement_path.read_text())
+    path = workdir / 'solvated.gro'
+    lines = path.read_text().splitlines()
+    title = lines[0]
+    atoms, box = _gro_atoms(path)
+    solute_count = int(placement['solute_atoms_in_system'])
+    water_count = int(placement['water_beads_placed'])
+    if len(atoms) != solute_count + 1 + water_count:
+        raise ValueError(
+            f'{path} has {len(atoms)} atoms, not the placed {solute_count} solute + 1 reference + {water_count} water')
+    solute_lines = atoms[:solute_count]
+    reference_line = atoms[solute_count]
+    water_lines = atoms[solute_count + 1:]
+    solute = np.asarray([_coordinates(line) for line in solute_lines], dtype=float).reshape(-1, 3)
+    water = np.asarray([_coordinates(line) for line in water_lines], dtype=float).reshape(-1, 3)
+    repaired, report = repair_water_contacts(solute, water, box, limit_nm=limit_nm)
+    if report['repositioned']:
+        repaired_lines = [_with_coordinates(line, *point) for line, point in zip(water_lines, repaired)]
+        _write_gro(path, title, [*solute_lines, reference_line, *repaired_lines], box)
+    placement['water_contacts'] = report
+    placement_path.write_text(json.dumps(placement, indent=2, sort_keys=True) + '\n')
+    return report
 
 
 def solute_molecule_name(solute_itp):
@@ -261,6 +387,11 @@ def build_condition(workdir, *, executable=None):
             f'polyply built {len(water_atoms)} water beads, not the requested {water_target}; '
             'a shorter or longer solvent count is a refusal, not a silent fallback')
 
+    solute_coordinates = np.asarray([_coordinates(line) for line in whole_solute], dtype=float).reshape(-1, 3)
+    water_coordinates = np.asarray([_coordinates(line) for line in water_atoms], dtype=float).reshape(-1, 3)
+    water_coordinates, water_contacts = repair_water_contacts(solute_coordinates, water_coordinates, box)
+    water_atoms = [_with_coordinates(line, *point) for line, point in zip(water_atoms, water_coordinates)]
+
     reference_atom = solute_atom_count + 1
     system_atoms = [*whole_solute, _reference_line(reference_atom, box), *water_atoms]
     _write_gro(workdir / 'solvated.gro', 'polyply solute and solvent, reference bead at the box centre',
@@ -277,6 +408,7 @@ def build_condition(workdir, *, executable=None):
         'wall_layout': 'reference_relative',
         'reference_bead_position_nm': [box[0] / 2.0, box[1] / 2.0, box[2] / 2.0],
         'solute_positions_preserved': True,
+        'water_contacts': water_contacts,
         'polyply': polyply,
         'generation': {
             'method': 'polyply two-step: solute slab, then solvent around centred solute',

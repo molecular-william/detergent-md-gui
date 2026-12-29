@@ -220,6 +220,22 @@ PY
 #    last, so a half-built directory is retried from scratch.
 if [ -f placement.json ] && [ -f solvated.gro ]; then
     echo "initial configuration already present: not built again"
+    # A condition that failed before any dynamics checkpoint has no history to preserve.  Polyply's solvent pass
+    # can leave a water bead inside a solute bead even though its coarse-resolution filter accepted the placement;
+    # repair that starting structure before the minimization is rerun.  Once an equilibration or production
+    # checkpoint exists the starting coordinates belong to the trajectory being resumed and must not be moved.
+    if [ ! -f eq.cpt ] && [ ! -f md.cpt ]; then
+        "$PYTHON" - "$PWD" <<'PY'
+import sys
+from pathlib import Path
+
+from detergent_validation.execution.adapters import osmotic_initial
+
+report = osmotic_initial.repair_placement(Path(sys.argv[1]))
+print('placement: water safety floor %.3g nm, repositioned %d bead(s)'
+      % (report['limit_nm'], report['repositioned']))
+PY
+    fi
 else
     "$PYTHON" - "$PWD" <<'PY'
 import os

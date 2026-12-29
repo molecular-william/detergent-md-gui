@@ -64,7 +64,9 @@ CODE_VERSIONS: dict[str, dict] = {
     # `solute_restraint.itp` and both native methods use a generated high-precision `.g96` reference at the box
     # centre. A prepared PLUMED condition (no `restraint.target`) is still run by the legacy branch.
     # Version 5: a multi-GPU series gives a freed GPU its next pending condition instead of waiting for a batch.
-    'osmotic_simulation': {'path': 'dashboard/execution/scripts/osmotic_simulation.sh', 'version': 5},
+    # Version 6: a condition re-entered with no dynamics checkpoint repairs atomistic water-solute overlaps before
+    # the minimization is rerun.
+    'osmotic_simulation': {'path': 'dashboard/execution/scripts/osmotic_simulation.sh', 'version': 6},
     # Version 2: every grompp now receives the `-r` reference frame the anchored solute's position restraint
     # needs; version 1 would build a tpr whose restraint cannot use the box's centred solute.
     # Version 3: a failed equilibration stops its window instead of cascading into a production grompp that
@@ -120,7 +122,9 @@ CODE_VERSIONS: dict[str, dict] = {
     # Version 3: native mechanisms replace the PLUMED file for new runs. `com` writes the pull block and `bead`
     # a note, with the same confinement numbers the condition record carries.
     'osmotic_mdp': {'path': 'dashboard/execution/adapters/osmotic_mdp.py', 'version': 3},
-    'osmotic_initial': {'path': 'dashboard/execution/adapters/osmotic_initial.py', 'version': 1},
+    # Version 2: Polyply's residue-level solvent pass is checked at atomistic resolution and water beads below a
+    # 0.15 nm safety floor are moved before the structure is written.
+    'osmotic_initial': {'path': 'dashboard/execution/adapters/osmotic_initial.py', 'version': 2},
     # Version 2: the run's solute topology is anchored with a flat-bottom position restraint, and the plan records
     # the anchor. Version 1's prepared runs have no anchor and must not be re-executed under this code.
     # Version 3: a run also consumes a published Martini 3 reference entry (sugars, lipids, small molecules), whose

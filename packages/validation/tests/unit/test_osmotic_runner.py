@@ -417,6 +417,9 @@ def test_the_runner_builds_with_polyply_and_writes_the_native_com_walls(tmp_path
     assert placement['solute_molecules_placed'] > 0
     assert placement['water_beads_placed'] == placement['water_beads_requested'] == placement['water_atoms']
     assert placement['solute_positions_preserved'] is True
+    assert placement['water_contacts']['limit_nm'] == osmotic_initial.WATER_CONTACT_NM
+    assert placement['water_contacts']['min_solute_water_nm'] is None or (
+        placement['water_contacts']['min_solute_water_nm'] >= osmotic_initial.WATER_CONTACT_NM)
     assert placement['polyply']['path'] == str(tmp_path / 'polyply')
     assert 'stub' in placement['polyply']['version_output']
     commands = placement['generation']['commands']
@@ -464,6 +467,21 @@ def test_the_runner_builds_with_polyply_and_writes_the_native_com_walls(tmp_path
     assert pressure['restraint_target'] == 'com'
     assert pressure['pressure_bar'] == pytest.approx(pressure['summary']['mean'])
     assert pressure['error_method'] == 'block_sem'
+
+
+def test_water_beads_below_the_safety_floor_are_moved():
+    """Polyply's residue-level water placement can leave a water inside a solute bead.
+
+    The guard moves only the water: the count and order stay the same, and the new position clears the floor.
+    """
+    solute = [[1.0, 1.0, 1.0]]
+    water = [[1.02, 1.0, 1.0], [3.0, 3.0, 3.0]]
+
+    repaired, report = osmotic_initial.repair_water_contacts(solute, water, [5.0, 5.0, 5.0])
+
+    assert len(repaired) == 2
+    assert report['repositioned'] == 1
+    assert report['min_solute_water_nm'] >= osmotic_initial.WATER_CONTACT_NM
 
 
 def test_the_per_bead_runner_writes_a_local_topology_with_physical_bead_restraints(tmp_path):
