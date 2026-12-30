@@ -1,4 +1,4 @@
-"""The MDPs for one water-to-octanol transfer window.
+"""The MDPs for one transfer window.
 
 The CG templates' physics (`resources/templates/small_mols_fast_forward/4_CG_sim/inputs`) with one method added:
 GROMACS' free-energy block switches the solute's *intermolecular* interactions and its internal non-bonded terms off
@@ -8,11 +8,13 @@ bonded terms and 1-4 pairs, and asks for the energy differences to the neighbour
 octanol box differ only in that file.
 
 This module computes the numbers a window's MDPs take and writes them from the reviewed profiles
-(`transfer-equilibration-v3`, `transfer-production-v3`). It does not write a second MDP text: the profile is the one
-implementation, which is why there is no parity map here to keep in step.
+(`transfer-equilibration-v4`, `transfer-production-v4`). The soft-core options are the run's (`sc-alpha`,
+`sc-power`, `sc-r-power`); the other numbers are the run's or the profile's. It does not write a second MDP text:
+the profile is the one implementation, which is why there is no parity map here to keep in step.
 """
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 from dashboard.execution.mdp import write_mdp
@@ -35,9 +37,15 @@ DHDL_STEPS = 100
 DEFAULT_RLIST_NM = 1.35
 DEFAULT_RCOULOMB_NM = 1.1
 DEFAULT_RVDW_NM = 1.1
+#: The reviewed soft-core protocol: alpha 0.5, lambda power 1 and r power 6 (GROMACS' values); sigma 0.3 nm. The
+#: three run settings move alpha and the two whole-number powers; sigma stays reviewed, not a run setting.
+DEFAULT_SC_ALPHA = 0.5
+DEFAULT_SC_POWER = 1
+DEFAULT_SC_R_POWER = 6
+DEFAULT_SC_SIGMA = 0.3
 MINIMIZATION_PROFILE = 'transfer-minimization-v1'
-EQUILIBRATION_PROFILE = 'transfer-equilibration-v3'
-PRODUCTION_PROFILE = 'transfer-production-v3'
+EQUILIBRATION_PROFILE = 'transfer-equilibration-v4'
+PRODUCTION_PROFILE = 'transfer-production-v4'
 
 
 def validate_lambdas(values=LAMBDA_WINDOWS):
@@ -100,6 +108,33 @@ def _cutoff(value, what):
     return number
 
 
+def _softcore(sc_alpha, sc_power, sc_r_power):
+    """The soft-core options GROMACS accepts: positive alpha, power 1 or 2, r power 6 or 48 (whole numbers).
+
+    Defended here as well as in the adapter's settings reader, because a window MDP that carries an option GROMACS
+    refuses would fail long after a job was queued. The values may arrive as floats from JSON; a fractional power is
+    refused rather than truncated.
+    """
+    try:
+        alpha = float(sc_alpha)
+    except (TypeError, ValueError) as exc:
+        raise ValueError('sc-alpha must be a number') from exc
+    if not math.isfinite(alpha) or alpha <= 0:
+        raise ValueError('sc-alpha must be positive')
+    powers = {}
+    for name, value, allowed in (('sc-power', sc_power, (1, 2)), ('sc-r-power', sc_r_power, (6, 48))):
+        if isinstance(value, bool):
+            raise ValueError(f'{name} must be {allowed[0]} or {allowed[1]}')
+        try:
+            number = float(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f'{name} must be {allowed[0]} or {allowed[1]}') from exc
+        if not math.isfinite(number) or number != int(number) or int(number) not in allowed:
+            raise ValueError(f'{name} must be {allowed[0]} or {allowed[1]}')
+        powers[name] = int(number)
+    return alpha, powers['sc-power'], powers['sc-r-power']
+
+
 def _shared_counts(nstlist=None, nstcomm=None, rlist=None, rcoulomb=None, rvdw=None):
     """The shared profile counts and cut-offs the run may override; absent keys keep the profile's own."""
     values = {}
@@ -117,7 +152,8 @@ def _shared_counts(nstlist=None, nstcomm=None, rlist=None, rcoulomb=None, rvdw=N
 def window_values(*, moleculetype, lambdas, window, temperature=DEFAULT_TEMPERATURE_K,
                   production_ps=DEFAULT_PRODUCTION_PS, equilibration_ps=DEFAULT_EQUILIBRATION_PS,
                   nstlog=None, nstenergy=None, nstlist=None, nstcomm=None,
-                  rlist=None, rcoulomb=None, rvdw=None):
+                  rlist=None, rcoulomb=None, rvdw=None,
+                  sc_alpha=DEFAULT_SC_ALPHA, sc_power=DEFAULT_SC_POWER, sc_r_power=DEFAULT_SC_R_POWER):
     """The numbers one window's two dynamic MDPs take, keyed by the leg they belong to.
 
     `window` is one of the list's values, and its index is `init-lambda-state`: the MDP names the state, not a
@@ -134,8 +170,10 @@ def window_values(*, moleculetype, lambdas, window, temperature=DEFAULT_TEMPERAT
     if not moleculetype:
         raise ValueError('a transfer window needs the solute moleculetype name it decouples')
     temperature = float(temperature)
+    sc_alpha, sc_power, sc_r_power = _softcore(sc_alpha, sc_power, sc_r_power)
     shared = {'fep-lambdas': windows, 'init-lambda-state': index, 'couple-moltype': moleculetype,
-              'ref-t': temperature, 'gen-temp': temperature}
+              'ref-t': temperature, 'gen-temp': temperature,
+              'sc-alpha': sc_alpha, 'sc-power': sc_power, 'sc-r-power': sc_r_power}
     shared.update(_shared_counts(nstlist=nstlist, nstcomm=nstcomm, rlist=rlist, rcoulomb=rcoulomb, rvdw=rvdw))
     equilibration_steps = _steps(equilibration_ps, EQUILIBRATION_DT, 'equilibration')
     production_steps = _steps(production_ps, PRODUCTION_DT, 'production')
@@ -152,14 +190,16 @@ def window_values(*, moleculetype, lambdas, window, temperature=DEFAULT_TEMPERAT
 def write_window(directory, *, moleculetype, lambdas, window, temperature=DEFAULT_TEMPERATURE_K,
                  production_ps=DEFAULT_PRODUCTION_PS, equilibration_ps=DEFAULT_EQUILIBRATION_PS,
                  nstlog=None, nstenergy=None, nstlist=None, nstcomm=None,
-                 rlist=None, rcoulomb=None, rvdw=None):
+                 rlist=None, rcoulomb=None, rvdw=None,
+                 sc_alpha=DEFAULT_SC_ALPHA, sc_power=DEFAULT_SC_POWER, sc_r_power=DEFAULT_SC_R_POWER):
     """Write one window's `eq.mdp` and `prod.mdp`; return the paths written, keyed by leg."""
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     values = window_values(moleculetype=moleculetype, lambdas=lambdas, window=window, temperature=temperature,
                            production_ps=production_ps, equilibration_ps=equilibration_ps,
                            nstlog=nstlog, nstenergy=nstenergy, nstlist=nstlist, nstcomm=nstcomm,
-                           rlist=rlist, rcoulomb=rcoulomb, rvdw=rvdw)
+                           rlist=rlist, rcoulomb=rcoulomb, rvdw=rvdw,
+                           sc_alpha=sc_alpha, sc_power=sc_power, sc_r_power=sc_r_power)
     return {'equilibration': write_mdp(EQUILIBRATION_PROFILE, directory / 'eq.mdp', values['equilibration']),
             'production': write_mdp(PRODUCTION_PROFILE, directory / 'prod.mdp', values['production'])}
 

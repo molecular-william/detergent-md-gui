@@ -36,11 +36,9 @@ def test_a_failed_equilibration_stops_the_window_and_quotes_gromacs(tmp_path):
     run_dir = tmp_path / 'run'
     stage = run_dir / 'stages/01_simulate'
     (run_dir / 'inputs').mkdir(parents=True)
-    (run_dir / 'inputs/plan.json').write_text('{"lambdas": [0.0, 1.0], "solvents": ["water", "octanol"]}')
+    (run_dir / 'inputs/plan.json').write_text('{"lambdas": [0.0, 1.0], "solvent": "water"}')
     (stage / 'water/w00').mkdir(parents=True)
-    (stage / 'octanol').mkdir(parents=True)
     (stage / 'water/window-plan.json').write_text('{"molecules": 0, "windows": []}')
-    (stage / 'octanol/window-plan.json').write_text('{"molecules": 0, "windows": []}')
     for name in ('min.gro', 'w00/eq.mdp', 'w00/prod.mdp'):
         (stage / 'water' / name).write_text('x')
     fake_gmx = tmp_path / 'bin/gmx'
@@ -69,18 +67,17 @@ exit 0
     assert 'Update task can not run on the GPU' in snapshot
     assert 'Only the md integrator is supported.' in snapshot
     assert 'MPI_ABORT' not in snapshot
+    assert not (stage / 'octanol').exists()
 
 
 def test_a_multi_gpu_hardware_file_runs_two_windows_at_once_on_their_own_gpu_flags(tmp_path):
     run_dir = tmp_path / 'run'
     stage = run_dir / 'stages/01_simulate'
     (run_dir / 'inputs').mkdir(parents=True)
-    (run_dir / 'inputs/plan.json').write_text('{"lambdas": [0.0, 1.0], "solvents": ["water", "octanol"]}')
+    (run_dir / 'inputs/plan.json').write_text('{"lambdas": [0.0, 1.0], "solvent": "water"}')
     (stage / 'water').mkdir(parents=True)
-    (stage / 'octanol').mkdir(parents=True)
-    for solvent in ('water', 'octanol'):
-        (stage / solvent / 'min.gro').write_text('done\n')
-        (stage / solvent / 'window-plan.json').write_text('{"molecules": 0, "windows": []}')
+    (stage / 'water' / 'min.gro').write_text('done\n')
+    (stage / 'water' / 'window-plan.json').write_text('{"molecules": 0, "windows": []}')
     for window in ('w00', 'w01'):
         directory = stage / 'water' / window
         directory.mkdir()
@@ -143,17 +140,16 @@ exit 0
     assert not any('-gpu_id 9' in line for line in launches)
     assert (stage / 'water/w00/prod.gro').is_file()
     assert (stage / 'water/w01/prod.gro').is_file()
+    assert not (stage / 'octanol').exists()
 
 def test_a_freed_gpu_starts_the_next_window_while_a_slow_window_is_still_running(tmp_path):
     run_dir = tmp_path / 'run'
     stage = run_dir / 'stages/01_simulate'
     (run_dir / 'inputs').mkdir(parents=True)
-    (run_dir / 'inputs/plan.json').write_text('{"lambdas": [0.0, 0.5, 1.0], "solvents": ["water", "octanol"]}')
+    (run_dir / 'inputs/plan.json').write_text('{"lambdas": [0.0, 0.5, 1.0], "solvent": "water"}')
     (stage / 'water').mkdir(parents=True)
-    (stage / 'octanol').mkdir(parents=True)
-    for solvent in ('water', 'octanol'):
-        (stage / solvent / 'min.gro').write_text('done\n')
-        (stage / solvent / 'window-plan.json').write_text('{"molecules": 0, "windows": []}')
+    (stage / 'water' / 'min.gro').write_text('done\n')
+    (stage / 'water' / 'window-plan.json').write_text('{"molecules": 0, "windows": []}')
     for window in ('w00', 'w01', 'w02'):
         directory = stage / 'water' / window
         directory.mkdir()
@@ -218,3 +214,21 @@ exit 0
         assert len(lines) == 2, lines
         assert all(expected in line for line in lines), lines
     assert (stage / 'water/w02/prod.gro').is_file()
+
+
+def test_a_legacy_two_solvent_plan_is_refused_before_anything_runs(tmp_path):
+    run_dir = tmp_path / 'run'
+    stage = run_dir / 'stages/01_simulate'
+    (run_dir / 'inputs').mkdir(parents=True)
+    stage.mkdir(parents=True)
+    (run_dir / 'inputs/plan.json').write_text('{"lambdas": [0.0, 1.0], "solvents": ["water", "octanol"]}')
+    log = tmp_path / 'stage.log'
+    environment = {**os.environ, 'PYTHON': sys.executable, 'PROJECT_ROOT': str(PROJECT_ROOT),
+                   'TRANSFER_ATTEMPTS_MAX': '1'}
+    with log.open('w') as handle:
+        result = subprocess.run(['bash', '-e', '-o', 'pipefail', str(SCRIPT)], cwd=stage, env=environment,
+                                stdout=handle, stderr=subprocess.STDOUT, check=False)
+
+    assert result.returncode != 0
+    assert 'not a single-solvent plan' in log.read_text()
+    assert not (stage / 'water').exists() and not (stage / 'octanol').exists()

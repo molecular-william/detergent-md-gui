@@ -1,14 +1,15 @@
-{# The water-octanol transfer panel: one saved parameterization, two solvent boxes, N lambda windows.
+{# The water-octanol (Thermodynamic Integration) panel: one saved parameterization, one solvent box, N lambda windows.
 
    It collects the settings `execution/adapters/transfer.py` reads and posts them to `POST /api/transfer/runs`. The
    model list, its facts, the defaults and the bounds are the catalogue's answers, rendered; the cost line is the
-   only arithmetic this panel does, and it is 19 windows x 2 solvents x the duration the reader typed.
+   only arithmetic this panel does, and it is the lambda count x the duration the reader typed for one solvent.
 
    Controls are reached through `form.elements` and class hooks rather than panel-only ids, the same way the osmotic
    panel is, because the DOM-id guard renders this page's ids in both directions. Their `name`s carry a `transfer_`
-   prefix where the wire key does too, and the wire keys are built in `transfer.js`. #}
+   prefix where the wire key does too, and the wire keys are built in `transfer.js`. The partition coefficient card
+   below the form reads `GET /api/transfer/logp`; no transfer free energy or log P is computed in the browser. #}
 <section id="water-octanol" class="panel" role="tabpanel" aria-labelledby="tab-water-octanol"{% if panel != 'water-octanol' %} hidden{% endif %}>
-  <div class="section-heading"><div><h2>Water-octanol transfer</h2><p>How strongly one molecule you have parameterized prefers octanol over water: the free energy of moving it between the two, from a soft-core decoupling in each solvent.</p></div></div>
+  <div class="section-heading"><div><h2>Thermodynamic Integration</h2><p>How strongly one molecule prefers one solvent over another, measured as the free energy of moving it between them. Each run samples one solvent from a soft-core decoupling; the partition coefficient table pairs compatible runs from each solvent into log P.</p></div></div>
   <form class="transfer-layout" novalidate>
     <div class="transfer-inputs">
 
@@ -34,7 +35,7 @@
 
       <section class="card">
         <span class="eyebrow">PRESETS</span><h3>Reusable settings</h3>
-        <div class="transfer-preset-bar" role="group" aria-label="Transfer setting presets">
+        <div class="transfer-preset-bar" role="group" aria-label="Thermodynamic integration setting presets">
           <label>Preset
             <select class="transfer-preset-select"><option value="">Profile defaults (no preset)</option></select>
           </label>
@@ -47,113 +48,286 @@
           <span class="hint transfer-preset-marker" role="status">Profile defaults</span>
         </div>
         <p class="hint">A preset saves this panel's run settings: temperature, durations, λ windows, box, MDP intervals,
-        cut-offs and mdrun choices. It never changes the molecule or parameterization.</p>
+        cut-offs, mdrun choices and the soft-core parameters. It never changes the molecule or parameterization.</p>
       </section>
 
       <section class="card">
-        <span class="eyebrow">THE MEASUREMENT</span><h3>Water against octanol</h3>
+        <span class="eyebrow">THE MEASUREMENT</span><h3>Which solvent this run samples</h3>
         <div class="transfer-two">
-          <label>Water → solvent
-            <span class="setting-control"><input name="transfer_pair" value="Water → octanol (fixed)" readonly></span>
+          <label><span class="setting-caption">
+              <span class="setting-name">Solvent</span>
+              <span class="field-help">
+                <button type="button" class="info-btn" aria-label="About the solvent" aria-describedby="transfer-tip-solvent">i</button>
+                <span class="setting-tip" id="transfer-tip-solvent" role="tooltip">Each run samples one solvent only: this run's λ windows place the solute in the selected solvent and decouple it there. Launch the other solvent as a separate run; the partition coefficient table pairs compatible runs from each solvent.</span>
+              </span>
+            </span>
+            <span class="setting-control">
+              <select name="transfer_solvent" class="transfer-solvent" aria-describedby="transfer-solvent-note">
+                <option value="water" selected>Water</option>
+                <option value="octanol">Octanol</option>
+              </select>
+            </span>
           </label>
-          <label>Temperature
-            <span class="setting-control"><input name="transfer_temperature_k" type="number" min="200" max="400" step="1" value="300"> K</span>
+          <label><span class="setting-caption"><span class="setting-name">Temperature</span></span>
+            <span class="setting-control"><span class="unit-field">
+              <input name="transfer_temperature_k" type="number" min="200" max="400" step="1" value="300" inputmode="decimal">
+              <span class="unit">K</span>
+            </span></span>
           </label>
         </div>
+        <p class="transfer-callout" id="transfer-solvent-note">
+          <span class="transfer-callout-tag">One solvent per run</span>
+          <span>This run samples <strong class="transfer-solvent-word">Water</strong> across all λ windows. Launch the other solvent as a separate run; the partition coefficient table pairs compatible runs from each solvent into log P.</span>
+        </p>
         <div class="transfer-pills"><span>NpT</span><span>soft-core LJ</span><span class="transfer-pill-windows">19 λ windows</span><span>BAR</span></div>
-        <details class="transfer-windows">
-          <summary>Edit the λ windows · <span class="transfer-window-count">19</span> values, 0 → 1</summary>
+        <details class="transfer-windows" open>
+          <summary>Lambda windows (λ) · <span class="transfer-window-count">19</span> values, 0 → 1</summary>
           <textarea name="transfer_lambdas_text" class="transfer-lambda-text" aria-label="Lambda windows"></textarea>
           <p class="hint">The list must start at 0, end at 1 and strictly increase; the run records the list it used
           and the analysis validates that list. The default is the repository's existing 19-window protocol.</p>
         </details>
         <div class="transfer-two">
           <label>Production per window
-            <span class="setting-control"><input name="transfer_production_ns" type="number" min="1" max="2000" step="1" value="20"> ns</span>
+            <span class="setting-control"><span class="unit-field">
+              <input name="transfer_production_ns" type="number" min="1" max="2000" step="1" value="20" inputmode="decimal">
+              <span class="unit">ns</span>
+            </span></span>
           </label>
           <label>Equilibration per window
-            <span class="setting-control"><input name="transfer_equilibration_ns" type="number" min="0.1" max="100" step="0.1" value="0.5"> ns</span>
+            <span class="setting-control"><span class="unit-field">
+              <input name="transfer_equilibration_ns" type="number" min="0.1" max="100" step="0.1" value="0.5" inputmode="decimal">
+              <span class="unit">ns</span>
+            </span></span>
           </label>
         </div>
-        <p class="hint">Each solvent is its own series of windows. A window that dies retries up to three times and
-        resumes from its checkpoint; one that still fails ends the run failed, naming the solvent and window.</p>
+        <p class="hint">A window that dies retries up to three times and resumes from its checkpoint; one that still
+        fails ends the run failed, naming the solvent and window. The other solvent is a separate run, with its own
+        recovery.</p>
         <div class="transfer-gpus" role="group" aria-label="GPU devices for the windows">
           <span class="transfer-gpus-label">GPUs
             <span class="field-help"><button type="button" class="info-btn" aria-label="About GPUs" aria-describedby="transfer-tip-gpus">i</button>
-              <span class="setting-tip" id="transfer-tip-gpus" role="tooltip">Windows run in parallel, one per selected GPU, up to the safe CPU limit. When a GPU finishes a window it takes the next pending one, without waiting for the other GPUs. With one device, windows run one at a time. All reported devices start selected.</span></span>
+              <span class="setting-tip" id="transfer-tip-gpus" role="tooltip">Each λ window of this solvent's run goes to one selected GPU, up to the safe concurrency limit. When a GPU finishes a window it takes the next pending one, without waiting for the other GPUs. With one device, windows run one at a time. All reported devices start selected.</span></span>
           </span>
           <div class="transfer-gpu-options"></div>
         </div>
       </section>
 
       <details class="card transfer-advanced" open>
-        <summary>Advanced settings · box, MDP intervals, mdrun, cutoffs</summary>
-        <div class="transfer-three">
-          <label>Box edge
-            <span class="setting-control"><input name="transfer_box_nm" type="number" min="4" max="20" step="0.5" value="6"> nm</span>
+        <summary>Advanced settings · box, MDP intervals, mdrun, cutoffs, soft-core</summary>
+        <div class="transfer-settings">
+
+          <label>
+            <span class="setting-caption">
+              <span class="setting-name">Box edge</span>
+              <span class="field-help">
+                <button type="button" class="info-btn" aria-label="About box edge" aria-describedby="transfer-tip-box-edge">i</button>
+                <span class="setting-tip" id="transfer-tip-box-edge" role="tooltip">Edge length of the solute's single-molecule cell, in nm. Water is packed by Insane and octanol by gmx insert-molecules; each window's equilibration relaxes the packing.</span>
+              </span>
+            </span>
+            <span class="unit-field"><input name="transfer_box_nm" type="number" min="4" max="20" step="0.5" value="6" inputmode="decimal"><span class="unit">nm</span></span>
           </label>
-          <label>Log interval
-            <span class="setting-control"><input name="transfer_nstlog" type="number" min="1" max="1000000" step="1" value="1000"> steps</span>
+
+          <label>
+            <span class="setting-caption">
+              <span class="setting-name">Log interval</span>
+              <span class="field-help">
+                <button type="button" class="info-btn" aria-label="About log interval" aria-describedby="transfer-tip-nstlog">i</button>
+                <span class="setting-tip" id="transfer-tip-nstlog" role="tooltip">Steps between entries in the energy log (nstlog). Capped at each window's own step count.</span>
+              </span>
+            </span>
+            <span class="unit-field"><input name="transfer_nstlog" type="number" min="1" max="1000000" step="1" value="1000" inputmode="numeric"><span class="unit">steps</span></span>
           </label>
-          <label>Energy interval
-            <span class="setting-control"><input name="transfer_nstenergy" type="number" min="1" max="1000000" step="1" value="1000"> steps</span>
+
+          <label>
+            <span class="setting-caption">
+              <span class="setting-name">Energy interval</span>
+              <span class="field-help">
+                <button type="button" class="info-btn" aria-label="About energy interval" aria-describedby="transfer-tip-nstenergy">i</button>
+                <span class="setting-tip" id="transfer-tip-nstenergy" role="tooltip">Steps between energy terms written to the .edr (nstenergy). Capped at each window's own step count.</span>
+              </span>
+            </span>
+            <span class="unit-field"><input name="transfer_nstenergy" type="number" min="1" max="1000000" step="1" value="1000" inputmode="numeric"><span class="unit">steps</span></span>
           </label>
-          <label>Neighbour list rebuild
-            <span class="setting-control"><input name="transfer_nstlist" type="number" min="1" max="10000" step="1" value="20"> steps</span>
+
+          <label>
+            <span class="setting-caption">
+              <span class="setting-name">Neighbour list rebuild</span>
+              <span class="field-help">
+                <button type="button" class="info-btn" aria-label="About neighbour list rebuild" aria-describedby="transfer-tip-nstlist">i</button>
+                <span class="setting-tip" id="transfer-tip-nstlist" role="tooltip">Steps between neighbour-list rebuilds (nstlist).</span>
+              </span>
+            </span>
+            <span class="unit-field"><input name="transfer_nstlist" type="number" min="1" max="10000" step="1" value="20" inputmode="numeric"><span class="unit">steps</span></span>
           </label>
-          <label>Centre-of-mass removal
-            <span class="setting-control"><input name="transfer_nstcomm" type="number" min="1" max="1000000" step="1" value="100"> steps</span>
+
+          <label>
+            <span class="setting-caption">
+              <span class="setting-name">Centre-of-mass removal</span>
+              <span class="field-help">
+                <button type="button" class="info-btn" aria-label="About centre-of-mass removal" aria-describedby="transfer-tip-nstcomm">i</button>
+                <span class="setting-tip" id="transfer-tip-nstcomm" role="tooltip">Steps between centre-of-mass motion removal (nstcomm).</span>
+              </span>
+            </span>
+            <span class="unit-field"><input name="transfer_nstcomm" type="number" min="1" max="1000000" step="1" value="100" inputmode="numeric"><span class="unit">steps</span></span>
           </label>
-          <label>Neighbour cut-off
-            <span class="setting-control"><input name="transfer_rlist" type="number" min="0.1" max="5" step="0.05" value="1.35"> nm</span>
+
+          <label>
+            <span class="setting-caption">
+              <span class="setting-name">Neighbour cut-off</span>
+              <span class="field-help">
+                <button type="button" class="info-btn" aria-label="About neighbour cut-off" aria-describedby="transfer-tip-rlist">i</button>
+                <span class="setting-tip" id="transfer-tip-rlist" role="tooltip">Neighbour-list cut-off (rlist), in nm. Must be at least the Coulomb and van der Waals cut-offs; it may be larger.</span>
+              </span>
+            </span>
+            <span class="unit-field"><input name="transfer_rlist" type="number" min="0.1" max="5" step="0.05" value="1.35" inputmode="decimal"><span class="unit">nm</span></span>
           </label>
-          <label>Coulomb cut-off
-            <span class="setting-control"><input name="transfer_rcoulomb" type="number" min="0.1" max="5" step="0.05" value="1.1"> nm</span>
+
+          <label>
+            <span class="setting-caption">
+              <span class="setting-name">Coulomb cut-off</span>
+              <span class="field-help">
+                <button type="button" class="info-btn" aria-label="About Coulomb cut-off" aria-describedby="transfer-tip-rcoulomb">i</button>
+                <span class="setting-tip" id="transfer-tip-rcoulomb" role="tooltip">Reaction-field Coulomb cut-off (rcoulomb), in nm. Transfer windows use reaction-field electrostatics, so there is no PME scheme. Must equal the van der Waals cut-off.</span>
+              </span>
+            </span>
+            <span class="unit-field"><input name="transfer_rcoulomb" type="number" min="0.1" max="5" step="0.05" value="1.1" inputmode="decimal"><span class="unit">nm</span></span>
           </label>
-          <label>Van der Waals cut-off
-            <span class="setting-control"><input name="transfer_rvdw" type="number" min="0.1" max="5" step="0.05" value="1.1"> nm</span>
+
+          <label>
+            <span class="setting-caption">
+              <span class="setting-name">Van der Waals cut-off</span>
+              <span class="field-help">
+                <button type="button" class="info-btn" aria-label="About van der Waals cut-off" aria-describedby="transfer-tip-rvdw">i</button>
+                <span class="setting-tip" id="transfer-tip-rvdw" role="tooltip">Lennard-Jones cut-off (rvdw), in nm. Must equal the Coulomb cut-off.</span>
+              </span>
+            </span>
+            <span class="unit-field"><input name="transfer_rvdw" type="number" min="0.1" max="5" step="0.05" value="1.1" inputmode="decimal"><span class="unit">nm</span></span>
           </label>
-          <label>OpenMP threads per rank
-            <span class="setting-control"><input name="transfer_mdrun_ntomp" type="number" min="1" max="72" step="1" value="8"></span>
+
+          <label>
+            <span class="setting-caption">
+              <span class="setting-name">OpenMP threads per rank</span>
+              <span class="field-help">
+                <button type="button" class="info-btn" aria-label="About OpenMP threads per rank" aria-describedby="transfer-tip-ntomp">i</button>
+                <span class="setting-tip" id="transfer-tip-ntomp" role="tooltip">Threads per MPI rank (-ntomp). This GROMACS build is MPI-only, so -ntmpi is invalid.</span>
+              </span>
+            </span>
+            <span class="unit-field"><input name="transfer_mdrun_ntomp" type="number" min="1" max="72" step="1" value="8" inputmode="numeric"><span class="unit">threads</span></span>
           </label>
-          <label>MPI ranks
-            <span class="setting-control"><input name="transfer_mdrun_ranks" type="number" min="1" max="72" step="1" value="1"></span>
+
+          <label>
+            <span class="setting-caption">
+              <span class="setting-name">MPI ranks</span>
+              <span class="field-help">
+                <button type="button" class="info-btn" aria-label="About MPI ranks" aria-describedby="transfer-tip-ranks">i</button>
+                <span class="setting-tip" id="transfer-tip-ranks" role="tooltip">Number of MPI ranks (mpirun -np). One rank runs a single process with OpenMP threads.</span>
+              </span>
+            </span>
+            <span class="unit-field"><input name="transfer_mdrun_ranks" type="number" min="1" max="72" step="1" value="1" inputmode="numeric"><span class="unit">ranks</span></span>
           </label>
-          <label>Checkpoint interval
-            <span class="setting-control"><input name="transfer_mdrun_cpt" type="number" min="1" step="1" value="10"> min</span>
+
+          <label>
+            <span class="setting-caption">
+              <span class="setting-name">Checkpoint interval</span>
+              <span class="field-help">
+                <button type="button" class="info-btn" aria-label="About checkpoint interval" aria-describedby="transfer-tip-cpt">i</button>
+                <span class="setting-tip" id="transfer-tip-cpt" role="tooltip">Minutes between checkpoints (-cpt). A failed window resumes from its latest checkpoint.</span>
+              </span>
+            </span>
+            <span class="unit-field"><input name="transfer_mdrun_cpt" type="number" min="1" step="1" value="10" inputmode="numeric"><span class="unit">min</span></span>
           </label>
-          <label>Progress line interval
-            <span class="setting-control"><input name="transfer_mdrun_stepout" type="number" min="1" max="1000000" step="1" value="100"> steps</span>
+
+          <label>
+            <span class="setting-caption">
+              <span class="setting-name">Progress line interval</span>
+              <span class="field-help">
+                <button type="button" class="info-btn" aria-label="About progress line interval" aria-describedby="transfer-tip-stepout">i</button>
+                <span class="setting-tip" id="transfer-tip-stepout" role="tooltip">Steps between progress lines in the stage log (-stepout).</span>
+              </span>
+            </span>
+            <span class="unit-field"><input name="transfer_mdrun_stepout" type="number" min="1" max="1000000" step="1" value="100" inputmode="numeric"><span class="unit">steps</span></span>
           </label>
-          <label>Nonbonded scheme
+
+          <label>
+            <span class="setting-caption">
+              <span class="setting-name">Nonbonded scheme</span>
+              <span class="field-help">
+                <button type="button" class="info-btn" aria-label="About nonbonded scheme" aria-describedby="transfer-tip-nb">i</button>
+                <span class="setting-tip" id="transfer-tip-nb" role="tooltip">Where short-range nonbonded work runs (-nb). Transfer windows accept auto, cpu or gpu.</span>
+              </span>
+            </span>
             <span class="setting-control"><select name="transfer_mdrun_nb">
               <option value="auto">auto</option><option value="cpu">cpu</option><option value="gpu">gpu</option>
             </select></span>
           </label>
-          <label>Update and constraints
+
+          <label>
+            <span class="setting-caption">
+              <span class="setting-name">Update and constraints</span>
+              <span class="field-help">
+                <button type="button" class="info-btn" aria-label="About update and constraints" aria-describedby="transfer-tip-update">i</button>
+                <span class="setting-tip" id="transfer-tip-update" role="tooltip">Where the integrator and constraint update runs (-update). auto leaves the choice to GROMACS; cpu pins it.</span>
+              </span>
+            </span>
             <span class="setting-control"><select name="transfer_mdrun_update">
               <option value="auto">auto</option><option value="cpu">cpu</option>
             </select></span>
           </label>
+
+          <label>
+            <span class="setting-caption">
+              <span class="setting-name">sc-alpha</span>
+              <span class="field-help">
+                <button type="button" class="info-btn" aria-label="About sc-alpha" aria-describedby="transfer-tip-sc-alpha">i</button>
+                <span class="setting-tip" id="transfer-tip-sc-alpha" role="tooltip">Soft-core parameter α in the free-energy potential. Must be greater than 0. Default 0.5 is the protocol's value; 0.001–0.003 is typical when sc-r-power is 48.</span>
+              </span>
+            </span>
+            <span class="unit-field"><input name="transfer_sc_alpha" type="number" min="0.001" max="2" step="0.001" value="0.5" inputmode="decimal"><span class="unit">unitless</span></span>
+          </label>
+
+          <label>
+            <span class="setting-caption">
+              <span class="setting-name">sc-power</span>
+              <span class="field-help">
+                <button type="button" class="info-btn" aria-label="About sc-power" aria-describedby="transfer-tip-sc-power">i</button>
+                <span class="setting-tip" id="transfer-tip-sc-power" role="tooltip">Soft-core power p in the free-energy potential. GROMACS accepts only 1 or 2; default 1 is the protocol's value.</span>
+              </span>
+            </span>
+            <span class="unit-field"><input name="transfer_sc_power" type="number" min="1" max="2" step="1" value="1" inputmode="numeric"><span class="unit">unitless</span></span>
+          </label>
+
+          <label>
+            <span class="setting-caption">
+              <span class="setting-name">sc-r-power</span>
+              <span class="field-help">
+                <button type="button" class="info-btn" aria-label="About sc-r-power" aria-describedby="transfer-tip-sc-r-power">i</button>
+                <span class="setting-tip" id="transfer-tip-sc-r-power" role="tooltip">Soft-core radius power in the free-energy potential. GROMACS accepts only 6 or 48; default 6 is the protocol's value. 6 is typical with sc-alpha 0.5, and 48 with a small alpha (0.001–0.003).</span>
+              </span>
+            </span>
+            <span class="unit-field"><input name="transfer_sc_r_power" type="number" min="6" max="48" step="42" value="6" inputmode="numeric"><span class="unit">unitless</span></span>
+          </label>
+
         </div>
         <p class="hint">The box is the solute's single-molecule cell. Water is placed by Insane, octanol by
         <code>gmx insert-molecules</code>, and each window's own equilibration relaxes what the packing left. Log and
         energy intervals are capped at each window's own step count. Transfer windows use reaction-field
         electrostatics, so there is no PME scheme to choose; the neighbour cut-off must be at least the Coulomb and
-        van der Waals cut-offs, and those two must be equal.</p>
+        van der Waals cut-offs, and those two must be equal. For the soft-core parameters, GROMACS accepts
+        sc-power 1 or 2 and sc-r-power 6 or 48; sc-alpha must be greater than 0 (0.001–0.003 is typical with 48).
+        The defaults are the protocol's own.</p>
       </details>
     </div>
 
     <aside class="transfer-rail">
       <section class="card">
         <span class="eyebrow">COST</span>
-        <div class="transfer-cost-ns">779 ns</div>
-        <p class="hint transfer-cost-line">19 windows × 2 solvents × 20.5 ns per window. No trajectory is written:
-        each window keeps its tpr, free-energy xvg, edr, log, checkpoint and structure files.</p>
+        <div class="transfer-cost-ns">389.5 ns</div>
+        <p class="hint transfer-cost-line">19 λ windows × 20.5 ns per window (20 ns production + 0.5 ns equilibration) in Water. No trajectory is written: each window keeps its tpr, free-energy xvg, edr, log, checkpoint and structure files.</p>
         <table class="transfer-cost-table">
-          <tr><th>Windows</th><td class="transfer-cost-windows">38</td></tr>
+          <tr><th>Solvent</th><td class="transfer-cost-solvent">Water</td></tr>
+          <tr><th>Windows</th><td class="transfer-cost-windows">19</td></tr>
           <tr><th>GPUs</th><td class="transfer-cost-gpus">—</td></tr>
-          <tr><th>Estimated wall clock</th><td class="transfer-cost-clock">≈ 3.1 h</td></tr>
+          <tr><th>Estimated wall clock</th><td class="transfer-cost-clock">≈ 1.9 h</td></tr>
           <tr><th>Trajectory</th><td>none</td></tr>
         </table>
       </section>
@@ -163,28 +337,92 @@
         <dl class="transfer-review-grid">
           <dt>Molecule</dt><dd class="transfer-summary-model">—</dd>
           <dt>Beads · charge</dt><dd class="transfer-summary-facts">—</dd>
-          <dt>Solvents</dt><dd>water, octanol</dd>
+          <dt>Solvent</dt><dd class="transfer-summary-solvent">Water</dd>
           <dt>Windows</dt><dd class="transfer-summary-windows">—</dd>
           <dt>Sampling</dt><dd class="transfer-summary-sampling">—</dd>
           <dt>Temperature</dt><dd class="transfer-summary-temp">300 K</dd>
           <dt>Ensemble</dt><dd>NpT</dd>
           <dt>GPUs</dt><dd class="transfer-summary-gpus">—</dd>
         </dl>
-        <button type="submit" class="primary transfer-start" disabled>Launch transfer run</button>
-        <p class="hint">Launching queues one run on the selected GPUs. Its analysis is owed by the run type: when the
-        last window ends it publishes the water and octanol solvation free energies, the transfer free energy with
-        its uncertainty, and logP.</p>
-        <p class="hint transfer-review-note" role="status"></p>
+        <button type="submit" class="primary transfer-start" disabled>Launch thermodynamic integration run</button>
+        <p class="hint">Launching queues one single-solvent run. When its last window ends it publishes that solvent's
+        solvation free energy. Pair it with a compatible run in the other solvent to populate the partition
+        coefficient table.</p>
+        <p class="hint transfer-review-note" role="status" aria-live="polite"></p>
       </section>
 
       <section class="card">
-        <span class="eyebrow">TRANSFER RUNS</span><h3>Runs of this run type</h3>
-        <table class="transfer-runs-table">
-          <thead><tr><th>run</th><th>label</th><th>parameterization</th><th>status</th><th>result</th></tr></thead>
-          <tbody class="transfer-run-rows"></tbody>
-        </table>
+        <span class="eyebrow">SOLVATION RUNS</span><h3>Solvation runs</h3>
+        <div class="table-scroll">
+          <table class="transfer-runs-table">
+            <thead><tr><th>run</th><th>label</th><th>parameterization</th><th>status</th><th>ΔG_solv (kJ/mol)</th></tr></thead>
+            <tbody class="transfer-run-rows"></tbody>
+          </table>
+        </div>
         <p class="hint transfer-runs-note" role="status">Reading the runs…</p>
       </section>
     </aside>
   </form>
+
+  <section class="card transfer-partition" aria-labelledby="partition-heading">
+    <div class="transfer-partition-head">
+      <div>
+        <span class="eyebrow">PARTITION COEFFICIENT</span>
+        <h3 id="partition-heading">log P from paired single-solvent runs</h3>
+      </div>
+      <span class="transfer-partition-count" role="status" aria-live="polite"></span>
+    </div>
+    <p class="hint">A transfer needs a run from each solvent for the same molecule, solute model/revision/topology,
+    temperature, lambda list and soft-core protocol. Use the filters to inspect a molecule or the reverse
+    direction; the table only shows pairs whose two runs are both single-solvent and compatible.</p>
+    <p class="hint transfer-partition-status" role="status" hidden></p>
+    <div class="transfer-partition-body">
+      <div class="transfer-partition-filters" role="group" aria-label="Filter compatible run pairs">
+        <label>Molecule
+          <select class="transfer-partition-molecule-filter">
+            <option value="">All molecules</option>
+          </select>
+        </label>
+        <label>From solvent
+          <select class="transfer-partition-from">
+            <option value="water" selected>Water</option>
+            <option value="octanol">Octanol</option>
+          </select>
+        </label>
+        <label>To solvent
+          <select class="transfer-partition-to">
+            <option value="water">Water</option>
+            <option value="octanol" selected>Octanol</option>
+          </select>
+        </label>
+      </div>
+      <div class="table-scroll">
+        <table class="transfer-partition-table">
+          <caption>ΔG_transfer and log P are shown from the selected From solvent to the selected To solvent; uncertainty is the pair's combined error.</caption>
+          <thead>
+            <tr>
+              <th>Molecule</th>
+              <th>Solute model</th>
+              <th>From → To</th>
+              <th class="num">ΔG_transfer (kJ/mol)</th>
+              <th class="num">log P</th>
+              <th class="num">T (K)</th>
+              <th>Run IDs</th>
+            </tr>
+          </thead>
+          <tbody class="transfer-partition-rows"></tbody>
+        </table>
+      </div>
+      <p class="transfer-partition-empty" role="status" hidden>
+        <strong class="transfer-partition-empty-title">No compatible pair matches these filters.</strong>
+        <span class="transfer-partition-empty-text"></span>
+      </p>
+    </div>
+    <p class="hint transfer-partition-note"><strong>Pairing rule:</strong> only compatible single-solvent runs are
+    paired — the same molecule, solute model/revision/topology, temperature, lambda list and soft-core protocol,
+    with a run from each solvent. Box edge and production/equilibration durations may differ and are shown per
+    run. A run that sampled both solvents, or a pair with a different model revision, λ list or soft-core
+    protocol, is excluded. ΔG_transfer(From → To) = G_solv(To) − G_solv(From); log P = −ΔG_transfer / (2.303 R T),
+    with R in kJ mol⁻¹ K⁻¹.</p>
+  </section>
 </section>

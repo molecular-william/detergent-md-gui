@@ -1,7 +1,7 @@
 #!/bin/bash
-# The transfer run, end to end: two solvent boxes, one minimization each, then every lambda window.
+# The transfer run, end to end: the run's one solvent box, one minimization, then every lambda window.
 #
-# **One stage, two solvents, N windows.** The driver builds each solvent's box, minimizes the fully coupled system
+# **One stage, one solvent, N windows.** The driver builds the plan's solvent box, minimizes the fully coupled system
 # once, then runs each window's equilibration and production in its own directory with its own checkpoint. A window
 # that already wrote `prod.gro` is not entered again, so re-entering the stage -- which is what resuming the run does
 # -- continues the windows that did not finish and repeats none that did. A leg that dies is retried up to three
@@ -13,14 +13,14 @@
 # on each selected GPU slot and, as soon as a window finishes, gives that GPU the next pending window instead of
 # waiting for the other GPUs. A single GPU (or a host with none) keeps the one-window-at-a-time path and the
 # run-wide `MDRUN_FLAGS`. Minimisations stay sequential on the run-wide flags; windows have no dependency on one
-# another once both boxes' minimisations exist.
+# another once the box's minimisation exists.
 #
 # The free-energy output is `prod.xvg` in each window directory: GROMACS writes the dhdl file with the `-deffnm`
 # prefix and no `dhdl` in its name. The analysis reads those files; the stage writes no verdict.
 #
 # Inputs, in the stage directory (written by `prepare` under `inputs/`):
-#   plan.json   the solvents, the lambda list, the box, the temperature, the durations and the molecule
-#   solute.itp, solute.gro, octanol.gro, min.mdp, windows/<solvent>/wNN/{eq,prod}.mdp
+#   plan.json   the one solvent, the lambda list, the box, the temperature, the durations and the molecule
+#   solute.itp, solute.gro, min.mdp, windows/<solvent>/wNN/{eq,prod}.mdp, and octanol.gro for an octanol box
 # Environment: PYTHON, PROJECT_ROOT, GROMACS, MDRUN_LAUNCHER, MDRUN_FLAGS_AUTO (minimisation), MDRUN_FLAGS,
 #   MDRUN_HARDWARE (multi-GPU only).
 set -euxo pipefail
@@ -36,6 +36,18 @@ fi
 export PYTHONPATH="$PROJECT_ROOT${PYTHONPATH:+:$PYTHONPATH}"
 PLAN="../../inputs/plan.json"
 ATTEMPTS_MAX="${TRANSFER_ATTEMPTS_MAX:-3}"
+# The plan is the one source for which solvent this run samples. A legacy two-solvent plan (it names `solvents`)
+# cannot be run by this one-box driver and is refused rather than silently reduced to its first solvent.
+SOLVENT="$("$PYTHON" - "$PLAN" <<'PY'
+import json, sys
+from pathlib import Path
+plan = json.loads(Path(sys.argv[1]).read_text())
+solvent = plan.get('solvent')
+if not solvent or 'solvents' in plan:
+    raise SystemExit(f'{sys.argv[1]} is not a single-solvent plan: {plan!r}')
+print(solvent)
+PY
+)"
 # The parent owns one temp directory for every worker: parallel windows cannot share one attempt log or failure
 # snapshot, because they would overwrite each other's words. Each worker writes its own pair; the parent's EXIT
 # trap prints every non-empty failure snapshot last, after the workers have ended.
@@ -176,17 +188,14 @@ run_windows() {
     [ "$failed" -eq 0 ]
 }
 
-# The builder writes the boxes and the window mdps. It is a no-op for a solvent whose box is already built, so a
-# resumed stage adds nothing to a box its finished windows were sampled in.
-"$PYTHON" -m detergent_validation.execution.scripts.transfer_windows --plan "$PLAN" --inputs ../../inputs --directory . --solvent water
-"$PYTHON" -m detergent_validation.execution.scripts.transfer_windows --plan "$PLAN" --inputs ../../inputs --directory . --solvent octanol
+# The builder writes the plan's box and its window mdps. It is a no-op for a box already built, so a resumed stage
+# adds nothing to a box its finished windows were sampled in.
+"$PYTHON" -m detergent_validation.execution.scripts.transfer_windows --plan "$PLAN" --inputs ../../inputs --directory . --solvent "$SOLVENT"
 
-for solvent in water octanol; do
-    if ! minimise_solvent "$solvent"; then
-        echo "### $solvent minimization ended failed" >&2
-        exit 1
-    fi
-done
+if ! minimise_solvent "$SOLVENT"; then
+    echo "### $SOLVENT minimization ended failed" >&2
+    exit 1
+fi
 
 # The scheduler writes `MDRUN_HARDWARE` for a multi-GPU run: its order, CPU-safe concurrency and each GPU's flags.
 # Read it into shell-safe variables; a single-GPU host or a run without the file keeps the old `MDRUN_FLAGS` path.
@@ -234,18 +243,16 @@ PY
     . "$WORKER_DIR/gpu_schedule.sh"
 fi
 
-# Pending windows, in the plan's order: every solvent's finished windows are skipped, exactly as the resumed
-# sequential driver skipped them. A failure stops new launches while its in-flight siblings finish first.
+# Pending windows, in the plan's order: the solvent's finished windows are skipped, exactly as the resumed sequential
+# driver skipped them. A failure stops new launches while its in-flight siblings finish first.
 PENDING=()
-for solvent in water octanol; do
-    for window in "$solvent"/w*; do
-        [ -d "$window" ] || continue
-        if [ -f "$window/prod.gro" ]; then
-            echo "### $window already sampled; not entering it again"
-            continue
-        fi
-        PENDING+=("$window")
-    done
+for window in "$SOLVENT"/w*; do
+    [ -d "$window" ] || continue
+    if [ -f "$window/prod.gro" ]; then
+        echo "### $window already sampled; not entering it again"
+        continue
+    fi
+    PENDING+=("$window")
 done
 
 if [ "${USE_HARDWARE:-0}" = 1 ]; then

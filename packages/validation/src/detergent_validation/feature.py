@@ -21,6 +21,7 @@ def _prepare_transfer(job, root):
     """The arguments the transfer adapter's `prepare` takes: the model it consumes, and its own settings."""
     return {'run_type': 'transfer', 'profile': job.get('profile') or 'standard',
             'settings': job.get('settings') or {}, 'parameterization': job.get('parameterization'),
+            'molecule_id': job.get('molecule_id') or job.get('detergent'),
             'project_root': str(root)}
 
 
@@ -138,7 +139,7 @@ FEATURE = features.Feature(
     protocols={'osmotic': lambda: osmotic_adapter.PROTOCOL,
                'transfer': lambda: transfer_adapter.PROTOCOL},
     # What the Runs filter panel calls this feature's run types.
-    run_type_labels={'osmotic': 'Osmotic series', 'transfer': 'Water–octanol transfer'},
+    run_type_labels={'osmotic': 'Osmotic series', 'transfer': 'Thermodynamic Integration'},
     kinds=kind_rows.KINDS,
     kind_payload={'carbohydrate-validation': analyses_routes.payload,
                   'mapping-consistency': _mapping_payload},
@@ -155,7 +156,7 @@ FEATURE = features.Feature(
     panels=(('parameterization', ('Auto Param.', '\u2697')),
             ('optimisation', ('Optimisation', '\u21bb')), ('database', ('Database', '\u25a4')),
             ('osmotic-pressure', ('Osmotic series', '\u25b3')),
-            ('water-octanol', ('Water-octanol transfer', '\u2248'))),
+            ('water-octanol', ('Thermo. Int.', '\u2248'))),
     tab_ids=(('parameterization', 'parameterization'),
              ('optimisation', 'optimisation'), ('database', 'database'),
              ('osmotic-pressure', 'osmotic-pressure'), ('water-octanol', 'water-octanol')),

@@ -64,7 +64,7 @@ def test_the_sub_tab_rows_match_the_registered_panels(dashboard):
     assert validation.count('class="subtab"') == 8
     assert simulations.count('class="subtab"') == 5
     for label in ('Runs', 'Auto Param.', 'Optimisation', 'Database', 'Osmotic series',
-                  'Water-octanol transfer'):
+                  'Thermo. Int.'):
         assert f'>{label}</span>' in validation, f'{label} is missing from the run-view page'
     for retired in ('Bead assignment', 'Bond interactions', 'Combinations', 'Mapping Validation'):
         assert f'>{retired}</span>' not in validation, f'the retired tab {retired} is still offered'

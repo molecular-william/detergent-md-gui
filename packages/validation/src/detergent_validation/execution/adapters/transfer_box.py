@@ -1,4 +1,4 @@
-"""The boxes and topologies for a water-to-octanol transfer run: the text, and the arithmetic.
+"""The boxes and topologies for a transfer run: one solvent at a time, the text, and the arithmetic.
 
 Every function here is text or a number. The tools that place molecules -- Insane for water, `gmx insert-molecules`
 for octanol -- run from the stage script, so a box can be planned and tested without a device and the run records
@@ -26,6 +26,15 @@ BOX_EDGE_NM = 6.0
 WATER = 'W'
 OCTANOL = 'OCO'
 SOLVENTS = ('water', 'octanol')
+#: The solvent catalogue: one run simulates the one solvent it names. `placement` names the tool that builds the box,
+#: and `requires_insane` is what records and requires that tool -- only water is placed by Insane; octanol is packed
+#: by `gmx insert-molecules`.
+SOLVENT_DEFINITIONS = {
+    'water': {'id': 'water', 'label': 'Water', 'residue': WATER,
+              'placement': 'insane', 'requires_insane': True},
+    'octanol': {'id': 'octanol', 'label': 'Octanol', 'residue': OCTANOL,
+                'placement': 'gmx insert-molecules', 'requires_insane': False},
+}
 OCTANOL_DENSITY_G_CM3 = 0.824
 OCTANOL_MOLAR_MASS_G = 130.23
 AVOGADRO = 6.02214076e23
@@ -37,12 +46,21 @@ PACKING_RADIUS_NM = 0.33
 CUTOFF_NM = 1.35
 #: The solute anchor: a flat-bottom sphere position restraint on the bead nearest the centroid. A decoupled
 #: molecule diffuses freely; this keeps it away from the box wall so the free-energy kernel never sees its excluded
-#: pairs across a periodic image. The restraint is the same in both solvents and at every lambda, so it cancels
-#: from the water-to-octanol difference. The sphere allows this much drift before the harmonic force acts.
+#: pairs across a periodic image. The restraint is the same at every lambda, and both runs of a pair use the same
+#: anchor protocol, so it cancels from the water-to-octanol difference. The sphere allows this much drift before the
+#: harmonic force acts.
 ANCHOR_RADIUS_NM = 0.5
 ANCHOR_FORCE_KJ_MOL_NM2 = 1000.0
 #: The distance the molecule must keep from the box wall at its largest possible excursion.
 ANCHOR_MARGIN_NM = 0.5
+
+
+def solvent(name):
+    """The catalogue entry for one solvent id, or a refusal naming the ids a run may choose."""
+    key = str(name or '').strip().lower()
+    if key not in SOLVENT_DEFINITIONS:
+        raise ValueError(f'unknown solvent {name!r}; expected one of ' + ', '.join(SOLVENTS))
+    return dict(SOLVENT_DEFINITIONS[key])
 
 
 def moleculetype(text, name):

@@ -1,6 +1,6 @@
 # Detergent MD project guide
 
-The local dashboard runs AA simulations from compatible molecule directories, CG simulations from a chosen parameterization (a saved mapping revision, a published Martini 3 reference, a derived composition, or an imported CG model), a protein-detergent complex pipeline (`pdc`), a sugar osmotic-pressure series, and a water-octanol transfer. The packaged DDM example (`molecules/DDM`) is a worked reference.
+The local dashboard runs AA simulations from compatible molecule directories, CG simulations from a chosen parameterization (a saved mapping revision, a published Martini 3 reference, a derived composition, or an imported CG model), a protein-detergent complex pipeline (`pdc`), a sugar osmotic-pressure series, and a thermodynamic-integration run that samples one solvent and pairs compatible runs into a partition coefficient. The packaged DDM example (`molecules/DDM`) is a worked reference.
 
 Read [DDM calibration](DDM_CALIBRATION.md) for scientific results and bonded-workspace limitations before changing DDM scoring, fitting, or carbohydrate mapping. For the carbohydrate validation panel, target registry, Sucrose diagnostic procedure, and paper-scale evidence boundary, read [Carbohydrate Validation Operations](research/2026-09-24-carbohydrate-validation-operations.md) and [Martini 3 carbohydrate validation](research/2026-09-24-martini3-carbohydrate-validation.md).
 
@@ -59,10 +59,11 @@ how a dashboard gains a workspace; the engine never imports one.
 
 detergent-validation (`packages/validation/src/detergent_validation/`): web/routes/ (bonded, parameterization, optimisation, osmotic, osmotic_catalogue, targets, the analyses payload and the comparison/diagnostics endpoints), models/parameterization_builder.py (builder v0.1 automatic mapping and initial parameterization) and models/optimisation.py (the Optimisation panel's read-only joins and readings) and models/starting_guess.py (AA starting guesses for the Add composers), templates/panels/{parameterization,optimisation,database}.html with static/js/{parameterization,optimisation,database}.js and static/{parameterization,optimisation,database}.css (Auto Param., Optimisation and the Database deletion home), execution/adapters/osmotic.py with
 osmotic_solute/osmotic_box/osmotic_mdp/osmotic_initial and the series runner,
-analysis/runs/ (mapping_consistency, transferability, overlap, surfaces, refinement, osmotic_pressure, consistency),
+analysis/runs/ (mapping_consistency, transferability, overlap, surfaces, refinement, osmotic_pressure, consistency,
+transfer_free_energy, transfer_partition),
 analysis/validation/ (report, targets, osmotic, geometry), analysis/sugar_ensemble.py, evidence.py (the
 carbohydrate evidence sections and profile), and kinds.py (carbohydrate-validation, mapping-consistency,
-osmotic-pressure, overlap, refinement-score, surfaces, targets).
+osmotic-pressure, overlap, refinement-score, surfaces, targets, transfer-free-energy).
 
 detergent-pdc (`packages/pdc/src/detergent_pdc/`): execution/adapters/ (pdc, pdc_settings, pdc_geometry, pdc_import,
 pdc_preparation, pdc_protein, pdc_placement, pdc_box, pdc_solvation, pdc_assessment), execution/pdc_preview.py, the
@@ -971,10 +972,13 @@ A sugar concentration series is **one run owning N concentrations** (`settings.m
 
 The initial configuration is built with **polyply** in two passes: solute alone in a box whose z is the slab height, then the centred solute fixed while water fills the full `5.04156 x 5.04156 x 10.08312` nm box. After the solvent pass, atomistic water beads within 0.15 nm of any solute atom are moved to random positions that clear that safety floor (`osmotic_initial.repair_water_contacts`, recorded as `water_contacts`); Polyply's residue-level overlap filter can otherwise accept a water inside a sugar bead. The water count and topology order stay the same, and the solute positions are untouched. A condition re-entered with no equilibration or production checkpoint repairs its existing placement the same way before minimization. The reference bead is inserted between solute and water. The flat-bottom walls are **selectable with `restraint_target`**: `com` (the default) uses the native GROMACS pull code, two one-sided flat-bottom coordinates per solute molecule against the restrained reference bead (`direction`, `vec = 0 0 1`, `k = 1000`); `bead` uses native flat-bottom position restraints (`funct 2`, `g 5`, `z` layer, `r = 2.52078`, `k = 1000`) on every physical solute bead (virtual sites excluded) in a run-local `solute_restraint.itp`, never the prepared store file. Both use `refcoord-scaling = all` so the wall reference follows the z barostat; the stage generates high-precision `.g96` reference files because a `.gro` would round 5.04156 nm to 5.042 nm. Legacy records without `restraint.target` keep the PLUMED `CUSTOM` difference walls. Condition records carry `restraint.target` and `restraint.mechanism`. **Molality is the confinement slab's**, because the walls enclose the middle half of the box in z (`osmotic_box.slab_volume_nm3`): `plan_condition` solves the solute count against the slab's water and adds the pure solvent outside the slab as water, so the pressure the walls measure is compared at the requested concentration (counting the whole box's water halved the solute count and doubled every simulated pressure). The trajectory analysis branches by the recorded target and validates that mechanism against the condition record: `com` reads the pull groups from `index.ndx` and the coordinates from `md.mdp`, uses each molecule's true-mass COM (masses from `solute.itp` or `md.tpr`) minus the actual reference bead z, and uses the pull's own `k = 1000`; `bead` reads the restrained physical atoms from `solute_restraint.itp` and `index.ndx`, sums each atom's force from its z minus the moving box centre (`box_z / 2`), and needs no masses; legacy PLUMED reads `plumed.dat` with `KAPPA = 500`. It quotes the **block standard error** of the per-frame pressure series (`pressure_error_bar`). Production duration defaults to 500 ns but remains editable; a shorter run is recorded with its actual duration. `settings.mdrun_gpus` is an ordered pool of CUDA ordinals; the scheduler claims every device, and the runner keeps one condition on each selected GPU, starting the next pending condition on whichever GPU finishes first (round-robin, CPU-safe concurrency). Production `.log` and `.edr` record every 10000 steps (`RECORDING_INTERVAL_STEPS`); legacy PLUMED runs write their `PRINT` diagnostic every 50000 (`DEFAULT_BIAS_PRINT_STRIDE`); a subset production XTC and one-copy trajectory were validated on a short pilot but are not enabled, and the 10 ps frame interval stays until a full condition is compared at several strides.
 
-### Water–Octanol Transfer
-The validation workspace's **Water–Octanol Transfer** tab takes any saved parameterization revision it can build -- a
-neutral model with a topology and a stored starting frame -- decouples it in water and in octanol (Martini 3 `W`
-and `OCO`), and publishes the two solvation free energies, `dG_transfer` and logP. Every buildable revision is
+### Thermodynamic Integration
+The validation workspace's **Thermodynamic Integration** tab (rail label **Thermo. Int.**; internal panel id and URL
+`water-octanol`, run type `transfer`) takes any saved parameterization revision it can build -- a neutral model with a
+topology and a stored starting frame -- and samples **one solvent per run**, water or octanol (Martini 3 `W` and
+`OCO`), chosen by `transfer_solvent`. The run publishes that solvent's solvation free energy (`F_solv = -W_decouple`)
+in a schema-2 report; `GET /api/transfer/logp` pairs compatible completed runs into a transfer free energy and log P,
+and the panel's partition-coefficient card renders the table. Every buildable revision is
 offered: the current revision when it is buildable, otherwise the newest buildable one, so a newly saved initial
 revision without frames does not hide an older revision's stored start. The molecule shown is its resolved molecule id
 when the workspace knows it, otherwise the parameterization's own name. The job stores the model block it consumes, so
@@ -998,15 +1002,19 @@ builds a deterministic starting frame from the active constraints, bonds and ang
 lengths, angles nudged, nonbonded beads repelled, final residual below 1e-5 nm), places virtual sites from their
 parents, and the run's minimisation/equilibration relaxes it. The frame is written to `inputs/solute.gro`; the
 prepared manifest/plan record the class, entry, source path and source sha256, and the anchor skips virtual-site
-atoms (`transfer_box.virtual_atoms`). The `transfer` run type owns both boxes and every lambda window in one stage (`Transfer windows`,
+atoms (`transfer_box.virtual_atoms`). The `transfer` run type owns the run's one box and every lambda window in one stage (`Transfer windows`,
 `01_simulate/run.sh`): the windows, not the stage, carry the checkpoints, so a window is equilibrated and sampled at
 its own state and the driver retries a window three times and resumes from its own checkpoint. The default lambda
 list is 19 nonequally spaced windows from 0 to 1 (`transfer_mdp.LAMBDA_WINDOWS`, the panel's editable list, recorded
 with the run and validated by the analysis); the per-window defaults are 0.5 ns equilibration at 10 fs and 20 ns
 production at 20 fs at 300 K, and the box edge is `transfer_box_nm`. Settings are `transfer_temperature_k`,
-`transfer_production_ps`, `transfer_equilibration_ps`, `transfer_box_nm`, `transfer_lambdas`, the window MDP
-options `nstlog`, `nstenergy`, `nstlist`, `nstcomm`, `rlist`, `rcoulomb` and `rvdw`, and the `mdrun_*` execution
-names (`mdrun_ntomp`, `mdrun_ranks`, `mdrun_gpu`, `mdrun_gpus`, `mdrun_cpt`, `mdrun_stepout`, `mdrun_nb`, `mdrun_update`).
+`transfer_production_ps`, `transfer_equilibration_ps`, `transfer_box_nm`, `transfer_solvent`, `transfer_lambdas`, the
+soft-core controls `sc_alpha` (default 0.5, 0.001-2.0), `sc_power` (default 1; only 1 or 2) and `sc_r_power`
+(default 6; only 6 or 48), the window MDP options `nstlog`, `nstenergy`, `nstlist`, `nstcomm`, `rlist`, `rcoulomb`
+and `rvdw`, and the `mdrun_*` execution names (`mdrun_ntomp`, `mdrun_ranks`, `mdrun_gpu`, `mdrun_gpus`, `mdrun_cpt`,
+`mdrun_stepout`, `mdrun_nb`, `mdrun_update`). `transfer_box.SOLVENT_DEFINITIONS` is the solvent catalogue: Water is
+placed by Insane and Octanol by `gmx insert-molecules`; `insane` is recorded and required only for water, and an
+octanol run never reads the octanol model's files until it builds its box.
 The log/energy intervals default to min(window steps, 1000) and are capped at the window's own steps; the prepared
 `inputs/windows/<solvent>/wNN/{eq,prod}.mdp` are what the stage copies into each window directory (it does not
 re-write them from the plan), so those settings reach the minimization and the dynamics MDPs that actually run. The
@@ -1015,20 +1023,34 @@ the mdrun settings go through `aa.mdrun_command_flags`, with the minimisation on
 and the window legs on `MDRUN_FLAGS`. **A transfer run can select several GPUs**: `mdrun_gpus` is the ordered pool
 (`mdrun_gpu` is its first device), the panel's device checkboxes default to every reported device, and launch is
 refused when a host with devices has none selected. The executor claims every named device as one run and writes
-`mdrun-hardware.json` for a multi-GPU stage; `transfer_simulation.sh` minimises each solvent sequentially and then
+`mdrun-hardware.json` for a multi-GPU stage; `transfer_simulation.sh` minimises the run's one solvent and then
 keeps one pending window on each selected GPU slot, giving a GPU the next pending window as soon as its current one
 ends (round-robin), each with that device's flags and its own checkpoint and failure snapshot. A single device keeps
-the one-window-at-a-time path, and a failed window stops new launches after its in-flight siblings finish. The stage's progress reader returns one `parts` row per window (plus the two
-minimisations) for multi-GPU runs, because the stage log interleaves their output; single-GPU runs keep the
+the one-window-at-a-time path, and a failed window stops new launches after its in-flight siblings finish. The stage's progress reader returns one `parts` row per window (plus the run's one
+minimisation) for multi-GPU runs, because the stage log interleaves their output; single-GPU runs keep the
 solvent/window/lambda leg sequence. The panel reads `GET /api/transfer/catalogue` (including the reported devices)
 and queues with `POST /api/transfer/runs`; the `transfer-free-energy` kind publishes the report.
+
+**Partition coefficient table.** `GET /api/transfer/logp` pairs completed `transfer` runs whose
+`transfer-free-energy` analysis published a schema-2 single-solvent report. Two runs pair only when they name the
+same molecule and the same solute model (kind, model id, revision, class/import, residue and topology SHA-256), the
+same temperature, the same lambda list, soft-core values and reaction-field cut-offs, and the same
+equilibration/production MDP profile versions; box edge and window durations are shown on each side but are not
+gates. The pair is ordered (`solvent_from -> solvent_to`, default water -> octanol):
+`dG = F_solv(to) - F_solv(from)` and `logP = -dG / (2.303 R T)`, with `hypot` uncertainty from the two BAR values;
+reversing the pair negates both. The response lists every compatible pairing (both run ids, a `latest` flag per
+compatible group; `latest_only=1` keeps the newest), with `molecule`, `solvent_from` and `solvent_to` filters; equal
+or unknown solvents are a 400 and an unknown molecule answers empty rows with the option list intact. The panel's
+partition-coefficient card reads this route; the per-run result cell shows the run's own solvation free energy, not a
+transfer number.
 
 **Solute anchor.** A decoupled solute diffuses freely, and GROMACS' reaction-field free-energy kernel refuses an
 excluded intramolecular pair that crosses a periodic boundary. `prepare` adds a flat-bottom sphere position restraint
 to the run's copy of the solute topology on the bead nearest the centroid (`transfer_box.ANCHOR_RADIUS_NM` 0.5,
 `ANCHOR_FORCE_KJ_MOL_NM2` 1000); the plan records `solute_anchor` and the prepared ITP digest. The box must leave
 `ANCHOR_MARGIN_NM` beyond the anchored molecule's furthest possible excursion, or `centered_solute` refuses. The same
-restraint is in both solvents and at every lambda, so it cancels from the water-to-octanol difference; the stage
+restraint is in every window of a run, and both runs of a pair use the same anchor protocol, so it cancels from the
+water-to-octanol difference; the stage
 passes the box's own frame to every `grompp` with `-r`, and both dynamic MDPs set `refcoord-scaling=all` so the
 restraint does not distort pressure coupling. Water is solvated by Insane with `-center`: without that flag Insane
 adds an input z centroid that is already `L/2` to the box half height and writes the centred solute at z = L, on the
@@ -1039,7 +1061,7 @@ Measured facts: `couple-intramol` must be `yes` with reaction-field (with `no`, 
 pair by an exclusion and the kernel refuses one once it is beyond the Coulomb cut-off; a centred, anchored molecule
 still failed at about 10 ps in a short test, while the same setup with `yes` completed 500 ps). The alchemical
 reference's `couple-intramol = no` is a single bead under cutoff electrostatics and does not carry over to our
-multi-bead reaction-field system; `yes` also means each solvent's `solvation_kj_mol` is relative to a solute with its
+multi-bead reaction-field system; `yes` also means the run's `solvation_kj_mol` is relative to a solute with its
 internal non-bonded interactions off, so only the water-to-octanol difference is the physical transfer quantity.
 The dynamic legs use stochastic dynamics (`integrator=sd`, `tcoupl=no`, `tau-t=1.0`), not velocity-rescale `md`:
 with `md`, the nearly decoupled ghost solute in the high-lambda windows (17-18) eventually became unstable and GROMACS

@@ -66,11 +66,11 @@ KINDS = (
             "01_simulate/*/w*/prod.xvg",
         ),
         transfer_free_energy.publish,
-        "Water-to-octanol transfer free energy",
-        "The free energy of moving one detergent molecule from water to octanol, from BAR over its decoupling "
-        "windows in each solvent. A large negative value means the molecule prefers octanol; experiment is context, "
-        "not a pass mark, and the sign convention is stated in the report.",
-        "kJ/mol and logP, with an uncertainty from the two BAR estimates",
+        "Thermodynamic integration \u00b7 solvation free energy",
+        "The solvation free energy of the run's single solvent from BAR over its decoupling windows, with the "
+        "sign convention stated in the report. A pair of compatible runs is combined into a partition coefficient "
+        "in the log P table; a single run has no transfer number of its own.",
+        "kJ/mol, with the BAR uncertainty of the solvent's windows",
         records_gmx_version=True, default_for_run_types=('transfer',)),
 
     Kind(

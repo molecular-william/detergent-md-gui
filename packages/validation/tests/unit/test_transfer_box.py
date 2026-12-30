@@ -56,6 +56,21 @@ def test_a_moleculetype_is_the_one_asked_for_and_not_its_neighbour():
         transfer_box.moleculetype(SOLVENTS, 'DDM')
 
 
+def test_the_solvent_catalogue_names_each_solvent_and_refuses_an_unknown_one():
+    assert transfer_box.SOLVENTS == ('water', 'octanol')
+    assert transfer_box.solvent('water') == {
+        'id': 'water', 'label': 'Water', 'residue': 'W', 'placement': 'insane', 'requires_insane': True}
+    assert transfer_box.solvent('octanol') == {
+        'id': 'octanol', 'label': 'Octanol', 'residue': 'OCO',
+        'placement': 'gmx insert-molecules', 'requires_insane': False}
+    assert transfer_box.solvent('Water')['id'] == 'water'
+    assert transfer_box.solvent(' OCTANOL ')['id'] == 'octanol'
+    with pytest.raises(ValueError, match='unknown solvent'):
+        transfer_box.solvent('methanol')
+    with pytest.raises(ValueError, match='unknown solvent'):
+        transfer_box.solvent(None)
+
+
 def test_the_octanol_conformer_is_built_from_the_itps_own_geometry():
     model = transfer_box.octanol(SOLVENTS)
     assert model['residue'] == 'OCO'

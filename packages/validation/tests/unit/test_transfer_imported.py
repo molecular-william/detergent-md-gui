@@ -44,7 +44,7 @@ def imported(monkeypatch, *, name='Imported Maltose', topology=TOPOLOGY, status=
     monkeypatch.setattr(cg_imports, 'preprocess_check',
                         lambda *arguments, **keywords: {'status': status, 'detail': f'stub {status}'})
     return cg_imports.create(
-        molecule_id='Maltose', name=name, source='transfer imported fixture',
+        molecule_id='Maltose', name=name, source='transfer imported fixture', family='Swiss-Param',
         topology_name='model.itp', topology_text=topology,
         coordinates_name='model.gro', coordinates_text=gro())
 
@@ -104,6 +104,8 @@ def test_describe_reads_the_imported_topology_and_coordinates_directly(monkeypat
     assert description['imported']['molecule_id'] == 'Maltose'
     assert description['imported']['files'] == record['files']
     assert description['reference'] is None
+    assert description['solvent'] == 'water'
+    assert description['solvent_model'] is None and description['solvent_molecules'] is None
     assert description['coordinates_sha256'] == {
         'solute.gro': record['files']['coordinates']['sha256']}
     assert len(structures.read_gro_text(description['solute_gro'])) == 5
@@ -123,6 +125,11 @@ def test_prepare_writes_an_imported_run_and_records_its_parameterization(monkeyp
     document = transfer.prepare(run_dir, metadata)
     plan = json.loads((run_dir / 'inputs/plan.json').read_text())
 
+    assert plan['schema_version'] == 2
+    assert plan['solvent'] == 'water'
+    assert plan['molecule_id'] == 'Maltose'
+    assert 'solvents' not in plan
+    assert plan['softcore'] == {'sc_alpha': 0.5, 'sc_power': 1, 'sc_r_power': 6, 'sc_sigma': 0.3}
     assert plan['molecule']['imported_id'] == record['id']
     assert plan['molecule']['molecule_id'] == 'Maltose'
     assert plan['molecule']['record'] == record['id']
@@ -139,6 +146,8 @@ def test_prepare_writes_an_imported_run_and_records_its_parameterization(monkeyp
     assert anchored == transfer_box.anchor_topology(description['topology'], plan['solute_anchor']['atom'])
     assert '[ position_restraints ]' in anchored
     assert plan['solute_itp_sha256'] == hashlib.sha256(anchored.encode()).hexdigest()
+    assert not (run_dir / 'inputs/octanol.gro').exists()
+    assert (run_dir / 'inputs/windows/water/w00/eq.mdp').is_file()
     assert (run_dir / 'inputs/solute.gro').read_text() == description['solute_gro']
 
 

@@ -1,4 +1,4 @@
-/* The Water–Octanol Transfer panel.
+/* The Thermodynamic Integration (internal id water-octanol) panel.
  *
  * The two-column layout is stated here rather than borrowed from another panel's rule: a panel is one measure and
  * a card is a card on it, so everything but the grid is the app's own (`.card`, `.section-heading`, `.eyebrow`,
@@ -11,6 +11,23 @@
 @media(max-width:1100px){.transfer-inputs,.transfer-rail{grid-column:span 12}.transfer-rail{position:static}}
 .transfer-layout .card{margin:0 0 16px}
 .transfer-layout p,.transfer-layout li,.transfer-layout dd,.transfer-layout td{overflow-wrap:anywhere}
+
+/* Tooltips for this panel only: new-run.css scopes the working rules to #run-form, so without these the help
+   sentence renders inline after the info button (the stale "GPUs i WINDOWS..." text). Hidden until hover/focus. */
+.transfer-layout .field-help{position:relative;display:inline-flex;align-items:center;flex:0 0 auto;margin-left:3px;
+  vertical-align:middle}
+.transfer-layout .info-btn{box-sizing:border-box;width:17px;height:17px;min-width:17px;padding:0;margin:0;display:inline-flex;
+  align-items:center;justify-content:center;border:1px solid var(--rule-strong);border-radius:50%;
+  background:var(--surface-2);color:var(--muted);font:700 10px/1 "Archivo",sans-serif;cursor:help}
+.transfer-layout .info-btn:hover,.transfer-layout .info-btn:focus-visible{background:var(--surface);color:var(--ink);
+  outline:2px solid var(--live);outline-offset:1px}
+.transfer-layout .setting-tip{position:absolute;left:0;top:calc(100% + 6px);z-index:40;display:none;
+  width:min(18rem,72vw);padding:8px 10px;border:1px solid var(--rule-strong);border-radius:6px;background:var(--ink);
+  color:var(--surface);font:400 12px/1.45 "Archivo",sans-serif;font-weight:400;letter-spacing:normal;
+  text-transform:none;white-space:normal;box-shadow:0 8px 24px rgba(15,23,42,.24);pointer-events:none}
+.transfer-layout .field-help:hover .setting-tip,
+.transfer-layout .field-help:focus-within .setting-tip,
+.transfer-layout .field-help.is-open .setting-tip{display:block}
 
 /* The model's facts, four small boxes like the draft's. */
 .transfer-facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:12px 0 0}
@@ -25,6 +42,27 @@
 .transfer-two input,.transfer-two select{width:100%;min-width:0}
 @media(max-width:640px){.transfer-two{grid-template-columns:minmax(0,1fr)}}
 
+/* One solvent per run, and a unit drawn inside its input box rather than after it. */
+.transfer-callout{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;margin:12px 0 0;padding:9px 12px;
+  border:1px solid var(--rule);border-left:3px solid var(--live);border-radius:4px;background:var(--surface-2);
+  font-size:12.5px;line-height:1.45;color:var(--muted)}
+.transfer-callout-tag{flex:0 0 auto;padding:2px 7px;border-radius:3px;background:var(--surface);border:1px solid var(--rule);
+  color:var(--ink);font:600 10.5px/1.3 "Archivo",sans-serif;letter-spacing:.04em;text-transform:uppercase;
+  white-space:nowrap}
+.transfer-callout strong{color:var(--ink)}
+.transfer-layout .setting-caption{display:flex;align-items:flex-start;gap:2px;min-width:0}
+.transfer-layout .setting-name{min-width:0;overflow-wrap:anywhere}
+.transfer-layout .setting-control{display:flex;min-width:0}
+.transfer-layout .setting-control>select{flex:1 1 auto;min-width:0;width:100%;max-width:none}
+.transfer-layout .unit-field{display:flex;align-items:center;min-width:0;width:100%;border:1px solid var(--rule-strong);
+  border-radius:6px;background:var(--surface)}
+.transfer-layout .unit-field:focus-within{outline:2px solid var(--live);outline-offset:1px}
+.transfer-layout .unit-field>input{flex:1 1 2.5rem;width:auto;max-width:none;min-width:0;margin:0;padding:8px 4px 8px 10px;
+  border:0;border-radius:0;background:transparent;box-shadow:none}
+.transfer-layout .unit-field:focus-within>input{outline:none}
+.transfer-layout .unit-field>.unit{flex:none;padding:0 8px 0 2px;font:400 11.5px/1.2 "Archivo",sans-serif;
+  color:var(--muted);white-space:nowrap}
+
 /* The GPU pool, as one checkbox per reported device: several windows may run at once. */
 .transfer-gpus{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
 .transfer-gpus-label{display:block;font-size:12px;font-weight:700;color:var(--muted);letter-spacing:.04em;
@@ -32,12 +70,16 @@
 .transfer-gpu-options{display:flex;flex-wrap:wrap;gap:6px 12px}
 .transfer-gpu-option{display:inline-flex;align-items:center;gap:5px;font-size:13px;min-width:0;overflow-wrap:anywhere}
 .transfer-gpu-option input{margin:0}
+.transfer-gpu-options .transfer-gpu-option{margin:0;font-size:12.5px;font-weight:500;color:var(--ink)}
 
-/* Advanced settings: three inputs per row, wrapping to two when the card narrows. */
-.transfer-three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 14px}
-.transfer-three label{min-width:0}
-.transfer-three input,.transfer-three select{width:100%;min-width:0}
-@media(max-width:720px){.transfer-three{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* Advanced settings: a minimum column width, arranged by the browser (four across when there is room). */
+.transfer-settings{display:grid;grid-template-columns:repeat(auto-fit,minmax(11rem,1fr));gap:14px 14px;margin-top:14px;
+  align-items:start}
+.transfer-settings>label{display:flex;flex-direction:column;gap:5px;margin:0;min-width:0;font-size:12px;font-weight:600;
+  line-height:1.3;color:var(--ink)}
+.transfer-settings .field-help{margin-top:0}
+.transfer-settings .setting-control,.transfer-settings .unit-field{width:100%}
+.transfer-settings .hint{margin:10px 0 0}
 
 /* The preset bar reuses the New run pattern without the engine's #run-form-scoped styles. */
 .transfer-preset-bar{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px 12px}
@@ -71,13 +113,59 @@
 .transfer-review-grid dd{margin:0;font-size:12.5px;font-weight:600;text-align:right}
 .transfer-start{width:100%}
 
-.transfer-runs-table{width:100%;border-collapse:collapse;margin-top:8px}
+.transfer-runs-table{width:100%;min-width:330px;border-collapse:collapse;margin-top:8px}
 .transfer-runs-table th,.transfer-runs-table td{text-align:left;font-size:11.5px;padding:6px 4px;border-top:1px solid var(--line);
-  vertical-align:top}
-.transfer-runs-table th{color:var(--muted);font-weight:650}
+  vertical-align:middle}
+.transfer-runs-table th{color:var(--muted);font-weight:650;white-space:normal}
+.transfer-run-result{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.transfer-run-solvent{white-space:nowrap}
+.transfer-run-molecule{font-weight:600}
 
 /* The one refusal the form itself can state. */
 .transfer-refusal{border:1px solid var(--line);background:var(--surface-2,#fdf0f0);color:var(--danger);
   border-radius:8px;padding:9px 12px;font-size:12.5px;margin:10px 0 0}
 .transfer-refusal strong{display:block;margin-bottom:2px}
+
+/* The partition coefficient card, a full-width card outside the launch form: derived server-side. */
+.panel > .card.transfer-partition{grid-column:span 12;margin-top:20px}
+.transfer-partition-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.transfer-partition-head h3{margin:0}
+.transfer-partition-count{font-size:12px;font-weight:600;color:var(--muted);white-space:nowrap;padding-top:3px}
+.transfer-partition-filters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 14px;margin:14px 0 6px;
+  align-items:end}
+.transfer-partition-filters label{display:flex;flex-direction:column;gap:5px;margin:0;min-width:0;font-size:12px;
+  font-weight:600;color:var(--ink)}
+.transfer-partition-filters select{width:100%;min-width:0}
+.transfer-partition .table-scroll{margin-top:8px}
+.transfer-partition-table{width:100%;min-width:780px;border-collapse:collapse;margin:0}
+.transfer-partition-table th{padding:9px 10px;border-bottom:1px solid var(--rule-strong);font-size:11.5px;
+  letter-spacing:.04em;text-transform:uppercase;white-space:nowrap;vertical-align:bottom}
+.transfer-partition-table td{padding:10px;border-bottom:1px solid var(--rule);vertical-align:top;overflow-wrap:anywhere}
+.transfer-partition-table th:first-child,.transfer-partition-table td:first-child{padding-left:0;border-left:0}
+.transfer-partition-table th:last-child,.transfer-partition-table td:last-child{padding-right:0}
+.transfer-partition-table .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.transfer-partition-molecule{display:block;font-weight:600}
+.transfer-partition-meta{display:block;margin-top:2px;font-size:11px;line-height:1.35;color:var(--muted)}
+.transfer-partition-model{display:block;font-size:12px;line-height:1.35;overflow-wrap:anywhere}
+.transfer-partition-route{font-weight:600;white-space:nowrap}
+.transfer-partition-unc{display:inline;font-size:11.5px;color:var(--muted)}
+.transfer-partition-value{font-weight:600}
+.transfer-partition-run{display:flex;align-items:center;gap:5px;font-size:11.5px;line-height:1.55;white-space:nowrap}
+.transfer-solvent-tag{display:inline-block;padding:1px 5px;border:1px solid var(--rule);border-radius:3px;
+  background:var(--surface-2);color:var(--muted);font:600 9.5px/1.4 "Archivo",sans-serif;letter-spacing:.04em;
+  text-transform:uppercase}
+.transfer-partition-empty{margin:12px 0 0;padding:14px 16px;border:1px dashed var(--rule-strong);border-radius:6px;
+  background:var(--surface-2);font-size:12.5px;line-height:1.5;color:var(--muted)}
+.transfer-partition-empty strong{display:block;margin-bottom:2px;color:var(--ink)}
+.transfer-partition-note{margin:12px 0 0}
+
+@media(max-width:900px){
+  .transfer-partition-filters{grid-template-columns:1fr}
+}
+@media(max-width:640px){
+  .transfer-partition .table-scroll{border:1px solid var(--rule);border-radius:4px}
+  .transfer-partition-table th:first-child,.transfer-partition-table td:first-child{padding-left:10px}
+  .transfer-partition-table th:last-child,.transfer-partition-table td:last-child{padding-right:10px}
+  .transfer-partition-head h3{font-size:16px}
+}
 [hidden]{display:none !important}

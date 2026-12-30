@@ -11,9 +11,21 @@ def test_the_catalogue_answers_with_the_run_types_own_vocabulary(dashboard):
     assert response.status_code == 200
     body = response.get_json()
     assert body['solvents'] == ['water', 'octanol']
+    assert body['solvent_options'] == [
+        {'id': 'water', 'label': 'Water', 'residue': 'W', 'placement': 'insane', 'requires_insane': True},
+        {'id': 'octanol', 'label': 'Octanol', 'residue': 'OCO',
+         'placement': 'gmx insert-molecules', 'requires_insane': False},
+    ]
     assert len(body['lambdas']) == 19 and body['lambdas'][0] == 0 and body['lambdas'][-1] == 1
     assert body['defaults']['transfer_production_ps'] == 20000.0
+    assert body['defaults']['transfer_solvent'] == 'water'
+    assert body['defaults']['sc_alpha'] == 0.5
+    assert body['defaults']['sc_power'] == 1
+    assert body['defaults']['sc_r_power'] == 6
     assert 'transfer_temperature_k' in body['settings_specs']
+    assert body['settings_specs']['sc_alpha'] == {'label': 'Soft-core alpha', 'min': 0.001, 'max': 2.0}
+    assert body['settings_specs']['sc_power'] == {'label': 'Soft-core power', 'min': 1, 'max': 2}
+    assert body['settings_specs']['sc_r_power'] == {'label': 'Soft-core r power', 'min': 6, 'max': 48}
     assert isinstance(body['gpus'], list) and isinstance(body['default_gpus'], list)
 
 
@@ -90,9 +102,32 @@ def test_a_non_detergent_molecule_can_launch_a_transfer_run(dashboard, tmp_path)
     assert response.status_code == 201, response.get_json()
     body = response.get_json()
     assert body['molecule'] == 'Maltose'
-    assert body['windows'] == 38
+    assert body['windows'] == 19
+    assert body['label'] == 'Maltose thermodynamic integration in water'
     job = dashboard.coordinator.lookup(body['run_id'])
     assert job['parameterization']['record'] == name
+
+
+def test_an_octanol_launch_stores_the_solvent_and_names_it_in_the_default_label(dashboard, tmp_path):
+    name = _non_detergent_model(tmp_path)
+    with dashboard.client as c:
+        response = c.post('/api/transfer/runs', json={'parameterization': name,
+                                                      'transfer_solvent': 'octanol'})
+    assert response.status_code == 201, response.get_json()
+    body = response.get_json()
+    assert body['windows'] == 19
+    assert body['label'] == 'Maltose thermodynamic integration in octanol'
+    job = dashboard.coordinator.lookup(body['run_id'])
+    assert job['settings']['transfer_solvent'] == 'octanol'
+
+
+def test_an_invalid_solvent_is_refused_before_a_job_exists(dashboard, tmp_path):
+    name = _non_detergent_model(tmp_path)
+    with dashboard.client as c:
+        response = c.post('/api/transfer/runs', json={'parameterization': name,
+                                                      'transfer_solvent': 'benzene'})
+    assert response.status_code == 400
+    assert 'transfer_solvent must be one of water, octanol' in response.get_json()['error']
 
 
 def test_an_unresolved_parameterization_is_still_offered_and_launched(dashboard, tmp_path):
@@ -137,7 +172,8 @@ def test_the_water_octanol_panel_offers_the_advanced_mdp_and_mdrun_boxes(dashboa
     assert 'name="transfer_molecule_class"' in html
     for name in ('transfer_nstlog', 'transfer_nstenergy', 'transfer_nstlist', 'transfer_nstcomm',
                  'transfer_rlist', 'transfer_rcoulomb', 'transfer_rvdw', 'transfer_mdrun_ranks',
-                 'transfer_mdrun_stepout', 'transfer_mdrun_nb', 'transfer_mdrun_update'):
+                 'transfer_mdrun_stepout', 'transfer_mdrun_nb', 'transfer_mdrun_update',
+                 'transfer_solvent', 'transfer_sc_alpha', 'transfer_sc_power', 'transfer_sc_r_power'):
         assert f'name="{name}"' in html, name
     assert catalogue['defaults']['nstlog'] == 1000
     assert catalogue['defaults']['mdrun_nb'] == 'auto'
@@ -233,6 +269,8 @@ def test_a_transfer_preset_round_trips_every_setting_including_lambdas(dashboard
             'name': 'Warm transfer', 'run_type': 'transfer',
             'settings': {'transfer_temperature_k': 310, 'transfer_production_ps': 25000,
                          'transfer_equilibration_ps': 1000, 'transfer_box_nm': 8,
+                         'transfer_solvent': 'octanol', 'sc_alpha': 0.7, 'sc_power': 2,
+                         'sc_r_power': 48,
                          'transfer_lambdas': [0, 0.5, 1], 'nstlog': 50, 'mdrun_nb': 'cpu',
                          'mdrun_update': 'cpu'}})
         assert response.status_code == 201, response.get_json()
@@ -243,6 +281,9 @@ def test_a_transfer_preset_round_trips_every_setting_including_lambdas(dashboard
         assert settings['transfer_production_ps'] == 25000.0
         assert settings['transfer_equilibration_ps'] == 1000.0
         assert settings['transfer_box_nm'] == 8.0
+        assert settings['transfer_solvent'] == 'octanol'
+        assert settings['sc_alpha'] == 0.7
+        assert settings['sc_power'] == 2 and settings['sc_r_power'] == 48
         assert settings['transfer_lambdas'] == [0.0, 0.5, 1.0]
         assert settings['nstlog'] == 50 and settings['mdrun_nb'] == 'cpu'
         listed = c.get('/api/setting-presets?run_type=transfer').get_json()

@@ -21,8 +21,8 @@ def parsed(text):
 
 
 def test_the_profiles_are_registered():
-    assert {'transfer-minimization-v1', 'transfer-equilibration-v3',
-            'transfer-production-v3'} <= set(PROFILES)
+    assert {'transfer-minimization-v1', 'transfer-equilibration-v4',
+            'transfer-production-v4'} <= set(PROFILES)
 
 
 def test_the_canonical_list_runs_from_zero_to_one():
@@ -92,6 +92,10 @@ def test_the_two_legs_carry_the_free_energy_block_and_the_cg_physics(tmp_path):
         assert values['ref-t'] == '300'
         assert values['gen-temp'] == '300'
         assert values['nstxtcout'] == '0'
+        assert values['sc-alpha'] == '0.5'
+        assert values['sc-power'] == '1'
+        assert values['sc-r-power'] == '6'
+        assert values['sc-sigma'] == '0.3'
     # The legs differ where they should: the timestep, the barostat and whether velocities are drawn.
     assert equilibration['dt'] == '0.01' and equilibration['pcoupl'] == 'berendsen'
     assert equilibration['gen-vel'] == 'yes' and equilibration['continuation'] == 'no'
@@ -110,6 +114,41 @@ def test_a_window_writes_both_legs_and_the_minimization_is_the_coupled_one(tmp_p
     assert minimization['integrator'] == 'steep'
     assert minimization['nsteps'] == str(transfer_mdp.MINIMIZATION_STEPS)
     assert 'free-energy' not in minimization
+    assert all(key not in minimization for key in ('sc-alpha', 'sc-power', 'sc-r-power'))
+
+
+def test_the_soft_core_run_values_reach_both_dynamic_legs(tmp_path):
+    values = transfer_mdp.window_values(moleculetype='DDM', lambdas=transfer_mdp.LAMBDA_WINDOWS, window=0.0,
+                                        sc_alpha=0.75, sc_power=2, sc_r_power=48)
+    for leg in ('equilibration', 'production'):
+        assert (values[leg]['sc-alpha'], values[leg]['sc-power'], values[leg]['sc-r-power']) == (0.75, 2, 48)
+    written = transfer_mdp.write_window(tmp_path / 'w00', moleculetype='DDM',
+                                        lambdas=transfer_mdp.LAMBDA_WINDOWS, window=0.0,
+                                        sc_alpha=0.75, sc_power=2, sc_r_power=48)
+    for path in written.values():
+        parsed_values = parsed(path.read_text())
+        assert (parsed_values['sc-alpha'], parsed_values['sc-power'], parsed_values['sc-r-power']) == (
+            '0.75', '2', '48')
+    defaults = transfer_mdp.window_values(moleculetype='DDM', lambdas=transfer_mdp.LAMBDA_WINDOWS, window=0.0)
+    for leg in ('equilibration', 'production'):
+        assert (defaults[leg]['sc-alpha'], defaults[leg]['sc-power'],
+                defaults[leg]['sc-r-power']) == (transfer_mdp.DEFAULT_SC_ALPHA,
+                                                 transfer_mdp.DEFAULT_SC_POWER,
+                                                 transfer_mdp.DEFAULT_SC_R_POWER)
+
+
+@pytest.mark.parametrize('settings', (
+    {'sc_alpha': 0.0},
+    {'sc_alpha': -0.5},
+    {'sc_power': 1.5},
+    {'sc_power': 3},
+    {'sc_r_power': 12},
+    {'sc_r_power': 48.5},
+))
+def test_a_soft_core_value_gromacs_cannot_use_is_refused(settings):
+    with pytest.raises(ValueError):
+        transfer_mdp.window_values(moleculetype='DDM', lambdas=transfer_mdp.LAMBDA_WINDOWS, window=0.0,
+                                   **settings)
 
 
 def test_a_window_without_a_moleculetype_is_refused():

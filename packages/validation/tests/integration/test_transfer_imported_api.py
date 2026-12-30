@@ -35,8 +35,11 @@ def _gro():
 def imported(monkeypatch, *, name='Imported Maltose', topology=TOPOLOGY):
     monkeypatch.setattr(cg_imports, 'preprocess_check',
                         lambda *arguments, **keywords: {'status': 'passed', 'detail': 'stub'})
+    # Pin the tracked `Swiss-Param` family: the developer workspace may hold the same molecule in another family
+    # as untracked scratch data, and resolving by id alone is then ambiguous. The test is about the transfer route,
+    # not about family discovery.
     return cg_imports.create(
-        molecule_id='Maltose', name=name, source='transfer API fixture',
+        molecule_id='Maltose', family='Swiss-Param', name=name, source='transfer API fixture',
         topology_name='model.itp', topology_text=topology,
         coordinates_name='model.gro', coordinates_text=_gro())
 
@@ -72,6 +75,8 @@ def test_launching_an_imported_model_records_the_imported_parameterization(dashb
     assert body['revision'] is None
     assert body['molecule_class'] == 'imported'
     assert body['imported_id'] == record['id']
+    assert body['windows'] == 19
+    assert body['label'] == 'Maltose thermodynamic integration in water'
     job = dashboard.coordinator.lookup(body['run_id'])
     block = job['parameterization']
     assert block['kind'] == 'imported' and block['imported_id'] == record['id']

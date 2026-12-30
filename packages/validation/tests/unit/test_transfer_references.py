@@ -88,6 +88,8 @@ def test_a_reference_description_builds_a_frame_and_anchors_a_physical_bead():
     description = transfer.describe('SUCR', molecule_class='sugars', project_root=PROJECT_ROOT)
     assert description['record'] == 'SUCR' and description['revision'] is None
     assert description['moleculetype'] == 'SUCR' and description['beads'] == 8
+    assert description['solvent'] == 'water'
+    assert description['solvent_model'] is None and description['solvent_molecules'] is None
     assert description['reference']['molecule_class'] == 'sugars'
     assert description['reference']['entry'] == 'SUCR'
     assert description['reference']['source'] == 'references/martini_v3.0.0_sugars_v2.itp'
@@ -99,6 +101,22 @@ def test_a_reference_description_builds_a_frame_and_anchors_a_physical_bead():
     assert description['facts']['conformer_residual_nm'] < 1e-3
     assert description['coordinates_sha256']['solute.gro'] == hashlib.sha256(
         description['solute_gro'].encode()).hexdigest()
+
+
+def test_a_water_description_never_reads_the_octanol_model(monkeypatch):
+    selected = transfer.describe('SUCR', molecule_class='sugars', settings={'transfer_solvent': 'octanol'},
+                                 project_root=PROJECT_ROOT)
+    assert selected['solvent'] == 'octanol'
+    assert selected['solvent_model']['residue'] == 'OCO'
+    assert selected['solvent_molecules'] == 823
+
+    def refuse():
+        raise AssertionError('a water run must not read the octanol model')
+
+    monkeypatch.setattr(transfer, '_solvent_model', refuse)
+    description = transfer.describe('SUCR', molecule_class='sugars', project_root=PROJECT_ROOT)
+    assert description['solvent'] == 'water'
+    assert description['solvent_model'] is None
 
 
 def test_prepare_writes_a_reference_run_with_its_published_source(tmp_path):
@@ -113,6 +131,11 @@ def test_prepare_writes_a_reference_run_with_its_published_source(tmp_path):
     }
     document = transfer.prepare(run_dir, metadata)
     plan = json.loads((run_dir / 'inputs/plan.json').read_text())
+    assert plan['schema_version'] == 2
+    assert plan['solvent'] == 'water'
+    assert plan['molecule_id'] == 'SUCR'
+    assert 'solvents' not in plan
+    assert plan['softcore'] == {'sc_alpha': 0.5, 'sc_power': 1, 'sc_r_power': 6, 'sc_sigma': 0.3}
     assert plan['molecule']['record'] == 'SUCR'
     assert plan['molecule']['revision'] is None
     assert plan['molecule']['reference']['entry'] == 'SUCR'
@@ -125,6 +148,9 @@ def test_prepare_writes_a_reference_run_with_its_published_source(tmp_path):
     anchored = (run_dir / 'inputs/solute.itp').read_text()
     assert '[ position_restraints ]' in anchored
     assert plan['solute_itp_sha256'] == hashlib.sha256(anchored.encode()).hexdigest()
+    assert not (run_dir / 'inputs/octanol.gro').exists()
+    assert (run_dir / 'inputs/windows/water/w00/eq.mdp').is_file()
+    assert not (run_dir / 'inputs/windows/octanol').exists()
     assert (run_dir / 'inputs/solute.gro').read_text() == transfer.describe(
         'SUCR', molecule_class='sugars', settings=metadata['settings'],
         project_root=PROJECT_ROOT)['solute_gro']
@@ -141,8 +167,10 @@ def test_a_reference_readiness_answer_names_the_published_source():
     labels = [check['label'] for check in answer['checks']]
     assert 'Published reference parameterization' in labels
     assert 'Starting frame' in labels
-    assert 'Octanol model' in labels
+    assert 'Water placement' in labels and 'Octanol model' not in labels
     assert answer['ready'] is (answer['blockers'] == [])
+    octanol = transfer.readiness({**metadata, 'settings': {'transfer_solvent': 'octanol'}})
+    assert 'Octanol model' in [check['label'] for check in octanol['checks']]
 
 
 def test_the_catalogue_reports_a_class_whose_published_file_is_missing(tmp_path):

@@ -1,6 +1,6 @@
-"""Progress for the water-octanol transfer stage: which solvent, window and lambda, and how far through.
+"""Progress for the transfer stage: which solvent, window and lambda, and how far through.
 
-The stage is one script over two solvents, each with a minimisation and then an equilibration and a production leg
+The stage is one script over the run's one solvent, with a minimisation and then an equilibration and a production leg
 for every lambda window. The engine's leg counter reads `+ gmx mdrun` markers and the mdp each grompp named, but here
 every window keeps its own `eq.mdp`/`prod.mdp` in its own directory, so a leg's length cannot be found from the stage
 directory alone; and a growing list of mdrun legs says nothing about which lambda is running.
@@ -45,9 +45,16 @@ def _plan(run_dir):
     return plan if isinstance(plan, dict) else None
 
 
+def _plan_solvents(plan):
+    """The solvents the plan samples: the single `solvent` field, or a legacy `solvents` list."""
+    if plan.get('solvent'):
+        return [plan['solvent']]
+    return [solvent for solvent in plan.get('solvents') or [] if isinstance(solvent, str)]
+
+
 def _units(plan):
     """The stage's legs in execution order, and the number of lambda windows per solvent."""
-    solvents = [solvent for solvent in plan.get('solvents') or [] if isinstance(solvent, str)]
+    solvents = _plan_solvents(plan)
     lambdas = [value for value in plan.get('lambdas') or []
                if isinstance(value, (int, float)) and not isinstance(value, bool)]
     units = []
@@ -228,11 +235,11 @@ def _part(key, label, state, percent, leg=None, gpu=None, detail=None):
 
 
 def _parts_reading(stage_dir, stage_name, plan, slots, run_status):
-    """One record per window (and each solvent's minimisation), for a multi-GPU stage's interleaved work."""
+    """One record per window (and the run's minimisation), for a multi-GPU stage's interleaved work."""
     stage_dir = Path(stage_dir)
     lambdas = [value for value in plan.get('lambdas') or []
                if isinstance(value, (int, float)) and not isinstance(value, bool)]
-    solvents = [solvent for solvent in plan.get('solvents') or [] if isinstance(solvent, str)]
+    solvents = _plan_solvents(plan)
     windows = []
     for solvent in solvents:
         for index, value in enumerate(lambdas):

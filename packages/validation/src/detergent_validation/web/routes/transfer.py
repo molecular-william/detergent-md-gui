@@ -20,6 +20,7 @@ from dashboard.execution.coordination import admission
 from dashboard.models.bonded import parameterization as parameterizations
 from dashboard.models.molecules import detergent_registry
 from dashboard.web.routes.common import coordinator, json_object
+from detergent_validation.analysis.runs import transfer_free_energy, transfer_partition
 from detergent_validation.execution.adapters import transfer, transfer_references
 from flask import Blueprint, abort, jsonify, request
 
@@ -131,7 +132,7 @@ def _catalogue_model(record, root, runs_root):
             'beads': description['beads'],
             'charge': description['charge'], 'revision': description['revision'],
             'revisions': revisions, 'box_nm': description['box_nm'],
-            'octanol_molecules': description['octanol_molecules'],
+            'octanol_molecules': transfer.transfer_box.octanol_molecules(description['box_nm']),
             'nearest_image_nm': description['facts']['nearest_image_nm'],
             'aa_reference': description['aa_reference']}
 
@@ -157,6 +158,8 @@ def catalogue_api():
                                        for key, value in adapter.settings_specs().items()},
                     'lambdas': list(transfer.transfer_mdp.LAMBDA_WINDOWS),
                     'solvents': list(transfer.transfer_box.SOLVENTS),
+                    'solvent_options': [transfer.transfer_box.solvent(name)
+                                        for name in transfer.transfer_box.SOLVENTS],
                     'profiles': list(transfer.PROFILES),
                     'gpus': [{'index': device['index'], 'name': device.get('name')} for device in found],
                     'default_gpus': [device['index'] for device in found]})
@@ -196,8 +199,7 @@ def launch_api():
                                      'reference_run_id': data.get('reference_run_id')})
     except ValueError as exc:
         abort(400, str(exc))
-    label = (str(data.get('label') or '').strip()
-             or f"{found} water\u2013octanol transfer")
+    label = str(data.get('label') or '').strip() or transfer.generated_label(found, settings)
     if description.get('imported'):
         imported = description['imported']
         parameterization = {'kind': 'imported', 'imported_id': imported['imported_id'],
@@ -230,4 +232,132 @@ def launch_api():
                     'molecule': found, 'revision': description['revision'],
                     'molecule_class': molecule_class,
                     'imported_id': imported['imported_id'] if description.get('imported') else None,
-                    'windows': len(settings[transfer.LAMBDA_KEY]) * len(transfer.transfer_box.SOLVENTS)}), 201
+                    'windows': len(settings[transfer.LAMBDA_KEY])}), 201
+
+
+def _load_json(path):
+    try:
+        return json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def _attempt_key(run_dir, task):
+    """The analysis coordinator's ordering: newest ended timestamp, else newest attempt directory."""
+    directory = str(task.get('directory') or '')
+    parts = Path(directory).parts
+    sequence = 0
+    if parts:
+        head = parts[-1].split('-', 1)[0]
+        if head.isdigit():
+            sequence = int(head)
+    mtime = 0.0
+    try:
+        mtime = (run_dir / directory / 'result.json').stat().st_mtime
+    except OSError:
+        pass
+    return (str(task.get('ended_at') or task.get('created_at') or ''), sequence, mtime)
+
+
+def _report_from_files(run_dir, task):
+    """The published report when the job record carries no analysis result."""
+    attempt = run_dir / str(task.get('directory') or '')
+    data = _load_json(attempt / 'result.json')
+    if isinstance(data, dict):
+        report = data.get('result', data)
+        if isinstance(report, dict):
+            return report
+    for relative in task.get('outputs') or []:
+        if str(relative).endswith(transfer_free_energy.REPORT):
+            report = _load_json(run_dir / relative)
+            if isinstance(report, dict):
+                return report
+    return None
+
+
+def _single_solvent_report(result):
+    """A schema-2 single-solvent report, or None; old combined results are not pairable."""
+    if not isinstance(result, dict):
+        return None
+    try:
+        schema = int(result.get('schema_version') or 0)
+    except (TypeError, ValueError):
+        return None
+    if schema < 2 or not isinstance(result.get('solvent'), str) or not result['solvent'].strip():
+        return None
+    return result
+
+
+def _completed_result(run_dir, job):
+    """The newest completed `transfer-free-energy` report for the run, or None."""
+    tasks = [task for task in (job.get('analyses') or [])
+             if task.get('kind') == 'transfer-free-energy' and task.get('status') == 'completed']
+    if not tasks:
+        return None
+    task = max(tasks, key=lambda item: _attempt_key(run_dir, item))
+    result = task.get('result')
+    if result is None:
+        result = _report_from_files(run_dir, task)
+    return _single_solvent_report(result)
+
+
+def _transfer_run(c, job):
+    """One run as the partition table reads it: its manifest, plan and completed single-solvent report."""
+    run_id = str(job.get('id') or '')
+    run_dir = Path(c.RUNS) / run_id
+    manifest = _load_json(run_dir / 'manifest.json')
+    if not isinstance(manifest, dict):
+        manifest = {}
+    plan = manifest.get('transfer_plan')
+    if not isinstance(plan, dict):
+        plan = _load_json(run_dir / 'inputs' / 'plan.json')
+        if not isinstance(plan, dict):
+            plan = {}
+    return {'id': run_id, 'label': job.get('label') or run_id, 'created': job.get('created'),
+            'ended_at': job.get('ended_at'), 'run_type': job.get('run_type'), 'status': job.get('status'),
+            'molecule_id': job.get('molecule_id') or job.get('detergent'),
+            'manifest': manifest, 'plan': plan, 'result': _completed_result(run_dir, job)}
+
+
+def _transfer_runs(c):
+    return [_transfer_run(c, job) for job in c.database().all() if job.get('run_type') == 'transfer']
+
+
+def _latest_only(raw):
+    if raw in (None, ''):
+        return False
+    text = str(raw).strip().lower()
+    if text in ('1', 'true', 'yes', 'on'):
+        return True
+    if text in ('0', 'false', 'no', 'off'):
+        return False
+    abort(400, 'latest_only must be 1/true or 0/false')
+
+
+@blueprint.get('/api/transfer/logp')
+def logp_api():
+    """Compatible completed runs of two solvents, paired into a transfer free energy and log P table."""
+    c = coordinator()
+    solvents = list(transfer.transfer_box.SOLVENTS)
+    solvent_from = str(request.args.get('solvent_from') or 'water').strip().lower()
+    solvent_to = str(request.args.get('solvent_to') or 'octanol').strip().lower()
+    for value in (solvent_from, solvent_to):
+        if value not in solvents:
+            abort(400, f'unknown solvent {value!r}; expected one of ' + ', '.join(solvents))
+    if solvent_from == solvent_to:
+        abort(400, 'Choose two different solvents for a partition coefficient')
+    latest_only = _latest_only(request.args.get('latest_only'))
+    molecule = str(request.args.get('molecule') or '').strip() or None
+    table = transfer_partition.partition_table(
+        _transfer_runs(c), solvent_from=solvent_from, solvent_to=solvent_to,
+        molecule=molecule, latest_only=latest_only)
+    options = []
+    for name in solvents:
+        definition = transfer.transfer_box.solvent(name)
+        options.append({'id': definition['id'], 'label': definition['label'],
+                        'residue': definition['residue'], 'placement': definition['placement']})
+    return jsonify({'filters': {'solvent_from': solvent_from, 'solvent_to': solvent_to,
+                                'molecule': molecule, 'solvent_options': options,
+                                'molecule_options': table['molecule_options']},
+                    'rows': table['rows'], 'total': table['total'],
+                    'sign_convention': table['sign_convention']})

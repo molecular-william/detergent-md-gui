@@ -354,7 +354,7 @@ def test_every_martini_dynamics_profile_keeps_the_martini_lincs_defaults():
     dynamics = ('cg-equilibration-v1', 'cg-production-v1', 'pdc-nvt-v1', 'pdc-npt-v1',
                 'pdc-assessment-v1', 'pdc-extension-v1', 'pdc-replica-v1',
                 'pdc-restart-equilibration-v1', 'osmotic-equilibration-v2', 'osmotic-production-v2',
-                'transfer-equilibration-v3', 'transfer-production-v3')
+                'transfer-equilibration-v4', 'transfer-production-v4')
     for profile in dynamics:
         settings = PROFILES[profile].settings
         assert (settings['lincs-order'], settings['lincs-iter'], settings['lincs-warnangle']) == (8, 2, 90), profile

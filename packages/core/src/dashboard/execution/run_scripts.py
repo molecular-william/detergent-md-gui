@@ -74,10 +74,12 @@ CODE_VERSIONS: dict[str, dict] = {
     # Version 4: a multi-GPU run schedules pending windows one per selected GPU slot, each with its own hardware
     # flags and its own failure snapshot. Version 3 ran every window sequentially on one device.
     # Version 5: a freed GPU takes the next pending window instead of waiting for every GPU in the batch.
-    'transfer_simulation': {'path': 'dashboard/execution/scripts/transfer_simulation.sh', 'version': 5},
+    # Version 6: the driver reads one solvent from the plan and builds, minimises and schedules only that box.
+    'transfer_simulation': {'path': 'dashboard/execution/scripts/transfer_simulation.sh', 'version': 6},
     # Version 2: the window directories copy the prepared MDPs instead of re-writing them from a plan that did not
     # carry the run's advanced settings. Version 1 silently ran the defaults.
-    'transfer_windows': {'path': 'dashboard/execution/scripts/transfer_windows.py', 'version': 2},
+    # Version 3: the builder refuses a plan/solvent mismatch and writes only the chosen solvent's box.
+    'transfer_windows': {'path': 'dashboard/execution/scripts/transfer_windows.py', 'version': 3},
     'pdc_prepare': {'path': 'dashboard/execution/scripts/pdc_prepare.sh', 'version': 1},
     # Version 2: the build this stage runs now asks martinize2 for the backbone position-restraint block
     # (`pdc_protein.POSITION_RESTRAINTS`), so a run prepared under version 1 would not produce the file its own
@@ -129,13 +131,16 @@ CODE_VERSIONS: dict[str, dict] = {
     # the anchor. Version 1's prepared runs have no anchor and must not be re-executed under this code.
     # Version 3: a run also consumes a published Martini 3 reference entry (sugars, lipids, small molecules), whose
     # starting frame is built from that entry's topology. Version 4: a run may name an `mdrun_gpus` pool and its
-    # window stage schedules one window per selected device.
-    'transfer_adapter': {'path': 'dashboard/execution/adapters/transfer.py', 'version': 4},
+    # window stage schedules one window per selected device. Version 5: a run samples one solvent (schema-2 plan)
+    # and carries the soft-core settings.
+    'transfer_adapter': {'path': 'dashboard/execution/adapters/transfer.py', 'version': 5},
     # Version 3: the anchor skips virtual-site atoms; their positions are reconstructed from their parents.
-    'transfer_box': {'path': 'dashboard/execution/adapters/transfer_box.py', 'version': 3},
+    # Version 4: the solvent catalogue and accessor replace the two-solvent constants.
+    'transfer_box': {'path': 'dashboard/execution/adapters/transfer_box.py', 'version': 4},
     # Version 2: equilibration is 10 fs and the reference scale is set; version 3: the window legs use stochastic
     # dynamics, because the nearly decoupled solute's ghost state is unstable with velocity-rescale md.
-    'transfer_mdp': {'path': 'dashboard/execution/adapters/transfer_mdp.py', 'version': 3},
+    # Version 4: sc-alpha/sc-power/sc-r-power reach the MDPs from the run's settings.
+    'transfer_mdp': {'path': 'dashboard/execution/adapters/transfer_mdp.py', 'version': 4},
     'execution_tools': {'path': 'dashboard/execution/tools.py', 'version': 1},
 }
 

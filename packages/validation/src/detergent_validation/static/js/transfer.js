@@ -1,9 +1,10 @@
-// The Water–Octanol Transfer door.
+// The Thermodynamic Integration (internal id water-octanol) door.
 //
 // It collects the settings `execution/adapters/transfer.py` reads and posts them to `POST /api/transfer/runs` -- one
-// run owning two solvent boxes and N lambda windows each, built and sampled by the run type's own driver. Nothing
-// scientific is computed here: the model list, its facts, the defaults, the bounds and the finished runs' numbers
-// are the server's answers, rendered. The one arithmetic this panel does is the cost line.
+// run owning one solvent's lambda windows, built and sampled by the run type's own driver. Nothing scientific is
+// computed here: the model list, its facts, the defaults, the bounds, the finished runs' solvation free energies and
+// the paired partition coefficient table are the server's answers, rendered. The one arithmetic this panel does is
+// the cost line.
 //
 // Controls are reached through `form.elements` and class hooks, never through panel-only ids: the DOM-id guard
 // renders this page's ids in both directions and an id nothing addresses fails it.
@@ -20,6 +21,9 @@ export function createWaterOctanol() {
   let presets = [];
   let appliedPreset = null;
   let presetsGeneration = 0;
+  //: The partition table's own answer: the solvent options its last response named, and one fetch per change.
+  let partitionSolvents = [];
+  let partitionGeneration = 0;
 
   const panel = () => $('.transfer-layout');
   const controls = () => (panel() ? panel().elements : {});
@@ -38,6 +42,34 @@ export function createWaterOctanol() {
     .map(input => Number(input.value))
     .filter(value => Number.isInteger(value));
 
+  const capitalise = value => {
+    const text = String(value || '');
+    return text ? text.charAt(0).toUpperCase() + text.slice(1) : '';
+  };
+  const catalogueSolvents = () => {
+    const data = catalogue || {};
+    if (Array.isArray(data.solvent_options) && data.solvent_options.length) {
+      return data.solvent_options.map(item => ({
+        id: String(item.id || item),
+        label: String(item.label || capitalise(item.id || item)),
+      }));
+    }
+    return (data.solvents || []).map(id => ({id: String(id), label: capitalise(id)}));
+  };
+  const solventLabel = id => (catalogueSolvents().find(item => item.id === String(id))?.label
+    || capitalise(id) || 'Water');
+  const partitionCard = () => $('.transfer-partition');
+  const partitionClasses = {
+    molecule: 'transfer-partition-molecule-filter',
+    from: 'transfer-partition-from',
+    to: 'transfer-partition-to',
+  };
+  const partitionSelect = role => $(`.${partitionClasses[role]}`, partitionCard());
+  const partitionSolventLabel = id => {
+    const found = partitionSolvents.find(item => item.id === String(id));
+    return found ? found.label : solventLabel(id);
+  };
+
   function parseLambdas() {
     const text = String(controls().transfer_lambdas_text?.value || '');
     return text.split(/[\s,]+/).filter(Boolean).map(Number);
@@ -54,11 +86,17 @@ export function createWaterOctanol() {
     return {production, equilibration};
   }
 
+  const numberOr = (control, fallback) => {
+    const raw = control?.value;
+    return raw === undefined || raw === null || raw === '' ? fallback : Number(raw);
+  };
+
   function runSettings() {
     const c = controls();
     const {production, equilibration} = durations();
     const gpus = selectedGpus();
     const settings = {
+      transfer_solvent: c.transfer_solvent?.value || 'water',
       transfer_lambdas: parseLambdas(),
       transfer_temperature_k: Number(c.transfer_temperature_k?.value || 300),
       transfer_production_ps: production * 1000,
@@ -78,9 +116,26 @@ export function createWaterOctanol() {
       mdrun_stepout: Number(c.transfer_mdrun_stepout?.value || 100),
       mdrun_nb: c.transfer_mdrun_nb?.value || 'auto',
       mdrun_update: c.transfer_mdrun_update?.value || 'auto',
+      sc_alpha: numberOr(c.transfer_sc_alpha, 0.5),
+      sc_power: numberOr(c.transfer_sc_power, 1),
+      sc_r_power: numberOr(c.transfer_sc_r_power, 6),
     };
     if (gpuControls().length) settings.mdrun_gpus = gpus;
     return settings;
+  }
+
+  function renderSolvents() {
+    const select = controls().transfer_solvent;
+    if (!select) return;
+    const options = catalogueSolvents();
+    if (!options.length) return;
+    const previous = select.value;
+    const defaults = (catalogue || {}).defaults || {};
+    const wanted = options.some(item => item.id === previous) ? previous
+      : (defaults.transfer_solvent || 'water');
+    select.replaceChildren(...options.map(item => new Option(item.label, item.id)));
+    if (options.some(item => item.id === wanted)) select.value = wanted;
+    else select.value = options[0].id;
   }
 
   function renderParameterizations() {
@@ -144,21 +199,30 @@ export function createWaterOctanol() {
     const good = validLambdas(lambdas);
     const {production, equilibration} = durations();
     const windows = good ? lambdas.length : 0;
-    const total = (production + equilibration) * windows * 2;
+    const perWindow = production + equilibration;
+    const total = perWindow * windows;
+    const solvent = solventLabel(controls().transfer_solvent?.value || 'water');
     const gpus = selectedGpus();
     const gpuChoice = gpuControls();
-    const parallel = Math.max(1, Math.min(gpus.length || 1, windows * 2 || 1));
+    const parallel = Math.max(1, Math.min(gpus.length || 1, windows || 1));
     setText($('.transfer-window-count', panel()), String(good ? lambdas.length : '?'));
     setText($('.transfer-pill-windows', panel()), `${good ? lambdas.length : '?'} λ windows`);
+    setText($('.transfer-solvent-word', panel()), solvent);
+    setText($('.transfer-cost-solvent', panel()), solvent);
     setText($('.transfer-cost-ns', panel()), `${total.toFixed(1)} ns`);
     setText($('.transfer-cost-line', panel()),
-      `${good ? lambdas.length : '?'} windows × 2 solvents × ${(production + equilibration).toFixed(1)} ns per window.`
+      `${good ? lambdas.length : '?'} λ windows × ${perWindow.toFixed(1)} ns per window`
+      + ` (${production} ns production + ${equilibration} ns equilibration) in ${solvent}.`
       + (gpus.length > 1 ? ` Windows run across ${gpus.length} GPUs.` : '')
       + ' No trajectory is written: each window keeps its tpr, free-energy xvg, edr, log, checkpoint and structure files.');
-    setText($('.transfer-cost-windows', panel()), String(windows * 2));
+    setText($('.transfer-cost-windows', panel()), String(windows));
     setText($('.transfer-cost-gpus', panel()), gpuChoice.length
       ? (gpus.length ? String(gpus.length) : 'none') : 'no GPU reported');
     setText($('.transfer-cost-clock', panel()), `≈ ${(total / (FALLBACK_NS_PER_DAY * parallel) * 24).toFixed(1)} h`);
+    setText($('.transfer-summary-solvent', panel()), solvent);
+    setText($('.transfer-summary-windows', panel()), `${good ? lambdas.length : '?'}`);
+    setText($('.transfer-summary-sampling', panel()),
+      good ? `${perWindow.toFixed(1)} ns × ${windows} λ windows` : '—');
     if (model) {
       const imported = reference && classId() === 'imported';
       const molecule = entry ? (imported ? (entry.molecule || entry.id) : entry.id) : model.molecule;
@@ -173,8 +237,6 @@ export function createWaterOctanol() {
         entry ? (imported ? 'imported coordinates' : 'built from the reference topology') : 'mapped.gro');
       setText($('.transfer-summary-model', panel()), summary);
       setText($('.transfer-summary-facts', panel()), `${model.beads} · ${model.charge}`);
-      setText($('.transfer-summary-windows', panel()), `${good ? lambdas.length : '?'} per solvent`);
-      setText($('.transfer-summary-sampling', panel()), `${(production + equilibration).toFixed(1)} ns × ${windows * 2}`);
     }
     const temperature = Number(controls().transfer_temperature_k?.value) || 0;
     setText($('.transfer-summary-temp', panel()), `${temperature} K`);
@@ -242,6 +304,7 @@ export function createWaterOctanol() {
       const control = controls()[name];
       if (control && value !== undefined && value !== null) control.value = String(value);
     };
+    set('transfer_solvent', settings.transfer_solvent);
     set('transfer_temperature_k', settings.transfer_temperature_k);
     if (settings.transfer_production_ps !== undefined && settings.transfer_production_ps !== null) {
       set('transfer_production_ns', Number(settings.transfer_production_ps) / 1000);
@@ -270,6 +333,7 @@ export function createWaterOctanol() {
       ['rvdw', 'transfer_rvdw'], ['mdrun_ntomp', 'transfer_mdrun_ntomp'], ['mdrun_ranks', 'transfer_mdrun_ranks'],
       ['mdrun_cpt', 'transfer_mdrun_cpt'], ['mdrun_stepout', 'transfer_mdrun_stepout'],
       ['mdrun_nb', 'transfer_mdrun_nb'], ['mdrun_update', 'transfer_mdrun_update'],
+      ['sc_alpha', 'transfer_sc_alpha'], ['sc_power', 'transfer_sc_power'], ['sc_r_power', 'transfer_sc_r_power'],
     ];
     for (const [key, name] of fields) set(name, settings[key]);
   }
@@ -329,16 +393,24 @@ export function createWaterOctanol() {
           row.append(cell);
         }
         const result = document.createElement('td');
+        result.className = 'transfer-run-result';
+        result.textContent = '—';
         if (run.status === 'completed') {
           try {
             const analyses = await api(`/api/jobs/${encodeURIComponent(run.id)}/analyses`);
             const found = (analyses || []).filter(task => task.kind === 'transfer-free-energy' && task.result)
               .pop();
             if (found && found.result) {
-              const value = Number(found.result.transfer_kj_mol);
-              const uncertainty = Number(found.result.uncertainty_kj_mol);
-              const logp = Number(found.result.logp);
-              result.textContent = `${value.toFixed(1)} ± ${uncertainty.toFixed(1)} kJ/mol · logP ${logp.toFixed(2)}`;
+              const value = found.result.solvation_kj_mol;
+              const uncertainty = found.result.uncertainty_kj_mol;
+              const hasValue = value !== null && value !== undefined && value !== ''
+                && Number.isFinite(Number(value));
+              const hasError = uncertainty !== null && uncertainty !== undefined && uncertainty !== ''
+                && Number.isFinite(Number(uncertainty));
+              if (hasValue) {
+                result.textContent = `ΔG_solv ${Number(value).toFixed(1)}`
+                  + (hasError ? ` ± ${Number(uncertainty).toFixed(1)}` : '') + ' kJ/mol';
+              }
             }
           } catch (error) {
             result.textContent = '—';
@@ -347,10 +419,259 @@ export function createWaterOctanol() {
         row.append(result);
         body.append(row);
       }
-      setText(note, runs.length ? 'Read from GET /api/jobs?run_type=transfer. The full report is in Run view.'
-                                : 'No transfer run yet.');
+      setText(note, runs.length
+        ? 'Read from GET /api/jobs?run_type=transfer. Each run publishes one solvent\'s solvation free energy; the '
+          + 'partition coefficient table pairs compatible runs into log P. The full report is in Run view.'
+        : 'No thermodynamic integration run yet.');
     } catch (error) {
       setText(note, `The run list could not be read: ${error.message}`);
+    }
+  }
+
+  // ---------- partition coefficient table: server-paired runs, rendered as given ----------
+  function formatSigned(value) {
+    if (value === null || value === undefined || value === '') return '—';
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed)) return '—';
+    const sign = parsed > 0 ? '+' : parsed < 0 ? '−' : '';
+    return `${sign}${Math.abs(parsed).toFixed(2)}`;
+  }
+
+  function formatUncertainty(value) {
+    if (value === null || value === undefined || value === '') return '';
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? `± ${Math.abs(parsed).toFixed(2)}` : '';
+  }
+
+  function formatTemperature(value) {
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed)) return '—';
+    return Number.isInteger(parsed) ? String(parsed) : parsed.toFixed(1);
+  }
+
+  function formatNs(ps) {
+    if (ps === null || ps === undefined || ps === '') return '';
+    const parsed = Number(ps);
+    return Number.isFinite(parsed) ? `${(parsed / 1000).toFixed(1)} ns` : '';
+  }
+
+  function partitionRow(row) {
+    const tr = document.createElement('tr');
+    const fromId = row.solvents?.from ?? row.runs?.from?.solvent ?? '';
+    const toId = row.solvents?.to ?? row.runs?.to?.solvent ?? '';
+    const fromLabel = partitionSolventLabel(fromId);
+    const toLabel = partitionSolventLabel(toId);
+
+    const moleculeCell = document.createElement('td');
+    const molecule = document.createElement('span');
+    molecule.className = 'transfer-partition-molecule';
+    molecule.textContent = String(row.molecule ?? '—');
+    moleculeCell.append(molecule);
+    if (row.latest) {
+      const latest = document.createElement('span');
+      latest.className = 'transfer-partition-meta';
+      latest.textContent = 'latest pairing';
+      moleculeCell.append(latest);
+    }
+    tr.append(moleculeCell);
+
+    const soluteCell = document.createElement('td');
+    const solute = row.solute && typeof row.solute === 'object' ? row.solute : {};
+    const soluteName = document.createElement('span');
+    soluteName.className = 'transfer-partition-model';
+    soluteName.textContent = String(solute.record || solute.name || solute.imported_id
+      || solute.moleculetype || '—');
+    soluteCell.append(soluteName);
+    const soluteParts = [];
+    if (solute.kind) soluteParts.push(String(solute.kind));
+    if (solute.molecule_class && solute.molecule_class !== solute.kind) {
+      soluteParts.push(String(solute.molecule_class));
+    }
+    if (solute.revision !== null && solute.revision !== undefined) {
+      soluteParts.push(`revision ${solute.revision}`);
+    }
+    if (solute.residue) soluteParts.push(String(solute.residue));
+    if (soluteParts.length) {
+      const soluteMeta = document.createElement('span');
+      soluteMeta.className = 'transfer-partition-meta';
+      soluteMeta.textContent = soluteParts.join(' · ');
+      soluteCell.append(soluteMeta);
+    }
+    tr.append(soluteCell);
+
+    const routeCell = document.createElement('td');
+    const route = document.createElement('span');
+    route.className = 'transfer-partition-route';
+    route.textContent = `${fromLabel} → ${toLabel}`;
+    routeCell.append(route);
+    tr.append(routeCell);
+
+    const dgCell = document.createElement('td');
+    dgCell.className = 'num';
+    const dgValue = document.createElement('span');
+    dgValue.className = 'transfer-partition-value';
+    dgValue.textContent = formatSigned(row.dG_kj_mol);
+    dgCell.append(dgValue);
+    const uncertainty = formatUncertainty(row.uncertainty_kj_mol);
+    if (uncertainty) {
+      const unc = document.createElement('span');
+      unc.className = 'transfer-partition-unc';
+      unc.textContent = ` ${uncertainty}`;
+      dgCell.append(unc);
+    }
+    tr.append(dgCell);
+
+    const logpCell = document.createElement('td');
+    logpCell.className = 'num';
+    const logpValue = document.createElement('span');
+    logpValue.className = 'transfer-partition-value';
+    logpValue.textContent = formatSigned(row.logp);
+    logpCell.append(logpValue);
+    tr.append(logpCell);
+
+    const tempCell = document.createElement('td');
+    tempCell.className = 'num';
+    tempCell.textContent = formatTemperature(row.temperature_k);
+    tr.append(tempCell);
+
+    const runsCell = document.createElement('td');
+    for (const [side, solventName] of [['from', fromLabel], ['to', toLabel]]) {
+      const run = row.runs?.[side] || {};
+      const line = document.createElement('span');
+      line.className = 'transfer-partition-run';
+      const tag = document.createElement('span');
+      tag.className = 'transfer-solvent-tag';
+      tag.textContent = solventName;
+      line.append(tag);
+      line.append(document.createTextNode(` ${run.label || run.id || '—'}`));
+      runsCell.append(line);
+      const metaParts = [];
+      if (run.id && run.label && run.label !== run.id) metaParts.push(String(run.id));
+      if (run.box_nm !== null && run.box_nm !== undefined && run.box_nm !== '') {
+        metaParts.push(`${run.box_nm} nm box`);
+      }
+      const production = formatNs(run.production_ps);
+      const equilibration = formatNs(run.equilibration_ps);
+      if (production) metaParts.push(`${production} production`);
+      if (equilibration) metaParts.push(`${equilibration} equilibration`);
+      if (metaParts.length) {
+        const meta = document.createElement('span');
+        meta.className = 'transfer-partition-meta';
+        meta.textContent = metaParts.join(' · ');
+        runsCell.append(meta);
+      }
+    }
+    const lambdas = Array.isArray(row.protocol?.lambdas) ? row.protocol.lambdas.length : null;
+    if (lambdas !== null) {
+      const protocolMeta = document.createElement('span');
+      protocolMeta.className = 'transfer-partition-meta';
+      protocolMeta.textContent = `${lambdas} λ windows`;
+      runsCell.append(protocolMeta);
+    }
+    tr.append(runsCell);
+    return tr;
+  }
+
+  function showPartitionEmpty(title, text, count) {
+    const card = partitionCard();
+    if (!card) return;
+    const rows = $('.transfer-partition-rows', card);
+    if (rows) rows.replaceChildren();
+    const empty = $('.transfer-partition-empty', card);
+    if (empty) {
+      setText($('.transfer-partition-empty-title', empty), title);
+      setText($('.transfer-partition-empty-text', empty), text);
+      empty.hidden = false;
+    }
+    setText($('.transfer-partition-count', card), count);
+  }
+
+  function renderPartitionOptions(filters) {
+    const options = Array.isArray(filters.solvent_options) && filters.solvent_options.length
+      ? filters.solvent_options : catalogueSolvents();
+    if (options.length) {
+      partitionSolvents = options.map(item => ({
+        id: String(item.id || item),
+        label: String(item.label || capitalise(item.id || item)),
+      }));
+    }
+    const fillSolvent = (select, responseValue) => {
+      if (!select) return;
+      const previous = select.value;
+      const wanted = partitionSolvents.some(item => item.id === previous) ? previous
+        : (partitionSolvents.some(item => item.id === String(responseValue))
+          ? String(responseValue) : (partitionSolvents[0]?.id || previous));
+      select.replaceChildren(...partitionSolvents.map(item => new Option(item.label, item.id)));
+      if (partitionSolvents.some(item => item.id === wanted)) select.value = wanted;
+    };
+    fillSolvent(partitionSelect('from'), filters.solvent_from);
+    fillSolvent(partitionSelect('to'), filters.solvent_to);
+    const moleculeSelect = partitionSelect('molecule');
+    if (moleculeSelect) {
+      const previous = moleculeSelect.value;
+      const molecules = Array.isArray(filters.molecule_options)
+        ? filters.molecule_options.map(String) : [];
+      const wanted = molecules.includes(previous) ? previous : '';
+      moleculeSelect.replaceChildren(new Option('All molecules', ''),
+        ...molecules.map(name => new Option(name, name)));
+      moleculeSelect.value = wanted;
+    }
+  }
+
+  async function loadPartition() {
+    const card = partitionCard();
+    if (!card) return;
+    const generation = ++partitionGeneration;
+    const fromId = partitionSelect('from')?.value || 'water';
+    const toId = partitionSelect('to')?.value || 'octanol';
+    const molecule = partitionSelect('molecule')?.value || '';
+    const status = $('.transfer-partition-status', card);
+    const body = $('.transfer-partition-body', card);
+    if (fromId === toId) {
+      if (status) status.hidden = true;
+      if (body) body.hidden = false;
+      const label = partitionSolventLabel(fromId);
+      showPartitionEmpty('Choose two different solvents.',
+        `From and To are both ${label}. A transfer needs a run from each solvent, so the two solvents must differ.`,
+        'Choose two different solvents');
+      return;
+    }
+    const params = new URLSearchParams({solvent_from: fromId, solvent_to: toId});
+    if (molecule) params.set('molecule', molecule);
+    try {
+      const data = (await api('/api/transfer/logp?' + params.toString())) || {};
+      if (generation !== partitionGeneration) return;
+      renderPartitionOptions(data.filters || {});
+      const rows = Array.isArray(data.rows) ? data.rows : [];
+      const bodyRows = $('.transfer-partition-rows', card);
+      if (bodyRows) bodyRows.replaceChildren(...rows.map(partitionRow));
+      const empty = $('.transfer-partition-empty', card);
+      if (rows.length) {
+        if (empty) empty.hidden = true;
+        const total = Number.isFinite(Number(data.total)) ? Number(data.total) : rows.length;
+        setText($('.transfer-partition-count', card), `${total} compatible pair${total === 1 ? '' : 's'}`);
+      } else {
+        if (empty) {
+          setText($('.transfer-partition-empty-title', empty), 'No compatible pair matches these filters.');
+          setText($('.transfer-partition-empty-text', empty),
+            'A pair needs a run from each selected solvent with the same molecule, solute '
+            + 'model/revision/topology, temperature, lambda list and soft-core protocol. Box edge and '
+            + 'production/equilibration durations may differ. Try another molecule or solvent direction, '
+            + 'or run the missing solvent.');
+          empty.hidden = false;
+        }
+        setText($('.transfer-partition-count', card), '0 compatible pairs');
+      }
+      if (status) status.hidden = true;
+      if (body) body.hidden = false;
+    } catch (error) {
+      if (generation !== partitionGeneration) return;
+      if (body) body.hidden = true;
+      if (status) {
+        status.hidden = false;
+        setText(status, `Partition coefficients are unavailable: ${error.message}`);
+      }
+      setText($('.transfer-partition-count', card), '');
     }
   }
 
@@ -381,20 +702,52 @@ export function createWaterOctanol() {
     render();
     try {
       const answer = await post('/api/transfer/runs', body);
-      notice(`Transfer run queued: ${answer.molecule}, ${answer.windows} windows, run ${answer.run_id}`);
+      notice(`Thermodynamic integration run queued: ${answer.molecule}, ${answer.windows} windows, run ${answer.run_id}`);
       busy = false;
       await renderRuns();
     } catch (error) {
       busy = false;
-      notice(`The transfer run was not queued: ${error.message}`);
+      notice(`The thermodynamic integration run was not queued: ${error.message}`);
     }
     render();
+  }
+
+  function wireTooltips() {
+    const root = panel();
+    if (!root) return;
+    const position = (help, tip) => {
+      tip.style.left = '0px';
+      const helpRect = help.getBoundingClientRect();
+      const tipRect = tip.getBoundingClientRect();
+      const margin = 8;
+      let left = helpRect.left;
+      if (left + tipRect.width > window.innerWidth - margin) left = window.innerWidth - margin - tipRect.width;
+      left = Math.max(margin, left);
+      tip.style.left = `${Math.round(left - helpRect.left)}px`;
+    };
+    root.querySelectorAll('.field-help').forEach(help => {
+      const tip = $('.setting-tip', help);
+      if (!tip) return;
+      const open = () => { help.classList.add('is-open'); position(help, tip); };
+      const close = () => { help.classList.remove('is-open'); tip.style.left = ''; };
+      help.addEventListener('mouseenter', open);
+      help.addEventListener('mouseleave', close);
+      help.addEventListener('focusin', open);
+      help.addEventListener('focusout', () => { if (!help.contains(document.activeElement)) close(); });
+    });
+    window.addEventListener('resize', () => {
+      root.querySelectorAll('.field-help.is-open').forEach(help => {
+        const tip = $('.setting-tip', help);
+        if (tip) position(help, tip);
+      });
+    });
   }
 
   function wire() {
     if (wired || !panel()) return;
     wired = true;
     const form = $('.transfer-layout');
+    wireTooltips();
     form.addEventListener('input', render);
     form.addEventListener('change', render);
     form.addEventListener('submit', launch);
@@ -405,6 +758,9 @@ export function createWaterOctanol() {
     });
     controls().transfer_parameterization?.addEventListener('change', () => { renderRevisions(); render(); });
     controls().transfer_revision?.addEventListener('change', render);
+    for (const role of ['molecule', 'from', 'to']) {
+      partitionSelect(role)?.addEventListener('change', loadPartition);
+    }
     $('.transfer-preset-load', panel())?.addEventListener('click', () => {
       const chosen = $('.transfer-preset-select', panel())?.value;
       const preset = presets.find(item => item.id === chosen);
@@ -476,7 +832,18 @@ export function createWaterOctanol() {
     }
     renderParameterizations();
     renderGpus();
+    renderSolvents();
     const defaults = catalogue.defaults || {};
+    if (defaults.transfer_solvent) controls().transfer_solvent.value = defaults.transfer_solvent;
+    if (defaults.sc_alpha !== undefined && defaults.sc_alpha !== null) {
+      controls().transfer_sc_alpha.value = defaults.sc_alpha;
+    }
+    if (defaults.sc_power !== undefined && defaults.sc_power !== null) {
+      controls().transfer_sc_power.value = defaults.sc_power;
+    }
+    if (defaults.sc_r_power !== undefined && defaults.sc_r_power !== null) {
+      controls().transfer_sc_r_power.value = defaults.sc_r_power;
+    }
     if (defaults.transfer_temperature_k) controls().transfer_temperature_k.value = defaults.transfer_temperature_k;
     if (defaults.transfer_production_ps) {
       controls().transfer_production_ns.value = Number(defaults.transfer_production_ps) / 1000;
@@ -505,7 +872,7 @@ export function createWaterOctanol() {
     const defaultPreset = (presetAnswer?.presets || []).find(item => item.id === presetAnswer.default);
     if (defaultPreset) applyPreset(defaultPreset);
     render();
-    await renderRuns();
+    await Promise.all([renderRuns(), loadPartition()]);
   }
 
   return { mount };

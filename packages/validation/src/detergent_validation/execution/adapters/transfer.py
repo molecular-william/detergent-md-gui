@@ -1,12 +1,12 @@
-"""The water-to-octanol transfer run: one solute model, two solvent boxes, N lambda windows.
+"""The thermodynamic integration run: one solute model, one solvent box, N lambda windows.
 
 The run consumes one **saved parameterization revision** or one **published Martini 3 reference entry** (a sugar,
 lipidome or small-molecule moleculetype). Its topology and starting frame are copied into the run's own `inputs/`
-(hashed, so a later re-fit cannot move a prepared run's start), and one solute molecule is placed in a box of water
-and in a box of octanol. A reference entry has no stored 3D frame: `transfer_conformer` builds one from its own
+(hashed, so a later re-fit cannot move a prepared run's start), and one solute molecule is placed in a box of the
+run's one solvent (water by default, or octanol). A reference entry has no stored 3D frame: `transfer_conformer` builds one from its own
 bond/constraint terms, and the run's minimisation relaxes it. Each box is minimized fully coupled, then every window
 of the run's lambda list is equilibrated and sampled at its own state. The analysis averages the windows into a
-decoupling work per solvent and reports the transfer free energy; this adapter produces the windows.
+decoupling work for that solvent and reports its solvation free energy; this adapter produces the windows.
 
 What it deliberately does not do: fit anything, read an AA reference again, add salt, or decouple a charged model. A
 model with any nonzero bead charge is refused here, because the protocol's path switches off van der Waals and
@@ -27,28 +27,51 @@ from dashboard.models.bonded import parameterization as parameterizations
 
 from . import transfer_box, transfer_conformer, transfer_mdp, transfer_progress, transfer_references
 
-VERSION = 'transfer-v4'
+VERSION = 'transfer-v5'
 PROFILES = ('standard', 'draft-smoke')
 SIMULATION_SCRIPT = 'dashboard/execution/scripts/transfer_simulation.sh'
 WINDOWS_MODULE = 'dashboard/execution/scripts/transfer_windows.py'
 
-#: One stage, and it is both solvents and every window. The windows, not the stages, carry the checkpoints: a window
-#: that finished is skipped when the stage is entered again, and one that died resumes from its own `-cpi`.
-STAGE_DEFS = (
-    Stage('Transfer windows', '01_simulate/run.sh',
-          ('../../inputs/plan.json', '../../inputs/solute.itp', '../../inputs/solute.gro',
-           '../../inputs/octanol.gro', '../../inputs/min.mdp',
-           '../../inputs/windows/*/w*/eq.mdp', '../../inputs/windows/*/w*/prod.mdp'),
-          ('water/min.gro', 'water/w*/prod.gro', 'water/w*/prod.xvg',
-           'octanol/min.gro', 'octanol/w*/prod.gro', 'octanol/w*/prod.xvg'),
-          script=SIMULATION_SCRIPT, resumes_in_place=True),
-)
-STAGES, REQUIRED_INPUTS, REQUIRED_OUTPUTS = stage_tables(STAGE_DEFS)
+def stage_defs(solvent):
+    """The one stage, for the solvent the run samples. The windows, not the stages, carry the checkpoints: a window
+    that finished is skipped when the stage is entered again, and one that died resumes from its own `-cpi`."""
+    information = transfer_box.solvent(solvent)
+    inputs = ['../../inputs/plan.json', '../../inputs/solute.itp', '../../inputs/solute.gro',
+              '../../inputs/min.mdp',
+              f'../../inputs/windows/{information["id"]}/w*/eq.mdp',
+              f'../../inputs/windows/{information["id"]}/w*/prod.mdp']
+    if information['id'] == 'octanol':
+        inputs.insert(3, '../../inputs/octanol.gro')
+    outputs = (f'{information["id"]}/min.gro',
+               f'{information["id"]}/w*/prod.gro',
+               f'{information["id"]}/w*/prod.xvg')
+    return (Stage('Transfer windows', '01_simulate/run.sh', tuple(inputs), outputs,
+                  script=SIMULATION_SCRIPT, resumes_in_place=True),)
+
+
+def solvent_of(metadata):
+    """The solvent a run's metadata names: the plan's one solvent first, then settings, then water."""
+    metadata = metadata or {}
+    plan = metadata.get('transfer_plan') or {}
+    if isinstance(plan, dict):
+        if plan.get('solvent'):
+            return transfer_box.solvent(plan['solvent'])['id']
+        listed = plan.get('solvents')
+        if isinstance(listed, list) and len(listed) == 1:
+            return transfer_box.solvent(listed[0])['id']
+    settings = metadata.get('settings') or {}
+    if settings.get('transfer_solvent'):
+        return transfer_box.solvent(settings['transfer_solvent'])['id']
+    return 'water'
 
 DEFAULTS = dict(transfer_temperature_k=300.0,
                 transfer_production_ps=transfer_mdp.DEFAULT_PRODUCTION_PS,
                 transfer_equilibration_ps=transfer_mdp.DEFAULT_EQUILIBRATION_PS,
                 transfer_box_nm=transfer_box.BOX_EDGE_NM,
+                transfer_solvent='water',
+                sc_alpha=transfer_mdp.DEFAULT_SC_ALPHA,
+                sc_power=transfer_mdp.DEFAULT_SC_POWER,
+                sc_r_power=transfer_mdp.DEFAULT_SC_R_POWER,
                 nstlog=1000, nstenergy=1000, nstlist=20, nstcomm=100,
                 rlist=transfer_mdp.DEFAULT_RLIST_NM, rcoulomb=transfer_mdp.DEFAULT_RCOULOMB_NM,
                 rvdw=transfer_mdp.DEFAULT_RVDW_NM,
@@ -59,6 +82,9 @@ SETTING_SPECS = {
     'transfer_production_ps': ('Production per window', 1, 2000000),
     'transfer_equilibration_ps': ('Equilibration per window', 0.1, 100000),
     'transfer_box_nm': ('Box edge', 4, 20),
+    'sc_alpha': ('Soft-core alpha', 0.001, 2.0),
+    'sc_power': ('Soft-core power', 1, 2),
+    'sc_r_power': ('Soft-core r power', 6, 48),
     'nstlog': ('Log interval (steps)', 1, 1000000),
     'nstenergy': ('Energy interval (steps)', 1, 1000000),
     'nstlist': ('Neighbour list rebuild (steps)', 1, 10000),
@@ -73,6 +99,7 @@ SETTING_SPECS = {
     'mdrun_stepout': ('Progress line interval (steps)', 1, 1000000),
 }
 CHOICE_SPECS = {
+    'transfer_solvent': ('Solvent', transfer_box.SOLVENTS),
     'mdrun_nb': ('Nonbonded scheme', ('auto', 'cpu', 'gpu')),
     # Stochastic dynamics has no GPU update path in GROMACS; only auto and cpu are valid for these windows.
     'mdrun_update': ('Update and constraints', ('auto', 'cpu')),
@@ -100,13 +127,14 @@ def normalize_settings(settings=None, profile='standard'):
     requested_lambdas = requested.pop(LAMBDA_KEY, None)
     requested_gpus = requested.pop('mdrun_gpus', None)
     if str(requested.get('mdrun_update') or '') == 'gpu':
-        raise ValueError('mdrun_update gpu cannot be used for water-octanol transfer: the transfer equilibration and '
-                         'production windows run stochastic dynamics (integrator = sd), and GROMACS only allows GPU '
-                         'update with integrator = md ("Only the md integrator is supported"). Choose auto or cpu for '
-                         'Update and constraints.')
+        raise ValueError('mdrun_update gpu cannot be used for thermodynamic integration: the transfer equilibration '
+                         'and production windows run stochastic dynamics (integrator = sd), and GROMACS only allows '
+                         'GPU update with integrator = md ("Only the md integrator is supported"). Choose auto or cpu '
+                         'for Update and constraints.')
     result = setting_rules.normalize(
         requested, stage_defaults(profile)['values'], specs=SETTING_SPECS, choices=CHOICE_SPECS,
         unknown_prefix='Unknown transfer setting: ', choice_text=True)
+    result['transfer_solvent'] = transfer_box.solvent(result['transfer_solvent'])['id']
     result[LAMBDA_KEY] = list(transfer_mdp.validate_lambdas(
         transfer_mdp.LAMBDA_WINDOWS if requested_lambdas is None else requested_lambdas))
     setting_rules.coerce_integers(result, {
@@ -117,7 +145,13 @@ def normalize_settings(settings=None, profile='standard'):
         'nstlist': 'nstlist must be a whole number of steps',
         'nstcomm': 'nstcomm must be a whole number of steps',
         'mdrun_stepout': 'mdrun_stepout must be a whole number of steps',
+        'sc_power': 'sc_power must be a whole number',
+        'sc_r_power': 'sc_r_power must be a whole number',
     })
+    if result['sc_power'] not in (1, 2):
+        raise ValueError('sc_power must be 1 or 2 (GROMACS soft-core lambda powers)')
+    if result['sc_r_power'] not in (6, 48):
+        raise ValueError('sc_r_power must be 6 or 48 (GROMACS soft-core r powers)')
     # A multi-GPU transfer run is still one run. `mdrun_gpu` stays the first device (the scalar every existing reader
     # knows); `mdrun_gpus` carries the ordered pool and is stored as a string so the executor's `RUN_SETTING_*`
     # environment passes it to the stage script unchanged.
@@ -140,7 +174,9 @@ def normalize_settings(settings=None, profile='standard'):
                                equilibration_ps=result['transfer_equilibration_ps'],
                                nstlog=result['nstlog'], nstenergy=result['nstenergy'],
                                nstlist=result['nstlist'], nstcomm=result['nstcomm'],
-                               rlist=result['rlist'], rcoulomb=result['rcoulomb'], rvdw=result['rvdw'])
+                               rlist=result['rlist'], rcoulomb=result['rcoulomb'], rvdw=result['rvdw'],
+                               sc_alpha=result['sc_alpha'], sc_power=result['sc_power'],
+                               sc_r_power=result['sc_r_power'])
     return result
 
 
@@ -231,6 +267,19 @@ def _solvent_model():
     return transfer_box.octanol(martini3.path(martini3.REQUIRED[1]).read_text())
 
 
+def _solvent_facts(solvent, box_nm):
+    """What a description records about its one solvent; water never reads the octanol model."""
+    solvent = transfer_box.solvent(solvent)['id']
+    if solvent == 'octanol':
+        model = _solvent_model()
+        count = transfer_box.octanol_molecules(box_nm)
+        return {'solvent': 'octanol', 'solvent_model': model, 'solvent_molecules': count,
+                'solvent_density': transfer_box.achieved_density(box_nm, count),
+                'packing_radius_nm': model['packing_radius_nm']}
+    return {'solvent': 'water', 'solvent_model': None, 'solvent_molecules': None,
+            'solvent_density': None, 'packing_radius_nm': None}
+
+
 def describe(identifier, revision=None, settings=None, *, molecule_class='own', project_root=None):
     """Everything the panel shows before a run exists, and the same numbers `prepare` writes.
 
@@ -266,14 +315,12 @@ def describe(identifier, revision=None, settings=None, *, molecule_class='own', 
     box = float(settings['transfer_box_nm'])
     solute_gro, facts = transfer_box.centered_solute(
         positions.read_text(), box, virtual_atoms=transfer_box.virtual_atoms(topology))
-    solvent = _solvent_model()
-    count = transfer_box.octanol_molecules(box)
     return {
         'record': record.get('name'), 'revision': chosen.get('revision'), 'moleculetype': moleculetype,
         'beads': len(charges), 'charge': sum(charges), 'topology': topology,
         'solute_gro': solute_gro, 'coordinates': coordinates, 'facts': facts,
-        'aa_reference': chosen.get('aa_reference') or {}, 'octanol': solvent, 'octanol_molecules': count,
-        'octanol_density': transfer_box.achieved_density(box, count), 'box_nm': box,
+        'aa_reference': chosen.get('aa_reference') or {},
+        **_solvent_facts(settings['transfer_solvent'], box), 'box_nm': box,
         'topology_sha256': hashlib.sha256(topology.encode()).hexdigest(),
         'coordinates_sha256': coordinate_digests, 'reference': None,
     }
@@ -300,8 +347,6 @@ def _describe_reference(identifier, *, settings, molecule_class, project_root):
         1.0, title=f'{transfer_references.CLASS_LABELS[molecule_class]} reference: {moleculetype}')
     solute_gro, facts = transfer_box.centered_solute(raw, box, virtual_atoms=frame['virtual_atoms'])
     facts['conformer_residual_nm'] = frame['residual_nm']
-    solvent = _solvent_model()
-    count = transfer_box.octanol_molecules(box)
     reference = {'molecule_class': molecule_class, 'entry': item['id'], 'source': item['source'],
                  'source_sha256': item['source_sha256'], 'frame': 'built from the reference topology',
                  'residual_nm': frame['residual_nm']}
@@ -309,8 +354,8 @@ def _describe_reference(identifier, *, settings, molecule_class, project_root):
         'record': item['id'], 'revision': None, 'moleculetype': moleculetype,
         'beads': len(charges), 'charge': sum(charges), 'topology': topology,
         'solute_gro': solute_gro, 'coordinates': {}, 'facts': facts,
-        'aa_reference': {}, 'octanol': solvent, 'octanol_molecules': count,
-        'octanol_density': transfer_box.achieved_density(box, count), 'box_nm': box,
+        'aa_reference': {},
+        **_solvent_facts(settings['transfer_solvent'], box), 'box_nm': box,
         'topology_sha256': hashlib.sha256(topology.encode()).hexdigest(),
         'coordinates_sha256': {'solute.gro': hashlib.sha256(solute_gro.encode()).hexdigest()},
         'reference': reference,
@@ -339,16 +384,14 @@ def _describe_imported(identifier, *, settings, project_root):
     box = float(settings['transfer_box_nm'])
     solute_gro, facts = transfer_box.centered_solute(
         item['coordinates_text'], box, virtual_atoms=transfer_box.virtual_atoms(topology))
-    solvent = _solvent_model()
-    count = transfer_box.octanol_molecules(box)
     imported = {'imported_id': item['id'], 'name': item['name'], 'molecule_id': item['molecule_id'],
                 'residue': item['residue'], 'files': dict(item.get('files') or {})}
     return {
         'record': item['id'], 'revision': None, 'moleculetype': moleculetype,
         'beads': len(charges), 'charge': sum(charges), 'topology': topology,
         'solute_gro': solute_gro, 'coordinates': {}, 'facts': facts,
-        'aa_reference': {}, 'octanol': solvent, 'octanol_molecules': count,
-        'octanol_density': transfer_box.achieved_density(box, count), 'box_nm': box,
+        'aa_reference': {},
+        **_solvent_facts(settings['transfer_solvent'], box), 'box_nm': box,
         'topology_sha256': hashlib.sha256(topology.encode()).hexdigest(),
         'coordinates_sha256': {'solute.gro': item['coordinates_sha256']},
         'reference': None, 'imported': imported, 'molecule_id': item['molecule_id'],
@@ -373,7 +416,7 @@ def _molecule_plan(description):
     return molecule
 
 
-def _plan(description, settings, revision):
+def _plan(description, settings, revision=None, molecule_id=None):
     reference = description.get('reference')
     imported = description.get('imported')
     source = (f'imported CG model {imported["name"]} ({imported["imported_id"]})' if imported
@@ -381,15 +424,22 @@ def _plan(description, settings, revision):
                    f'{reference["entry"]} ({reference["source"]})' if reference
               else f'parameterization {description["record"]} revision {description["revision"]}')
     return {
-        'schema_version': 1,
+        'schema_version': 2,
+        'molecule_id': molecule_id or description.get('molecule_id') or description['record'],
+        'solvent': description['solvent'],
+        'solvent_model': description['solvent_model'],
+        'solvent_molecules': description['solvent_molecules'],
+        'solvent_density_g_cm3': description['solvent_density'],
+        'packing_radius_nm': description['packing_radius_nm'],
         'molecule': _molecule_plan(description),
         'solute_anchor': dict(description['facts']['anchor']),
         'box_nm': description['box_nm'],
         'temperature_k': settings['transfer_temperature_k'],
         'lambdas': list(settings[LAMBDA_KEY]),
-        'solvents': list(transfer_box.SOLVENTS),
-        'octanol_molecules': description['octanol_molecules'],
-        'packing_radius_nm': description['octanol']['packing_radius_nm'],
+        'softcore': {'sc_alpha': settings['sc_alpha'], 'sc_power': settings['sc_power'],
+                     'sc_r_power': settings['sc_r_power'], 'sc_sigma': transfer_mdp.DEFAULT_SC_SIGMA},
+        'cutoffs': {'rlist': settings['rlist'], 'rcoulomb': settings['rcoulomb'],
+                    'rvdw': settings['rvdw']},
         'production_ps': settings['transfer_production_ps'],
         'equilibration_ps': settings['transfer_equilibration_ps'],
         'mdp_profiles': {'minimization': transfer_mdp.MINIMIZATION_PROFILE,
@@ -399,9 +449,12 @@ def _plan(description, settings, revision):
     }
 
 
-def tool_metadata():
+def tool_metadata(solvent='water'):
+    """The tools this run's solvent needs: GROMACS always, Insane only when it places the water box."""
+    information = transfer_box.solvent(solvent)
     recorded = tools.record_versions('gmx', missing=lambda name: ValueError('GROMACS executable is unavailable'))
-    recorded.update(tools.record_versions('insane', version=False))
+    if information['requires_insane']:
+        recorded.update(tools.record_versions('insane', version=False))
     return recorded
 
 
@@ -410,9 +463,15 @@ def readiness(metadata):
     checks, blockers = [], []
     molecule_class, identifier, revision = requested(metadata)
     root = (metadata or {}).get('project_root') or paths.current().project_root
+    solvent = None
     try:
-        description = describe(identifier, revision, (metadata or {}).get('settings'),
+        solvent = solvent_of(metadata)
+        settings = dict((metadata or {}).get('settings') or {})
+        if not settings.get('transfer_solvent'):
+            settings['transfer_solvent'] = solvent
+        description = describe(identifier, revision, settings,
                                molecule_class=molecule_class, project_root=root)
+        solvent = description['solvent']
         if description.get('imported'):
             imported = description['imported']
             checks.append({'label': 'Imported CG model', 'path': imported['imported_id'], 'ready': True,
@@ -434,15 +493,22 @@ def readiness(metadata):
                                      f'net charge {description["charge"]:g}'})
             checks.append({'label': 'Stored starting frame', 'path': str(identifier), 'ready': True,
                            'detail': 'mapped.gro verified against the revision digest'})
-        checks.append({'label': 'Octanol model', 'path': 'martini_v3.0.0_solvents_v1.itp', 'ready': True,
-                       'detail': f'{description["octanol"]["residue"]}, '
-                                 f'{len(description["octanol"]["atoms"])} beads'})
+        if solvent == 'octanol':
+            model = description['solvent_model']
+            checks.append({'label': 'Octanol model', 'path': 'martini_v3.0.0_solvents_v1.itp', 'ready': True,
+                           'detail': f'{model["residue"]}, {len(model["atoms"])} beads'})
+        else:
+            checks.append({'label': 'Water placement', 'path': 'insane', 'ready': True,
+                           'detail': 'Insane places the water box and records its molecule count'})
         checks.append({'label': 'Box', 'path': f'{description["box_nm"]:g} nm', 'ready': True,
                        'detail': f'{description["facts"]["nearest_image_nm"]:.2f} nm from the molecule to its own '
                                  'periodic image'})
     except (ValueError, OSError, KeyError) as exc:
         blockers.append(str(exc))
-    for name, consequence in (('gmx', 'nothing can be simulated'), ('insane', 'the water box cannot be placed')):
+    needed = [('gmx', 'nothing can be simulated')]
+    if solvent == 'water':
+        needed.append(('insane', 'the water box cannot be placed'))
+    for name, consequence in needed:
         if tools.tool_path(name):
             checks.append({'label': f'Tool {name}', 'path': name, 'ready': True, 'detail': 'resolved'})
         else:
@@ -474,41 +540,46 @@ def _parameterization_block(description):
 
 
 def prepare(run_dir, metadata):
-    """Write the run's inputs: the solute, the solvent conformer, the plan and every window's two MDPs."""
+    """Write the run's inputs: the solute, the octanol conformer when chosen, the plan and the solvent's window MDPs."""
     run_dir = Path(run_dir)
     metadata = metadata or {}
     settings = normalize_settings(metadata.get('settings') or {}, metadata.get('profile') or 'standard')
+    solvent = transfer_box.solvent(settings['transfer_solvent'])['id']
     molecule_class, record_name, revision = requested(metadata)
     root = metadata.get('project_root') or paths.current().project_root
     description = describe(record_name, revision, settings, molecule_class=molecule_class, project_root=root)
-    plan = _plan(description, settings, metadata.get('revision'))
+    plan = _plan(description, settings, metadata.get('revision'), metadata.get('molecule_id'))
     inputs = run_dir / 'inputs'
     inputs.mkdir(parents=True, exist_ok=True)
     # The driver runs with the run's stages/ directory as its working root; a prepared run that lacks one cannot be
     # started (the executor refuses it before the first stage), so the stage directory is part of "prepared".
-    (run_dir / 'stages' / Path(STAGE_DEFS[0].relative).parent).mkdir(parents=True, exist_ok=True)
+    stage_plan = stage_tables(stage_defs(solvent))[0]
+    (run_dir / 'stages' / Path(stage_defs(solvent)[0].relative).parent).mkdir(parents=True, exist_ok=True)
     anchored_topology = transfer_box.anchor_topology(description['topology'],
                                                      description['facts']['anchor']['atom'])
     (inputs / 'solute.itp').write_text(anchored_topology)
     (inputs / 'solute.gro').write_text(description['solute_gro'])
-    (inputs / 'octanol.gro').write_text(transfer_box.gro(
-        [(description['octanol']['residue'], atom['name'], coordinate)
-         for atom, coordinate in zip(description['octanol']['atoms'], description['octanol']['coordinates'])],
-        1.0, title='Martini 3 octanol'))
+    if solvent == 'octanol':
+        model = description['solvent_model']
+        (inputs / 'octanol.gro').write_text(transfer_box.gro(
+            [(model['residue'], atom['name'], coordinate)
+             for atom, coordinate in zip(model['atoms'], model['coordinates'])],
+            1.0, title='Martini 3 octanol'))
     transfer_mdp.write_minimization(inputs / 'min.mdp', nstlist=settings['nstlist'],
                                     rlist=settings['rlist'], rcoulomb=settings['rcoulomb'],
                                     rvdw=settings['rvdw'])
-    for solvent in transfer_box.SOLVENTS:
-        for index, window in enumerate(plan['lambdas']):
-            transfer_mdp.write_window(inputs / 'windows' / solvent / f'w{index:02d}',
-                                      moleculetype=description['moleculetype'], lambdas=plan['lambdas'],
-                                      window=window, temperature=plan['temperature_k'],
-                                      production_ps=plan['production_ps'],
-                                      equilibration_ps=plan['equilibration_ps'],
-                                      nstlog=settings['nstlog'], nstenergy=settings['nstenergy'],
-                                      nstlist=settings['nstlist'], nstcomm=settings['nstcomm'],
-                                      rlist=settings['rlist'], rcoulomb=settings['rcoulomb'],
-                                      rvdw=settings['rvdw'])
+    for index, window in enumerate(plan['lambdas']):
+        transfer_mdp.write_window(inputs / 'windows' / solvent / f'w{index:02d}',
+                                  moleculetype=description['moleculetype'], lambdas=plan['lambdas'],
+                                  window=window, temperature=plan['temperature_k'],
+                                  production_ps=plan['production_ps'],
+                                  equilibration_ps=plan['equilibration_ps'],
+                                  nstlog=settings['nstlog'], nstenergy=settings['nstenergy'],
+                                  nstlist=settings['nstlist'], nstcomm=settings['nstcomm'],
+                                  rlist=settings['rlist'], rcoulomb=settings['rcoulomb'],
+                                  rvdw=settings['rvdw'],
+                                  sc_alpha=settings['sc_alpha'], sc_power=settings['sc_power'],
+                                  sc_r_power=settings['sc_r_power'])
     plan['solute_itp_sha256'] = hashlib.sha256(anchored_topology.encode()).hexdigest()
     (inputs / 'plan.json').write_text(json.dumps(plan, indent=2, sort_keys=True) + '\n')
     scripts = {'Transfer windows': SIMULATION_SCRIPT}
@@ -519,15 +590,26 @@ def prepare(run_dir, metadata):
         run_dir, {**metadata, 'run_type': 'transfer', 'settings': settings,
                   'parameterization': _parameterization_block(description),
                   'transfer_plan': plan},
-        tools=tool_metadata(),
-        plan=STAGES, environment=recorded_environment(), scripts=scripts, modules=modules)
+        tools=tool_metadata(solvent),
+        plan=stage_plan, environment=recorded_environment(), scripts=scripts, modules=modules)
     return document
+
+
+def generated_label(molecule, settings=None, *, protein=None):
+    """An unnamed run's label in the feature's own vocabulary, naming the one solvent it samples."""
+    supplied = settings if isinstance(settings, dict) else {}
+    try:
+        solvent = transfer_box.solvent(normalize_settings(supplied)['transfer_solvent'])['id']
+    except ValueError:
+        solvent = str(supplied.get('transfer_solvent') or 'water')
+    name = str(molecule or '').strip() or 'run'
+    return f'{name} thermodynamic integration in {solvent}'[:160]
 
 
 PROTOCOL = protocol.Protocol(
     name='transfer',
-    stage_contract=lambda _: (STAGES, REQUIRED_INPUTS, REQUIRED_OUTPUTS),
-    stages=lambda _: tuple(STAGE_DEFS),
+    stage_contract=lambda metadata: stage_tables(stage_defs(solvent_of(metadata))),
+    stages=lambda metadata: stage_defs(solvent_of(metadata)),
     settings_specs=lambda: devices.published_settings(SETTING_SPECS),
     stage_defaults=stage_defaults,
     normalize_settings=lambda settings=None, profile='standard': normalize_settings(settings, profile),
@@ -535,5 +617,6 @@ PROTOCOL = protocol.Protocol(
     prepare=prepare,
     choice_specs=lambda: devices.published_choices(CHOICE_SPECS),
     list_specs=lambda: LIST_SPECS,
+    label=generated_label,
     progress=transfer_progress.reading,
 )

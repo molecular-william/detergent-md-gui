@@ -1,9 +1,9 @@
-"""Build one solvent's box and its windows for a transfer run, and nothing that samples.
+"""Build the run's one solvent box and its windows for a transfer run, and nothing that samples.
 
-The stage calls this once per solvent, with the stage directory as its working directory, before any mdrun. It
-places the solvent around the solute, writes the topology and the window directories the driver then grompps, copies
-each window's prepared MDPs beside them, and copies the run's plan into the stage (`windows.json`) so the analysis
-can order the dhdl files without reading a manifest.
+The stage calls this once, with the stage directory as its working directory, before any mdrun. It places the
+run's solvent around the solute, writes the topology and the window directories the driver then grompps, copies each
+window's prepared MDPs beside them, and copies the run's plan into the stage (`windows.json`) so the analysis can
+order the dhdl files without reading a manifest.
 
 Water is placed by Insane -- the repository's one water placer -- and octanol by `gmx insert-molecules`, because
 Insane places water only. Both read the solute from the plan; neither re-derives a number the plan states.
@@ -23,7 +23,7 @@ from dashboard.execution.scripts import insane_solvate
 
 from ..adapters import transfer_box
 
-VERSION = 'transfer-windows-v2'
+VERSION = 'transfer-windows-v3'
 
 
 def _gmx():
@@ -40,11 +40,12 @@ def _include(directory, name):
 
 def solute_topology(directory, plan, solvent, solvent_count):
     """The topology for one box: the published Martini set, the solute, and the one solvent row."""
+    residue = transfer_box.solvent(solvent)['residue']
     lines = [_include(directory, martini3.REQUIRED[0]), _include(directory, martini3.REQUIRED[1]),
              '#include "solute.itp"', '', '[ system ]',
              f'{plan["molecule"]["residue"]} in {solvent}', '', '[ molecules ]',
              f'{plan["molecule"]["residue"]:<10} {1:7d}',
-             f'{transfer_box.WATER if solvent == "water" else transfer_box.OCTANOL:<10} {int(solvent_count):7d}']
+             f'{residue:<10} {int(solvent_count):7d}']
     return '\n'.join(lines) + '\n'
 
 
@@ -56,7 +57,12 @@ def _solvate_water(directory):
 
 
 def _pack_octanol(directory, plan):
-    count = int(plan['octanol_molecules'])
+    value = plan.get('solvent_molecules')
+    if value is None:
+        value = plan.get('octanol_molecules')
+    if value is None:
+        raise ValueError('the plan records no octanol molecule count')
+    count = int(value)
     command = [_gmx(), 'insert-molecules', '-f', 'solute.gro', '-ci', 'octanol.gro', '-nmol', str(count),
                '-o', 'system.gro', '-radius', f"{plan['packing_radius_nm']}", '-scale', '1.0',
                '-try', '5000', '-seed', '1']
@@ -73,12 +79,26 @@ def build(directory, plan, solvent, inputs='../../inputs'):
     stage tree even on a resumed entry.
     """
     directory, inputs = Path(directory), Path(inputs)
+    solvent = transfer_box.solvent(solvent)['id']
+    stated = plan.get('solvent')
+    if not stated:
+        listed = plan.get('solvents')
+        if isinstance(listed, list) and len(listed) == 1:
+            stated = listed[0]
+    if not stated:
+        raise ValueError('the plan names no single solvent to build; prepare a new single-solvent run')
+    stated = transfer_box.solvent(stated)['id']
+    if stated != solvent:
+        raise ValueError(f'the plan samples {stated}, not {solvent}; refusing to build the other box')
     (directory / 'windows.json').write_text(json.dumps(plan, indent=2, sort_keys=True) + '\n')
     box = directory / solvent
     if (box / 'window-plan.json').is_file():
         return json.loads((box / 'window-plan.json').read_text())
     box.mkdir(parents=True, exist_ok=True)
-    for name in ('solute.itp', 'solute.gro', 'octanol.gro'):
+    names = ['solute.itp', 'solute.gro']
+    if solvent == 'octanol':
+        names.append('octanol.gro')
+    for name in names:
         source = inputs / name
         if not source.is_file():
             raise SystemExit(f'{source} is missing: the run was prepared without {name}')
@@ -91,8 +111,6 @@ def build(directory, plan, solvent, inputs='../../inputs'):
     elif solvent == 'octanol':
         count = _pack_octanol(box, plan)
         (box / 'system.top').write_text(solute_topology(box, plan, 'octanol', count))
-    else:
-        raise SystemExit(f'unknown solvent {solvent!r}; the plan states water and octanol')
     windows = []
     for index, window in enumerate(plan['lambdas']):
         window_dir = box / f'w{index:02d}'

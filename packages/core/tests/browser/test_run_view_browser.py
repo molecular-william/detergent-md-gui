@@ -380,7 +380,7 @@ def test_the_panel_renders_in_both_workspaces_and_no_other_label_moved(dashboard
     expect(page.locator('#subtabs .subtab')).to_have_count(8)
     expect(page.locator('#subtabs .subtab[aria-selected=true]')).to_contain_text('Run view')
     for label in ('Runs', 'New run', 'Auto Param.', 'Optimisation', 'Database',
-                  'Osmotic series', 'Water-octanol transfer', 'Run view'):
+                  'Osmotic series', 'Thermo. Int.', 'Run view'):
         expect(page.locator(f'#subtabs .subtab:has-text("{label}")')).to_have_count(1)
     for retired in ('Bead assignment', 'Bond interactions', 'Combinations'):
         expect(page.locator(f'#subtabs .subtab:has-text("{retired}")')).to_have_count(0)
@@ -1359,4 +1359,3 @@ def test_the_selected_runs_actions_live_in_the_run_view(dashboard, live_page):
     page.locator('#rename-run-cancel').click()
     expect(page.locator('#rename-run-dialog')).to_be_hidden()
     assert errors == [], errors
-
