@@ -257,12 +257,13 @@ def test_only_a_berendsen_selection_grants_gromacs_own_warning(repo, prepared, t
     selected = aa_molecules.selection(_molecule_root(repo), 'Fixture', run_type='aa_only')
     aa.prepare_run(run, _molecule_root(repo), selected,
                    {'aa_production_ps': 2, 'output_interval_ps': 1, 'box_nm': 4.0,
-                    'aa_nvt_tcoupl': 'Berendsen', 'aa_npt_pcoupl': 'Berendsen',
-                    'aa_production_tcoupl': 'Berendsen'})
-    for relative in dynamics:
+                    'aa_nvt_tcoupl': 'Berendsen',
+                    'aa_npt_tcoupl': 'Berendsen', 'aa_npt_pcoupl': 'Berendsen',
+                    'aa_production_tcoupl': 'Berendsen', 'aa_production_pcoupl': 'Berendsen'})
+    for relative, budget in zip(dynamics, ('1', '2', '2')):
         lines = [line for line in (run / 'stages' / relative).read_text().splitlines()
                  if 'gmx grompp' in line]
-        assert len(lines) == 1 and lines[0].endswith(' -maxwarn 1'), f'{relative}: {lines}'
+        assert len(lines) == 1 and lines[0].endswith(f' -maxwarn {budget}'), f'{relative}: {lines}'
     for relative in ('01_solvation/run.sh', '02_ions/run.sh', '03_minimization/run.sh'):
         assert '-maxwarn' not in (run / 'stages' / relative).read_text(), relative
 
