@@ -250,7 +250,7 @@ directories and their existing scratch files remain in place. Prior analyses are
 rerun may change their source trajectories. Legacy copied-resume jobs remain readable; new resume requests
 continue the selected run in place.
 
-Cancellation targets process groups created by the current coordinator. Recovery marks interrupted active jobs and analyses failed. Orphan subprocess leases continue to block unsafe reuse and deletion. Logs and stage records retain commands, environment, start/end times, exit codes, hashes, and failure details. A failed stage's `error` is the tail of its own log (`workflow.failure_snapshot`: bounded, separator and shutdown-banner lines dropped), not the wrapper's `Command ... returned non-zero exit status`, and the Runs card shows it verbatim, so the tool's own refusal reaches a reader without opening the log.
+Cancellation targets process groups created by the current coordinator. Recovery marks interrupted active jobs and analyses failed, except a row whose detached stage subprocess still holds its worker lease: it stays active while that subprocess keeps working, then recovery fails it and lets auto-resume continue from its checkpoint once the lease is released. Orphan subprocess leases continue to block unsafe reuse and deletion. Logs and stage records retain commands, environment, start/end times, exit codes, hashes, and failure details. A failed stage's `error` is the tail of its own log (`workflow.failure_snapshot`: bounded, separator and shutdown-banner lines dropped), not the wrapper's `Command ... returned non-zero exit status`, and the Runs card shows it verbatim, so the tool's own refusal reaches a reader without opening the log.
 
 SQLite transactions protect job updates and attachment/deletion relationships. Completed CG consumers keep their AA source protected from deletion. A CG run consumes a completed AA reference and queues directly; no consumer waits for a slot.
 
@@ -1137,6 +1137,11 @@ person. A self-resuming stage (the osmotic and transfer drivers) is continued on
 than reporting a missing `stages/` directory, and the Run view hides **Restart from stage** when `stages/` is absent;
 retry such a run as a new run. An attempt that cannot start gives its allowance back; the run's manifest history
 records each continue.
+**A detached stage subprocess survives a dashboard restart** because the worker passes its run lease to the
+child process; the lease keeps the run's files owned and the GPU counted. `reconcile` leaves such a row active
+instead of failing it, and `Coordinator.reclaim_external_workers` (checked from `ensure_service` every few
+seconds) finishes recovery once the lease is released, auto-resuming the row as above. A row an earlier recovery
+already left failed with the restart error is offered the same automatic continuation while its allowance remains.
 
 Each cycle of a dynamics leg writes `<deffnm>.cpt` (and backs the previous save up as `<deffnm>_prev.cpt`); minimisation writes none. `mdrun_cpt` (minutes, `SETTING_SPECS`, default **10**) sets the cadence and is emitted as `-cpt` by the one flag builder, `aa.mdrun_command_flags`; every run records it (the AA, pdc and osmotic defaults), so the cadence is the run's own number and the forms prefill 10. Ten minutes is the project's choice: a leg that dies loses at most that much sampling to a Restart.
 

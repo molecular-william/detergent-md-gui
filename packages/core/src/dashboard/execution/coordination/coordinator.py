@@ -114,6 +114,10 @@ class Coordinator:
 
     #: How many times a failed but resumable run is continued automatically before it is left for a person.
     AUTO_RESUME_LIMIT = 3
+    #: The error recovery records for a run whose worker process stopped with the dashboard.
+    RESTART_ERROR = 'Dashboard restarted before worker completion; inspect logs and resume this run.'
+    #: Seconds between checks for a run whose detached stage subprocess still holds its lease.
+    EXTERNAL_RECLAIM_SECONDS = 5.0
 
     def __init__(self, app, selected_paths):
         self.app = app
@@ -133,6 +137,7 @@ class Coordinator:
         self.JOBS_LOCK = threading.RLock()
         self.MANIFEST_CACHE = ManifestCache()
         self.analysis_coordinator = AnalysisCoordinator(self)
+        self._reclaimed_at = 0.0
 
     def Worker(self, run_dir=None):
         return Worker(self, run_dir)
@@ -550,6 +555,36 @@ class Coordinator:
         except (InvalidRunId, RunConflict):
             return False
 
+    def _active_unowned(self, job):
+        """Whether a row claims an active worker that this coordinator does not own."""
+        return (job.get('status') in ('running','queued','cancelling') and job.get('id') not in self.WORKERS
+                and not self._held_queue_row(job))
+
+    def _fail_interrupted(self, job, *, error):
+        """The row update for a run whose worker is gone, with its manifest and stale analyses failed."""
+        ended_at = self.now()
+        updates = {'status': 'failed', 'ended_at': ended_at, 'error': error}
+        path = self.run_path(job)/'manifest.json'
+        try:
+            with self.lease(self.run_path(job)/'.worker.lock'):
+                data = json.loads(path.read_text())
+                if not isinstance(data,dict): raise ValueError('Manifest must be an object')
+                data.update(status='failed', ended_at=ended_at, error=error)
+                for stage in data.get('stages', []):
+                    if isinstance(stage,dict) and stage.get('status') == 'running':
+                        stage.update(status='failed', ended_at=ended_at, error=error)
+                files.atomic_json(path, data)
+        except (OSError, ValueError): pass
+        tasks = job.get('analyses', [])
+        for task in tasks:
+            if task['status'] in ('queued','running','cancelling') and (job['id'],task['id']) not in self.ANALYSIS_WORKERS:
+                task.update(status='failed', ended_at=ended_at, error='Dashboard restarted during analysis; retry creates a new attempt.')
+                updates['analyses'] = tasks
+                if task.get('directory'):
+                    attempt = self.run_path(job)/task['directory']
+                    if attempt.is_dir(): files.atomic_json(attempt/'manifest.json',task)
+        return updates
+
     def reconcile(self):
         failed = []
         for job in self.database().all():
@@ -558,33 +593,59 @@ class Coordinator:
                 workflow.recover_resume_journal(self.run_path(job), job)
             except (OSError, ValueError, KeyError):
                 updates.update(status='failed', ended_at=self.now(), error='Resume preparation journal could not be recovered; inspect the run history before retrying.')
-            if (job.get('status') in ('running','queued','cancelling') and job['id'] not in self.WORKERS
-                    and not self._held_queue_row(job)):
-                updates.update(status='failed', ended_at=self.now(), error='Dashboard restarted before worker completion; inspect logs and resume this run.')
-                path = self.run_path(job)/'manifest.json'
-                try:
-                    with self.lease(self.run_path(job)/'.worker.lock'):
-                        data = json.loads(path.read_text())
-                        if not isinstance(data,dict): raise ValueError('Manifest must be an object')
-                        data.update(updates)
-                        for stage in data.get('stages', []):
-                            if isinstance(stage,dict) and stage.get('status') == 'running': stage.update(status='failed', ended_at=self.now(), error=updates['error'])
-                        files.atomic_json(path, data)
-                except (OSError, ValueError): pass
-            tasks = job.get('analyses', [])
-            for task in tasks:
-                if task['status'] in ('queued','running','cancelling') and (job['id'],task['id']) not in self.ANALYSIS_WORKERS:
-                    task.update(status='failed', ended_at=self.now(), error='Dashboard restarted during analysis; retry creates a new attempt.')
-                    updates['analyses'] = tasks
-                    if task.get('directory'):
-                        attempt = self.run_path(job)/task['directory']
-                        if attempt.is_dir(): files.atomic_json(attempt/'manifest.json',task)
+            if self._active_unowned(job):
+                if not updates and self.externally_busy(job):
+                    # A detached stage subprocess from the previous process still holds the run's worker lease and
+                    # may still be working (the osmotic series driver keeps its conditions running). Leave the row
+                    # active; `reclaim_external_workers` recovers it once that subprocess releases the lease.
+                    continue
+                updates.update(self._fail_interrupted(job, error=self.RESTART_ERROR))
+            else:
+                tasks = job.get('analyses', [])
+                for task in tasks:
+                    if task['status'] in ('queued','running','cancelling') and (job['id'],task['id']) not in self.ANALYSIS_WORKERS:
+                        task.update(status='failed', ended_at=self.now(), error='Dashboard restarted during analysis; retry creates a new attempt.')
+                        updates['analyses'] = tasks
+                        if task.get('directory'):
+                            attempt = self.run_path(job)/task['directory']
+                            if attempt.is_dir(): files.atomic_json(attempt/'manifest.json',task)
             if updates:
                 self.database().update(job['id'], **updates)
                 if updates.get('status') == 'failed':
                     failed.append(job['id'])
         for jid in failed:
             self._auto_resume(jid, {'status': 'failed'})
+
+    def reclaim_external_workers(self):
+        """Recover runs whose detached stage subprocess outlived the dashboard that started it.
+
+        A stage subprocess inherits the run's worker lease, so a run that still has a live detached subprocess keeps
+        its active row and cannot be started a second time. Once the lease is released, an active row is failed as
+        interrupted and continued from its own checkpoint exactly as after a restart; a row an earlier recovery
+        already left failed with the restart error is offered the same automatic continuation (up to its allowance).
+        This is what lets a long series carry on across a dashboard restart: the old subprocess finishes its work,
+        then the coordinator resumes whatever conditions remain.
+        """
+        with self.JOBS_LOCK:
+            prepared = []
+            for job in self.database().all():
+                if job.get('id') in self.WORKERS:
+                    continue
+                if self._active_unowned(job):
+                    if self.externally_busy(job):
+                        continue
+                    updates = self._fail_interrupted(job, error=self.RESTART_ERROR)
+                    self.database().update(job['id'], **updates)
+                    prepared.append(job['id'])
+                elif (job.get('status') == 'failed' and job.get('error') == self.RESTART_ERROR
+                      and int(job.get('auto_resume_count') or 0) < self.AUTO_RESUME_LIMIT):
+                    if self.externally_busy(job) or any(
+                            task.get('status') in ('queued','running','cancelling')
+                            for task in job.get('analyses', [])):
+                        continue
+                    prepared.append(job['id'])
+            for jid in prepared:
+                self._auto_resume(jid, {'status': 'failed'})
 
 
     def ensure_service(self):
@@ -600,6 +661,11 @@ class Coordinator:
                 # A held `queue` row survives the restart above; this starts the ones whose device now has room.
                 self.start_queued()
                 temporary.cleanup(self.database().all(), self.RUNS, self.database())
+            else:
+                now = time.monotonic()
+                if now - self._reclaimed_at >= self.EXTERNAL_RECLAIM_SECONDS:
+                    self._reclaimed_at = now
+                    self.reclaim_external_workers()
 
 
     def limits(self):

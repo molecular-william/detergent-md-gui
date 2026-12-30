@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from dashboard import files
 from dashboard.execution import workflow
+from dashboard.execution.stages import Stage
 
 
 def _stage_run(root):
@@ -305,3 +306,65 @@ def test_reconcile_recovers_leftover_resume_journal(resume_service):
     assert (root / 'manifest.json').read_bytes() == manifest_before
     assert not (root / 'resume_journal.json').exists()
     assert not archive.exists()
+
+
+def _running_second_stage(owner, root, job):
+    manifest = json.loads((root / 'manifest.json').read_text())
+    manifest.update(status='running')
+    manifest['stages'] = [{'name': 'second', 'status': 'running'}]
+    files.atomic_json(root / 'manifest.json', manifest)
+    owner.database().update(job['id'], status='running', stage='second', error=None, ended_at=None)
+
+
+def test_reconcile_leaves_a_run_with_a_live_external_lease_active(resume_service):
+    """A detached stage subprocess from the previous process still owns the run and may still be working."""
+    client, owner, root, job = resume_service
+    _running_second_stage(owner, root, job)
+
+    with owner.lease(root / '.worker.lock'):
+        owner.reconcile()
+        row = owner.lookup(job['id'])
+        assert row['status'] == 'running'
+        assert row['error'] is None
+        assert json.loads((root / 'manifest.json').read_text())['stages'][0]['status'] == 'running'
+
+
+def test_reclaim_continues_the_run_once_the_detached_lease_is_released(resume_service, monkeypatch):
+    """After its orphaned subprocess exits, the run recovers and resumes from the stage it stopped in."""
+    client, owner, root, job = resume_service
+    _running_second_stage(owner, root, job)
+    monkeypatch.setattr(workflow, 'plan_for', lambda metadata: (Stage('second', 'second/run.sh', resumes_in_place=True),))
+    lease = owner.lease(root / '.worker.lock')
+
+    owner.reclaim_external_workers()
+    assert owner.lookup(job['id'])['status'] == 'running', 'a live subprocess must keep blocking reuse'
+
+    lease.close()
+    owner.reclaim_external_workers()
+
+    row = owner.lookup(job['id'])
+    assert row['status'] == 'queued'
+    assert row['resume_in_place'] is True
+    assert row['resume_from'] == 'second'
+    assert row['auto_resume_count'] == 1
+
+
+def test_reclaim_retries_a_restart_failure_left_failed_by_an_earlier_recovery(resume_service, monkeypatch):
+    """A recovery blocked by the detached lease used to leave the row failed with no automatic retry."""
+    client, owner, root, job = resume_service
+    _running_second_stage(owner, root, job)
+    monkeypatch.setattr(workflow, 'plan_for', lambda metadata: (Stage('second', 'second/run.sh', resumes_in_place=True),))
+    owner.database().update(job['id'], status='failed', stage='second', error=owner.RESTART_ERROR,
+                            auto_resume_count=0)
+    lease = owner.lease(root / '.worker.lock')
+
+    owner.reclaim_external_workers()
+    assert owner.lookup(job['id'])['status'] == 'failed'
+
+    lease.close()
+    owner.reclaim_external_workers()
+
+    row = owner.lookup(job['id'])
+    assert row['status'] == 'queued'
+    assert row['resume_from'] == 'second'
+    assert row['auto_resume_count'] == 1
