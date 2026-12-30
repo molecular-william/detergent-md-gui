@@ -245,6 +245,28 @@ def test_a_run_with_non_default_stage_settings_renders_them(repo, tmp_path):
     assert 'emstep = 0.005' in minimization, 'the Energy minimization editor reaches stage 3'
 
 
+def test_only_a_berendsen_selection_grants_gromacs_own_warning(repo, prepared, tmp_path):
+    """A supported Berendsen choice must not make its own warning fatal, and it must not excuse others."""
+    dynamics = ('04_nvt/run.sh', '05_npt/run.sh', '06_production/run.sh')
+    for relative in dynamics:
+        script = (prepared / 'stages' / relative).read_text()
+        assert '-maxwarn' not in script, f'the untouched V-rescale run gained a warning budget: {relative}'
+
+    run = tmp_path / 'berendsen'
+    run.mkdir()
+    selected = aa_molecules.selection(_molecule_root(repo), 'Fixture', run_type='aa_only')
+    aa.prepare_run(run, _molecule_root(repo), selected,
+                   {'aa_production_ps': 2, 'output_interval_ps': 1, 'box_nm': 4.0,
+                    'aa_nvt_tcoupl': 'Berendsen', 'aa_npt_pcoupl': 'Berendsen',
+                    'aa_production_tcoupl': 'Berendsen'})
+    for relative in dynamics:
+        lines = [line for line in (run / 'stages' / relative).read_text().splitlines()
+                 if 'gmx grompp' in line]
+        assert len(lines) == 1 and lines[0].endswith(' -maxwarn 1'), f'{relative}: {lines}'
+    for relative in ('01_solvation/run.sh', '02_ions/run.sh', '03_minimization/run.sh'):
+        assert '-maxwarn' not in (run / 'stages' / relative).read_text(), relative
+
+
 def test_the_composition_record_states_the_added_salt(tmp_path):
     """The ion count check records the molarity the run actually asked genion for."""
     topology = tmp_path / 'system.top'

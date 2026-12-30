@@ -329,6 +329,10 @@ the trajectory stride is recomputed the same way, so an untouched run is byte-id
 refuses it. The timestep has a floor of 0.5 fs and **no upper bound**: a topology with larger hydrogen masses can step
 further, and GROMACS' stability is the real limit.
 
+A dynamics stage that selects Berendsen temperature or pressure coupling passes `-maxwarn 1` to its `grompp`,
+because GROMACS warns about Berendsen coupling and that warning is the run's own choice; every other warning stays
+fatal, so a stage with the reviewed V-rescale/C-rescale coupling accepts no warnings.
+
 **Energy minimisation** is its own editor: **maximum steps** (`aa_minimization_steps`, 20 000), **force
 tolerance** (`aa_minimization_emtol`, 1000 kJ mol⁻¹ nm⁻¹) and **initial step** (`aa_minimization_emstep`, 0.01 nm).
 The reviewed `aa-em-v1` profile declares those three as the run's, so the values reach `03_minimization/run.mdp`

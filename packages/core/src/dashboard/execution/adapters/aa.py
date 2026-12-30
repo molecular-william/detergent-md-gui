@@ -375,6 +375,18 @@ def _validate_vsite_grompp(stage, coordinates, settings):
         raise ValueError('virtual sites: grompp refused the generated topology: ' + ' / '.join(tail[-30:]))
 
 
+def _grompp_warning_budget(settings, stage):
+    """The warning budget for one generated AA dynamics stage.
+
+    GROMACS warns whenever Berendsen temperature or pressure coupling is selected, because Berendsen is not a
+    canonical-ensemble method. Berendsen is a supported choice in this protocol, so a run that selects it grants
+    exactly that one warning on the stage where it is selected. Any other warning remains fatal, which is why the
+    budget is zero unless the run itself asked for Berendsen.
+    """
+    couplings = (settings.get(f'aa_{stage}_tcoupl'), settings.get(f'aa_{stage}_pcoupl'))
+    return int(any(coupling == 'Berendsen' for coupling in couplings))
+
+
 def prepare_run(run_dir,molecule_root,molecule_snapshot,settings=None):
     run_dir=Path(run_dir); settings=normalize_settings(settings)
     # The device is checked against the ones this host reports, before anything is written: a run that named a
@@ -534,7 +546,9 @@ mv neutral.gro system.gro
         bracket = 'MDRUN_FLAGS_AUTO' if kind == 'em' else 'MDRUN_FLAGS_PME'
         launcher_env = f'${{MDRUN_LAUNCHER:-{launcher}}}'
         flags_env = f'${{{bracket}:-{mdrun_flags}}}'
-        grompp = f'gmx grompp -f run.mdp -c ../{prev}/{coord}{checkpoint} -p system.top -o run.tpr'
+        budget = _grompp_warning_budget(settings, kind)
+        maxwarn = f' -maxwarn {budget}' if budget else ''
+        grompp = f'gmx grompp -f run.mdp -c ../{prev}/{coord}{checkpoint} -p system.top -o run.tpr{maxwarn}'
         mdrun = f'{launcher_env}gmx mdrun -deffnm run {flags_env} -v'
         continuation = ('if [ -n "${MDRUN_CONTINUE:-}" ] && [ "$MDRUN_CONTINUE" -ef "$(pwd -P)/run.cpt" ]; then\n'
                         f'  {launcher_env}gmx mdrun -deffnm run -cpi "$MDRUN_CONTINUE" -append {flags_env} -v\n'
