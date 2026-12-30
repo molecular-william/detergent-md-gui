@@ -440,7 +440,9 @@ def console_api(jid):
 
 @blueprint.delete('/api/jobs/<jid>')
 def delete_job(jid):
-    return jsonify(deleted=coordinator().delete_job(jid))
+    """Delete a terminal run; one still held by a detached worker is queued on its row (202)."""
+    answer = coordinator().delete_job(jid)
+    return jsonify(answer), 202 if answer.get('queued') else 200
 
 
 @blueprint.post('/api/jobs/<jid>/rename')

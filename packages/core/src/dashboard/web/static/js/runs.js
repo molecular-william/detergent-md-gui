@@ -276,6 +276,12 @@ export function createRuns({ onDeleted } = {}) {
     if (!pending || typeof pending !== 'object' || !pending.name || pending.name === job.id) return null;
     return pending;
   }
+  // A queued delete lives on the row too, so a reload or poll draws the same state while the detached worker runs.
+  function queuedDelete(job) {
+    const pending = job && job.pending_delete;
+    if (!pending || typeof pending !== 'object') return null;
+    return pending;
+  }
 
   // The row's Continue is the shortest recovery path: the stopped stage's checkpoint when the run has one
   // (`can_continue`), otherwise the last stage the run reached, re-run from that stage's own inputs
@@ -503,11 +509,16 @@ export function createRuns({ onDeleted } = {}) {
           if (!window.confirm('Delete this run, its console log, and all generated artifacts? This cannot be undone.')) return;
           rowDelete.disabled = true;
           try {
-            await api(`/api/jobs/${encodeURIComponent(job.id)}`, {method: 'DELETE'});
-            invalidateResource('/api/references'); invalidateResource('/api/storage');
-            onDeleted?.(job.id);
-            cards.delete(job.id); card.remove();
-            notice('Run deleted.');
+            const answer = await api(`/api/jobs/${encodeURIComponent(job.id)}`, {method: 'DELETE'});
+            if (answer && answer.queued) {
+              notice('Delete queued; the run is removed when its detached worker exits.');
+              rowDelete.disabled = false;
+            } else {
+              invalidateResource('/api/references'); invalidateResource('/api/storage');
+              onDeleted?.(job.id);
+              cards.delete(job.id); card.remove();
+              notice('Run deleted.');
+            }
             jobsEtag = '';
             await refreshJobs();
           } catch (error) { notice(error.message); rowDelete.disabled = false; }
@@ -522,7 +533,9 @@ export function createRuns({ onDeleted } = {}) {
       const size = runSize(job.run_bytes);
       const pending = queuedRename(job);
       const queued = pending ? (pending.error ? `rename to ${pending.name} failed: ${pending.error}` : `rename to ${pending.name} queued`) : null;
-      setText($('.job-meta', card), [job.id, queued, job.gpu_name ? `GPU ${job.gpu_name}` : null, size, throughput(job.ns_per_day)].filter(Boolean).join(' · '));
+      const pendingDelete = queuedDelete(job);
+      const deleteNote = pendingDelete ? (pendingDelete.error ? `delete failed: ${pendingDelete.error}` : 'delete queued') : null;
+      setText($('.job-meta', card), [job.id, queued, deleteNote, job.gpu_name ? `GPU ${job.gpu_name}` : null, size, throughput(job.ns_per_day)].filter(Boolean).join(' · '));
       setText($('.job-molecule', card), job.molecule_name || job.detergent || '—');
       // The same label the filter box offers, from the same server answer: a card's method and the box that narrows
       // to it cannot spell it two ways. A method recorded after that answer arrived reads as its stored spelling

@@ -28,7 +28,7 @@ from . import stage_settings
 VISIBLE_FIELDS = frozenset((
     'id','label','detergent','molecule_name','molecule_id','method','profile','protein',
     'status','stage','created','started_at','ended_at','error',
-    'artifact_revision','run_type','execution_kind','run_bytes','pending_rename','parameterization',
+    'artifact_revision','run_type','execution_kind','run_bytes','pending_rename','pending_delete','parameterization',
     # A protocol family's role and links: which runs are seeds, which are replicas of which seed, and the count, index
     # and velocity seed a replica records. A single run carries none of them.
     'protocol_role','seed_run_id','replica_index','replica_count','replica_seed','replica_ns',
@@ -488,10 +488,17 @@ def run_view(job, *, run_dir=None, manifest=None, ownership=None, busy=False, co
     result['can_continue'] = bool(continued)
     result['continue_stage'] = continued['name'] if continued else None
     if busy:
-        result['can_delete'] = False
         result['resume_stages'] = []
         result['can_continue'] = False
-        result['metadata_warnings'].append('An external worker still holds this run; reuse and deletion are blocked until it exits')
+        result['metadata_warnings'].append(
+            'An external worker still holds this run; reuse is blocked until it exits, and Delete is queued until then')
+    pending_delete = job.get('pending_delete')
+    if isinstance(pending_delete, dict):
+        if pending_delete.get('error'):
+            result['metadata_warnings'].append(f"Queued deletion failed: {pending_delete['error']}")
+        else:
+            result['can_delete'] = False
+            result['metadata_warnings'].append('Deletion is queued; the run is removed once its detached worker exits')
     if (run_dir / 'manifest.json').is_file() and not supplied_manifest:
         result['metadata_warnings'].append('Manifest is unreadable; inspect the original artifact')
     seconds, warnings = elapsed(job)

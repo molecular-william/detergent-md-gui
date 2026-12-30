@@ -58,11 +58,17 @@ def test_recovery_marks_orphans_without_touching_outputs_or_signalling(dashboard
     assert json.loads((operations.run/'manifest.json').read_text())['stages'][0]['status']=='failed'
 
 
-def test_an_orphan_lease_blocks_deletion_and_analysis(dashboard, operations):
+def test_an_orphan_lease_queues_deletion_and_blocks_analysis(dashboard, operations):
     with dashboard.coordinator.lease(operations.run/'.worker.lock'):
-        assert dashboard.client.delete('/api/jobs/'+operations.job['id']).status_code in (400,409)
+        response = dashboard.client.delete('/api/jobs/'+operations.job['id'])
+        assert response.status_code == 202 and response.get_json()['queued'] is True
+        assert operations.run.exists(), 'the orphan lease still protects the run files'
+        assert dashboard.coordinator.lookup(operations.job['id'])['pending_delete']
         assert dashboard.client.post('/api/jobs/'+operations.job['id']+'/targets',json={'targets':[]}).status_code in (400,409)
     assert operations.run.exists()
+    dashboard.coordinator.apply_pending_deletes()
+    assert dashboard.coordinator.database().get(operations.job['id']) is None
+    assert not operations.run.exists()
 
 
 def test_metadata_corruption_and_default_stage_plan_are_visible(dashboard, operations):

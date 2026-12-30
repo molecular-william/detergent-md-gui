@@ -296,7 +296,7 @@ class Coordinator:
         if (record or {}).get('status') != 'failed':
             return
         job = self.lookup(jid)
-        if job.get('status') != 'failed':
+        if job.get('status') != 'failed' or isinstance(job.get('pending_delete'), dict):
             return
         attempts = int(job.get('auto_resume_count') or 0)
         if attempts >= self.AUTO_RESUME_LIMIT:
@@ -627,9 +627,10 @@ class Coordinator:
         then the coordinator resumes whatever conditions remain.
         """
         with self.JOBS_LOCK:
+            self.apply_pending_deletes()
             prepared = []
             for job in self.database().all():
-                if job.get('id') in self.WORKERS:
+                if job.get('id') in self.WORKERS or isinstance(job.get('pending_delete'), dict):
                     continue
                 if self._active_unowned(job):
                     if self.externally_busy(job):
@@ -656,6 +657,8 @@ class Coordinator:
                 try: self.SERVICES[key] = self.lease(self.DATA.with_suffix('.service.lock'))
                 except ValueError: raise RunBusy('Another dashboard process owns this database; use one coordinator process')
                 self.reconcile()
+                # A delete asked for while an external worker held the run is applied once that worker releases it.
+                self.apply_pending_deletes()
                 # A queued rename survives the restart on its row; if the restart left nothing working, it applies.
                 self.apply_pending_renames()
                 # A held `queue` row survives the restart above; this starts the ones whose device now has room.
@@ -1353,30 +1356,79 @@ class Coordinator:
                 raise RunConflict('Only completed, failed, or cancelled runs can be deleted')
             if jid in self.WORKERS or any(key[0] == jid for key in list(self.ANALYSIS_WORKERS)):
                 raise RunBusy('This run still has an active worker')
-            # A replica's start files are its own copies, so the seed's directory is not what the family reads; the
-            # family panel and the provenance link are. Deleting the seed would leave rows naming a run that no
-            # longer exists, so the replicas go first -- the same retained-consumer rule as a pinned AA source.
-            replicas = sorted(other['id'] for other in self.database().all()
-                              if other.get('id') != jid and other.get('seed_run_id') == jid)
-            if replicas:
-                raise DependencyRetained('This seed still has replica runs; delete the replicas first: '
-                                         + ', '.join(replicas[:5]) + (', ...' if len(replicas) > 5 else ''))
-            # Keep the record visible if filesystem cleanup fails, so deletion can be retried.
-            run_dir = self.run_path(job)
-            log = self.log_path(job)
-            if run_dir.is_symlink():
-                raise RunConflict('Refusing to delete a run directory that is a symbolic link')
-            def cleanup():
-                if run_dir.exists():
-                    with self.lease(run_dir/'.worker.lock'):
-                        shutil.rmtree(run_dir)
-                log.unlink(missing_ok=True)
+            self._refuse_delete_dependents(jid)
+            if self.externally_busy(job):
+                # A detached stage subprocess from an earlier coordinator still owns the run's files and may still be
+                # working. The request is recorded on the row and applied by `apply_pending_deletes` once the lease is
+                # released; the marker also keeps automatic resume from starting the run again.
+                marker = {'requested_at': self.now()}
+                self.database().update(jid, pending_delete=marker)
+                return {'deleted': False, 'queued': True, 'pending_delete': marker}
             try:
-                self.database().delete_with_cleanup(jid, cleanup)
+                self._delete_run(job)
             except (OSError, ValueError) as exc:
                 raise RunConflict(f'Run cleanup failed; the run record is retained for retry: {exc}')
             self.apply_pending_renames()
-        return jid
+        return {'deleted': jid}
+
+    def _refuse_delete_dependents(self, jid):
+        """Refuse a deletion that would strand retained replicas or consumers of this run."""
+        # A replica's start files are its own copies, so the seed's directory is not what the family reads; the
+        # family panel and the provenance link are. Deleting the seed would leave rows naming a run that no
+        # longer exists, so the replicas go first -- the same retained-consumer rule as a pinned AA source.
+        others = [other for other in self.database().all() if other.get('id') != jid]
+        replicas = sorted(other['id'] for other in others if other.get('seed_run_id') == jid)
+        if replicas:
+            raise DependencyRetained('This seed still has replica runs; delete the replicas first: '
+                                     + ', '.join(replicas[:5]) + (', ...' if len(replicas) > 5 else ''))
+        dependent = next((other['id'] for other in others if other.get('reference_run_id') == jid), None)
+        if dependent is not None:
+            raise RunConflict(f'Run {dependent} depends on this source; delete its consumers first')
+
+    def _delete_run(self, job):
+        """Remove one terminal run's directory, log and record, refusing any retained dependents."""
+        jid = job['id']
+        self._refuse_delete_dependents(jid)
+        # Keep the record visible if filesystem cleanup fails, so deletion can be retried.
+        run_dir = self.run_path(job)
+        log = self.log_path(job)
+        if run_dir.is_symlink():
+            raise RunConflict('Refusing to delete a run directory that is a symbolic link')
+        def cleanup():
+            if run_dir.exists():
+                with self.lease(run_dir/'.worker.lock'):
+                    shutil.rmtree(run_dir)
+            log.unlink(missing_ok=True)
+        self.database().delete_with_cleanup(jid, cleanup)
+
+    def apply_pending_deletes(self):
+        """Delete queued runs once their external worker lease and any other holder is gone.
+
+        A delete requested while a detached stage subprocess still holds the run's lease is stored on the row as
+        `pending_delete`, and the marker also keeps `_auto_resume` from starting that run again. Once the lease is
+        released this performs the deletion through the same `_delete_run` path a direct delete uses; a permanent
+        refusal (a retained consumer that appeared meanwhile, or a filesystem failure) is recorded on the marker.
+        """
+        with self.JOBS_LOCK:
+            try:
+                store = self.database()
+                queued = [job for job in store.all() if isinstance(job.get('pending_delete'), dict)]
+                for job in sorted(queued, key=lambda row: str(row['pending_delete'].get('requested_at') or '')):
+                    jid = job['id']
+                    if jid in self.WORKERS or any(key[0] == jid for key in list(self.ANALYSIS_WORKERS)):
+                        continue
+                    if self.externally_busy(job):
+                        continue
+                    try:
+                        self._delete_run(job)
+                    except (RunConflict, DependencyRetained, OSError, ValueError) as exc:
+                        store.update(jid, pending_delete={**job['pending_delete'], 'error': str(exc)})
+                    else:
+                        self.apply_pending_renames()
+            except Exception:
+                # A release path must not fail because a queued delete could not be drained: the marker stays and the
+                # next release, startup or request tries again.
+                pass
 
 
     def cancel_job(self, jid):

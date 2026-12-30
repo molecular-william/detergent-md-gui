@@ -180,6 +180,12 @@ export function createRunView({openClone, openRename, onDeleted, refreshJobs} = 
     const status = document.createElement('span'); status.className = 'badge'; status.dataset.status = detail.status;
     status.textContent = detail.status === 'cancelling' ? 'Cancelling…' : detail.status;
     identity.append(label, name, status);
+    if (detail.pending_delete && typeof detail.pending_delete === 'object') {
+      const pending = document.createElement('span'); pending.className = 'run-actions-label';
+      pending.textContent = detail.pending_delete.error
+        ? `delete failed: ${detail.pending_delete.error}` : 'delete queued';
+      identity.append(pending);
+    }
     const bar = document.createElement('div'); bar.className = 'toolbar';
     const run = async (button, work) => {
       button.disabled = true;
@@ -216,7 +222,12 @@ export function createRunView({openClone, openRename, onDeleted, refreshJobs} = 
     if (detail.can_delete) button('Delete', node => {
       if (!window.confirm('Delete this run, its console log, and all generated artifacts? This cannot be undone.')) return;
       run(node, async () => {
-        await api('/api/jobs/' + encodeURIComponent(detail.id), {method: 'DELETE'});
+        const answer = await api('/api/jobs/' + encodeURIComponent(detail.id), {method: 'DELETE'});
+        if (answer && answer.queued) {
+          notice('Delete queued; the run is removed when its detached worker exits.');
+          if (refreshJobs) await refreshJobs();
+          return;
+        }
         onDeleted?.(detail.id);
         if (refreshJobs) await refreshJobs();
         location.href = '/' + workspaceSlug() + '/runs';

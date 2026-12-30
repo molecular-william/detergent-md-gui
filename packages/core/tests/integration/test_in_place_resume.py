@@ -368,3 +368,32 @@ def test_reclaim_retries_a_restart_failure_left_failed_by_an_earlier_recovery(re
     assert row['status'] == 'queued'
     assert row['resume_from'] == 'second'
     assert row['auto_resume_count'] == 1
+
+
+def test_delete_on_a_run_with_a_live_external_lease_is_queued_until_it_exits(resume_service, monkeypatch):
+    """Delete is offered for an externally held run; it waits for the detached worker instead of racing its files."""
+    client, owner, root, job = resume_service
+    _running_second_stage(owner, root, job)
+    owner.database().update(job['id'], status='failed', error=owner.RESTART_ERROR, auto_resume_count=0)
+    monkeypatch.setattr(workflow, 'plan_for', lambda metadata: (Stage('second', 'second/run.sh', resumes_in_place=True),))
+    log = owner.log_path(job)
+    lease = owner.lease(root / '.worker.lock')
+
+    response = client.delete('/api/jobs/' + job['id'])
+
+    assert response.status_code == 202
+    assert response.get_json()['queued'] is True
+    assert owner.lookup(job['id'])['pending_delete']['requested_at']
+    assert root.is_dir()
+
+    # While the lease is held, recovery neither resumes the queued-for-delete run nor removes its files.
+    owner.reclaim_external_workers()
+    assert owner.lookup(job['id'])['status'] == 'failed'
+    assert root.is_dir()
+
+    lease.close()
+    owner.reclaim_external_workers()
+
+    assert owner.database().get(job['id']) is None
+    assert not root.exists()
+    assert not log.exists()

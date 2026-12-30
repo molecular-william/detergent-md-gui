@@ -229,13 +229,28 @@ def test_an_unreadable_manifest_is_reported_and_still_yields_a_view(tmp_path):
     assert any('unreadable' in warning for warning in view['metadata_warnings'])
 
 
-def test_an_external_worker_blocks_reuse_and_deletion(tmp_path):
+def test_an_external_worker_blocks_reuse_and_offers_queued_deletion(tmp_path):
     record = job(status='completed')
     view = views.run_view(record, run_dir=tmp_path, manifest={'stages': []},
                           ownership={'can_delete': True, 'can_cancel': False, 'can_retry': False}, busy=True)
-    assert view['can_delete'] is False
+    assert view['can_delete'] is True
     assert view['resume_stages'] == []
     assert any('external worker' in warning for warning in view['metadata_warnings'])
+
+
+def test_a_queued_delete_is_shown_and_suppresses_the_delete_button(tmp_path):
+    record = job(status='failed', pending_delete={'requested_at': 'T0'})
+    view = views.run_view(record, run_dir=tmp_path, manifest={'stages': []},
+                          ownership={'can_delete': True, 'can_cancel': False, 'can_retry': True})
+    assert view['pending_delete'] == {'requested_at': 'T0'}
+    assert view['can_delete'] is False
+    assert any('queued' in warning for warning in view['metadata_warnings'])
+
+    failed = job(status='failed', pending_delete={'requested_at': 'T0', 'error': 'locked'})
+    view = views.run_view(failed, run_dir=tmp_path, manifest={'stages': []},
+                          ownership={'can_delete': True, 'can_cancel': False, 'can_retry': True})
+    assert view['can_delete'] is True
+    assert any('locked' in warning for warning in view['metadata_warnings'])
 
 
 def test_the_detail_revision_follows_the_manifest(tmp_path):
