@@ -32,3 +32,12 @@ are recorded under Task 3.2 of the cross-check plan (local working notes, not co
 reason recorded in the assessment note's area-by-area table. Two are worth repeating here: our mapper is a superset of
 theirs (ring expansion and inter-ring link reconstruction, which shaker has no concept of), and our topology writer
 carries per-term provenance that theirs has no place to put.
+
+## cgenff_charmm2gmx
+
+[cgenff_charmm2gmx](https://github.com/Lemkul-Lab/cgenff_charmm2gmx) (Lemkul Lab, MIT; the script's own header
+states AGPLv3) converts a CGenFF server `.str`/`.mol2` pair to GROMACS topology. The script is vendored unmodified at
+`packages/core/src/dashboard/vendor/cgenff_charmm2gmx.py` from commit
+`f71070b0ce1c256754c486e3b0b6490a5ed481f8`; its license is beside it. `dashboard/models/molecules/cgenff.py` runs it
+in a temporary directory and records its sha256, together with the source stream, mol2 and force-field tree, in
+`input_preparation.cgenff` of a prepared raw-CGenFF AA run.

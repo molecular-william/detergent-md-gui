@@ -22,6 +22,8 @@ dependencies = [
   "rdkit",
   "numpy>=2",
   "insane==1.2.0",
+  # cgenff_charmm2gmx.py (vendored under dashboard/vendor) converts raw CGenFF inputs.
+  "networkx>=3",
 ]
 
 [project.scripts]
@@ -33,6 +35,7 @@ detergent-import-run = "dashboard.cli.import_run:main"
 # The shell is data, not modules: the template, the stylesheets, the panel scripts and the vendored NGL bundle are
 # read from the installed package, so a wheel without them starts and then cannot render a page.
 "dashboard.web" = ["templates/*.html", "static/*.css", "static/js/*.js", "static/vendor/*"]
+"dashboard.vendor" = ["LICENSE-*"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

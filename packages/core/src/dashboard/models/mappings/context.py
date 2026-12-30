@@ -75,13 +75,20 @@ def _coordinate_records(folder: Path, inputs: dict):
 def _chemical_sources(folder: Path, inputs: dict):
     result = {}
     suffixes = {".mol2", ".sdf", ".smiles", ".smi"}
-    coordinate_path = folder / inputs["coordinates"]
-    topology_path = folder / inputs["topology"]
-    roots = {topology_path.parent, coordinate_path.parent, folder}
+    raw = inputs.get("source") == "cgenff"
+    coordinate_path = folder / inputs["coordinates"] if "coordinates" in inputs else None
+    topology_path = folder / inputs["topology"] if "topology" in inputs else None
+    roots = {folder}
+    if coordinate_path is not None:
+        roots.add(coordinate_path.parent)
+    if topology_path is not None:
+        roots.add(topology_path.parent)
     # A version directory beside a legacy folder's files is that version's source set, not the folder's; the
     # folder's own discovery reads its own pair and its own chemical sources.
     for path in sorted(aa_molecules.local_files(folder)):
-        if path == coordinate_path or path.suffix.lower() not in suffixes:
+        # A standard run's coordinates are GRO/PDB, which are not chemical sources. For raw CGenFF the
+        # coordinate source is the CGenFF mol2 itself and is exactly the chemical graph the projection wants.
+        if (not raw and path == coordinate_path) or path.suffix.lower() not in suffixes:
             continue
         if not any(path.is_relative_to(root) for root in roots):
             continue
@@ -178,9 +185,14 @@ def build_context(root: Path, molecule_id: str, family=None, version=None) -> di
     folder, resolved = aa_molecules.resolve(root, molecule_id, family, version)
     legacy = version is not None or (family is None and resolved not in aa_molecules.FAMILIES)
     inputs = aa_molecules.discover(folder)
-    expanded, _dependencies = aa_molecules.topology_tree(folder, inputs["topology"])
+    if inputs.get("source") == "cgenff":
+        converted = aa_molecules.materialize_cgenff(folder, inputs)
+        expanded = converted.itp
+        coordinates = aa_molecules._gro(aa_molecules.pdb_gro(converted.pdb))
+    else:
+        expanded, _dependencies = aa_molecules.topology_tree(folder, inputs["topology"])
+        coordinates = _coordinate_records(folder, inputs)
     topology_atoms, bonds = _parse_topology(expanded)
-    coordinates = _coordinate_records(folder, inputs)
     if len(coordinates) != len(topology_atoms):
         raise ValueError("Coordinates and topology atom counts differ")
     atoms = []

@@ -1,0 +1,10 @@
+{
+  "name": "Maltose",
+  "molecule_type": "LIG",
+  "net_charge": 0,
+  "force_field": "oplsaa.ff",
+  "water_model": "tip3p",
+  "generated": true,
+  "parameterization": "LigParGen 3.0.1",
+  "provenance": "LigParGen 3.0.1 topology; the per-molecule [ defaults ] block was removed because the OPLS-AA/L force-field include supplies defaults. The LigParGen-specific [ atomtypes ] rows stay in the ITP."
+}

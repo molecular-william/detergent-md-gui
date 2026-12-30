@@ -101,7 +101,10 @@ CODE_VERSIONS: dict[str, dict] = {
     'pdc_extension': {'path': 'dashboard/execution/scripts/pdc_extension.sh', 'version': 2},
     'pdc_backmap': {'path': 'dashboard/execution/scripts/pdc_backmap.sh', 'version': 1},
     'references': {'path': 'dashboard/analysis/runs/references.py', 'version': 1},
-    'molecules_aa': {'path': 'dashboard/models/molecules/aa.py', 'version': 1},
+    # Version 2: raw CGenFF stream/mol2 inputs are discovered, validated and converted at preparation; version 1
+    # only read a stored ITP + coordinates pair.
+    'molecules_aa': {'path': 'dashboard/models/molecules/aa.py', 'version': 2},
+    'cgenff_conversion': {'path': 'dashboard/models/molecules/cgenff.py', 'version': 1},
     'files': {'path': 'dashboard/files.py', 'version': 1},
     'sugar_mapping': {'path': 'dashboard/execution/scripts/sugar_mapping.py', 'version': 1},
     'refine_bonded': {'path': 'dashboard/execution/scripts/refine_bonded.py', 'version': 1},

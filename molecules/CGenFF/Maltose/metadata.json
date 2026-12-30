@@ -1,0 +1,13 @@
+{
+  "name": "Maltose",
+  "molecule_type": "LIG1",
+  "net_charge": 0,
+  "force_field": "charmm36-feb2026_ljpme_cgenff-5.0.ff",
+  "water_model": "tip3p",
+  "parameterization": "CGenFF 5.0",
+  "parameterization_version": "cgenff-5.0",
+  "provenance": "CGenFF server stream and CGenFF-output mol2; converted with cgenff_charmm2gmx at inspection and run preparation. The original CGenFF files remain canonical and are referenced in place.",
+  "caveats": [
+    "CGenFF stream penalties: param penalty= 5.500, charge penalty= 4.039. Terms identified by analogy should be checked."
+  ]
+}

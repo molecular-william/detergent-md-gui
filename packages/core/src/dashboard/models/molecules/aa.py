@@ -296,6 +296,20 @@ def discover(folder):
         coordinates = gro or matching
         pairs.extend((topology, coordinate) for coordinate in coordinates)
     if not pairs:
+        # A CGenFF family folder may still hold the server's own .str + CGenFF-output .mol2. It is converted
+        # at inspection/preparation; the pre-converted GROMACS pair above always takes precedence when present.
+        try:
+            from . import cgenff
+        except ImportError as exc:
+            raise ValueError('No matching ITP and coordinates found: provide molecule.itp + molecule.gro or a '
+                             'matching .itp + .gro/.pdb pair') from exc
+        pair = cgenff.find_pair(folder, paths)
+        if pair is not None:
+            inputs = pair.inputs()
+            for name in (inputs['stream'], inputs['molecule']):
+                if any(not re.fullmatch(r'[A-Za-z0-9_. -]+', part) for part in Path(name).parts):
+                    raise ValueError('Unsupported characters in molecule input path')
+            return inputs
         raise ValueError('No matching ITP and coordinates found: provide molecule.itp + molecule.gro or a matching .itp + .gro/.pdb pair')
     if len(pairs) != 1:
         raise ValueError('Multiple topology/coordinate pairs found; keep one molecule input pair per folder')
@@ -324,6 +338,15 @@ def ensure_metadata(folder, molecule_id, expanded, topology_type, charge, *, ver
                     'SwissParam detected; CHARMM36 July 2022 / TIP3P selected for the supported adapter. '
                     'GROMACS preprocessing must resolve parameters; scientific validation is not established.'
                     if swissparam else 'Force-field compatibility could not be inferred.')}
+    _write_metadata(folder, metadata)
+
+
+def _write_metadata(folder, metadata):
+    """Publish metadata atomically, but only when the folder has none yet."""
+    folder = Path(folder)
+    target = folder/'metadata.json'
+    if target.exists() or target.is_symlink():
+        return
     fd, temporary = tempfile.mkstemp(prefix='.metadata-', suffix='.tmp', dir=folder)
     try:
         with os.fdopen(fd, 'w') as stream:
@@ -446,6 +469,95 @@ def inspect(root, molecule_id, *, family=None, version=None, generate_metadata=T
                            version=resolved if legacy else None)
 
 
+def _inspect_stored(folder, inputs, molecule_id, generate_metadata, version):
+    """Read a stored ITP + coordinates pair and publish its missing metadata."""
+    expanded, dependencies = topology_tree(folder, inputs['topology'])
+    topology_type, topology_atoms, charge = _itp(expanded)
+    coordinate_bytes = _read(folder/inputs['coordinates'])
+    coordinate_text = coordinate_bytes.decode()
+    coords = _gro(pdb_gro(coordinate_text) if inputs['coordinate_format'] == 'pdb' else coordinate_text)
+    if ([(residue, name) for residue, name, _ in topology_atoms]
+            != [(residue, name) for residue, name, _ in coords]):
+        raise ValueError('Coordinates and ITP atom counts, residue names, or atom order do not match')
+    metadata_path = folder / 'metadata.json'
+    if generate_metadata:
+        ensure_metadata(folder, molecule_id, expanded, topology_type, charge, version=version)
+    elif not metadata_path.is_file():
+        raise ValueError('metadata.json is missing; select this molecule for a run to generate it')
+    content = dict(dependencies)
+    content[inputs['coordinates']] = coordinate_bytes
+    content['metadata.json'] = _read(metadata_path)
+    topology_parent = Path(inputs['topology']).parent
+    reference_files = {('molecule.itp' if name == inputs['topology'] else Path(name).relative_to(topology_parent).as_posix()):
+                       hashlib.sha256(value).hexdigest() for name, value in dependencies.items()}
+    gro_bytes = pdb_gro(coordinate_text).encode() if inputs['coordinate_format'] == 'pdb' else coordinate_bytes
+    reference_files['molecule.gro'] = hashlib.sha256(gro_bytes).hexdigest()
+    return topology_type, charge, coords, content, reference_files, json.loads(content['metadata.json'])
+
+
+def _inspect_cgenff(folder, inputs, declared, molecule_id, generate_metadata, version):
+    """Convert a raw CGenFF stream/mol2 pair in a temporary directory and publish its missing metadata."""
+    try:
+        from . import cgenff
+    except ImportError as exc:
+        raise ValueError('raw CGenFF conversion is unavailable in this copy of the molecule reader') from exc
+    stream_bytes = _read(folder/inputs['stream'])
+    molecule_bytes = _read(folder/inputs['molecule'])
+    pair = cgenff.read_sources(folder, inputs)
+    residue = cgenff.default_residue(declared)
+    requested = declared.get('force_field') if isinstance(declared.get('force_field'), str) and declared.get('force_field') else None
+    converted = cgenff.convert(folder, inputs, residue=residue, force_field=requested)
+    topology_type, topology_atoms, charge = _itp(converted.itp)
+    coords = _gro(pdb_gro(converted.pdb))
+    if ([(residue, name) for residue, name, _ in topology_atoms]
+            != [(residue, name) for residue, name, _ in coords]):
+        raise ValueError('Coordinates and ITP atom counts, residue names, or atom order do not match')
+    metadata_path = folder / 'metadata.json'
+    if generate_metadata and not metadata_path.exists() and not metadata_path.is_symlink():
+        from ...execution import forcefields
+        entry = forcefields.entry(converted.force_field)
+        metadata = {**({'version': version} if version is not None else {}),
+                    'name': molecule_id, 'molecule_type': topology_type,
+                    'net_charge': round(charge) if abs(charge-round(charge)) < 1e-4 else round(charge, 8),
+                    'force_field': entry.directory, 'water_model': entry.water_file[:-len('.itp')],
+                    'generated': True,
+                    'parameterization': f'CGenFF {converted.stream_version}',
+                    'parameterization_version': f'cgenff-{converted.stream_version}',
+                    'provenance': 'CGenFF stream converted with cgenff_charmm2gmx; the original stream and '
+                                  'mol2 are referenced in place. GROMACS preprocessing must resolve parameters; '
+                                  'scientific validation is not established.'}
+        if pair.stream_data.penalties:
+            metadata['caveats'] = ['CGenFF stream penalties: ' + ', '.join(pair.stream_data.penalties)
+                                   + '. Terms identified by analogy should be checked.']
+        _write_metadata(folder, metadata)
+    elif not metadata_path.is_file():
+        raise ValueError('metadata.json is missing; select this molecule for a run to generate it')
+    content = {inputs['stream']: stream_bytes, inputs['molecule']: molecule_bytes,
+               'metadata.json': _read(metadata_path)}
+    reference_files = {inputs['stream']: hashlib.sha256(stream_bytes).hexdigest(),
+                       inputs['molecule']: hashlib.sha256(molecule_bytes).hexdigest(),
+                       'molecule.itp': hashlib.sha256(converted.itp.encode()).hexdigest(),
+                       'molecule.gro': hashlib.sha256(pdb_gro(converted.pdb).encode()).hexdigest()}
+    return topology_type, charge, coords, content, reference_files, json.loads(content['metadata.json'])
+
+
+def materialize_cgenff(folder, inputs, *, force_field=None):
+    """Convert a raw CGenFF input record to GROMACS text for readers and preparation.
+
+    `force_field` is the run's selected tree when preparation supplies one; readers otherwise use the
+    metadata's tree, or the tree matching the stream's CGenFF parameter-file version.
+    """
+    try:
+        from . import cgenff
+    except ImportError as exc:
+        raise ValueError('raw CGenFF conversion is unavailable in this copy of the molecule reader') from exc
+    declared = _declared_metadata(folder)
+    requested = force_field if force_field else declared.get('force_field')
+    if not isinstance(requested, str) or not requested:
+        requested = None
+    return cgenff.convert(folder, inputs, residue=cgenff.default_residue(declared), force_field=requested)
+
+
 def _inspect_folder(molecule_id, folder, family, generate_metadata, *, version=None):
     folder = Path(folder)
     result = {'id': molecule_id, 'name': molecule_id,
@@ -453,6 +565,7 @@ def _inspect_folder(molecule_id, folder, family, generate_metadata, *, version=N
                  else {'family': family, 'path': f'molecules/{family}/{folder.name}'}),
               'kind': 'aa', 'valid': False, 'executable': False, 'issues': [], 'blockers': [], 'sha256': {}}
     kind = 'aa'
+    stored = False
     try:
         declared = _declared_metadata(folder)
         kind = declared.get('kind', 'aa')
@@ -463,30 +576,15 @@ def _inspect_folder(molecule_id, folder, family, generate_metadata, *, version=N
             return _cg_result(result, folder, molecule_id, declared)
         inputs = discover(folder)
         result['inputs'] = inputs
-        expanded, dependencies = topology_tree(folder, inputs['topology'])
-        topology_type, topology_atoms, charge = _itp(expanded)
-        coordinate_bytes = _read(folder/inputs['coordinates'])
-        coordinate_text = coordinate_bytes.decode()
-        coords = _gro(pdb_gro(coordinate_text) if inputs['coordinate_format'] == 'pdb' else coordinate_text)
-        if ([(residue, name) for residue, name, _ in topology_atoms]
-                != [(residue, name) for residue, name, _ in coords]):
-            raise ValueError('Coordinates and ITP atom counts, residue names, or atom order do not match')
-        metadata_path = folder / 'metadata.json'
-        if generate_metadata:
-            ensure_metadata(folder, molecule_id, expanded, topology_type, charge, version=version)
-        elif not metadata_path.is_file():
-            raise ValueError('metadata.json is missing; select this molecule for a run to generate it')
-        content = dict(dependencies)
-        content[inputs['coordinates']] = coordinate_bytes
-        content['metadata.json'] = _read(metadata_path)
+        stored = inputs.get('source') != 'cgenff'
+        if stored:
+            topology_type, charge, coords, content, reference_files, metadata = _inspect_stored(
+                folder, inputs, molecule_id, generate_metadata, version)
+        else:
+            topology_type, charge, coords, content, reference_files, metadata = _inspect_cgenff(
+                folder, inputs, declared, molecule_id, generate_metadata, version)
         result['sha256'] = {name: hashlib.sha256(value).hexdigest() for name, value in content.items()}
-        topology_parent = Path(inputs['topology']).parent
-        reference_files = {('molecule.itp' if name == inputs['topology'] else Path(name).relative_to(topology_parent).as_posix()):
-                           hashlib.sha256(value).hexdigest() for name, value in dependencies.items()}
-        gro_bytes = pdb_gro(coordinate_text).encode() if inputs['coordinate_format'] == 'pdb' else coordinate_bytes
-        reference_files['molecule.gro'] = hashlib.sha256(gro_bytes).hexdigest()
         result['reference_sha256'] = reference_files
-        metadata = json.loads(content['metadata.json'])
         if not isinstance(metadata, dict): raise ValueError('metadata.json: expected an object')
         for key in ('name', 'force_field', 'water_model', 'molecule_type'):
             if not isinstance(metadata.get(key), str) or not metadata[key].strip() or len(metadata[key]) > 160:
@@ -509,17 +607,18 @@ def _inspect_folder(molecule_id, folder, family, generate_metadata, *, version=N
     if result['valid']:
         # Every valid molecule is a candidate for the generic CG workflow.
         # A packaged-shape source supplies provenance hashes without gating.
-        try:
-            pdb = _read(PACKAGED/'lig1.pdb'); itp = _read(PACKAGED/'lig1.itp')
-            if (content[inputs['topology']] == itp and coords == _gro(pdb_gro(pdb.decode()))
-                    and metadata['force_field'] == 'charmm36-jul2022.ff'
-                    and metadata['water_model'] == 'tip3p'):
-                result['adapter_sources'] = {
-                    'molecule.pdb': hashlib.sha256(pdb).hexdigest(),
-                    'MMFF_lig1.itp': hashlib.sha256(itp).hexdigest(),
-                }
-        except (OSError, ValueError, IndexError, UnicodeError):
-            pass
+        if stored:
+            try:
+                pdb = _read(PACKAGED/'lig1.pdb'); itp = _read(PACKAGED/'lig1.itp')
+                if (content[inputs['topology']] == itp and coords == _gro(pdb_gro(pdb.decode()))
+                        and metadata['force_field'] == 'charmm36-jul2022.ff'
+                        and metadata['water_model'] == 'tip3p'):
+                    result['adapter_sources'] = {
+                        'molecule.pdb': hashlib.sha256(pdb).hexdigest(),
+                        'MMFF_lig1.itp': hashlib.sha256(itp).hexdigest(),
+                    }
+            except (OSError, ValueError, IndexError, UnicodeError):
+                pass
         result['executable'] = True
         result['adapter'] = 'cg-fast-forward'
         result['cg_residue_name'] = cg_residue_name(result)

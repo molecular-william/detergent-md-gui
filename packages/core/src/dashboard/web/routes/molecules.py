@@ -254,7 +254,15 @@ def molecule_virtual_sites(family, molecule_id):
     except ValueError:
         force_field = None
     try:
-        report = vsites.derive_from_itp(folder / snapshot['inputs']['topology'], force_field=force_field)
+        inputs = snapshot['inputs']
+        if inputs.get('source') == 'cgenff':
+            converted = aa_molecules.materialize_cgenff(folder, inputs)
+            with tempfile.TemporaryDirectory(prefix='vsites-') as temporary:
+                path = Path(temporary) / 'molecule.itp'
+                path.write_text(converted.itp)
+                report = vsites.derive_from_itp(path, force_field=force_field)
+        else:
+            report = vsites.derive_from_itp(folder / inputs['topology'], force_field=force_field)
     except (OSError, ValueError) as exc:
         abort(400, f'the virtual-site derivation could not read this topology: {exc}')
     return jsonify(report)

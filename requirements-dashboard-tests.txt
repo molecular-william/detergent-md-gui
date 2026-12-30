@@ -32,3 +32,6 @@ pdb2pqr>=3.7,<4
 # property found a non-dict body reaching `data.get` before the isinstance check meant to catch it, so the function
 # raised AttributeError where its contract is the ValueError a route turns into a 400.
 hypothesis>=6,<7
+# The vendored CGenFF converter (dashboard/vendor/cgenff_charmm2gmx.py) imports networkx; the
+# dashboard's own CGenFF raw-input path runs it while inspecting and preparing molecules.
+networkx>=3

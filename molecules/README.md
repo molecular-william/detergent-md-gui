@@ -15,6 +15,17 @@ The dashboard discovers a matching `.itp` and `.gro` or `.pdb` pair recursively,
 including SwissParam's `results/MMFF/lig1.*` layout. Original parameter files
 remain canonical; runs reference them in place with checksummed records.
 
+`CGenFF` also accepts the CGenFF server's own `.str` stream plus its
+CGenFF-output `.mol2` (the mol2 whose atom names match the stream's `ATOM`
+lines in order). The dashboard converts that pair with the vendored
+`cgenff_charmm2gmx.py` when it inspects the molecule or prepares a run, using
+the `CGenFF`-family force-field tree whose CGenFF parameter-file version matches
+the stream. The converted topology's residue/moleculetype is
+`metadata.molecule_type` (one to four characters; `LIG1` when no metadata
+exists). The original `.str` and `.mol2` stay canonical and are referenced in
+place. A folder that already holds a converted `.itp` + coordinates pair uses
+that pair; the raw CGenFF sources are then ignored by discovery.
+
 Use matching basenames where possible (`lig1.itp` + `lig1.pdb`). A directory with
 one topology may also use differently named coordinates. GRO takes precedence
 over PDB for the same topology. Multiple pairs are rejected; keep alternative
@@ -50,6 +61,10 @@ solute in water from the selected family. The force-field choices are paired wit
 the families (`CGenFF` -> CHARMM36 Feb 2026 CGenFF 4.6 / LJ-PME 5.0, `Swiss-Param`
 -> CHARMM36 July 2022, `LigParGen` -> OPLS-AA). GROMACS preprocessing checks
 parameter resolution; successful execution does not establish scientific validity.
+For a raw CGenFF source the stream's stated parameter-file version pins the
+matching `CGenFF` tree, and preparation refuses a run that selects the other one.
+A LigParGen topology must not carry its own `[ defaults ]` block; the OPLS-AA/L
+force-field include supplies it (its `[ atomtypes ]` rows stay).
 Arbitrary CG parameterization is not implemented: AA–CG execution still requires
 the packaged DDM adapter.
 
